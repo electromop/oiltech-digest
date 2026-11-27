@@ -615,7 +615,8 @@ CREATE INDEX IF NOT EXISTS idx_source_quality_score ON source_quality_snapshots(
 -- Сторож вёрстки источников (source_watch.py): проверка раз в сутки по каждому включённому источнику, строка на
 -- источник и проверку. verdict: ok, silent (молчит дольше обычного для себя), feed_failed (лента не открывается),
 -- feed_empty (лента открылась, но статей в ней нет: HTML вместо RSS, ошибка в теле, 0 ссылок), feed_frozen (свежайшая
--- запись ленты старше порога), unknown (путь проверить нечем). notified: строка, по которой ушло сообщение админам.
+-- запись ленты старше порога), unknown (сама проверка упала). details.partial: ручная проверка части источников.
+-- notified: строка, по которой ушло сообщение админам.
 CREATE TABLE IF NOT EXISTS source_watch_checks (
   id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   source_id   BIGINT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,

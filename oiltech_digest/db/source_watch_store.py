@@ -29,14 +29,13 @@ def watched_sources(conn, source_ids: list[int] | None = None) -> list[dict[str,
 
 
 def silence_baseline(conn) -> dict[int, dict[str, Any]]:
-    """По источнику: сколько статей всего, когда собрана последняя, 90-й процентиль промежутка между часами сбора за
-    год (в часах) и сколько таких промежутков. Порог молчания считает source_watch.threshold_days."""
+    """По источнику: когда собрана последняя статья, 90-й процентиль промежутка между часами сбора за год (в часах) и
+    сколько таких промежутков. Порог молчания считает source_watch.threshold_days."""
     cur = conn.cursor(row_factory=dict_row)
     cur.execute(
         """
         WITH totals AS (
-          SELECT source_id, count(*) AS articles, max(collected_at) AS last_collected_at
-          FROM articles GROUP BY source_id
+          SELECT source_id, max(collected_at) AS last_collected_at FROM articles GROUP BY source_id
         ), hours AS (
           SELECT source_id, date_trunc('hour', collected_at) AS hour
           FROM articles WHERE collected_at >= now() - make_interval(days => %s)
@@ -49,7 +48,7 @@ def silence_baseline(conn) -> dict[int, dict[str, Any]]:
           SELECT source_id, percentile_cont(0.9) WITHIN GROUP (ORDER BY gap) AS p90_gap_hours, count(*) AS gaps
           FROM gaps WHERE gap IS NOT NULL GROUP BY source_id
         )
-        SELECT t.source_id, t.articles, t.last_collected_at, s.p90_gap_hours, coalesce(s.gaps, 0) AS gaps
+        SELECT t.source_id, t.last_collected_at, s.p90_gap_hours, coalesce(s.gaps, 0) AS gaps
         FROM totals t LEFT JOIN spread s ON s.source_id = t.source_id
         """,
         (BASELINE_DAYS,),
@@ -63,7 +62,7 @@ def nl_job_stats(conn, since: datetime) -> dict[int, list[dict[str, Any]]]:
     cur.execute(
         """
         SELECT (payload_json->>'source_id')::bigint AS source_id, result_json->'stats' AS stats,
-               result_json->'applied' AS applied, finished_at
+               result_json->'applied' AS applied
         FROM background_jobs
         WHERE kind = 'scrape_source' AND status = 'ok' AND finished_at >= %s AND payload_json ? 'source_id'
         ORDER BY finished_at
@@ -72,18 +71,30 @@ def nl_job_stats(conn, since: datetime) -> dict[int, list[dict[str, Any]]]:
     )
     result: dict[int, list[dict[str, Any]]] = {}
     for row in cur.fetchall():
-        job = {"stats": row["stats"] or {}, "applied": row["applied"] or {}, "finished_at": row["finished_at"]}
+        job = {"stats": row["stats"] or {}, "applied": row["applied"] or {}}
         result.setdefault(int(row["source_id"]), []).append(job)
     return result
 
 
+def collected_url_keys(conn, keys: list[str]) -> set[str]:
+    """Какие ключи адресов (normalize.url_key) уже есть среди статей, в том числе помеченных на удаление: сбор такую
+    статью тоже считает знакомой и второй раз не берёт (repository.collected_url_keys_among их не считает)."""
+    keys = sorted({key for key in keys if key})
+    if not keys:
+        return set()
+    rows = conn.execute("SELECT DISTINCT url_key FROM articles WHERE url_key = ANY(%s)", (keys,)).fetchall()
+    return {row[0] for row in rows}
+
+
 def last_check_at(conn) -> datetime | None:
-    row = conn.execute("SELECT max(checked_at) FROM source_watch_checks").fetchone()
+    """Время последнего полного прохода: ручная проверка отдельных источников суточный шаг не сдвигает."""
+    row = conn.execute("SELECT max(checked_at) FROM source_watch_checks WHERE NOT (details ? 'partial')").fetchone()
     return row[0] if row else None
 
 
-def record(conn, checks: list[dict[str, Any]], checked_at: datetime) -> list[int]:
-    """Записать проверки одного прохода (одно время на проход). Возвращает id строк в порядке checks."""
+def record(conn, checks: list[dict[str, Any]], checked_at: datetime, *, partial: bool = False) -> list[int]:
+    """Записать проверки одного прохода (одно время на проход). partial: проверены не все источники (ручной запуск
+    по номерам). Возвращает id строк в порядке checks."""
     ids = []
     for check in checks:
         row = conn.execute(
@@ -92,7 +103,7 @@ def record(conn, checks: list[dict[str, Any]], checked_at: datetime) -> list[int
             VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
             """,
             (check["source_id"], checked_at, check["verdict"], check["reason"], check["path"],
-             Jsonb(check.get("details") or {})),
+             Jsonb({**(check.get("details") or {}), **({"partial": True} if partial else {})})),
         ).fetchone()
         ids.append(int(row[0]))
     return ids

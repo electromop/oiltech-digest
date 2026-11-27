@@ -481,15 +481,12 @@ def _run_rule_check(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
     return {"rule_check": True, "applied": rule_check.apply_result(result, job_id=job_id, job_payload=payload)}
 
 
-def _run_admission_notify(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
-    """Код допуска отправляет только воркер NL (#113): с РФ-ядра Telegram недоступен. Вид
-    зарегистрирован, чтобы ядро могло поставить задачу; очередь external-notify здесь не исполняется."""
-    raise RuntimeError("admission_notify исполняется только внешним воркером (очередь external-notify)")
-
-
-def _run_source_watch_notify(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
-    """Тревоги сторожа источников отправляет только воркер NL: с РФ-ядра Telegram недоступен."""
-    raise RuntimeError("source_watch_notify исполняется только внешним воркером (очередь external-notify)")
+def _nl_only(kind: str) -> Callable[[dict[str, Any], int], dict[str, Any]]:
+    """Сообщения в Telegram (код допуска, тревоги сторожа источников) отправляет только воркер NL: с РФ-ядра Telegram
+    недоступен. Вид зарегистрирован, чтобы ядро могло поставить задачу; очередь external-notify здесь не исполняется."""
+    def run(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
+        raise RuntimeError(f"{kind} исполняется только внешним воркером (очередь external-notify)")
+    return run
 
 
 _HANDLERS: dict[str, Callable[[dict[str, Any], int], dict[str, Any]]] = {
@@ -507,6 +504,6 @@ _HANDLERS: dict[str, Callable[[dict[str, Any], int], dict[str, Any]]] = {
     "signal_scores": _run_signal_scores,
     "feedback_review": _run_feedback_review,
     "rule_check": _run_rule_check,
-    "admission_notify": _run_admission_notify,
-    "source_watch_notify": _run_source_watch_notify,
+    "admission_notify": _nl_only("admission_notify"),
+    "source_watch_notify": _nl_only("source_watch_notify"),
 }

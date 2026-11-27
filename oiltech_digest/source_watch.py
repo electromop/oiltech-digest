@@ -11,8 +11,9 @@
 - через NL: итоги задач сбора за сутки (у NL своя сеть, проверять оттуда с ядра бессмысленно): лента не открылась или
   без кандидатов во всех задачах;
 - молчание: дней без новой статьи больше порога по истории самого источника (threshold_days), поэтому редкий источник
-  тревоги не даёт. Лента открывается, а свежайшая статья на ней у нас уже есть: сайт молчит сам, это не поломка.
-  Чего правило не видит: лентой стоит меню, и все его пункты давно собраны (это ловит разовый проход источников).
+  тревоги не даёт. Лента открывается, а свежайшая статья на ней (с датой: у пункта меню её нет) у нас уже есть: сайт
+  молчит сам, это не поломка. Чего правило не видит: на NL лента из давно собранных пунктов меню (дат итог задачи не
+  несёт); это ловит разовый проход источников.
 
 Вердикт и причина пишутся в source_watch_checks и видны на экране «Источники». Смена вердикта, которую подтвердили две
 проверки подряд (разовый сбой сети не тревожит), уходит строкой ТРЕВОГА в журнал планировщика, а при
@@ -26,22 +27,30 @@ from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 import logging
 import math
+import os
 from typing import Any
-from zoneinfo import ZoneInfo
 
-from oiltech_digest import config, lanes
-from oiltech_digest.db import connection, repository, source_watch_store
+from oiltech_digest import config, feed_window, lanes
+from oiltech_digest.db import connection, source_watch_store
 from oiltech_digest.ingestion import normalize, rss_parser, source_diagnostics
 
 logger = logging.getLogger(__name__)
 
-MSK = ZoneInfo("Europe/Moscow")
+MSK = feed_window.MSK
 KIND = "source_watch_notify"
 
+# Шаг планировщика идёт раз в сутки с этого часа по Москве (умолчание 7: вне окна радара 00:00-02:30). Сообщение
+# админам о смене вердикта: задача KIND в полосе уведомлений NL, тем же ботом и в тот же чат, что код допуска; включать
+# после пересборки NL (контракт 15). Выключено: смена вердикта только строкой ТРЕВОГА в журнале и на экране.
+HOUR = min(23, max(0, int(os.environ.get("SOURCE_WATCH_HOUR", "7"))))
+NOTIFY_ENABLED = os.environ.get("SOURCE_WATCH_NOTIFY_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
 OK, SILENT, FEED_FAILED, FEED_EMPTY, FEED_FROZEN = "ok", "silent", "feed_failed", "feed_empty", "feed_frozen"
-VERDICTS = (FEED_FAILED, FEED_EMPTY, FEED_FROZEN, SILENT, OK)
+# Сама проверка упала (исключение): не тревога и не «снова работает», такие проверки смену вердикта не объявляют.
+UNKNOWN = "unknown"
+VERDICTS = (FEED_FAILED, FEED_EMPTY, FEED_FROZEN, SILENT, UNKNOWN, OK)
 LABELS = {OK: "работает", SILENT: "молчит дольше обычного", FEED_FAILED: "лента не открывается",
-          FEED_EMPTY: "лента без статей", FEED_FROZEN: "лента застыла"}
+          FEED_EMPTY: "лента без статей", FEED_FROZEN: "лента застыла", UNKNOWN: "проверить не удалось"}
 
 # Порог молчания не короче недели (как «Требует внимания» на экране) и не короче двух 90-х процентилей промежутка
 # между выходами источника за год. Меньше пяти промежутков: истории мало, берутся две недели (сухой прогон 27.11:
@@ -49,6 +58,7 @@ LABELS = {OK: "работает", SILENT: "молчит дольше обычн�
 MIN_SILENCE_DAYS = config.SOURCE_STALE_DAYS
 SHORT_HISTORY_DAYS = 2 * MIN_SILENCE_DAYS
 MIN_GAPS = 5
+FEED_DEAD_DAYS = source_diagnostics.FEED_STALE_DAYS
 # Итоги задач NL берутся за сутки: сбор ставит их каждый цикл (около 40 за сутки на источник).
 NL_WINDOW = timedelta(hours=24)
 # Telegram отдаёт сообщение не длиннее 4096 знаков.
@@ -70,6 +80,7 @@ class FeedCheck:
     latest_entry: datetime | None = None
     details: dict[str, Any] = field(default_factory=dict)
     top_url: str | None = None
+    top_dated: bool = False
     all_known: bool = False
 
 
@@ -92,15 +103,15 @@ def check_core_feed(source: dict[str, Any]) -> FeedCheck:
     """Путь сбора на ядре: та же диагностика, что кнопка «Диагностика» на экране, с одной статьёй."""
     try:
         report = source_diagnostics.diagnose_source(source, limit=1)
-    except Exception as exc:  # одна сломанная проверка не останавливает сторожа
-        logger.exception("source-watch: проверка источника %s упала", source.get("id"))
-        return FeedCheck(None, f"проверка упала: {type(exc).__name__}")
+    except Exception as exc:  # одна сломанная проверка не останавливает сторожа; в журнал без трассировки
+        logger.warning("source-watch: проверка источника %s упала: %s", source.get("id"), type(exc).__name__)
+        return FeedCheck(UNKNOWN, f"проверка упала: {type(exc).__name__}")
     verdict = report.get("verdict")
     probe = report.get("rss_probe") or report.get("listing_probe") or report.get("preview_probe") or {}
     details = {"diagnose": verdict, "status": probe.get("status")}
     if verdict in ("missing_rss_url", "missing_listing_url", "missing_or_invalid_channel_url"):
         return FeedCheck(FEED_FAILED, "не задан адрес ленты", details=details)
-    if verdict in ("rss_fetch_failed", "listing_fetch_failed", "preview_fetch_failed", "listing_render_failed"):
+    if verdict in ("rss_fetch_failed", "listing_fetch_failed", "preview_fetch_failed"):
         return FeedCheck(FEED_FAILED, _status_text(probe), details=details)
     if verdict == "no_entries":
         body = report.get("body") or "feed"
@@ -119,8 +130,10 @@ def check_core_feed(source: dict[str, Any]) -> FeedCheck:
     # ok и разбор статей (no_insertable_articles, article_*): лента открылась, ссылки на ней есть.
     latest = report.get("latest_entry")
     items = report.get("candidates") or report.get("entries") or report.get("posts") or []
+    top = (items[0] or {}) if items else {}
+    # Дата у свежайшей статьи: у пункта меню её нет, у новости есть (у RSS дата пунктов в latest_entry).
     return FeedCheck(OK, latest_entry=datetime.fromisoformat(latest) if latest else None, details=details,
-                     top_url=(items[0] or {}).get("url") or None if items else None)
+                     top_url=top.get("url") or None, top_dated=bool(top.get("published_at") or latest))
 
 
 def check_nl_feed(jobs: list[dict[str, Any]]) -> FeedCheck:
@@ -153,22 +166,25 @@ def judge(feed: FeedCheck, baseline: dict[str, Any] | None, source: dict[str, An
     """Вердикт и причина: поломка пути важнее молчания, застывшая лента важнее молчания. top_known: свежайшая статья
     ленты у нас уже есть (на NL: все статьи ленты знакомы), тогда молчание это тишина самого сайта."""
     threshold = threshold_days((baseline or {}).get("p90_gap_hours"), int((baseline or {}).get("gaps") or 0))
-    if feed.verdict in (FEED_FAILED, FEED_EMPTY):
+    if feed.verdict in (FEED_FAILED, FEED_EMPTY, UNKNOWN):
         return feed.verdict, feed.reason
-    if feed.latest_entry is not None and now - feed.latest_entry > timedelta(days=threshold):
+    # Застывшая лента: свежайшая запись старше порога источника и старше срока мёртвой ленты диагностики (90 дней),
+    # поэтому редкая лента застывшей не считается.
+    if feed.latest_entry is not None and now - feed.latest_entry > timedelta(days=max(threshold, FEED_DEAD_DAYS)):
         newest = feed.latest_entry.astimezone(MSK)
-        return FEED_FROZEN, f"свежайшая запись {newest:%d.%m.%Y}, порог источника {threshold} дн."
+        return FEED_FROZEN, f"свежайшая запись {newest:%d.%m.%Y}"
     last = (baseline or {}).get("last_collected_at")
     if last is None:
         created = source.get("created_at")
         if created is not None and now - created < timedelta(days=threshold):
             return OK, "заведён недавно, статей ещё нет"
         return SILENT, "ни одной статьи"
-    silent_days = (now - last).total_seconds() / 86400
+    # Календарные дни по Москве, как «N дн. назад» в колонке «Последняя загрузка» экрана.
+    silent_days = (now.astimezone(MSK).date() - last.astimezone(MSK).date()).days
     if silent_days > threshold:
-        if feed.verdict == OK and (top_known or feed.all_known):
-            return OK, f"сайт молчит сам: свежайшая статья ленты уже собрана, новых {math.floor(silent_days)} дн. нет"
-        return SILENT, f"нет новых статей {math.floor(silent_days)} дн., порог источника {threshold} дн."
+        if feed.verdict == OK and ((top_known and feed.top_dated) or feed.all_known):
+            return OK, f"сайт молчит сам: свежайшая статья ленты уже собрана, новых {silent_days} дн. нет"
+        return SILENT, f"нет новых статей {silent_days} дн., порог источника {threshold} дн."
     return OK, feed.reason
 
 
@@ -193,9 +209,9 @@ def verdict_row(source: dict[str, Any], path: str, feed: FeedCheck, baseline: di
 def due(last_check: datetime | None, now: datetime) -> bool:
     """Шаг планировщика идёт раз в сутки: с SOURCE_WATCH_HOUR по Москве, если сегодня с этого часа проверки не было."""
     moment = now.astimezone(MSK)
-    if moment.hour < config.SOURCE_WATCH_HOUR:
+    if moment.hour < HOUR:
         return False
-    since = datetime.combine(moment.date(), time(config.SOURCE_WATCH_HOUR), MSK)
+    since = datetime.combine(moment.date(), time(HOUR), MSK)
     return last_check is None or last_check < since
 
 
@@ -217,7 +233,7 @@ def confirmed_changes(checks: list[dict[str, Any]], check_ids: list[int],
     for check, check_id in zip(checks, check_ids):
         row = history.get(check["source_id"]) or {}
         last_two = list(row.get("last_two") or [])
-        if len(last_two) < 2 or last_two[0] != last_two[1]:
+        if len(last_two) < 2 or last_two[0] != last_two[1] or last_two[0] == UNKNOWN:
             continue
         announced = row.get("notified_verdict") or OK
         if last_two[0] != announced:
@@ -252,7 +268,7 @@ def notify(changes: list[Change], now: datetime) -> dict[str, Any] | None:
         state = "ТРЕВОГА" if change.after != OK else "исправилось"
         print(f"{state} source-watch: #{change.source_id} {change.name}: было «{LABELS[change.before]}», "
               f"стало «{describe(change.after, change.reason)}»")
-    if not changes or not config.SOURCE_WATCH_NOTIFY_ENABLED:
+    if not changes or not NOTIFY_ENABLED:
         return None
     from oiltech_digest import background_jobs
 
@@ -279,14 +295,15 @@ def run(*, now: datetime | None = None, force: bool = False, source_ids: list[in
         nl_jobs = source_watch_store.nl_job_stats(conn, since=now - NL_WINDOW)
     # Сеть: вне транзакции базы.
     feeds = [(source, *check_feed(source, nl_jobs.get(int(source["id"]), []))) for source in sources]
-    known_keys = repository.collected_url_keys_among(
-        [normalize.url_key(feed.top_url) for _, _, feed in feeds if feed.top_url])
+    with connection.get_connection() as conn:
+        known_keys = source_watch_store.collected_url_keys(
+            conn, [normalize.url_key(feed.top_url) for _, _, feed in feeds if feed.top_url])
     checks = [verdict_row(source, path, feed, baseline.get(int(source["id"])), now, known_keys)
               for source, path, feed in feeds]
     if dry_run:
         return RunResult(checks, [])
     with connection.get_connection() as conn:
-        check_ids = source_watch_store.record(conn, checks, now)
+        check_ids = source_watch_store.record(conn, checks, now, partial=bool(source_ids))
         history = source_watch_store.verdict_history(conn, [c["source_id"] for c in checks])
         changes = confirmed_changes(checks, check_ids, history)
         # Задача отправки до фиксации: упала постановка, не записан и проход, и следующий цикл повторит его целиком,

@@ -56,7 +56,8 @@ export type SourceHealth = {
   watch_reason?: string | null;
   watch_checked_at?: string | null;
 };
-export type SourceWatchVerdict = "ok" | "silent" | "feed_failed" | "feed_empty" | "feed_frozen";
+// unknown: сама проверка упала; не тревога и на экране не показывается.
+export type SourceWatchVerdict = "ok" | "silent" | "feed_failed" | "feed_empty" | "feed_frozen" | "unknown";
 export type SignalEvidence = {
   id: number;
   signal_id: number;

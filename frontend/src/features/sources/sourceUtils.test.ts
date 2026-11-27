@@ -212,6 +212,30 @@ describe("layout watchdog verdict on the sources screen", () => {
     expect(sourceProblem(baseSource, health)).toBe("Лента не открывается: код 404");
   });
 
+  it("dates the watchdog alarm so a stopped watchdog does not look fresh", () => {
+    const health = {
+      ...healthy,
+      watch_verdict: "feed_empty" as const,
+      watch_reason: "RSS: вместо ленты HTML-страница",
+      watch_checked_at: "2026-11-27T04:05:00Z",
+    };
+    expect(sourceProblem(baseSource, health)).toBe("Лента без статей: RSS: вместо ленты HTML-страница (проверка 27.11)");
+  });
+
+  it("explains a stale rare source the watchdog found quiet", () => {
+    const health: SourceHealth = {
+      id: 1,
+      verdict: "stale",
+      articles: 12,
+      last_article_at: "2026-09-18T09:00:00Z",
+      watch_verdict: "ok",
+      watch_reason: "сайт молчит сам: свежайшая статья ленты уже собрана, новых 70 дн. нет",
+    };
+    expect(sourceProblem(baseSource, health, undefined, new Date("2026-11-27T09:00:00Z"))).toBe(
+      "Нет новых материалов 70 дн.: сайт молчит сам",
+    );
+  });
+
   it("keeps a manual diagnostic above the daily watchdog verdict", () => {
     const health = { ...healthy, watch_verdict: "silent" as const, watch_reason: "нет новых статей 10 дн." };
     const diagnostic: SourceDiagnostics = { verdict: "no_candidates", candidate_count: 0 };
@@ -219,8 +243,9 @@ describe("layout watchdog verdict on the sources screen", () => {
     expect(getSourceTriage(baseSource, health, diagnostic).key).toBe("extraction");
   });
 
-  it("does not flag a source the watchdog found working", () => {
+  it("does not flag a source the watchdog found working or could not check", () => {
     expect(getSourceTriage(baseSource, { ...healthy, watch_verdict: "ok", watch_reason: "" }).key).toBe("ok");
+    expect(getSourceTriage(baseSource, { ...healthy, watch_verdict: "unknown", watch_reason: "проверка упала" }).key).toBe("ok");
     expect(sourceProblem(baseSource, { ...healthy, watch_verdict: "ok" })).toBe("—");
   });
 

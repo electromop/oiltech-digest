@@ -430,13 +430,6 @@ EXCHANGE_TOKEN_HASH = os.environ.get("EXCHANGE_TOKEN_HASH", "").strip().lower()
 # (экран «Источники») и CLI source-health / source-retry без явного порога берут его
 # отсюда. Меньше 1 правило теряет смысл: при 0 требует внимания каждый источник.
 SOURCE_STALE_DAYS = max(1, int(os.environ.get("SOURCE_STALE_DAYS", "7")))
-# Сторож вёрстки источников (source_watch.py): шаг планировщика source-watch идёт раз в сутки с этого часа по Москве
-# (умолчание 7: вне окна радара 00:00-02:30). Сообщение админам о смене вердикта: задача source_watch_notify в полосе
-# уведомлений NL, тем же ботом и в тот же чат, что код допуска; включать после пересборки NL (контракт 15). Выключено:
-# смена вердикта только строкой ТРЕВОГА в журнале планировщика и на экране «Источники».
-SOURCE_WATCH_HOUR = min(23, max(0, int(os.environ.get("SOURCE_WATCH_HOUR", "7"))))
-SOURCE_WATCH_NOTIFY_ENABLED = os.environ.get("SOURCE_WATCH_NOTIFY_ENABLED", "0").strip().lower() in {"1", "true", "yes",
-                                                                                                    "on"}
 
 # LinkedIn через Apify (linkedin_apify.py): флаг, ключ ядра, интервал (ч), потолки ($); PUBLIC_BASE_URL для картинок.
 LINKEDIN_APIFY_ENABLED = os.environ.get("LINKEDIN_APIFY_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}

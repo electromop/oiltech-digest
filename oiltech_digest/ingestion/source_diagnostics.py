@@ -354,10 +354,13 @@ def probe_url(url: str, timeout: int = REQUEST_TIMEOUT) -> tuple[ProbeResult, by
         if response.status_code >= 400:
             return result, None
         return result, response.content
-    except requests.exceptions.SSLError as exc:
-        # Сырой probe не повторяет боевой SSL-фоллбэк (extended CA-bundle → verify=False),
-        # поэтому РФ-гос/корп сайты на «Российском CA» падают тут, хотя в проде fetch()
-        # их достаёт. Повторяем боевым путём, чтобы вердикт аудита отражал реальность.
+    except requests.exceptions.ConnectionError as exc:
+        # Сырой probe: одна попытка без боевых обходов, и он видит сбой там, где сбор берёт ленту: http_client.fetch
+        # повторяет запрос и проходит сертификат «Российского CA» (extended CA-bundle, затем verify=False), а t.me и
+        # часть сайтов с РФ-ядра рвут соединение через раз (у живых каналов Telegram сторож видел «нет ответа»).
+        # Повторяем боевым путём (SSLError тоже ConnectionError), чтобы диагностика и сторож видели то же, что сбор.
+        # Таймаут не повторяем: мёртвый сайт и так ждали весь срок, а повтор держал бы «Диагностику» и заведение
+        # источника ещё три срока.
         content = http_client.fetch(url, timeout=timeout)
         if content is not None:
             return (
@@ -374,22 +377,8 @@ def probe_url(url: str, timeout: int = REQUEST_TIMEOUT) -> tuple[ProbeResult, by
             None,
         )
     except requests.RequestException as exc:
-        # Одна попытка рвётся там, где сбор берёт ленту: http_client.fetch повторяет запрос, а t.me и часть сайтов с
-        # РФ-ядра рвут соединение через раз (сухой прогон сторожа 27.11: «нет ответа» у четырёх живых каналов Telegram
-        # и Equinor). Повторяем боевым путём, чтобы диагностика и сторож видели то же, что сбор.
-        content = http_client.fetch(url, timeout=timeout)
-        if content is not None:
-            return (
-                ProbeResult(url=url, status="OK*", bytes=len(content), proxy=proxy_label),
-                content,
-            )
         return (
-            ProbeResult(
-                url=url,
-                status="ERR",
-                error=f"{type(exc).__name__}: {str(exc)[:160]}",
-                proxy=proxy_label,
-            ),
+            ProbeResult(url=url, status="ERR", error=f"{type(exc).__name__}: {str(exc)[:160]}", proxy=proxy_label),
             None,
         )
 
