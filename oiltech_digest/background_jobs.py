@@ -487,6 +487,11 @@ def _run_admission_notify(payload: dict[str, Any], job_id: int) -> dict[str, Any
     raise RuntimeError("admission_notify исполняется только внешним воркером (очередь external-notify)")
 
 
+def _run_source_watch_notify(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
+    """Тревоги сторожа источников отправляет только воркер NL: с РФ-ядра Telegram недоступен."""
+    raise RuntimeError("source_watch_notify исполняется только внешним воркером (очередь external-notify)")
+
+
 _HANDLERS: dict[str, Callable[[dict[str, Any], int], dict[str, Any]]] = {
     "digest_export": _run_digest_export,
     "process_articles": _run_process_articles,
@@ -503,4 +508,5 @@ _HANDLERS: dict[str, Callable[[dict[str, Any], int], dict[str, Any]]] = {
     "feedback_review": _run_feedback_review,
     "rule_check": _run_rule_check,
     "admission_notify": _run_admission_notify,
+    "source_watch_notify": _run_source_watch_notify,
 }

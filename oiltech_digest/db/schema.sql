@@ -612,6 +612,23 @@ CREATE TABLE IF NOT EXISTS source_quality_snapshots (
 CREATE INDEX IF NOT EXISTS idx_source_quality_source_period ON source_quality_snapshots(source_id, period_to DESC);
 CREATE INDEX IF NOT EXISTS idx_source_quality_score ON source_quality_snapshots(quality_score DESC, period_to DESC);
 
+-- Сторож вёрстки источников (source_watch.py): проверка раз в сутки по каждому включённому источнику, строка на
+-- источник и проверку. verdict: ok, silent (молчит дольше обычного для себя), feed_failed (лента не открывается),
+-- feed_empty (лента открылась, но статей в ней нет: HTML вместо RSS, ошибка в теле, 0 ссылок), feed_frozen (свежайшая
+-- запись ленты старше порога), unknown (путь проверить нечем). notified: строка, по которой ушло сообщение админам.
+CREATE TABLE IF NOT EXISTS source_watch_checks (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  source_id   BIGINT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  checked_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  verdict     TEXT NOT NULL,
+  reason      TEXT NOT NULL DEFAULT '',
+  path        TEXT NOT NULL DEFAULT '',
+  details     JSONB NOT NULL DEFAULT '{}'::jsonb,
+  notified    BOOLEAN NOT NULL DEFAULT FALSE
+);
+CREATE INDEX IF NOT EXISTS idx_source_watch_checks_source ON source_watch_checks(source_id, checked_at DESC);
+CREATE INDEX IF NOT EXISTS idx_source_watch_checks_checked ON source_watch_checks(checked_at DESC);
+
 CREATE TABLE IF NOT EXISTS source_candidates (
   id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   url                 TEXT NOT NULL,
