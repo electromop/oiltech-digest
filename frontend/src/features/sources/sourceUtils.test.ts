@@ -198,3 +198,41 @@ describe("source states on the sources screen", () => {
     expect(triage.label).toBe("в архиве");
   });
 });
+
+describe("layout watchdog verdict on the sources screen", () => {
+  const healthy: SourceHealth = { id: 1, verdict: "ok", articles: 40, last_article_at: "2026-11-26T09:00:00Z" };
+
+  it("shows a broken feed before the dates go stale", () => {
+    // Лента сегодня отдаёт 404, а последняя статья вчерашняя: по датам «Работает штатно», сторож видит поломку.
+    const health = { ...healthy, watch_verdict: "feed_failed" as const, watch_reason: "код 404" };
+    const triage = getSourceTriage(baseSource, health);
+
+    expect(triage.key).toBe("watch");
+    expect(triage.tone).toBe("bad");
+    expect(sourceProblem(baseSource, health)).toBe("Лента не открывается: код 404");
+  });
+
+  it("keeps a manual diagnostic above the daily watchdog verdict", () => {
+    const health = { ...healthy, watch_verdict: "silent" as const, watch_reason: "нет новых статей 10 дн." };
+    const diagnostic: SourceDiagnostics = { verdict: "no_candidates", candidate_count: 0 };
+
+    expect(getSourceTriage(baseSource, health, diagnostic).key).toBe("extraction");
+  });
+
+  it("does not flag a source the watchdog found working", () => {
+    expect(getSourceTriage(baseSource, { ...healthy, watch_verdict: "ok", watch_reason: "" }).key).toBe("ok");
+    expect(sourceProblem(baseSource, { ...healthy, watch_verdict: "ok" })).toBe("—");
+  });
+
+  it("names a frozen feed and a long silence as warnings", () => {
+    const frozen = getSourceTriage(baseSource, {
+      ...healthy,
+      watch_verdict: "feed_frozen",
+      watch_reason: "свежайшая запись 31.05.2023",
+    });
+    const silent = getSourceTriage(baseSource, { ...healthy, watch_verdict: "silent" });
+
+    expect([frozen.tone, frozen.title]).toEqual(["warn", "Лента застыла: свежайшая запись 31.05.2023"]);
+    expect([silent.tone, silent.title]).toEqual(["warn", "Молчит дольше обычного"]);
+  });
+});

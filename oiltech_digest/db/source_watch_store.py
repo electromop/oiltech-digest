@@ -42,7 +42,8 @@ def silence_baseline(conn) -> dict[int, dict[str, Any]]:
           FROM articles WHERE collected_at >= now() - make_interval(days => %s)
           GROUP BY 1, 2
         ), gaps AS (
-          SELECT source_id, extract(epoch FROM hour - lag(hour) OVER (PARTITION BY source_id ORDER BY hour)) / 3600.0 AS gap
+          SELECT source_id,
+                 extract(epoch FROM hour - lag(hour) OVER (PARTITION BY source_id ORDER BY hour)) / 3600.0 AS gap
           FROM hours
         ), spread AS (
           SELECT source_id, percentile_cont(0.9) WITHIN GROUP (ORDER BY gap) AS p90_gap_hours, count(*) AS gaps
@@ -70,7 +71,8 @@ def nl_job_stats(conn, since: datetime) -> dict[int, list[dict[str, Any]]]:
     )
     result: dict[int, list[dict[str, Any]]] = {}
     for row in cur.fetchall():
-        result.setdefault(int(row["source_id"]), []).append({"stats": row["stats"] or {}, "finished_at": row["finished_at"]})
+        job = {"stats": row["stats"] or {}, "finished_at": row["finished_at"]}
+        result.setdefault(int(row["source_id"]), []).append(job)
     return result
 
 

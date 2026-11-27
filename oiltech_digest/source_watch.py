@@ -105,6 +105,8 @@ def check_core_feed(source: dict[str, Any]) -> FeedCheck:
         return FeedCheck(FEED_EMPTY, "на странице ленты нет ссылок на статьи", details={**details, "render": render})
     if verdict == "no_posts":
         return FeedCheck(FEED_EMPTY, "в канале нет постов", details=details)
+    if verdict == "collected_by_service":  # LinkedIn: посты отдаёт платный сервис, проверочный запуск не делаем
+        return FeedCheck(None, "собирает внешний сервис, путь здесь не проверить", details=details)
     if verdict in ("playwright_unavailable", "unsupported_strategy"):
         return FeedCheck(None, "путь сбора здесь не проверить", details=details)
     # ok и разбор статей (no_insertable_articles, article_*): лента открылась, ссылки на ней есть.
@@ -139,7 +141,8 @@ def judge(feed: FeedCheck, baseline: dict[str, Any] | None, source: dict[str, An
     if feed.verdict in (FEED_FAILED, FEED_EMPTY):
         return feed.verdict, feed.reason
     if feed.latest_entry is not None and now - feed.latest_entry > timedelta(days=threshold):
-        return FEED_FROZEN, f"свежайшая запись {feed.latest_entry.astimezone(MSK):%d.%m.%Y}, порог источника {threshold} дн."
+        newest = feed.latest_entry.astimezone(MSK)
+        return FEED_FROZEN, f"свежайшая запись {newest:%d.%m.%Y}, порог источника {threshold} дн."
     last = (baseline or {}).get("last_collected_at")
     if last is None:
         created = source.get("created_at")
