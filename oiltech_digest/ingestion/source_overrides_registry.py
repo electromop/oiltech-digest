@@ -122,7 +122,7 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # которых падали request/WebFetch, BP/TechnipFMC):
     # SLB, 27.11: лентой был раздел «News & Insights», где релизы вперемешку со страницами людей,
     # продуктов и подборками. Раздел newsroom с селектором отдаёт только релизы и обновления (проба
-    # 27.11: 12 кандидатов, свежий 12.11, все уже в базе).
+    # 27.11: 12 кандидатов с датой, свежий 12.11; 10 уже в базе, страницы двух отчётов закрыты защитой, 403).
     "SLB (Schlumberger)": {"parse_strategy": "playwright", "listing_url": "https://www.slb.com/newsroom",
                            "article_link_selector":
                                'a[href*="/newsroom/press-release/"], a[href*="/newsroom/updates/"]'},
@@ -409,9 +409,4 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # Лентой стояла главная журнала InTech, а журнал переехал на automation.com (он у нас есть отдельным
     # источником). Лента пресс-релизов ISA: 12 релизов с датой, текст 3-4 тыс. знаков.
     "ISA / InTech": {"parse_strategy": "request", "listing_url": "https://www.isa.org/news-press-releases"},
-    # Welltec, новый источник: новости и технологии раньше, чем в LinkedIn. Список новостей в странице
-    # лежит данными для скрипта, поэтому браузер: 12 новостей с датой, текст 1,9-6,1 тыс. знаков (сайт
-    # пишет раз в месяц-два). Строку источника заводит разовый SQL, реестр её только настраивает.
-    "Welltec": {"parse_strategy": "playwright", "listing_url": "https://welltec.com/discover/news",
-                "article_link_selector": 'a[href*="/discover/news/"]'},
 }
