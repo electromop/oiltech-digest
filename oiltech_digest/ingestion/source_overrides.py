@@ -1,10 +1,9 @@
-"""Версионируемые оверрайды для источников с JS-рендером / WAF-защитой.
+"""Применение реестра оверрайдов источников (данные в source_overrides_registry.py).
 
-Зачем: для части иностранных сайтов нужен парсинг через headless Chromium
-(`parse_strategy='playwright'`) и/или конкретный URL раздела новостей
-(`listing_url`), которого нет в Excel-сидере. Чтобы эта настройка была
-воспроизводимой (переживала пересоздание БД, а не жила только в проде через
-ручной SQL), держим её здесь и применяем идемпотентно после seed.
+Зачем: для части сайтов нужен парсинг через headless Chromium (`parse_strategy='playwright'`),
+конкретный URL раздела новостей (`listing_url`) или селекторы, которых нет в Excel-сидере. Чтобы
+эта настройка была воспроизводимой (переживала пересоздание БД, а не жила только в проде через
+ручной SQL), она лежит в реестре и применяется здесь идемпотентно после seed.
 
 Применение: `python -m oiltech_digest.cli apply-source-overrides`
 (в Docker вызывается в bootstrap после seed-sources).
@@ -19,8 +18,9 @@ from __future__ import annotations
 import logging
 
 from oiltech_digest.db.connection import get_connection
-# Реестр (данные) в своём модуле; имя SOURCE_OVERRIDES здесь: его читает apply_overrides и подменяют тесты.
-from oiltech_digest.ingestion.source_overrides_registry import _JPT_SITE, SOURCE_OVERRIDES  # noqa: F401
+# Реестр (данные) в своём модуле. apply_overrides читает имя SOURCE_OVERRIDES этого модуля: подменять в тестах
+# надо source_overrides.SOURCE_OVERRIDES, подмена в source_overrides_registry сюда не дойдёт.
+from oiltech_digest.ingestion.source_overrides_registry import SOURCE_OVERRIDES
 
 logger = logging.getLogger(__name__)
 

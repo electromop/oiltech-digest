@@ -448,5 +448,5 @@ def test_jpt_site_entries_share_one_collection_path():
                if urlsplit(fields.get("listing_url") or "").hostname == "jpt.spe.org"}
     assert len(entries) == 10
     for name, fields in entries.items():
-        for key, value in source_overrides._JPT_SITE.items():
+        for key, value in source_overrides_registry._JPT_SITE.items():
             assert fields.get(key) == value, f"{name!r}: {key} не как у сайта JPT"
