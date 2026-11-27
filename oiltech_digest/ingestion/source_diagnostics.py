@@ -374,6 +374,15 @@ def probe_url(url: str, timeout: int = REQUEST_TIMEOUT) -> tuple[ProbeResult, by
             None,
         )
     except requests.RequestException as exc:
+        # Одна попытка рвётся там, где сбор берёт ленту: http_client.fetch повторяет запрос, а t.me и часть сайтов с
+        # РФ-ядра рвут соединение через раз (сухой прогон сторожа 27.11: «нет ответа» у четырёх живых каналов Telegram
+        # и Equinor). Повторяем боевым путём, чтобы диагностика и сторож видели то же, что сбор.
+        content = http_client.fetch(url, timeout=timeout)
+        if content is not None:
+            return (
+                ProbeResult(url=url, status="OK*", bytes=len(content), proxy=proxy_label),
+                content,
+            )
         return (
             ProbeResult(
                 url=url,

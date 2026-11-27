@@ -11,7 +11,8 @@
 - через NL: итоги задач сбора за сутки (у NL своя сеть, проверять оттуда с ядра бессмысленно): лента не открылась или
   без кандидатов во всех задачах;
 - молчание: дней без новой статьи больше порога по истории самого источника (threshold_days), поэтому редкий источник
-  тревоги не даёт.
+  тревоги не даёт. Лента открывается, а свежайшая статья на ней у нас уже есть: сайт молчит сам, это не поломка.
+  Чего правило не видит: лентой стоит меню, и все его пункты давно собраны (это ловит разовый проход источников).
 
 Вердикт и причина пишутся в source_watch_checks и видны на экране «Источники». Смена вердикта, которую подтвердили две
 проверки подряд (разовый сбой сети не тревожит), уходит строкой ТРЕВОГА в журнал планировщика, а при
@@ -29,8 +30,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from oiltech_digest import config, lanes
-from oiltech_digest.db import connection, source_watch_store
-from oiltech_digest.ingestion import rss_parser, source_diagnostics
+from oiltech_digest.db import connection, repository, source_watch_store
+from oiltech_digest.ingestion import normalize, rss_parser, source_diagnostics
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +44,10 @@ LABELS = {OK: "работает", SILENT: "молчит дольше обычн�
           FEED_EMPTY: "лента без статей", FEED_FROZEN: "лента застыла"}
 
 # Порог молчания не короче недели (как «Требует внимания» на экране) и не короче двух 90-х процентилей промежутка
-# между выходами источника за год. Меньше пяти промежутков: истории нет, берётся неделя.
+# между выходами источника за год. Меньше пяти промежутков: истории мало, берутся две недели (сухой прогон 27.11:
+# с неделей тревожили редкие источники, у которых за год несколько статей).
 MIN_SILENCE_DAYS = config.SOURCE_STALE_DAYS
+SHORT_HISTORY_DAYS = 2 * MIN_SILENCE_DAYS
 MIN_GAPS = 5
 # Итоги задач NL берутся за сутки: сбор ставит их каждый цикл (около 40 за сутки на источник).
 NL_WINDOW = timedelta(hours=24)
@@ -59,17 +62,21 @@ _NL_TEXT = {"fetch_failed": "не открылась", "no_candidates": "без 
 
 @dataclass
 class FeedCheck:
-    """Итог проверки пути сбора: verdict None, если путь проверить нечем (тогда судит только молчание)."""
+    """Итог проверки пути сбора: verdict None, если путь проверить нечем (тогда судит только молчание). top_url:
+    свежайшая статья ленты (первая запись RSS, первый пост, первая ссылка листинга); all_known: на NL лента открылась, и
+    все её статьи уже собраны."""
     verdict: str | None
     reason: str = ""
     latest_entry: datetime | None = None
     details: dict[str, Any] = field(default_factory=dict)
+    top_url: str | None = None
+    all_known: bool = False
 
 
 def threshold_days(p90_gap_hours: float | None, gaps: int) -> int:
     """Порог молчания источника в днях: два 90-х процентиля его промежутка между выходами, не меньше недели."""
     if not p90_gap_hours or gaps < MIN_GAPS:
-        return MIN_SILENCE_DAYS
+        return SHORT_HISTORY_DAYS
     return max(MIN_SILENCE_DAYS, math.ceil(2 * float(p90_gap_hours) / 24))
 
 
@@ -111,23 +118,29 @@ def check_core_feed(source: dict[str, Any]) -> FeedCheck:
         return FeedCheck(None, "путь сбора здесь не проверить", details=details)
     # ok и разбор статей (no_insertable_articles, article_*): лента открылась, ссылки на ней есть.
     latest = report.get("latest_entry")
-    return FeedCheck(OK, latest_entry=datetime.fromisoformat(latest) if latest else None, details=details)
+    items = report.get("candidates") or report.get("entries") or report.get("posts") or []
+    return FeedCheck(OK, latest_entry=datetime.fromisoformat(latest) if latest else None, details=details,
+                     top_url=(items[0] or {}).get("url") or None if items else None)
 
 
 def check_nl_feed(jobs: list[dict[str, Any]]) -> FeedCheck:
     """Путь сбора через NL: итоги задач за сутки. Хоть одна задача открыла ленту: путь живой."""
     if not jobs:
         return FeedCheck(None, "задач сбора NL за сутки нет")
-    statuses = []
+    statuses, known = [], []
     for job in jobs:
-        stats = job.get("stats") or {}
+        stats, applied = job.get("stats") or {}, job.get("applied") or {}
         status = stats.get("listing")
         if status is None:  # RSS через NL: поля статуса нет, лента открылась, если что-то пришло или отсеялось
             opened = any(stats.get(key) for key in ("attempted", "skipped_old", "skipped_irrelevant"))
             status = "ok" if opened else "rss_empty"
+            known.append(opened and not applied.get("inserted") and bool(applied.get("duplicates")))
+        else:
+            candidates = int(stats.get("listing_candidates") or 0)
+            known.append(status == "ok" and candidates > 0 and int(stats.get("skipped_known") or 0) >= candidates)
         statuses.append(str(status))
     if "ok" in statuses:
-        return FeedCheck(OK, details={"nl_jobs": len(jobs)})
+        return FeedCheck(OK, details={"nl_jobs": len(jobs)}, all_known=all(known))
     common = Counter(statuses).most_common(1)[0][0]
     verdict = FEED_EMPTY if common in ("no_candidates", "rss_empty") else FEED_FAILED
     text = _NL_TEXT.get(common) or common
@@ -135,8 +148,10 @@ def check_nl_feed(jobs: list[dict[str, Any]]) -> FeedCheck:
                      details={"nl_jobs": len(jobs), "nl_status": common})
 
 
-def judge(feed: FeedCheck, baseline: dict[str, Any] | None, source: dict[str, Any], now: datetime) -> tuple[str, str]:
-    """Вердикт и причина: поломка пути важнее молчания, застывшая лента важнее молчания."""
+def judge(feed: FeedCheck, baseline: dict[str, Any] | None, source: dict[str, Any], now: datetime,
+          top_known: bool = False) -> tuple[str, str]:
+    """Вердикт и причина: поломка пути важнее молчания, застывшая лента важнее молчания. top_known: свежайшая статья
+    ленты у нас уже есть (на NL: все статьи ленты знакомы), тогда молчание это тишина самого сайта."""
     threshold = threshold_days((baseline or {}).get("p90_gap_hours"), int((baseline or {}).get("gaps") or 0))
     if feed.verdict in (FEED_FAILED, FEED_EMPTY):
         return feed.verdict, feed.reason
@@ -151,6 +166,8 @@ def judge(feed: FeedCheck, baseline: dict[str, Any] | None, source: dict[str, An
         return SILENT, "ни одной статьи"
     silent_days = (now - last).total_seconds() / 86400
     if silent_days > threshold:
+        if feed.verdict == OK and (top_known or feed.all_known):
+            return OK, f"сайт молчит сам: свежайшая статья ленты уже собрана, новых {math.floor(silent_days)} дн. нет"
         return SILENT, f"нет новых статей {math.floor(silent_days)} дн., порог источника {threshold} дн."
     return OK, feed.reason
 
@@ -159,13 +176,18 @@ def path_of(source: dict[str, Any]) -> str:
     return "NL" if rss_parser.collected_externally(source) else "ядро"
 
 
-def check_source(source: dict[str, Any], baseline: dict[str, Any] | None, nl_jobs: list[dict[str, Any]],
-                 now: datetime) -> dict[str, Any]:
+def check_feed(source: dict[str, Any], nl_jobs: list[dict[str, Any]]) -> tuple[str, FeedCheck]:
+    """Сетевая часть проверки: путь сбора и итог его проверки."""
     path = path_of(source)
-    feed = check_nl_feed(nl_jobs) if path == "NL" else check_core_feed(source)
-    verdict, reason = judge(feed, baseline, source, now)
+    return path, (check_nl_feed(nl_jobs) if path == "NL" else check_core_feed(source))
+
+
+def verdict_row(source: dict[str, Any], path: str, feed: FeedCheck, baseline: dict[str, Any] | None, now: datetime,
+                known_keys: set[str]) -> dict[str, Any]:
+    top_known = bool(feed.top_url) and normalize.url_key(feed.top_url) in known_keys
+    verdict, reason = judge(feed, baseline, source, now, top_known=top_known)
     return {"source_id": int(source["id"]), "name": source.get("name") or "", "verdict": verdict, "reason": reason,
-            "path": path, "details": feed.details}
+            "path": path, "details": {**feed.details, **({"top_url": feed.top_url} if feed.top_url else {})}}
 
 
 def due(last_check: datetime | None, now: datetime) -> bool:
@@ -256,8 +278,11 @@ def run(*, now: datetime | None = None, force: bool = False, source_ids: list[in
         baseline = source_watch_store.silence_baseline(conn)
         nl_jobs = source_watch_store.nl_job_stats(conn, since=now - NL_WINDOW)
     # Сеть: вне транзакции базы.
-    checks = [check_source(source, baseline.get(int(source["id"])), nl_jobs.get(int(source["id"]), []), now)
-              for source in sources]
+    feeds = [(source, *check_feed(source, nl_jobs.get(int(source["id"]), []))) for source in sources]
+    known_keys = repository.collected_url_keys_among(
+        [normalize.url_key(feed.top_url) for _, _, feed in feeds if feed.top_url])
+    checks = [verdict_row(source, path, feed, baseline.get(int(source["id"])), now, known_keys)
+              for source, path, feed in feeds]
     if dry_run:
         return RunResult(checks, [])
     with connection.get_connection() as conn:

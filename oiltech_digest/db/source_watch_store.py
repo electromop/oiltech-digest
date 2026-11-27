@@ -62,7 +62,8 @@ def nl_job_stats(conn, since: datetime) -> dict[int, list[dict[str, Any]]]:
     cur = conn.cursor(row_factory=dict_row)
     cur.execute(
         """
-        SELECT (payload_json->>'source_id')::bigint AS source_id, result_json->'stats' AS stats, finished_at
+        SELECT (payload_json->>'source_id')::bigint AS source_id, result_json->'stats' AS stats,
+               result_json->'applied' AS applied, finished_at
         FROM background_jobs
         WHERE kind = 'scrape_source' AND status = 'ok' AND finished_at >= %s AND payload_json ? 'source_id'
         ORDER BY finished_at
@@ -71,7 +72,7 @@ def nl_job_stats(conn, since: datetime) -> dict[int, list[dict[str, Any]]]:
     )
     result: dict[int, list[dict[str, Any]]] = {}
     for row in cur.fetchall():
-        job = {"stats": row["stats"] or {}, "finished_at": row["finished_at"]}
+        job = {"stats": row["stats"] or {}, "applied": row["applied"] or {}, "finished_at": row["finished_at"]}
         result.setdefault(int(row["source_id"]), []).append(job)
     return result
 

@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 
 from oiltech_digest import background_jobs, config, contract, external_worker, lanes, source_watch
 from oiltech_digest.db import connection, repository, source_watch_store
-from oiltech_digest.ingestion import playwright_parser, source_diagnostics
+from oiltech_digest.ingestion import normalize, playwright_parser, source_diagnostics
 from oiltech_digest.ingestion.source_diagnostics import ProbeResult
 
 NOW = datetime(2026, 11, 27, 4, 30, tzinfo=timezone.utc)  # 07:30 МСК
@@ -113,7 +113,7 @@ def test_no_nl_jobs_means_the_path_is_not_checked():
 def test_threshold_follows_the_source_own_history():
     assert source_watch.threshold_days(24, 100) == source_watch.MIN_SILENCE_DAYS  # пишет каждый день: неделя
     assert source_watch.threshold_days(30 * 24, 8) == 60  # пишет раз в месяц: два месяца
-    assert source_watch.threshold_days(30 * 24, 3) == source_watch.MIN_SILENCE_DAYS  # истории нет
+    assert source_watch.threshold_days(30 * 24, 3) == source_watch.SHORT_HISTORY_DAYS  # истории мало: две недели
 
 
 def _baseline(silent_days, p90_hours, gaps=50):
@@ -133,6 +133,54 @@ def test_frequent_source_silent_longer_than_usual():
     assert (verdict, reason) == (source_watch.SILENT, "нет новых статей 10 дн., порог источника 7 дн.")
 
 
+def test_quiet_site_is_not_a_broken_source():
+    """Сургутнефтегаз 26.11: лента открывается, свежайший релиз 15.09 у нас есть, новых 69 дней нет: сайт молчит сам."""
+    feed = source_watch.FeedCheck(source_watch.OK, top_url="https://example.com/press/15-09")
+    verdict, reason = source_watch.judge(feed, _baseline(69, None, gaps=2), SOURCE, NOW, top_known=True)
+    assert verdict == source_watch.OK and reason.startswith("сайт молчит сам")
+    # Свежайшей статьи ленты у нас нет, а источник молчит: что-то теряем.
+    assert source_watch.judge(feed, _baseline(69, None, gaps=2), SOURCE, NOW)[0] == source_watch.SILENT
+    # На NL все кандидаты ленты знакомы: то же.
+    nl = source_watch.FeedCheck(source_watch.OK, all_known=True)
+    assert source_watch.judge(nl, _baseline(69, None, gaps=2), SOURCE, NOW)[0] == source_watch.OK
+
+
+def test_nl_jobs_tell_whether_everything_on_the_feed_is_known():
+    known = [{"stats": {"listing": "ok", "listing_candidates": 4, "skipped_known": 4}}]
+    assert source_watch.check_nl_feed(known).all_known
+    fresh = [{"stats": {"listing": "ok", "listing_candidates": 12, "skipped_known": 10, "attempted": 2}}]
+    assert not source_watch.check_nl_feed(fresh).all_known
+    rss_dups = [{"stats": {"attempted": 25}, "applied": {"inserted": 0, "duplicates": 25}}]
+    assert source_watch.check_nl_feed(rss_dups).all_known
+
+
+def test_core_feed_reports_the_newest_item_of_the_feed(monkeypatch):
+    _diagnose(monkeypatch, {"verdict": "ok", "candidates": [{"url": "https://example.com/news/1"}]})
+    assert source_watch.check_core_feed(SOURCE).top_url == "https://example.com/news/1"
+    _diagnose(monkeypatch, {"verdict": "ok", "entries": [], "latest_entry": None})
+    assert source_watch.check_core_feed(SOURCE).top_url is None
+
+
+def test_diagnostics_retry_a_dropped_connection_the_way_collection_does(monkeypatch):
+    """Telegram с ядра рвёт соединение через раз: сбор повторяет и берёт ленту, диагностика тоже должна."""
+    import requests
+
+    from oiltech_digest.ingestion import http_client
+
+    def dropped(*args, **kwargs):
+        raise requests.exceptions.ConnectionError("Connection reset by peer")
+
+    monkeypatch.setattr(source_diagnostics.requests, "get", dropped)
+    monkeypatch.setattr(http_client, "fetch", lambda url, timeout=0: b"<html>posts</html>")
+    probe, content = source_diagnostics.probe_url("https://t.me/s/channel")
+    assert (probe.status, content) == ("OK*", b"<html>posts</html>")
+
+    monkeypatch.setattr(http_client, "fetch", lambda url, timeout=0: None)
+    probe, content = source_diagnostics.probe_url("https://t.me/s/channel")
+    assert (probe.status, content) == ("ERR", None)
+    assert probe.error.startswith("ConnectionError")
+
+
 def test_feed_failure_comes_before_silence():
     feed = source_watch.FeedCheck(source_watch.FEED_FAILED, "код 404")
     assert source_watch.judge(feed, _baseline(45, 20), SOURCE, NOW) == (source_watch.FEED_FAILED, "код 404")
@@ -147,7 +195,7 @@ def test_frozen_feed_by_its_newest_entry():
 
 def test_source_without_articles():
     feed = source_watch.FeedCheck(source_watch.OK)
-    new = {**SOURCE, "created_at": NOW - timedelta(days=2)}
+    new = {**SOURCE, "created_at": NOW - timedelta(days=10)}
     assert source_watch.judge(feed, None, new, NOW) == (source_watch.OK, "заведён недавно, статей ещё нет")
     assert source_watch.judge(feed, None, SOURCE, NOW) == (source_watch.SILENT, "ни одной статьи")
 
@@ -237,9 +285,10 @@ def _source(conn, name, **fields):
 
 
 def _article(conn, source_id, n, collected_at):
-    conn.execute("INSERT INTO articles (source_id, title, url, collected_at, raw_text, language) "
-                 "VALUES (%s, %s, %s, %s, 'Text', 'en')",
-                 (source_id, f"Статья {n}", f"https://a{source_id}.example/{n}", collected_at))
+    url = f"https://a{source_id}.example/{n}"
+    conn.execute("INSERT INTO articles (source_id, title, url, url_key, collected_at, raw_text, language) "
+                 "VALUES (%s, %s, %s, %s, %s, 'Text', 'en')",
+                 (source_id, f"Статья {n}", url, normalize.url_key(url), collected_at))
 
 
 def test_watch_run_records_alarms_and_shows_them_on_the_sources_screen(isolated_db, monkeypatch, capsys):
@@ -282,6 +331,22 @@ def test_watch_run_records_alarms_and_shows_them_on_the_sources_screen(isolated_
     assert source_watch.run(force=True, dry_run=True).checks  # без записи
     with connection.get_connection() as conn:
         assert conn.execute("SELECT count(*) FROM source_watch_checks").fetchone()[0] == 6
+
+
+def test_quiet_site_with_known_newest_item_gives_no_alarm(isolated_db, monkeypatch):
+    """Сквозь базу: источник молчит 40 дней, лента открывается, её свежайшая статья у нас есть: тревоги нет."""
+    now = datetime.now(timezone.utc)
+    with connection.get_connection() as conn:
+        source_id = _source(conn, "quiet", parse_strategy="request", listing_url="https://quiet.example/news")
+        _article(conn, source_id, 1, now - timedelta(days=40))
+        conn.commit()
+    newest = f"https://www.a{source_id}.example/1/"  # то же по ключу адреса: схема, www и слэш не в счёт
+    _diagnose(monkeypatch, {"verdict": "ok", "candidates": [{"url": newest}]})
+    check = source_watch.run(force=True, dry_run=True).checks[0]
+    assert (check["verdict"], check["reason"].split(":")[0]) == ("ok", "сайт молчит сам")
+
+    _diagnose(monkeypatch, {"verdict": "ok", "candidates": [{"url": "https://quiet.example/news/new"}]})
+    assert source_watch.run(force=True, dry_run=True).checks[0]["verdict"] == "silent"
 
 
 def test_silence_baseline_counts_gaps_between_hours_of_collection(isolated_db):
