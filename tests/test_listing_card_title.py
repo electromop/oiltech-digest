@@ -1,0 +1,61 @@
+"""Ссылка ленты обнимает всю карточку: раздел, заголовок, анонс и дату. Заголовком кандидата становится заголовок
+карточки, а не весь её текст: у страницы статьи своего заголовка может не быть, и тогда он идёт в базу.
+
+Страницы синтетические: настоящий HTML сайтов в репо не кладём."""
+
+from oiltech_digest.ingestion import request_parser
+from oiltech_digest.ingestion.article_page import parse_article_page
+
+TITLE = "Drilling Contractor Wins Landmark Offshore Contract in the Gulf"
+TEASER = "Abu Dhabi, November 4, 2026. The contractor signed three agreements with the operator..."
+CARD = (f'<a href="/en/news/news-detail-101.htm" class="fix"><div class="img_"><img src="/u/1.jpg" alt="{TITLE}">'
+        f'</div><div class="intro"><div class="tag">Group News</div><div class="tit">{TITLE}</div>'
+        f'<div class="con">{TEASER}</div><div class="time">Nov 12, 2026</div></div></a>')
+SOURCE = {"article_link_selector": 'a[href*="/news/news-detail-"]'}
+OWN = (
+    "The contractor signed three agreements with the operator covering drilling, completion and well services.",
+    "The largest of them is the biggest single award in the company history and runs for five years offshore.",
+    "Work starts in the first quarter, with local teams and new equipment delivered to the field next spring.",
+)
+
+
+def _candidates(*cards: str) -> list:
+    html = f"<html><body><div class='list'>{''.join(cards)}</div></body></html>".encode()
+    return request_parser.extract_candidate_links(SOURCE, "https://example.com/en/news/", html, limit=5)
+
+
+def test_card_wrapping_link_takes_the_title_from_its_image_caption():
+    [candidate] = _candidates(CARD)
+
+    assert candidate.title == TITLE
+
+
+def test_heading_inside_the_link_is_the_title_without_section_teaser_and_date():
+    card = (f'<a href="/en/news/news-detail-102.htm"><span>Press release</span><h3>{TITLE}</h3>'
+            f'<p>{TEASER}</p><time>05 Nov 2026</time></a>')
+
+    [candidate] = _candidates(card)
+
+    assert candidate.title == TITLE
+
+
+def test_image_caption_missing_from_the_link_text_is_not_taken():
+    # Подпись описывает картинку, а не новость: заголовком остаётся текст ссылки.
+    card = f'<a href="/en/news/news-detail-103.htm"><img src="/u/3.jpg" alt="Offshore platform at sunset">{TITLE}</a>'
+
+    [candidate] = _candidates(card)
+
+    assert candidate.title == TITLE
+
+
+def test_article_page_without_its_own_title_gets_the_card_title():
+    # Ни og:title, ни текста в h1 (там пустой логотип): заголовок статьи идёт из карточки ленты.
+    [candidate] = _candidates(CARD)
+    page = (f"<html><head><title>{TITLE}-News-Group</title></head><body><h1 class='logo'></h1>"
+            f"<div class='box'><div class='title'>{TITLE}</div>{''.join(f'<p>{p}</p>' for p in OWN)}</div>"
+            f"</body></html>").encode()
+
+    title, _, text = parse_article_page(page, candidate.title, url=candidate.url)
+
+    assert title == TITLE
+    assert OWN[0] in text

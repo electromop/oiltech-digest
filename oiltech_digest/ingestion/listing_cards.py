@@ -116,6 +116,23 @@ def card_of(node, home_url: str, url: str):
     return card
 
 
+def wrapped_card_title(node, text: str) -> str:
+    """Заголовок ссылки, которая обнимает всю карточку: её текст это раздел, заголовок, анонс и дата вместе.
+
+    Такой текст становится и заголовком статьи, если у страницы статьи нет своего: у Jereh нет og:title, а
+    единственный h1 это пустой логотип, и заголовком легло «Jereh Group <заголовок> <анонс>… Nov 12, 2026».
+    Заголовок тогда: самый длинный из заголовков h1-h4 и подписей картинок внутри ссылки, который повторён в её
+    тексте и короче его. Подпись, которой в тексте нет, описывает картинку, а не новость: её не берём."""
+    try:
+        parts = [safe_text_content(heading) for heading in node.xpath(".//h1|.//h2|.//h3|.//h4")]
+        parts += [str(alt) for alt in node.xpath(".//img/@alt")]
+    except (AttributeError, ValueError, UnicodeDecodeError):
+        return text
+    found = [value for value in (normalize.clean_html(part or "") for part in parts)
+             if len(value) >= 18 and not GENERIC_LINK_TEXT_RE.match(value) and len(value) < len(text) and value in text]
+    return max(found, key=len, default=text)
+
+
 def fallback_title(node, card) -> str:
     """Заголовок для ссылки без текста: атрибуты ссылки, заголовок карточки, alt картинки."""
     def usable(value: str) -> str:

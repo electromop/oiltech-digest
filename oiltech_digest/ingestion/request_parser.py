@@ -26,6 +26,7 @@ from oiltech_digest.ingestion.listing_cards import (
     safe_text_content as _safe_text_content,
     same_site as _same_site,
     spaced_text as _spaced_text,
+    wrapped_card_title as _wrapped_card_title,
 )
 from oiltech_digest.ingestion.listing_cards import link_key as _link_key
 # Разбор страницы статьи живёт в article_page; здесь: реэкспорт для прежних вызовов
@@ -300,7 +301,10 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict) -> li
                 published_at = (_parse_datetime(date_text) or dates.date_from_text(date_text)
                                 or published_at)
             seen.add(item.url)
-            candidates.append((len(candidates), CandidateLink(item.url, item.title, item.score + 2, published_at)))
+            # Ссылку статьи выбрал селектор, и она может обнимать всю карточку: заголовок из неё. Балл и порядок от
+            # заголовка здесь не зависят, поэтому выбор кандидатов не меняется.
+            title = _wrapped_card_title(link, item.title) if link_selector else item.title
+            candidates.append((len(candidates), CandidateLink(item.url, title, item.score + 2, published_at)))
     # Селектор задан человеком под эту ленту: её порядок и есть порядок свежести. С
     # `listing_strategy='page_order'`: целиком, вместе с карточками без даты. Только
     # здесь, а не в общем разборе: без селектора первыми на странице идут шапка и меню.

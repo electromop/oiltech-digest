@@ -226,3 +226,15 @@ def test_flat_text_is_cut_at_a_short_heading_with_a_colon():
     page = f'<html><body><div class="article">{body} Related: {NEIGHBOURS[0]} {NEIGHBOURS[1]}</div></body></html>'
 
     assert article_fetcher.extract_main_text(page).endswith(OWN[2])
+
+
+def test_news_recommendation_heading_cuts_the_column_of_neighbours():
+    # Jereh: колонка соседних новостей стоит рядом с материалом, меток в классах нет, а над списком заголовок
+    # «News Recommendation»: без него в тексте каждой статьи оставались пять чужих заголовков с датами.
+    items = "".join(f'<li><a href="/n/{i}"><div class="time">12/11/2026</div><div class="tit">{item}</div></a></li>'
+                    for i, item in enumerate(NEIGHBOURS))
+    page = _page(f'<div class="wrap"><div class="left"><div class="box">{_paragraphs(*OWN)}</div></div>'
+                 f'<div class="right"><div class="item"><div class="title">News Recommendation</div>'
+                 f'<ul>{items}</ul></div></div></div>')
+
+    _assert_only_own(article_fetcher.extract_main_text(page))
