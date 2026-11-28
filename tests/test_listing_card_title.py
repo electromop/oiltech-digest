@@ -39,6 +39,24 @@ def test_heading_inside_the_link_is_the_title_without_section_teaser_and_date():
     assert candidate.title == TITLE
 
 
+def test_higher_heading_wins_over_a_longer_subheading():
+    card = (f'<a href="/en/news/news-detail-105.htm"><h3>{TITLE}</h3>'
+            f'<h4>Three agreements cover drilling, completion and well services for five years</h4></a>')
+
+    [candidate] = _candidates(card)
+
+    assert candidate.title == TITLE
+
+
+def test_shorter_caption_does_not_cut_a_link_that_is_only_the_title():
+    # Ссылка это сам заголовок, а подпись картинки короче: заголовок остаётся целым.
+    card = f'<a href="/en/news/news-detail-106.htm"><img src="/u/6.jpg" alt="{TITLE[:25]}">{TITLE}</a>'
+
+    [candidate] = _candidates(card)
+
+    assert candidate.title == TITLE
+
+
 def test_image_caption_missing_from_the_link_text_is_not_taken():
     # Подпись описывает картинку, а не новость: заголовком остаётся текст ссылки.
     card = f'<a href="/en/news/news-detail-103.htm"><img src="/u/3.jpg" alt="Offshore platform at sunset">{TITLE}</a>'

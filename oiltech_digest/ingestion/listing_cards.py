@@ -127,16 +127,21 @@ def wrapped_card_title(node, link_text: str) -> str:
 
     Такой текст становится и заголовком статьи, если у страницы статьи нет своего: у Jereh нет og:title, а
     единственный h1 это пустой логотип, и заголовком легло «Jereh Group <заголовок> <анонс>… Nov 12, 2026».
-    Заголовок тогда: самый длинный из заголовков h1-h4 и подписей картинок внутри ссылки, который годится в заголовок
-    (usable_title), повторён в тексте ссылки и короче его. Подпись, которой в тексте нет, описывает картинку, а не
-    новость: её не берём. Не подошло ничего: текст ссылки как есть."""
+    Заголовок тогда: целый элемент внутри ссылки, когда в ней есть и другой текст. Первым элемент, чей текст повторяет
+    подпись картинки (у Jereh div с заголовком и alt картинки), затем заголовки h1-h4 по уровню. Кусок подписи или
+    текста не берём: подпись короче заголовка обрезала бы его. Не подошло ничего: текст ссылки как есть."""
     try:
-        parts = [safe_text_content(heading) for heading in node.xpath(".//h1|.//h2|.//h3|.//h4")]
-        parts += [str(alt) for alt in node.xpath(".//img/@alt")]
+        alts = {usable_title(str(alt)) for alt in node.xpath(".//img/@alt")} - {""}
+        confirmed = [element for element in node.iterdescendants()
+                     if alts and isinstance(element.tag, str) and usable_title(safe_text_content(element)) in alts]
+        headings = [heading for level in ("h1", "h2", "h3", "h4") for heading in node.iterdescendants(level)]
+        for element in confirmed + headings:
+            value = usable_title(safe_text_content(element))
+            if value and len(value) < len(link_text):
+                return value
     except (AttributeError, ValueError, UnicodeDecodeError):
         return link_text
-    found = [value for value in map(usable_title, parts) if value and len(value) < len(link_text) and value in link_text]
-    return max(found, key=len, default=link_text)
+    return link_text
 
 
 def fallback_title(node, card) -> str:
