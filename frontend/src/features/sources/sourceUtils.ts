@@ -1,4 +1,4 @@
-import type { Source, SourceDiagnostics, SourceHealth, SourcePatch } from "../../api/types";
+import type { Source, SourceDiagnostics, SourceHealth, SourcePatch, SourceWatchVerdict } from "../../api/types";
 
 export type SourceState = SourceHealth["verdict"];
 
@@ -54,6 +54,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // (source_health_report): «7 дн. назад» здесь ⇔ «Требует внимания» там. Пояс браузера не
 // берём: у зрителя не из Москвы день сменяется в другой час, и число разошлось бы с состоянием.
 const MSK_TIME_ZONE = "Europe/Moscow";
+const mskShortDate = new Intl.DateTimeFormat("ru-RU", { timeZone: MSK_TIME_ZONE, day: "2-digit", month: "2-digit" });
 const mskDateParts = new Intl.DateTimeFormat("en-US", {
   timeZone: MSK_TIME_ZONE,
   year: "numeric",
@@ -104,10 +105,13 @@ export function sourceProblem(
       return "Сбор выключен";
     case "no_articles":
       return "Ни одного материала";
-    case "stale":
+    case "stale": {
+      // Сторож знает, что лента жива и её свежайшая статья уже собрана: источник просто редкий.
+      const quiet = health?.watch_verdict === "ok" && health.watch_reason?.startsWith("сайт молчит сам") ? ": сайт молчит сам" : "";
       return health?.last_article_at
-        ? `Нет новых материалов ${calendarDaysAgo(health.last_article_at, now)} дн.`
+        ? `Нет новых материалов ${calendarDaysAgo(health.last_article_at, now)} дн.${quiet}`
         : triage.title;
+    }
     default:
       return triage.title;
   }
@@ -305,6 +309,49 @@ function diagnosticTriage(source: Source, verdict?: string): SourceTriage | null
   }
 }
 
+const WATCH: Record<Exclude<SourceWatchVerdict, "ok" | "unknown">, { label: string; tone: TriageTone; action: string }> = {
+  feed_failed: {
+    label: "Лента не открывается",
+    tone: "bad",
+    action:
+      "Запустите диагностику: адрес ленты, доступ с ядра и с NL. Сайт закрыт защитой: источник в отчёт или в архив.",
+  },
+  feed_empty: {
+    label: "Лента без статей",
+    tone: "bad",
+    action: "Лента отвечает, но статей в ней нет: проверьте адрес ленты и селекторы диагностикой.",
+  },
+  feed_frozen: {
+    label: "Лента застыла",
+    tone: "warn",
+    action: "Лента не обновляется: найдите живую ленту сайта или переведите источник в архив.",
+  },
+  silent: {
+    label: "Молчит дольше обычного",
+    tone: "warn",
+    action: "Запустите диагностику и сверьте ленту с сайтом: новые статьи там есть, а к нам не приходят?",
+  },
+};
+
+/** Вердикт сторожа вёрстки (проверка раз в сутки): поломку ленты видно раньше, чем по датам статей. Ручная
+ *  диагностика важнее: она свежее. Порог молчания свой у каждого источника, поэтому «Требует внимания» по общему
+ *  правилу недели и «молчит дольше обычного» могут расходиться. */
+function watchTriage(health?: SourceHealth): SourceTriage | null {
+  const verdict = health?.watch_verdict;
+  if (!verdict || verdict === "ok" || verdict === "unknown") return null;
+  const watch = WATCH[verdict];
+  if (!watch) return null;
+  // Дата проверки: остановившийся сторож не должен выглядеть свежим.
+  const checked = health?.watch_checked_at ? ` (проверка ${mskShortDate.format(new Date(health.watch_checked_at))})` : "";
+  return {
+    tone: watch.tone,
+    key: "watch",
+    label: "сторож",
+    title: (health?.watch_reason ? `${watch.label}: ${health.watch_reason}` : watch.label) + checked,
+    action: watch.action,
+  };
+}
+
 export function getSourceTriage(
   source: Source,
   health?: SourceHealth,
@@ -332,6 +379,9 @@ export function getSourceTriage(
 
   const fromDiagnostic = diagnosticTriage(source, diagnostic?.verdict);
   if (fromDiagnostic) return fromDiagnostic;
+
+  const fromWatch = watchTriage(health);
+  if (fromWatch) return fromWatch;
 
   if (health?.verdict === "no_articles") {
     return {
@@ -365,6 +415,7 @@ export function getSourceTriage(
 // штатно, отключены) выбирается плитками над таблицей: второй его список здесь был лишним.
 export const TRIAGE_FILTER_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "", label: "Все проблемы" },
+  { value: "watch", label: "Тревога сторожа" },
   { value: "access", label: "Нет доступа" },
   { value: "extraction", label: "Не извлекаются ссылки" },
   { value: "content", label: "Не вставляется содержимое" },

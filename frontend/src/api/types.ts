@@ -50,7 +50,14 @@ export type SourceHealth = {
   // Материалы за 30 дней по дате сбора. Необязательное: старый сервер его не отдаёт.
   articles_30d?: number | null;
   last_article_at: string | null;
+  // Последняя проверка сторожа вёрстки (раз в сутки): лента тем путём, которым источник собирается, и молчание
+  // дольше обычного для него. Необязательные: до первой проверки и у старого сервера их нет.
+  watch_verdict?: SourceWatchVerdict | null;
+  watch_reason?: string | null;
+  watch_checked_at?: string | null;
 };
+// unknown: сама проверка упала; не тревога и на экране не показывается.
+export type SourceWatchVerdict = "ok" | "silent" | "feed_failed" | "feed_empty" | "feed_frozen" | "unknown";
 export type SignalEvidence = {
   id: number;
   signal_id: number;

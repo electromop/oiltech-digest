@@ -3735,6 +3735,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     linkedin_cli.add_commands(sub)
 
+    # Сторож вёрстки источников: команда в своём модуле.
+    from oiltech_digest import source_watch_cli
+
+    source_watch_cli.add_commands(sub)
+
     return parser
 
 

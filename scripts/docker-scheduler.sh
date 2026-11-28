@@ -226,6 +226,12 @@ while true; do
     run_step "enqueue-daily-signal-discovery" python -m oiltech_digest.cli enqueue-daily-signal-discovery
   fi
 
+  # Сторож вёрстки источников: раз в сутки с SOURCE_WATCH_HOUR по Москве (07:00, вне окна радара), без ИИ и без записи
+  # статей: лента каждого источника тем путём, которым он собирается, и молчание дольше обычного для него. Смена
+  # вердикта, подтверждённая двумя проверками: строка ТРЕВОГА в логе (и сообщение админам при
+  # SOURCE_WATCH_NOTIFY_ENABLED).
+  run_step "source-watch" python -m oiltech_digest.cli source-watch
+
   # Сторож полос: застой внешней очереди или очередь без живого воркера: «FAIL
   # check-lanes» и строки ТРЕВОГА в логе (цикл не прерывается).
   run_step "check-lanes" python -m oiltech_digest.cli check-lanes
