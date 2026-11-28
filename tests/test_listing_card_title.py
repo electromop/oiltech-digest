@@ -48,6 +48,16 @@ def test_image_caption_missing_from_the_link_text_is_not_taken():
     assert candidate.title == TITLE
 
 
+def test_card_title_around_an_image_link_is_not_replaced_by_a_shorter_caption():
+    # Ссылка-картинка: заголовок берётся из карточки вокруг неё, и обрезанная подпись картинки его не вытесняет.
+    card = (f'<div class="tile"><a href="/en/news/news-detail-104.htm"><img src="/u/4.jpg" alt="{TITLE[:30]}"></a>'
+            f'<h3>{TITLE}</h3></div>')
+
+    [candidate] = _candidates(card)
+
+    assert candidate.title == TITLE
+
+
 def test_article_page_without_its_own_title_gets_the_card_title():
     # Ни og:title, ни текста в h1 (там пустой логотип): заголовок статьи идёт из карточки ленты.
     [candidate] = _candidates(CARD)

@@ -141,7 +141,7 @@ _NEIGHBOUR_HEADINGS = (
     "read next", "read also", "also read", "see also", "you may also like", "you might also like",
     "you may also be interested in", "you might be interested in",
     "recommended for you", "recommended articles", "recommended stories", "recommended reading",
-    "recommended news", "news recommendation", "news recommendations",
+    "news recommendation",
     "trending now", "trending news", "trending articles", "latest news", "latest articles", "latest stories",
     "top stories", "most read", "most popular", "popular posts", "popular articles",
 )
