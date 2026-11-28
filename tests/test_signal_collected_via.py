@@ -5,10 +5,13 @@
 /api/signals/dictionaries.
 """
 
+from pathlib import Path
+import re
+
 from fastapi.testclient import TestClient
 
 from oiltech_digest import api
-from oiltech_digest.db import repository
+from oiltech_digest.db import collection_methods, repository
 from tests.otbor_support import answer, article, colleague_material, decide
 from tests.otbor_support import contour  # noqa: F401: фикстура
 from tests.signal_card_support import api_get, feed_signal, radar_finding
@@ -132,3 +135,12 @@ def test_screen_gets_the_ways_and_their_labels_with_the_dictionaries(user):
         {"code": "radar", "label": "Поиск радара"},
         {"code": "material", "label": "Материал коллеги"},
     ]
+
+
+def test_sources_screen_names_the_ways_as_the_filter_does():
+    """Экран «Источники» пишет способ источника теми же словами, что фильтр «Способ сбора» витрин."""
+    source = (Path(__file__).resolve().parents[1] / "frontend/src/features/sources/sourceUtils.ts").read_text(
+        encoding="utf-8")
+    block = source.split("const STRATEGY_LABELS", 1)[1].split("\n};", 1)[0]
+
+    assert dict(re.findall(r'(\w+): "([^"]+)"', block)) == {code: collection_methods.METHODS[code] for code in STRATEGIES}

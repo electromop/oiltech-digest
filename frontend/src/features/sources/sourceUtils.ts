@@ -123,16 +123,17 @@ function stateLabelLower(state: SourceState) {
 // Journal, "Company / NOC", "University / R&D"…), и он ВРЁТ на всём, что добавлено
 // через форму: там срабатывает дефолт "RSS" независимо от выбранной стратегии.
 // Из-за этого на карточке печаталось самопротиворечивое «request · RSS».
+// Слова те же, что у фильтра «Способ сбора» витрин (сервер: db/collection_methods.py; сверяет тест).
+const STRATEGY_LABELS: Record<string, string> = {
+  rss: "RSS",
+  request: "Листинг сайта",
+  playwright: "Браузер",
+  telegram: "Telegram",
+  linkedin: "LinkedIn",
+};
+
 export function strategyLabel(strategy?: string | null) {
-  return (
-    {
-      rss: "RSS-лента",
-      request: "Разбор страницы",
-      playwright: "Браузер",
-      telegram: "Telegram",
-      linkedin: "LinkedIn через Apify",
-    }[strategy || ""] || "Не задан"
-  );
+  return STRATEGY_LABELS[strategy || ""] || "Не задан";
 }
 
 type TriageTone = "ok" | "warn" | "bad" | "muted";

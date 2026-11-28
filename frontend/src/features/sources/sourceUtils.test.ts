@@ -12,8 +12,10 @@ import {
 } from "./sourceUtils";
 
 describe("source kind labels", () => {
-  it("names a LinkedIn page collected through Apify", () => {
-    expect(strategyLabel("linkedin")).toBe("LinkedIn через Apify");
+  it("names the source kinds with the words of the showcase filter", () => {
+    expect(strategyLabel("rss")).toBe("RSS");
+    expect(strategyLabel("request")).toBe("Листинг сайта");
+    expect(strategyLabel("linkedin")).toBe("LinkedIn");
     expect(strategyLabel("telegram")).toBe("Telegram");
     expect(strategyLabel(null)).toBe("Не задан");
   });
