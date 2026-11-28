@@ -22,8 +22,8 @@ METHODS = {
 
 # Способ сбора карточки s одним кодом: у сигнала ленты способ источника его статьи, у остальных происхождение сигнала.
 METHOD_SQL = (
-    "(CASE WHEN s.origin = 'feed' THEN (SELECT src.parse_strategy FROM articles a JOIN sources src ON src.id = a.source_id"
-    " WHERE a.id = s.origin_article_id) ELSE s.origin END)"
+    "(CASE WHEN s.origin = 'feed' THEN (SELECT src.parse_strategy FROM articles a"
+    " JOIN sources src ON src.id = a.source_id WHERE a.id = s.origin_article_id) ELSE s.origin END)"
 )
 # Фильтр витрины: способ карточки один из выбранных; параметр: список кодов.
 CONDITION_SQL = f"{METHOD_SQL} = ANY(%s)"
