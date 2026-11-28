@@ -31,7 +31,8 @@ import { SignalConsumerReactions } from "./SignalConsumerReactions";
 import { SignalDecisionLog } from "./SignalDecisionLog";
 import { SignalHypothesis } from "./SignalHypothesis";
 import {
-  ARRIVAL_FILTER_LABEL, CompanyGroupHint, EMPTY_CARD_FILTERS, FEEDBACK_FILTER, SignalCardFilters, arrivalPeriod,
+  ARRIVAL_FILTER_LABEL, COLLECTED_VIA_LABEL, CompanyGroupHint, EMPTY_CARD_FILTERS, FEEDBACK_FILTER, SignalCardFilters,
+  anyCardFilter, arrivalPeriod, collectedViaText,
 } from "./SignalCardFilters";
 import type { CardFilterValues } from "./SignalCardFilters";
 import { EMPTY_FEEDBACK_DRAFT, SignalFeedbackForm, duplicateMainId, verdictName } from "./SignalFeedbackForm";
@@ -291,6 +292,7 @@ export function SignalRadarPage({
       since: cardFilters.arrivalFrom || undefined,
       until: cardFilters.arrivalTo || undefined,
       feedback: cardFilters.feedback || undefined,
+      collectedVia: cardFilters.collectedVia.length ? cardFilters.collectedVia : undefined,
       tile: !showHidden && tile ? tile : undefined,
     }),
     [business, search, theme, maturity, isAdmin, showHidden, cardFilters, tile],
@@ -457,7 +459,7 @@ export function SignalRadarPage({
   }, [summary, theme]);
   const visibleSignals = signals;
   const remaining = Math.max(0, (summary?.matching ?? signals.length) - signals.length);
-  const narrowedByCard = Object.values(cardFilters).some((value) => value.trim());
+  const narrowedByCard = anyCardFilter(cardFilters);
   const narrowedBesidesTile = Boolean(search.trim() || theme || maturity) || narrowedByCard;
 
   const groups = useMemo(() => {
@@ -739,6 +741,14 @@ export function SignalRadarPage({
       ? [{
           key: "feedback", label: FEEDBACK_FILTER.choices[cardFilters.feedback],
           clear: () => updateCardFilters({ feedback: "" }),
+        }]
+      : []),
+    // Несколько способов: один фильтр, один чип снимает весь выбор.
+    ...(cardFilters.collectedVia.length
+      ? [{
+          key: "collectedVia",
+          label: `${COLLECTED_VIA_LABEL}: ${collectedViaText(cardFilters.collectedVia, dictionaries?.collected_via)}`,
+          clear: () => updateCardFilters({ collectedVia: [] }),
         }]
       : []),
   ];

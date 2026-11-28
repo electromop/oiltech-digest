@@ -1348,11 +1348,12 @@
   min-height: 40px;
 }
 
-/* Поле не шире своей колонки: длинные названия тем иначе растягивают список и он заезжает на соседей. */
+/* Поле не шире своей колонки: длинные названия тем иначе растягивают список и он заезжает на соседей. Флажок
+   остаётся своего размера. */
 .signalToolbar select,
 .signalToolbar input,
 .signalFilterPanel select,
-.signalFilterPanel input {
+.signalFilterPanel input:not([type="checkbox"]) {
   width: 100%;
   min-width: 0;
   text-overflow: ellipsis;
@@ -1423,6 +1424,14 @@
   .signalArrivalRange {
     grid-template-columns: auto minmax(0, 1fr);
   }
+}
+
+/* Способ сбора: флажки строкой во всю ширину панели, не влезли: переносятся. */
+.signalCollectedChoices {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--ot-space-06);
+  row-gap: var(--ot-space-02);
 }
 
 /* Плашка «Отклонённые» (#130): кнопка-счётчик, открывает их список; открыт: подсвечена. */

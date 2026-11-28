@@ -7,6 +7,7 @@ test_otbor_feed.py (шов 1: контур целиком, витрины и р�
 
 from datetime import datetime, timezone
 import itertools
+import json
 
 from fastapi.testclient import TestClient
 import pytest
@@ -131,6 +132,24 @@ def decide(monkeypatch, answers, *args):
 
 def showcase(user, name="business", **params):
     return {card["title"]: card for card in api_get("/api/signals", user, showcase=name, **params)}
+
+
+# Бот материалов рабочей группы на NL: токен воркера и сборка, как их шлёт бот.
+BOT = {"Authorization": "Bearer secret", "X-Worker-Build": "abc1234", "X-Worker-Contract": "11"}
+
+
+def colleague_material(monkeypatch, title):
+    """Материал коллеги от бота рабочей группы прошёл «Отбор»: сигнал происхождения material в бизнес-ленте. Нужна
+    фикстура contour (токен воркера)."""
+    material = {"kind": "event", "title": title, "description": "Итог тендера: три года, объём вырос на 20 %.",
+                "companies": ["Нефтяная компания"], "verdict": "strong_signal", "verdict_comment": "",
+                "tg_chat_id": -100500, "tg_message_id": 77, "tg_user_id": 9001, "tg_username": "author",
+                "tg_author": "Автор материала"}
+    response = TestClient(api.app).post(
+        "/api/external-worker/materials", headers=BOT,
+        data={"material": json.dumps(material, ensure_ascii=False), "worker_id": "nl-tg-bot-1"})
+    assert response.status_code == 200, response.text
+    decide(monkeypatch, {title: answer()})
 
 
 def api_request(method, path, user, body):

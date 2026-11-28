@@ -11,15 +11,13 @@
 
 from __future__ import annotations
 
-import json
-
 from fastapi.testclient import TestClient
 
 from oiltech_digest import api, feed_window
 from tests.card_pipeline_support import accepted
 from tests.digest_user_path_support import MARKET, add_signal, feed_signal, issue_key, msk, set_card
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
-from tests.otbor_support import answer, api_request, api_send, decide, showcase
+from tests.otbor_support import BOT, answer, api_request, api_send, colleague_material, decide, showcase
 from tests.otbor_support import contour  # noqa: F401: фикстура
 from tests.signal_card_support import admin, api_get, user  # noqa: F401: фикстуры
 
@@ -227,20 +225,11 @@ def test_admin_not_relevant_moves_the_card_to_removed_by_people_and_return_bring
 
 
 MATERIAL = "Нефтяная компания выбрала подрядчика по ГРП на 2027 год"
-BOT = {"Authorization": "Bearer secret", "X-Worker-Build": "abc1234", "X-Worker-Contract": "11"}
 
 
 def _colleague_material(user, monkeypatch) -> int:
     """Материал коллеги от бота (#131) прошёл «Отбор»: сигнал третьего происхождения в бизнес-ленте; его номер."""
-    material = {"kind": "event", "title": MATERIAL, "description": "Итог тендера: три года, объём вырос на 20 %.",
-                "companies": ["Нефтяная компания"], "verdict": "strong_signal", "verdict_comment": "",
-                "tg_chat_id": -100500, "tg_message_id": 77, "tg_user_id": 9001, "tg_username": "author",
-                "tg_author": "Автор материала"}
-    response = TestClient(api.app).post(
-        "/api/external-worker/materials", headers=BOT,
-        data={"material": json.dumps(material, ensure_ascii=False), "worker_id": "nl-tg-bot-1"})
-    assert response.status_code == 200, response.text
-    decide(monkeypatch, {MATERIAL: answer()})
+    colleague_material(monkeypatch, MATERIAL)
     return showcase(user)[MATERIAL]["id"]
 
 

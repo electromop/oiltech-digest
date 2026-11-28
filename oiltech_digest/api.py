@@ -26,7 +26,7 @@ from oiltech_digest import admission, auth, auth_limits, background_jobs, brand_
 from oiltech_digest.benchmarks import run_readiness_benchmark
 from oiltech_digest.config import REPO_ROOT
 from oiltech_digest.db.connection import get_connection
-from oiltech_digest.db import analytics, documents_repo, marks, rejected_sections, repository
+from oiltech_digest.db import analytics, collection_methods, documents_repo, marks, rejected_sections, repository
 from oiltech_digest.logging_utils import setup_logging
 from oiltech_digest.maintenance import maintenance_cleanup, maintenance_status
 from oiltech_digest import (contract, feedback_changes, feedback_journal, feedback_review, feedback_settings, lanes,
@@ -1438,6 +1438,8 @@ def _radar_screen_filters(
     # Наличие ОС (решение владельца 03.11): with значит у карточки есть запись блока «Обратная связь» (её «Оценки
     # людей»), without значит нет; «В дайджест» не ОС.
     feedback: str | None = Query(None, pattern="^(with|without)$"),
+    # Способ сбора (db/collection_methods.py): каким путём пришла карточка; несколько значений сразу, любое из них.
+    collected_via: list[str] | None = Query(None),
 ) -> dict[str, Any]:
     if hidden and showcase != "technology":
         raise HTTPException(status_code=422, detail="«Отсеянные и скрытые» есть только у технологического радара")
@@ -1450,6 +1452,7 @@ def _radar_screen_filters(
             ("technology_maturity", technology_maturity),
         )}
         card["country"] = signal_card_filters.checked_country(country)
+        card["collected_via"] = collection_methods.checked(collected_via)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {
@@ -1554,12 +1557,13 @@ def signal_radar_summary(
 
 @app.get("/api/signals/dictionaries")
 def signal_card_dictionaries(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
-    """Значения фильтров атрибутов карточки на экранах (#97): справочники агента «Карточка сигнала»; и что можно
-    вписать, возвращая отклонённое (#132): по справочнику «Отбора»."""
+    """Значения фильтров атрибутов карточки на экранах: справочники агента «Карточка сигнала»; что можно вписать,
+    возвращая отклонённое: по справочнику «Отбора»; и способы сбора карточки с подписями."""
     from oiltech_digest.otbor_answer import return_choices
     from oiltech_digest.otbor_pack_format import load_dictionaries
 
-    return {**signal_card_filters.screen_dictionaries(), "otbor_return": return_choices(load_dictionaries())}
+    return {**signal_card_filters.screen_dictionaries(), "otbor_return": return_choices(load_dictionaries()),
+            "collected_via": collection_methods.choices()}
 
 
 def _guard_hidden_radar(filters: dict[str, Any], user: dict[str, Any]) -> None:

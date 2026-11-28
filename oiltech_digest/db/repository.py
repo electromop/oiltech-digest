@@ -18,7 +18,7 @@ from psycopg.types.json import Json
 
 from oiltech_digest import auth, config, contract, feed_window, lanes, word_forms
 from oiltech_digest.ingestion import normalize, verdicts
-from oiltech_digest.db import article_tail_store, marks, showcase_cards
+from oiltech_digest.db import article_tail_store, collection_methods, marks, showcase_cards
 from oiltech_digest.db.connection import get_connection
 from oiltech_digest.feed_window import FeedWindow, period_month_sql, signal_month_sql, visible_sql
 from oiltech_digest.scoring_profiles import ARTICLE_SCORING_PROFILE, check_profile
@@ -1833,7 +1833,8 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
                    region: str | None = None, technology_class: str | None = None,
                    technology_maturity: str | None = None, country: str | None = None,
                    company_names: Sequence[str] | None = None, section=None,
-                   tile: str | None = None, feedback: str | None = None) -> tuple[list[str], list]:
+                   tile: str | None = None, feedback: str | None = None,
+                   collected_via: Sequence[str] | None = None) -> tuple[list[str], list]:
     """Условия выборки экрана радара. Поиск, по тому, что человек видит в карточке: заголовок
     и суть (с правками людей), тезис, тема, переносимость, заголовки и издатели ссылок, в том
     числе ссылок склеенного дубля; «#123»: номер карточки из поля «ID дубля». Атрибуты карточки
@@ -1842,7 +1843,8 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
     список, имён нет, и карточек тоже: фильтр есть и ничего не нашёл, а не «без фильтра». Страна: имя
     справочника стран в любой роли: страна события или страна участника. tile: плашка над
     списком (решение владельца 23.10): то же условие, что у её числа в signal_radar_summary. feedback: наличие
-    ОС (решение владельца 03.11), with значит у карточки есть запись блока ОС, without значит нет."""
+    ОС, with значит у карточки есть запись блока ОС, without значит нет. collected_via: способ сбора карточки
+    (db/collection_methods.py), любой из кодов списка."""
     clauses = [_showcase_visible_sql(showcase, hidden=hidden, section=section)]
     params: list = []
     if feedback:
@@ -1869,6 +1871,9 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
     if company_names is not None:
         clauses.append(_PARTICIPANT_NAMED_SQL)
         params.append(list(company_names))
+    if collected_via:
+        clauses.append(collection_methods.CONDITION_SQL)
+        params.append(list(collected_via))
     if theme:
         clauses.append("s.theme ILIKE %s")
         params.append(f"%{theme}%")
@@ -1912,7 +1917,7 @@ def list_signals(*, maturity: str | None = None, theme: str | None = None, limit
                  region: str | None = None, technology_class: str | None = None,
                  technology_maturity: str | None = None, country: str | None = None,
                  company_names: Sequence[str] | None = None, section=None, tile: str | None = None,
-                 feedback: str | None = None) -> list[dict]:
+                 feedback: str | None = None, collected_via: Sequence[str] | None = None) -> list[dict]:
     """Карточки радара для экрана: выборка и страница: в базе, а не по загруженным на экран
     (замечание заказчика 19.09: поиск находил только среди первых 150 по баллу).
     hidden=True, скрытые правилами качества (для админа), с причиной в hidden_reason; section:
@@ -1924,7 +1929,7 @@ def list_signals(*, maturity: str | None = None, theme: str | None = None, limit
         maturity=maturity, theme=theme, q=q, since=since, until=until, min_score=min_score, max_score=max_score,
         hidden=hidden, showcase=showcase, event_type=event_type, region=region, technology_class=technology_class,
         technology_maturity=technology_maturity, country=country, company_names=company_names, section=section,
-        tile=tile, feedback=feedback,
+        tile=tile, feedback=feedback, collected_via=collected_via,
     )
     order_by = RADAR_SORTS.get(sort)
     if order_by is None:
