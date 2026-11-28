@@ -1843,8 +1843,8 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
     список, имён нет, и карточек тоже: фильтр есть и ничего не нашёл, а не «без фильтра». Страна: имя
     справочника стран в любой роли: страна события или страна участника. tile: плашка над
     списком (решение владельца 23.10): то же условие, что у её числа в signal_radar_summary. feedback: наличие
-    ОС (решение владельца 03.11), with значит у карточки есть запись блока ОС, without значит нет. collected_via:
-    способ сбора карточки (db/collection_methods.py), любой из кодов списка."""
+    ОС, with значит у карточки есть запись блока ОС, without значит нет. collected_via: способ сбора карточки
+    (db/collection_methods.py), любой из кодов списка."""
     clauses = [_showcase_visible_sql(showcase, hidden=hidden, section=section)]
     params: list = []
     if feedback:

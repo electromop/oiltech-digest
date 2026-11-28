@@ -1557,8 +1557,8 @@ def signal_radar_summary(
 
 @app.get("/api/signals/dictionaries")
 def signal_card_dictionaries(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
-    """Значения фильтров атрибутов карточки на экранах (#97): справочники агента «Карточка сигнала»; что можно
-    вписать, возвращая отклонённое (#132): по справочнику «Отбора»; и способы сбора карточки с подписями."""
+    """Значения фильтров атрибутов карточки на экранах: справочники агента «Карточка сигнала»; что можно вписать,
+    возвращая отклонённое: по справочнику «Отбора»; и способы сбора карточки с подписями."""
     from oiltech_digest.otbor_answer import return_choices
     from oiltech_digest.otbor_pack_format import load_dictionaries
 

@@ -80,13 +80,13 @@ export function SignalCardFilters({ dictionaries, values, onChange }: Props) {
   const companiesId = useId();
   const arrivalId = useId();
   const collectedId = useId();
-  const ways = dictionaries?.collected_via;
+  const methods = dictionaries?.collected_via;
   // Выбор держится в порядке списка: при любом порядке нажатий запрос тот же.
-  function toggleWay(code: string, checked: boolean) {
+  function toggleMethod(code: string, checked: boolean) {
     const chosen = new Set(values.collectedVia);
     if (checked) chosen.add(code);
     else chosen.delete(code);
-    onChange({ collectedVia: (ways ?? []).map((way) => way.code).filter((item) => chosen.has(item)) });
+    onChange({ collectedVia: (methods ?? []).map((method) => method.code).filter((item) => chosen.has(item)) });
   }
   return (
     <div className="signalCardFilters">
@@ -162,16 +162,16 @@ export function SignalCardFilters({ dictionaries, values, onChange }: Props) {
         </select>
       </label>
       {/* Способов семь, подписи короткие: строкой флажков во всю ширину панели, а не списком в ячейке. */}
-      {ways?.length ? (
-        <div className="field fieldWide signalCollectedField" role="group" aria-labelledby={collectedId}>
+      {methods?.length ? (
+        <div className="field fieldWide" role="group" aria-labelledby={collectedId}>
           <span id={collectedId}>{COLLECTED_VIA_LABEL}</span>
           <div className="signalCollectedChoices">
-            {ways.map(({ code, label }) => (
+            {methods.map(({ code, label }) => (
               <label className="checkboxRow" key={code}>
                 <input
                   type="checkbox"
                   checked={values.collectedVia.includes(code)}
-                  onChange={(event) => toggleWay(code, event.target.checked)}
+                  onChange={(event) => toggleMethod(code, event.target.checked)}
                 />
                 <span>{label}</span>
               </label>

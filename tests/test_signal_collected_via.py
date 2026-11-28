@@ -5,16 +5,14 @@
 /api/signals/dictionaries.
 """
 
-import json
-
 from fastapi.testclient import TestClient
 
 from oiltech_digest import api
 from oiltech_digest.db import repository
-from tests.otbor_support import answer, article, decide
+from tests.otbor_support import answer, article, colleague_material, decide
 from tests.otbor_support import contour  # noqa: F401: фикстура
 from tests.signal_card_support import api_get, feed_signal, radar_finding
-from tests.signal_card_support import admin, user  # noqa: F401: фикстуры
+from tests.signal_card_support import user  # noqa: F401: фикстура
 
 STRATEGIES = ("rss", "request", "playwright", "telegram", "linkedin")
 
@@ -71,20 +69,11 @@ def test_radar_takes_the_same_filter_a_finding_comes_by_the_radar_search(user, c
 
 
 MATERIAL = "Нефтяная компания выбрала подрядчика по ГРП"
-BOT = {"Authorization": "Bearer secret", "X-Worker-Build": "abc1234", "X-Worker-Contract": "11"}
 
 
 def test_colleague_material_comes_from_the_working_group_bot(user, contour, monkeypatch):
     # Материал от бота, как его шлёт бот: сигнал происхождения material, «Отбор» взял его в бизнес-ленту.
-    material = {"kind": "event", "title": MATERIAL, "description": "Итог тендера: три года, объём вырос на 20 %.",
-                "companies": ["Нефтяная компания"], "verdict": "strong_signal", "verdict_comment": "",
-                "tg_chat_id": -100500, "tg_message_id": 77, "tg_user_id": 9001, "tg_username": "author",
-                "tg_author": "Автор материала"}
-    response = TestClient(api.app).post(
-        "/api/external-worker/materials", headers=BOT,
-        data={"material": json.dumps(material, ensure_ascii=False), "worker_id": "nl-tg-bot-1"})
-    assert response.status_code == 200, response.text
-    decide(monkeypatch, {MATERIAL: answer()})
+    colleague_material(monkeypatch, MATERIAL)
     _source("Лента новостей", "rss")
     feed_signal("Статья ленты", "Текст.", source="Лента новостей")
 
@@ -92,6 +81,8 @@ def test_colleague_material_comes_from_the_working_group_bot(user, contour, monk
     assert _titles(user, collected_via="material") == [MATERIAL]
     assert _titles(user, collected_via="rss") == ["Статья ленты"]
     assert _titles(user, collected_via="radar") == []
+    summary = api_get("/api/signals/summary", user, showcase="business", collected_via="material")
+    assert (summary["total"], summary["matching"]) == (2, 1)
 
 
 def test_publications_of_merged_duplicates_do_not_change_the_way_of_the_card(user):
@@ -110,6 +101,8 @@ def test_publications_of_merged_duplicates_do_not_change_the_way_of_the_card(use
     assert (card["id"], card["merged_count"]) == (main, 2)
     assert _titles(user, collected_via=["telegram", "radar"]) == []
     assert _titles(user, "technology", collected_via="radar") == []
+    summary = api_get("/api/signals/summary", user, showcase="business", collected_via=["telegram", "radar"])
+    assert (summary["total"], summary["matching"]) == (1, 0)
 
 
 def test_value_outside_the_list_is_refused_not_silently_empty(user):
