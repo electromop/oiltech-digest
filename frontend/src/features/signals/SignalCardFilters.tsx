@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { SignalDictionaries, SignalFeedbackFilter } from "../../api/signals";
+import type { SignalChoice, SignalDictionaries, SignalFeedbackFilter } from "../../api/signals";
 import { CHOICE_FIELDS, COUNTRY_FILTER, UNDEFINED } from "./SignalCardChips";
 
 // Фильтры панели по тому, что показывает карточка, на обоих экранах. Атрибуты карточки (#97): значения: из
@@ -8,6 +8,8 @@ import { CHOICE_FIELDS, COUNTRY_FILTER, UNDEFINED } from "./SignalCardChips";
 // и в странах события, и у участников; «не определено» у неё нет: пробел виден чипом на карточке.
 // Дата поступления (задача владельца 03.11): то же, что «Поступил» в карточке, день первой находки по Москве (у
 // статьи ленты день сбора, у материала день внесения); «от» и «до» включительно, ГГГГ-ММ-ДД, одной ячейкой.
+// Способ сбора: каким путём пришла карточка (у сигнала ленты способ источника его статьи, у находки радара и
+// материала коллеги их происхождение; правило у сервера); флажками, можно несколько сразу, сервер берёт любой.
 
 export type CardFilterValues = {
   eventType: string;
@@ -19,6 +21,8 @@ export type CardFilterValues = {
   arrivalFrom: string;
   arrivalTo: string;
   feedback: SignalFeedbackFilter | "";
+  // Коды выбранных способов в порядке списка; пусто: фильтра нет.
+  collectedVia: string[];
 };
 
 export const EMPTY_CARD_FILTERS: CardFilterValues = {
@@ -31,9 +35,21 @@ export const EMPTY_CARD_FILTERS: CardFilterValues = {
   arrivalFrom: "",
   arrivalTo: "",
   feedback: "",
+  collectedVia: [],
 };
 
+// Задан ли хоть один фильтр панели: выборка сужена, блоки тем раскрыты сами.
+export function anyCardFilter(values: CardFilterValues): boolean {
+  return Object.values(values).some((value) => (Array.isArray(value) ? value.length > 0 : value.trim() !== ""));
+}
+
 export const ARRIVAL_FILTER_LABEL = "Дата поступления";
+export const COLLECTED_VIA_LABEL = "Способ сбора";
+
+// Выбор чипа «Включённые фильтры»: подписи списка через запятую; код без подписи (справочники не пришли) как есть.
+export function collectedViaText(codes: string[], choices: SignalChoice[] | undefined): string {
+  return codes.map((code) => choices?.find((choice) => choice.code === code)?.label ?? code).join(", ");
+}
 
 // Наличие ОС (решение владельца 03.11): записи «Оценок людей» в карточке; по тому же правилу сервер считает плашку
 // «С обратной связью» и счётчик «Обратная связь: N». Чип показывает сам выбор: «Есть ОС», «Нет ОС».
@@ -63,6 +79,15 @@ type Props = {
 export function SignalCardFilters({ dictionaries, values, onChange }: Props) {
   const companiesId = useId();
   const arrivalId = useId();
+  const collectedId = useId();
+  const ways = dictionaries?.collected_via;
+  // Выбор держится в порядке списка: при любом порядке нажатий запрос тот же.
+  function toggleWay(code: string, checked: boolean) {
+    const chosen = new Set(values.collectedVia);
+    if (checked) chosen.add(code);
+    else chosen.delete(code);
+    onChange({ collectedVia: (ways ?? []).map((way) => way.code).filter((item) => chosen.has(item)) });
+  }
   return (
     <div className="signalCardFilters">
       {CHOICE_FIELDS.map(({ field, filter, label, any }) => {
@@ -136,6 +161,24 @@ export function SignalCardFilters({ dictionaries, values, onChange }: Props) {
           {Object.entries(FEEDBACK_FILTER.choices).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
         </select>
       </label>
+      {/* Способов семь, подписи короткие: строкой флажков во всю ширину панели, а не списком в ячейке. */}
+      {ways?.length ? (
+        <div className="field fieldWide signalCollectedField" role="group" aria-labelledby={collectedId}>
+          <span id={collectedId}>{COLLECTED_VIA_LABEL}</span>
+          <div className="signalCollectedChoices">
+            {ways.map(({ code, label }) => (
+              <label className="checkboxRow" key={code}>
+                <input
+                  type="checkbox"
+                  checked={values.collectedVia.includes(code)}
+                  onChange={(event) => toggleWay(code, event.target.checked)}
+                />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

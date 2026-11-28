@@ -31,6 +31,8 @@ export type SignalFilters = {
   country?: string;
   // Наличие ОС (задача владельца 03.11): есть ли у карточки блоки ОС, «Оценки людей» на ней; правило у сервера.
   feedback?: SignalFeedbackFilter;
+  // Способ сбора: коды списка /api/signals/dictionaries, несколько сразу, сервер берёт любой из них.
+  collectedVia?: string[];
 };
 
 export type SignalFeedbackFilter = "with" | "without";
@@ -68,6 +70,7 @@ function filterParams(filters: SignalFilters) {
   if (filters.tile) params.set("tile", filters.tile);
   if (filters.country) params.set("country", filters.country);
   if (filters.feedback) params.set("feedback", filters.feedback);
+  for (const code of filters.collectedVia ?? []) params.append("collected_via", code);
   return params;
 }
 
@@ -82,6 +85,8 @@ export type SignalDictionaries = {
   companies: string[];
   // Значения фильтра «Страна» (#137): имена справочника стран у кода.
   country: string[];
+  // Значения фильтра «Способ сбора»: коды параметра collected_via и подписи, в порядке списка на экране.
+  collected_via: SignalChoice[];
   // Что можно вписать, возвращая отклонённое (#132): коды и подписи справочника «Отбора».
   otbor_return?: SignalReturnChoices;
 };

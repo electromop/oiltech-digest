@@ -21,6 +21,15 @@ export const DICTIONARIES: SignalDictionaries = {
   technology_maturity: ["прототип", "пилот/ОПИ", "неприменимо"],
   companies: ["SLB", "Saudi Aramco", "Роснефть"],
   country: ["Норвегия", "ОАЭ", "Россия", "США"],
+  collected_via: [
+    { code: "rss", label: "RSS" },
+    { code: "request", label: "Листинг сайта" },
+    { code: "playwright", label: "Браузер" },
+    { code: "telegram", label: "Telegram" },
+    { code: "linkedin", label: "LinkedIn" },
+    { code: "radar", label: "Поиск радара" },
+    { code: "material", label: "Материал коллеги" },
+  ],
 };
 
 export const AGENT_FIELDS = ["event_date", "participants", "event_type", "region", "technology_class", "technology_maturity",

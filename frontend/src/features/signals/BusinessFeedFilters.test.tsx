@@ -267,6 +267,58 @@ describe("бизнес-лента: фильтры и «всё про компа�
     expect(feedback).toHaveValue("");
   });
 
+  // Способ сбора: каким путём пришла карточка; значения и подписи даёт сервер, отметить можно несколько сразу.
+  it("способ сбора: несколько значений сразу в порядке списка, одним чипом; снимают чип, «всё про компанию» и «Сбросить»", async () => {
+    renderFeed();
+    await screen.findByRole("button", { name: "Развернуть всё" });
+    fireEvent.click(screen.getByRole("button", { name: "Фильтры" }));
+    const ways = screen.getByRole("group", { name: "Способ сбора" });
+    const way = (name: string) => within(ways).getByRole("checkbox", { name });
+    expect(within(ways).getAllByRole("checkbox").map((box) => box.closest("label")?.textContent)).toEqual([
+      "RSS", "Листинг сайта", "Браузер", "Telegram", "LinkedIn", "Поиск радара", "Материал коллеги",
+    ]);
+
+    fireEvent.click(way("Telegram"));
+    fireEvent.click(way("RSS"));
+
+    await waitFor(() => expect(lastListQuery()).toMatchObject({ showcase: "business", collectedVia: ["rss", "telegram"] }));
+    expect(vi.mocked(getSignalSummary).mock.lastCall?.[0]).toMatchObject({ collectedVia: ["rss", "telegram"] });
+    expect([way("RSS"), way("Telegram")].map((box) => (box as HTMLInputElement).checked)).toEqual([true, true]);
+    expect(screen.getByRole("button", { name: "Фильтры · 1" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Снять: Способ сбора: RSS, Telegram" }));
+    await waitFor(() => expect(lastListQuery().collectedVia).toBeUndefined());
+    expect(way("RSS")).not.toBeChecked();
+
+    // Снятый флажок уходит из выбора, остальные остаются.
+    fireEvent.click(way("Поиск радара"));
+    fireEvent.click(way("Материал коллеги"));
+    fireEvent.click(way("Поиск радара"));
+    await waitFor(() => expect(lastListQuery()).toMatchObject({ collectedVia: ["material"] }));
+    // Выбор сужает выборку, как фильтры атрибутов: блоки тем раскрыты сами. «Всё про компанию» снимает и его.
+    fireEvent.click(within(await cardOf("SLB получила контракт Saudi Aramco на бурение")).getAllByRole("button", { name: "SLB" })[0]);
+    await waitFor(() => expect(lastListQuery()).toMatchObject({ company: "SLB" }));
+    expect(lastListQuery().collectedVia).toBeUndefined();
+    expect(way("Материал коллеги")).not.toBeChecked();
+
+    fireEvent.click(way("LinkedIn"));
+    await waitFor(() => expect(lastListQuery()).toMatchObject({ collectedVia: ["linkedin"] }));
+    fireEvent.click(screen.getByRole("button", { name: "Сбросить" }));
+
+    await waitFor(() => expect(lastListQuery().collectedVia).toBeUndefined());
+    expect(way("LinkedIn")).not.toBeChecked();
+  });
+
+  it("радар: тот же фильтр «Способ сбора», выбор уходит на сервер", async () => {
+    render(<SignalRadarPage onUnauthorized={() => undefined} showToast={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Фильтры" }));
+
+    fireEvent.click(within(screen.getByRole("group", { name: "Способ сбора" })).getByRole("checkbox", { name: "Поиск радара" }));
+
+    await waitFor(() => expect(lastListQuery()).toMatchObject({ collectedVia: ["radar"] }));
+    expect(lastListQuery().showcase).toBeUndefined();
+    expect(screen.getByRole("button", { name: "Снять: Способ сбора: Поиск радара" })).toBeInTheDocument();
+  });
+
   it("радар (#137): тот же фильтр «Страна», выбор уходит на сервер", async () => {
     render(<SignalRadarPage onUnauthorized={() => undefined} showToast={() => undefined} />);
     fireEvent.click(await screen.findByRole("button", { name: "Фильтры" }));

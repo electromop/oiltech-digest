@@ -1175,7 +1175,7 @@ describe("качество радара на экране (эксперт зак
     serveWithHidden([scored], [], [rejectedCard]);
     vi.mocked(getSignalDictionaries).mockResolvedValueOnce({
       event_type: [], region: [], technology_class: [], technology_maturity: [], companies: [], country: [],
-      otbor_return: RETURN_CHOICES,
+      collected_via: [], otbor_return: RETURN_CHOICES,
     });
     vi.mocked(returnSignal).mockResolvedValue({ ok: true });
     const toasts: string[] = [];
@@ -1212,7 +1212,7 @@ describe("качество радара на экране (эксперт зак
     serveWithHidden([scored], [dropped]);
     vi.mocked(getSignalDictionaries).mockResolvedValueOnce({
       event_type: [], region: [], technology_class: [], technology_maturity: [], companies: [], country: [],
-      otbor_return: RETURN_CHOICES,
+      collected_via: [], otbor_return: RETURN_CHOICES,
     });
     vi.mocked(returnSignal).mockResolvedValue({ ok: true });
     render(<SignalRadarPage onUnauthorized={() => undefined} showToast={() => undefined} isAdmin />);
