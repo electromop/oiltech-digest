@@ -4423,20 +4423,25 @@ def source_health_report(stale_days: int | None = None, limit: int = 300, verdic
                      END AS verdict
               FROM src
             )
-            SELECT *
-            FROM verdicts
-            WHERE (%s::text IS NULL OR verdict = %s)
+            -- Последняя проверка сторожа вёрстки (source_watch.py): поломку ленты видно раньше, чем по датам статей.
+            SELECT v.*, w.verdict AS watch_verdict, w.reason AS watch_reason, w.checked_at AS watch_checked_at
+            FROM verdicts v
+            LEFT JOIN LATERAL (
+              SELECT c.verdict, c.reason, c.checked_at FROM source_watch_checks c
+              WHERE c.source_id = v.id ORDER BY c.checked_at DESC LIMIT 1
+            ) w ON TRUE
+            WHERE (%s::text IS NULL OR v.verdict = %s)
             ORDER BY
-              CASE verdict
+              CASE v.verdict
                 WHEN 'no_articles' THEN 1
                 WHEN 'stale' THEN 2
                 WHEN 'ok' THEN 3
                 WHEN 'disabled' THEN 4
                 ELSE 5
               END,
-              articles ASC,
-              last_article_at NULLS FIRST,
-              name
+              v.articles ASC,
+              v.last_article_at NULLS FIRST,
+              v.name
             LIMIT %s
             """,
             (today, stale_days, verdict, verdict, limit),

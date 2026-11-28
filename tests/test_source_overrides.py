@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from oiltech_digest.db import connection
-from oiltech_digest.ingestion import source_overrides
+from oiltech_digest.ingestion import source_overrides, source_overrides_registry
 
 
 def _add_source(conn, name: str, **fields) -> int:
@@ -193,7 +193,7 @@ def test_source_overrides_agree_with_the_seed_sheet():
             )
 
     # Дубль ключа в dict-литерале молча теряется: ловим по исходнику.
-    source = Path(source_overrides.__file__).read_text(encoding="utf-8")
+    source = Path(source_overrides_registry.__file__).read_text(encoding="utf-8")
     body = source[source.index("SOURCE_OVERRIDES"):]
     keys = re.findall(r'^\s{4}"([^"]+)":\s*\{', body, re.M)
     duplicates = {key for key in keys if keys.count(key) > 1}
@@ -448,5 +448,5 @@ def test_jpt_site_entries_share_one_collection_path():
                if urlsplit(fields.get("listing_url") or "").hostname == "jpt.spe.org"}
     assert len(entries) == 10
     for name, fields in entries.items():
-        for key, value in source_overrides._JPT_SITE.items():
+        for key, value in source_overrides_registry._JPT_SITE.items():
             assert fields.get(key) == value, f"{name!r}: {key} не как у сайта JPT"

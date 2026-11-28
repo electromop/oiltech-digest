@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import re
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -129,7 +130,9 @@ def diagnose_playwright_source(source: dict, limit: int = 5) -> dict:
     candidates = playwright_parser.render_listing_candidates(source, listing_url, limit=limit)
     payload = {**base, "listing_probe": {"url": listing_url, "status": "rendered" if candidates else "ERR"}}
     if not candidates:
-        return {**payload, "verdict": "no_candidates", "candidates": []}
+        # Статус рендера отличает стену защиты (blocked:403) от страницы без ссылок, как в пробе источника.
+        return {**payload, "verdict": "no_candidates", "candidates": [],
+                "render": playwright_parser.last_fetch_status()}
     payload["candidate_count"] = len(candidates)
     payload["candidates"] = [
         {
@@ -228,7 +231,27 @@ def diagnose_rss_source(source: dict, limit: int = 5) -> dict:
         "entries": entries,
         "latest_entry": max(stamps).isoformat() if stamps else None,
         "verdict": "ok" if feed.entries else "no_entries",
+        **({} if feed.entries else {"body": feed_body_kind(content)}),
     }
+
+
+# Текст ошибки сервера в теле ответа: PHP («Fatal error», «Parse error», «Warning» в <b>), исключение, трассировка.
+_ERROR_BODY = re.compile(rb"(fatal error|parse error|<b>warning</b>|uncaught exception|traceback \(most recent|"
+                         rb"stack trace|internal server error)", re.I)
+
+
+def feed_body_kind(content: bytes | None) -> str:
+    """Что отдал адрес ленты вместо записей: error (текст ошибки сервера: так КМГ с 23.10), html (страница вместо
+    ленты: так Минобрнауки с 18.09), empty (пустой ответ), feed (лента без пунктов)."""
+    head = (content or b"")[:4000]
+    if not head.strip():
+        return "empty"
+    if _ERROR_BODY.search(head):
+        return "error"
+    start = head.lstrip()[:200].lower()
+    if start.startswith((b"<!doctype html", b"<html")) or b"<body" in head.lower():
+        return "html"
+    return "feed"
 
 
 # Лента, чей свежайший пункт старше этого, считается мёртвой.
@@ -331,10 +354,13 @@ def probe_url(url: str, timeout: int = REQUEST_TIMEOUT) -> tuple[ProbeResult, by
         if response.status_code >= 400:
             return result, None
         return result, response.content
-    except requests.exceptions.SSLError as exc:
-        # Сырой probe не повторяет боевой SSL-фоллбэк (extended CA-bundle → verify=False),
-        # поэтому РФ-гос/корп сайты на «Российском CA» падают тут, хотя в проде fetch()
-        # их достаёт. Повторяем боевым путём, чтобы вердикт аудита отражал реальность.
+    except requests.exceptions.ConnectionError as exc:
+        # Сырой probe: одна попытка без боевых обходов, и он видит сбой там, где сбор берёт ленту: http_client.fetch
+        # повторяет запрос и проходит сертификат «Российского CA» (extended CA-bundle, затем verify=False), а t.me и
+        # часть сайтов с РФ-ядра рвут соединение через раз (у живых каналов Telegram сторож видел «нет ответа»).
+        # Повторяем боевым путём (SSLError тоже ConnectionError), чтобы диагностика и сторож видели то же, что сбор.
+        # Таймаут не повторяем: мёртвый сайт и так ждали весь срок, а повтор держал бы «Диагностику» и заведение
+        # источника ещё три срока.
         content = http_client.fetch(url, timeout=timeout)
         if content is not None:
             return (
@@ -352,12 +378,7 @@ def probe_url(url: str, timeout: int = REQUEST_TIMEOUT) -> tuple[ProbeResult, by
         )
     except requests.RequestException as exc:
         return (
-            ProbeResult(
-                url=url,
-                status="ERR",
-                error=f"{type(exc).__name__}: {str(exc)[:160]}",
-                proxy=proxy_label,
-            ),
+            ProbeResult(url=url, status="ERR", error=f"{type(exc).__name__}: {str(exc)[:160]}", proxy=proxy_label),
             None,
         )
 

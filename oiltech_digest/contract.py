@@ -64,6 +64,9 @@
    14 (#200): отрицательные отклики потребителя выпуска во входе разбора ОС (поле reactions у сигнала пакета, список
    reactions в схеме ответа). Сборка контракта 13 отклики молча пропустила бы, и предложение по ним не появилось бы:
    разбор ОС с откликами ядро ей не выдаёт; без откликов задача прежней формы и годится сборке 13.
+   15: вид задачи source_watch_notify, сообщение админам от сторожа вёрстки источников в полосе external-notify (тот
+   же бот и чат, что код допуска). Сборка контракта 14 его не знает: ядро ей задачу не выдаёт, а ставит её только
+   при SOURCE_WATCH_NOTIFY_ENABLED, который включается после пересборки NL.
    Совместимые добавки номер не меняют, старая сторона их молча пропускает: 28.09: поле
    result у fail (снимок сделанного у зависшего пакета) и only в payload process_articles;
    29.09 (сессия G, ADR 0002): profile у критериев в payload и profile + criteria_snapshot в
@@ -90,7 +93,7 @@ from __future__ import annotations
 
 from typing import Any
 
-CONTRACT = 14
+CONTRACT = 15
 HEADER_BUILD = "X-Worker-Build"
 HEADER_CONTRACT = "X-Worker-Contract"
 
@@ -124,6 +127,8 @@ def required_contract(kind: str | None, worker_payload: dict[str, Any]) -> int:
 
 
 def _required(kind: str | None, worker_payload: dict[str, Any]) -> int:
+    if kind == "source_watch_notify":
+        return 15
     if kind == "feedback_review":
         return 12
     if kind == "process_articles":

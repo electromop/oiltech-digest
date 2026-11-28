@@ -14,7 +14,7 @@ from typing import Any, Callable
 import requests
 
 from oiltech_digest import (admission, config, contract, feedback_review, otbor, rule_check, signal_card,
-                            signal_discovery, signal_scores, signal_summary, worker_shutdown)
+                            signal_discovery, signal_scores, signal_summary, source_watch, worker_shutdown)
 from oiltech_digest.ingestion import core_page, external_fetch, publisher_page
 from oiltech_digest.documents import external as documents_external
 from oiltech_digest.processing import external_ai
@@ -457,6 +457,8 @@ _HANDLERS: dict[str, tuple[Any, str]] = {
     "rule_check": (rule_check, "process_payload"),
     # Код допуска в чат подтверждающих (#113, контракт 3): воркер сбора, полоса external-notify.
     "admission_notify": (admission, "send_notification"),
+    # Тревоги сторожа источников админам (контракт 15): тот же бот и чат.
+    "source_watch_notify": (source_watch, "send_notification"),
 }
 
 
