@@ -33,25 +33,7 @@ def parse_article_page(content: bytes | str, fallback_title: str = "", url: str 
     except (ValueError, TypeError):
         return fallback_title, None, ""
 
-    # НЕ string(//h1[1]): XPath string() склеивает текст всех потомков БЕЗ разделителя.
-    # У Neftegaz.ru лид лежит внутри того же <h1>, и на выходе получалось
-    # «…развивает российские технологии ГРПНа Южно-Приобском месторождении…»:
-    # заказчик присылал это дважды (22.08 «текст сливается», 08.09 «потеряли Ва»).
-    # Склейка ломала и дедуп: content_hash считается по заголовку, поэтому одна
-    # публикация с лидом и без лида давала разные хэши.
-    heading = _text_with_separators(doc, "//h1[1]")
-    page_title = doc.xpath("string(//title)")
-    title = first_non_empty(
-        _meta_title(doc, heading, fallback_title, page_title),
-        heading,
-        # Заголовок карточки ленты: раньше <title> страницы. У CNOOC нет ни og:title, ни
-        # <h1>, а <title>, название раздела: 18.09 все 7 собранных новостей получили
-        # один заголовок «中国海洋石油集团有限公司 公司新闻». Короткая подпись карточки
-        # («Подробнее») заголовком не считается.
-        fallback_title if len(normalize.clean_html(fallback_title or "")) >= 12 else "",
-        page_title,
-        fallback_title,
-    )
+    title = _title(doc, fallback_title)
     title = normalize.clean_html(title)[:500]
 
     published_at = _published_at(doc, url, fallback_date)
@@ -62,53 +44,84 @@ def parse_article_page(content: bytes | str, fallback_title: str = "", url: str 
     return title, published_at, raw_text
 
 
-# Разделитель, которым сайт пристёгивает к заголовку своё имя или раздел: с пробелами по краям, поэтому дефис внутри
-# слова («Rosmari-Marjoram») и двоеточие без пробела перед ним («Shell plc: …») разделителем не считаются.
-_SEPARATOR = r"(?:\|\||\||::|:|/|·|•|-|–|—)"
-_SEPARATOR_AFTER_RE = re.compile(rf"\s+{_SEPARATOR}\s+\S")
-_SEPARATOR_BEFORE_RE = re.compile(rf"\S\s+{_SEPARATOR}\s+$")
-_SEPARATOR_CHARS = " |:/·•-–—"
-
-
-def _framed(whole: str, part: str) -> bool:
-    """`whole` это `part` с приставкой или хвостом через разделитель: «<part> | Shell Global», «SOCAR | <part>»."""
-    if not part or len(whole) <= len(part):
-        return False
-    if whole.startswith(part) and _SEPARATOR_AFTER_RE.match(whole, len(part)):
-        return True
-    return whole.endswith(part) and bool(_SEPARATOR_BEFORE_RE.search(whole[: len(whole) - len(part)]))
-
-
-def _frame_of(whole: str, part: str) -> str:
-    """Чем `part` обрамлён в `whole` (тот уже проверен `_framed`), без разделителя и пробелов."""
-    rest = whole[len(part):] if whole.startswith(part) else whole[: len(whole) - len(part)]
-    return rest.strip(_SEPARATOR_CHARS)
-
-
-def _meta_title(doc, heading: str, card_title: str, page_title: str) -> str:
-    """og:title (или twitter:title) без имени сайта и раздела; пусто, если их нет.
-
-    Сайты пристёгивают к og:title своё имя или раздел, и оно шло в заголовок статьи: «<заголовок> | Shell Global»,
-    «<заголовок> : 2026 News Releases | Japan Organization…» (JOGMEC), «Пресс-центр : Пресс-релизы и мероприятия |
-    <заголовок>» (Новатэк, h1 там название раздела). Тогда заголовок: h1 или заголовок карточки ленты, который og:title
-    обрамляет; оба обрамлены: длинный, название раздела короче заголовка. Бывает, что og:title это одно имя сайта:
-    «SOCAR» при <title> «<h1> | SOCAR», «ПАО «СИБУР Холдинг» - официальный сайт» при <title>, равном h1: тогда h1.
-    Короткий h1 или заголовок карточки (usable_title) не берём, og:title остаётся как был."""
+def _title(doc, card_title: str) -> str:
+    """Заголовок страницы статьи: og:title (или twitter:title) без имени сайта и раздела, h1, заголовок карточки ленты,
+    <title>; первое непустое."""
+    # НЕ string(//h1[1]): XPath string() склеивает текст всех потомков БЕЗ разделителя.
+    # У Neftegaz.ru лид лежит внутри того же <h1>, и на выходе получалось
+    # «…развивает российские технологии ГРПНа Южно-Приобском месторождении…»:
+    # заказчик присылал это дважды (22.08 «текст сливается», 08.09 «потеряли Ва»).
+    # Склейка ломала и дедуп: content_hash считается по заголовку, поэтому одна
+    # публикация с лидом и без лида давала разные хэши.
+    heading = _text_with_separators(doc, "//h1[1]")
+    page_title = doc.xpath("string(//title)")
     meta = normalize.clean_html(first_non_empty(
         doc.xpath("string(//meta[@property='og:title']/@content)"),
         doc.xpath("string(//meta[@name='twitter:title']/@content)"),
     ))
-    if not meta:
-        return ""
-    own_heading, own_card = usable_title(heading), usable_title(card_title)
-    framed = [own for own in (own_heading, own_card) if own and _framed(meta, own)]
-    if framed:
-        return max(framed, key=len)
+    return first_non_empty(
+        _without_site_name(meta, heading, card_title, page_title) if meta else "",
+        heading,
+        # Заголовок карточки ленты: раньше <title> страницы. У CNOOC нет ни og:title, ни
+        # <h1>, а <title>, название раздела: 18.09 все 7 собранных новостей получили
+        # один заголовок «中国海洋石油集团有限公司 公司新闻». Короткая подпись карточки
+        # («Подробнее») заголовком не считается.
+        card_title if len(normalize.clean_html(card_title or "")) >= 12 else "",
+        page_title,
+        card_title,
+    )
+
+
+# Разделитель, которым сайт пристёгивает к заголовку своё имя или раздел: с пробелами по краям, поэтому дефис внутри
+# слова («Rosmari-Marjoram») и двоеточие без пробела перед ним («Operator plc: …») разделителем не считаются.
+_SEPARATOR = r"\s+(?:\||:|-|–|—)\s+"
+_SEPARATOR_RE = re.compile(_SEPARATOR)
+_FRAME_AFTER_RE = re.compile(rf"{_SEPARATOR}(?=\S)")
+_FRAME_BEFORE_RE = re.compile(rf"(?<=\S){_SEPARATOR}$")
+
+
+def _frame(whole: str, part: str) -> list[str] | None:
+    """Куски, которыми `part` обрамлён в `whole` через разделитель, от заголовка к краю: «<part> | Shell Global» даёт
+    ["Shell Global"], «Пресс-центр : Раздел | <part>» даёт ["Раздел", "Пресс-центр"]. Не обрамлён: None."""
+    if not part or len(whole) <= len(part):
+        return None
+    if whole.startswith(part) and (match := _FRAME_AFTER_RE.match(whole, len(part))):
+        return [piece for piece in _SEPARATOR_RE.split(whole[match.end():]) if piece]
+    if whole.endswith(part) and (match := _FRAME_BEFORE_RE.search(whole[: len(whole) - len(part)])):
+        return [piece for piece in reversed(_SEPARATOR_RE.split(whole[: match.start()])) if piece]
+    return None
+
+
+def _strips_to(whole: str, part: str) -> bool:
+    """`whole` это `part` с именем сайта или раздела. Куски рамки короче заголовка: настоящий подзаголовок («<part> -
+    ROS 2 robots connected to your CMMS») длиннее, и его не режем. Длинным может быть только крайний кусок, имя сайта:
+    «<part> : 2026 News Releases | Japan Organization for Metals and Energy Security»."""
+    frame = _frame(whole, part)
+    if not frame:
+        return False
+    inner = frame[:-1] if len(frame) > 1 else frame
+    return all(len(piece) < len(part) for piece in inner)
+
+
+def _without_site_name(meta: str, heading: str, card_title: str, page_title: str) -> str:
+    """og:title без имени сайта и раздела, которые сайт к нему пристёгивает и которые шли в заголовок статьи.
+
+    «<заголовок> | Shell Global», «Пресс-центр : Пресс-релизы и мероприятия | <заголовок>» (Новатэк, h1 там название
+    раздела): заголовок это h1 или заголовок карточки ленты, который og:title обрамляет (_strips_to); подходят оба:
+    длинный. og:title бывает одним именем сайта, короче h1: «SOCAR» при <title> «<h1> | SOCAR», «ПАО «СИБУР Холдинг» -
+    официальный сайт» при <title>, равном h1: тогда h1. Короткие h1 и заголовок карточки (usable_title) не берём,
+    иначе og:title как был."""
+    usable_heading, usable_card = usable_title(heading), usable_title(card_title)
+    stripped = [part for part in (usable_heading, usable_card) if part and _strips_to(meta, part)]
+    if stripped:
+        return max(stripped, key=len)
+    if not usable_heading or len(meta) >= len(usable_heading):
+        return meta
     page = normalize.clean_html(page_title or "")
-    if own_heading and _framed(page, own_heading) and _frame_of(page, own_heading) == meta:
-        return own_heading
-    if own_heading and page == own_heading and own_heading not in meta and meta not in own_heading:
-        return own_heading
+    if _frame(page, usable_heading) == [meta]:
+        return usable_heading
+    if page == usable_heading and usable_heading not in meta and meta not in usable_heading:
+        return usable_heading
     return meta
 
 
