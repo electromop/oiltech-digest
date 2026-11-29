@@ -7,10 +7,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+import json
 import re
 from urllib.parse import urljoin, urlsplit
 
 from oiltech_digest.ingestion import normalize
+from oiltech_digest.ingestion.dates import parse_datetime
 
 
 def safe_text_content(node) -> str:
@@ -170,3 +173,56 @@ def fallback_title(node, card) -> str:
     except (AttributeError, ValueError, UnicodeDecodeError):
         return ""
     return ""
+
+
+# Данные страницы для скрипта: JSON в атрибутах (у Welltec data-content) и в <script type="application/json"> или
+# "application/ld+json". Поля адреса и даты записи, без учёта регистра.
+_PAGE_DATA_LINK_KEYS = ("link", "url", "href")
+_PAGE_DATA_DATE_KEYS = ("date", "datepublished", "publishdate", "publisheddate", "publishedat")
+_PAGE_DATA_MAX_CHARS = 2_000_000
+
+
+def dates_from_page_data(doc, home_url: str) -> dict[tuple[str, str], datetime]:
+    """Даты записей из данных страницы для скрипта, по ключу адреса (link_key).
+
+    У Welltec карточки ленты рисует скрипт, дат в них нет, а список новостей с полями Link и Date лежит в атрибуте
+    data-content той же страницы. Без даты карточки рубеж старых статей узнаёт дату только со страницы статьи, и сбор
+    открывал бы каждую старую новость ленты в каждом цикле."""
+    found: dict[tuple[str, str], datetime] = {}
+    try:
+        blobs = [str(value) for value in doc.xpath(
+            "//@*[starts-with(normalize-space(.), '{') or starts-with(normalize-space(.), '[')]")]
+        blobs += [str(text) for text in doc.xpath(
+            "//script[@type='application/json' or @type='application/ld+json']/text()")]
+    except (AttributeError, ValueError, UnicodeDecodeError):
+        return found
+    for blob in blobs:
+        if len(blob) > _PAGE_DATA_MAX_CHARS:
+            continue
+        try:
+            data = json.loads(blob)
+        except ValueError:
+            continue
+        for link, raw_date in _links_with_dates(data):
+            published = parse_datetime(raw_date)
+            if published is not None:
+                found.setdefault(link_key(urljoin(home_url, link)), published)
+    return found
+
+
+def _links_with_dates(data):
+    """Пары (адрес, дата) из записей JSON, где есть оба поля."""
+    stack = [data]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            fields = {str(key).lower(): value for key, value in item.items()}
+            link = next((fields[key] for key in _PAGE_DATA_LINK_KEYS
+                         if isinstance(fields.get(key), str) and fields[key].startswith(("/", "http"))), None)
+            raw_date = next((fields[key] for key in _PAGE_DATA_DATE_KEYS
+                             if isinstance(fields.get(key), str) and fields[key].strip()), None)
+            if link and raw_date:
+                yield link, raw_date
+            stack.extend(value for value in item.values() if isinstance(value, (list, dict)))

@@ -21,6 +21,7 @@ from oiltech_digest.ingestion.listing_cards import (
     GENERIC_LINK_TEXT_RE as _GENERIC_LINK_TEXT_RE,
     PAGE_ORDER,
     card_of as _card_of,
+    dates_from_page_data as _dates_from_page_data,
     fallback_title as _fallback_title,
     ordered as _ordered,
     safe_text_content as _safe_text_content,
@@ -276,6 +277,8 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict) -> li
         return []
 
     base_host = (urlsplit(listing_url).netloc or "").lower()
+    # Дата из данных страницы для скрипта: только кандидату без своей даты и только при точном совпадении адреса.
+    page_dates = _dates_from_page_data(doc, listing_url)
     nodes = _nodes_by_selector(doc, listing_selector) if listing_selector else []
     if not nodes:
         if listing_selector:
@@ -294,7 +297,7 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict) -> li
             item = _build_candidate_from_anchor(listing_url, base_host, link, trusted=bool(link_selector))
             if item is None or item.url in seen:
                 continue
-            published_at = item.published_at
+            published_at = item.published_at or page_dates.get(_link_key(item.url))
             if date_selector:
                 date_nodes = _nodes_by_selector(node, date_selector)
                 date_text = _first_non_empty(*[_node_text(n) for n in date_nodes])
