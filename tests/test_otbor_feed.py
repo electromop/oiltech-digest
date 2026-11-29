@@ -14,6 +14,7 @@ from oiltech_digest.processing.openai_client import AIClientError
 from oiltech_digest.processing.seed import seed_default_scoring_criteria
 from tests.otbor_support import JUSTIFICATION, answer, api_request, api_send, article, decide, reject, showcase
 from tests.otbor_support import contour, window_of_published  # noqa: F401 (фикстуры)
+from tests.os_v2_support import Models, fitted, marks_contour, run_marks  # noqa: F401: фикстура
 from tests.signal_card_support import (DRILLING, FakeModel, admin, api_get, radar_finding, run_worker, tag,  # noqa: F401
                                        user)
 from tests.signal_card_support import answer as card_answer
@@ -212,9 +213,11 @@ def test_digest_mark_of_a_rejected_or_failed_article_is_refused_by_the_server(us
     assert showcase(user)["Контракт Weatherford"]["user_status"] != "noise"
 
 
-def test_feedback_of_any_card_goes_one_path_and_only_the_admin_changes_the_card(user, admin, contour, monkeypatch):
+def test_feedback_of_any_card_goes_one_path_and_only_the_admin_changes_the_card(user, admin, contour, marks_contour,
+                                                                                monkeypatch):
     # Одна форма и один путь записи (#188): у сигнала ленты и находки радара в бизнес-ленте правки и «дубль»
-    # принимаются, отказа 422 нет. Карточку меняет только отметка администратора; память агента не пишется.
+    # принимаются, отказа 422 нет. Карточку меняет только отметка администратора (с ОС v2 текст после подгонки «Сутью
+    # и переводом»); память агента не пишется.
     article("Пилот робота Equinor", "Equinor испытала робота-бурильщика на платформе в Северном море.")
     decide(monkeypatch, {"Пилот робота Equinor": answer(industry="oilfield_services", category="technology")})
     feed_card = showcase(user, "technology")["Пилот робота Equinor"]
@@ -231,6 +234,7 @@ def test_feedback_of_any_card_goes_one_path_and_only_the_admin_changes_the_card(
     assert showcase(user, "technology")["Пилот робота Equinor"]["title_ru"] == feed_card["title_ru"]
     api_send("POST", "/api/signals/feedback", admin, {"signal_id": feed_card["id"],
                                                    "corrected_title": "Робот-бурильщик Equinor"})
+    run_marks(monkeypatch, Models(fit={"title": fitted("Робот-бурильщик Equinor")}))
     assert showcase(user, "technology")["Пилот робота Equinor"]["title_ru"] == "Робот-бурильщик Equinor"
     # Пустой блок не пишется: неизвестная оценка: не оценка.
     response = api_request("POST", "/api/signals/feedback", user, {"signal_id": feed_card["id"], "verdict": "xyz"})

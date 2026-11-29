@@ -12,7 +12,7 @@ from datetime import date, datetime, timezone
 import pytest
 
 from oiltech_digest import config, exchange_card, exchange_packages
-from oiltech_digest.db import connection
+from oiltech_digest.db import connection, repository
 from tests.digest_user_path_support import SEPT, add_signal, msk, set_card
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура выпуска
 from tests.exchange_consumer import CARD_FIELDS
@@ -21,14 +21,12 @@ from tests.exchange_support import freeze, ready
 
 
 def _correct(person, signal_id: int, title: str, thesis: str, *, at: datetime) -> None:
-    """Правка заголовка и сути администратором с формы ОС, поданная в момент at."""
+    """Правка заголовка и сути людей, поданная в момент at: запись правки, как её кладёт итог подгонки «Сутью и
+    переводом» по отметке администратора (ОС v2)."""
+    event_id = repository.record_signal_feedback_event(None, "comment_added", signal_id=signal_id, user_id=person.id,
+                                                       corrected_title=title, corrected_thesis=thesis)
     with connection.get_connection() as conn:
-        before = conn.execute("SELECT COALESCE(max(id), 0) FROM signal_feedback_events").fetchone()[0]
-    answer = person.post("/api/signals/feedback", json={
-        "signal_id": signal_id, "corrected_title": title, "corrected_thesis": thesis})
-    assert answer.status_code == 200, answer.text
-    with connection.get_connection() as conn:
-        conn.execute("UPDATE signal_feedback_events SET created_at = %s WHERE id > %s", (at, before))
+        conn.execute("UPDATE signal_feedback_events SET created_at = %s WHERE id = %s", (at, event_id))
         conn.commit()
 
 
@@ -40,7 +38,8 @@ def _screen_card(person, signal_id: int) -> dict:
     return card
 
 
-def test_package_card_is_the_showcase_card_with_corrections_after_the_close(exchange, monkeypatch, hypothesis_on):
+def test_package_card_is_the_showcase_card_with_corrections_and_the_closed_issue_refuses_new_ones(
+        exchange, monkeypatch, hypothesis_on):
     sep = exchange.s["sep"]
     duplicate = add_signal("dup", first_seen=msk(2026, 9, 13, 9, 0))
     with connection.get_connection() as conn:
@@ -56,8 +55,15 @@ def test_package_card_is_the_showcase_card_with_corrections_after_the_close(exch
              card_set_by={"why_interesting": "agent", "hypothesis": "human"}, reject_reason="old_event")
     exchange.analyst.mark_signal(sep)
     ready(sep)
+    _correct(exchange.admin, sep, "Правка до закрытия", "Суть до закрытия.", at=msk(2026, 10, 3, 12, 0))
     freeze(monkeypatch, exchange.after_close)
-    _correct(exchange.admin, sep, "Правка после закрытия", "Суть после закрытия.", at=exchange.after_close)
+    # После закрытия сентября карточку его выпуска не меняет ни один путь (решение владельца 29.11): правка
+    # администратора с формы ОС получает отказ с причиной.
+    refused = exchange.admin.post("/api/signals/feedback", json={
+        "signal_id": sep, "corrected_title": "Правка после закрытия", "corrected_thesis": "Суть после закрытия."})
+    assert refused.status_code == 200, refused.text
+    assert {one["field"]: one["reason"] for one in refused.json()["refused"]} == {
+        "fit": "карточка в выпуске закрытого месяца: закрытый выпуск только на просмотр"}
 
     exchange_packages.build_release(SEPT, by="test")
     [package] = exchange.take()
@@ -65,10 +71,10 @@ def test_package_card_is_the_showcase_card_with_corrections_after_the_close(exch
 
     screen = _screen_card(exchange.admin, sep)
     assert {name: value for name, value in card.items() if name != "updated_at"} == exchange_card.card(screen)
-    assert (card["title"], card["summary"]) == ("Правка после закрытия", "Суть после закрытия.")
-    # PDF закрытого сентября правку после закрытия не берёт.
+    assert (card["title"], card["summary"]) == ("Правка до закрытия", "Суть до закрытия.")
+    # PDF закрытого сентября тот же текст: правка до закрытия.
     [item] = exchange.analyst.issue_items(SEPT)
-    assert (item["title"], item["summary"]) == ("Сигнал sep", "Суть сигнала sep.")
+    assert (item["title"], item["summary"]) == ("Правка до закрытия", "Суть до закрытия.")
     assert card["why_important"] == {"text": "Сокращает простои при бурении.", "set_by": "agent"}
     assert card["hypothesis"] == "Оценить датчики в колонне."
     assert (card["event_type"], card["region"], card["technology_class"], card["maturity"]) == (

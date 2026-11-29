@@ -77,10 +77,9 @@ def _card_clauses(alias_time: str, *, since: datetime | None, until: datetime | 
 def journal_marks(*, status: str | None, showcase: str | None, agent: str | None, author: str | None,
                   signal_id: int | None, limit: int, history_end: datetime | None,
                   slice_end: datetime | None, since: datetime | None = None, until: datetime | None = None,
-                  q: str | None = None, role: str | None = None) -> list[dict[str, Any]]:
+                  q: str | None = None) -> list[dict[str, Any]]:
     """Отметки журнала ОС, новые сверху: с явным действием администратора по отметке (im_*), если оно было, и
-    статусом последнего предложения, в которое отметка вошла (proposal_status). role: только отметки этой роли
-    (participant: не администратора)."""
+    статусом последнего предложения, в которое отметка вошла (proposal_status)."""
     params: dict[str, Any] = {"history_end": history_end, "slice_end": slice_end, "limit": int(limit)}
     clauses = [JOURNAL_MARK_SQL, *_card_clauses("sfe.created_at", since=since, until=until, showcase=showcase,
                                                 signal_id=signal_id, q=q, params=params,
@@ -94,8 +93,6 @@ def journal_marks(*, status: str | None, showcase: str | None, agent: str | None
     if author:
         clauses.append(f"{_AUTHOR_SQL} = %(author)s")
         params["author"] = author
-    if role == "participant":
-        clauses.append("COALESCE(u.role, '') <> 'admin'")
     with connection.get_connection() as conn:
         return conn.cursor(row_factory=dict_row).execute(
             f"""

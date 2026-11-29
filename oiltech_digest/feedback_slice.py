@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
-from oiltech_digest import feedback_journal, feedback_review, feedback_review_reactions, feedback_settings, rule_check
+from oiltech_digest import feedback_journal, feedback_review, feedback_settings, rule_check
 from oiltech_digest.db import feedback_store, repository
 from oiltech_digest.db.feedback_store import PENDING, SAMPLE_TASK
 from oiltech_digest.feed_window import MSK
@@ -75,9 +75,9 @@ def run(*, trigger: str, author: str | None, now: datetime, settings: dict[str, 
     days = int(settings["similar_window_days"])
     window_to = feedback_store.db_now()
     window_from = feedback_store.last_done_window_end() or window_to - timedelta(days=days)
-    # Сигналы с новыми отметками и с новыми отрицательными откликами потребителя выпуска (#200).
-    signal_ids = sorted(set(feedback_store.signals_with_new_marks(window_from, window_to))
-                        | set(feedback_review_reactions.new_signals(window_from, window_to)))
+    # Сигналы с новыми отметками. Отклики потребителя выпуска срез больше не берёт: они обосновывали только правки
+    # карточки, а их срез с ОС v2 не предлагает; неделя с одними откликами без вызова модели.
+    signal_ids = sorted(feedback_store.signals_with_new_marks(window_from, window_to))
     common = {"trigger": trigger, "window_from": window_from, "window_to": window_to, "week_start": week_start,
               "author": author}
     if not signal_ids:

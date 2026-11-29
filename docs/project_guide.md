@@ -178,7 +178,9 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
   `card-scores-exam`, `card-scores-exam-control`, `signal-card-expert-pack`, `signal-card-exam`,
   `signal-card-exam-judge`.
 - Обратная связь и выгрузки: `signal-feedback`, `import-signal-feedback`, `article-signal-feedback`,
-  `export-signal-training-jsonl`, `export-signal-context`, `import-signal-context`.
+  `export-signal-training-jsonl`, `export-signal-context`, `import-signal-context`; отметки администратора:
+  `feedback-marks` (шаг планировщика), `noise-cleanup` (разовая уборка прошлого «Шума», сухой прогон по умолчанию),
+  `feedback-marks-exam-pack` и `feedback-marks-exam` (проверка моделей подгонки текста и агента ОС на эталоне).
 - Выпуск: `digest-content`, `digest-save`.
 - Терминология: `validate-terminology`, `audit-terminology`, `repair-terminology`, `eval-terminology`.
 - Ремонт данных: `repair-article-bodies`, `repair-article-dates`, `repair-url-keys`, `repair-telegram-titles`,
@@ -204,13 +206,16 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
   `GET /api/signals/dictionaries`, `PATCH /api/signals/{id}` (отметки), `POST /api/signals/feedback`,
   `POST /api/signals/{id}/return` (вернуть карточку из любого раздела «Отклонённых», админ), `POST /api/signals/{id}/restore` (вернуть убранное
   людьми, админ), `/api/feedback`.
-- Журнал ОС (вкладка «Обратная связь»): `GET /api/feedback-journal` (фильтры статус, витрина, агент, автор, карточка),
-  `GET /api/feedback-journal/overview` (срезы, расход, потолок), `POST /api/feedback-journal/slices` («собрать
-  сейчас», админ), `POST /api/feedback-journal/proposals/{id}/decision`, `POST /api/feedback-journal/actions/{id}/undo`,
-  `POST /api/feedback-journal/tasks/{id}/close` (админ), `GET`/`PUT /api/feedback-journal/settings` (правит админ).
+- Журнал ОС (вкладка «Обратная связь»): `GET /api/feedback-journal` (вкладка `tab`: applied, rules, history; неделя
+  `week`, по умолчанию текущая, `all` без недели; витрина, агент, карточка `q`: номер или слова; у «Применено
+  автоматически» вид правки `edit` и `undone`: показывать отменённое; без вкладки прежние фильтры статус, автор),
+  `GET /api/feedback-journal/overview` (срезы, расход, потолок, предупреждение предохранителя отметок), `POST
+  /api/feedback-journal/slices` («собрать сейчас», админ), `POST /api/feedback-journal/proposals/{id}/decision`, `POST
+  /api/feedback-journal/actions/{id}/undo` (`change`: номер одного изменения строки), `POST
+  /api/feedback-journal/tasks/{id}/close` (админ), `GET`/`PUT /api/feedback-journal/settings` (правит админ).
 - Правила эксперта: `GET /api/feedback-journal/rules` (наборы правил агентов и версии), решение по предложению правила
   тем же `POST /api/feedback-journal/proposals/{id}/decision` (`text`: новая формулировка, `confirm`: отдельное
-  подтверждение), `POST /api/feedback-journal/proposals/{id}/rollback` (откат версии), `POST
+  подтверждение), `POST /api/feedback-journal/proposals/{id}/rollback` (откат версии, только с `confirm: true`), `POST
   /api/feedback-journal/proposals/{id}/check` (автопроверка заново), всё кроме чтения: админ.
 - Выпуск: `GET /api/digest-content`, `GET /api/digest-preview.pdf`, `GET /api/digest-email`,
   `POST /api/jobs/digest-export`, `/api/monthly-digests`, `PUT /api/issue-highlights/{month}`,

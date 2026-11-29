@@ -12,6 +12,9 @@
 меняют только через предложение, согласованное администратором. В эталон ОС они не входят: он
 строится из журнала отметок ОС. Задаче разбора с откликами нужна сборка воркера контракта 14
 (contract.required_contract).
+
+С ОС v2 недельный срез правок карточки не предлагает и откликов не берёт; здесь остались чтение откликов по карточкам
+для разбора сигнала и основание прежних предложений в журнале ОС.
 """
 
 from __future__ import annotations
@@ -43,11 +46,6 @@ def _standing(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 def _window(since: datetime, until: datetime) -> list[dict[str, Any]]:
     with connection.get_connection() as conn:
         return _standing(exchange_reactions_store.accepted_between(conn, NEGATIVE, since, until))
-
-
-def new_signals(window_from: datetime, window_to: datetime) -> list[int]:
-    """Корни склейки сигналов, у которых в окне среза есть отрицательные отклики."""
-    return sorted({int(row["root"]) for row in _window(window_from, window_to)})
 
 
 def for_signals(signal_ids: Sequence[int], since: datetime, until: datetime) -> dict[int, list[dict[str, Any]]]:

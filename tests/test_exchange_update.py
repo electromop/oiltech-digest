@@ -68,9 +68,10 @@ def _sent(exchange, monkeypatch, *keys: str) -> tuple[Follower, dict[str, int]]:
     return consumer, ids
 
 
-def _correct(person, signal_id: int, title: str) -> None:
+def _correct(person, signal_id: int, title: str) -> dict:
     answer = person.post("/api/signals/feedback", json={"signal_id": signal_id, "corrected_title": title})
     assert answer.status_code == 200, answer.text
+    return answer.json()
 
 
 def _ids(package: dict) -> tuple[list[int], list[dict], list[int]]:
@@ -89,10 +90,14 @@ def test_update_goes_only_when_the_sent_card_changes(exchange, monkeypatch, hypo
 
     assert _update().built is None
     assert len(packages()) == 1 and consumer.take() == []
+    # Карточку выпуска закрытого месяца ОС не меняет ни одним путём (решение владельца 29.11): правка администратора с
+    # формы получает отказ с причиной, и обновления нет.
+    refused = _correct(exchange.admin, sep, "Правка после выпуска")
+    assert {one["field"]: one["reason"] for one in refused["refused"]} == {
+        "fit": "карточка в выпуске закрытого месяца: закрытый выпуск только на просмотр"}
+    assert _update().built is None and consumer.take() == []
 
     changes = [
-        ("правка администратора", lambda: _correct(exchange.admin, sep, "Правка после выпуска"),
-         lambda card: card["title"] == "Правка после выпуска"),
         ("новая публикация", lambda: repository.upsert_signal_evidence(sep, {
             "source_url": "https://radar.example.org/sep-2", "title": "Ещё публикация", "publisher": "radar.example.org",
             "published_at": None, "strength": 0.9}),

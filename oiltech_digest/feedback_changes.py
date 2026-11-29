@@ -246,7 +246,11 @@ def undo_problem(signal_id: int, change: dict[str, Any]) -> str | None:
         if field in ("correction", "title", "summary"):
             row = cur.execute("SELECT correction_undone_at FROM signal_feedback_events WHERE id = %s",
                               (int(change["event_id"]),)).fetchone()
-            return None if row and row["correction_undone_at"] is None else "правка уже отменена"
+            if not row or row["correction_undone_at"] is not None:
+                return "правка уже отменена"
+            # Карточку выпуска закрытого месяца не меняет ни один путь, и отмена правки текста тоже (решение владельца
+            # 29.11): закрытый выпуск только на просмотр.
+            return closed_issue_problem(signal_id)
         # Склейка: смотрим ту карточку, что стала дублем (у склейки к раньше поступившей это бывает не карточка
         # отметки).
         target = int(change.get("merged") or signal_id) if field == "duplicate_of" else int(signal_id)

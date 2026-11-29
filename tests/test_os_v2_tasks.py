@@ -11,10 +11,11 @@
 
 from __future__ import annotations
 
-from oiltech_digest import cli, contract
+from oiltech_digest import cli, contract, feed_window
 from oiltech_digest.db import connection
 from tests.card_pipeline_support import even, profile_names, scores
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
+from tests.digest_user_path_support import msk
 from tests.os_journal_support import business, cards, journal
 from tests.os_v2_support import (BULK, Models, applied_entry, attribute, fitted, jobs, mark,
                                  marks_contour, run_marks)  # noqa: F401: фикстура
@@ -63,6 +64,24 @@ def test_admin_title_and_summary_go_to_the_summary_agent_and_land_fitted_with_th
     undo = admin.post(f"/api/feedback-journal/actions/{row['id']}/undo", json={"change": 0})
     assert undo.status_code == 200, undo.text
     assert cards(analyst)[signal_id]["summary"] == "Суть материала hi."
+
+
+def test_fitted_text_of_a_card_in_a_closed_issue_is_not_undone(issue, marks_contour, monkeypatch):
+    """Карточку выпуска закрытого месяца не меняет ни один путь (решение владельца 29.11), и отмена правки текста из
+    журнала тоже: отказ с причиной, на витрине остаётся подогнанный текст."""
+    admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
+    signal_id = business(a["hi"])
+    analyst.mark(a["hi"])
+    mark(admin, signal_id, corrected_title=HUMAN_TITLE)
+    run_marks(monkeypatch, Models(fit={"title": fitted("Контракт на ремонт 40 скважин в Западной Сибири")}))
+    row = applied_entry(admin, signal_id)
+    monkeypatch.setattr(feed_window, "_now", lambda: msk(2026, 10, 12, 12, 0))
+
+    undo = admin.post(f"/api/feedback-journal/actions/{row['id']}/undo", json={"change": 0})
+
+    assert undo.status_code == 409, undo.text
+    assert "закрытого месяца" in undo.json()["detail"]
+    assert cards(analyst)[signal_id]["title_ru"] == "Контракт на ремонт 40 скважин в Западной Сибири"
 
 
 def test_fit_refuses_numbers_and_names_from_nowhere_and_a_text_not_about_the_publication(

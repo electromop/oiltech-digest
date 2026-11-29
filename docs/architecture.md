@@ -167,14 +167,21 @@ RSS часто отдаёт только анонс: статья ложится
   профиля категории: бизнес набором business, технология набором tech_radar, «другое» без баллов. Итог по весам,
   ступень (`SIGNAL_SCORE_BANDS`, по умолчанию 80, 65, 40) и «Решение платформы» считает код
   ([ADR 0002](adr/0002-two-scoring-profiles.md)).
+- Отметка ОС администратора ([`feedback_marks.py`](../oiltech_digest/feedback_marks.py)): поле формы задаёт действие
+  сразу. Кодом: уборка в «Убрано людьми» («Не релевантно», «Шум»), смена категории («Не тот блок»), склейка с раньше
+  поступившей карточкой («Дубль»), поле «Атрибуты сигнала»
+  ([`feedback_attributes.py`](../oiltech_digest/feedback_attributes.py)). Задачами в полосе пересчётов NL, одна на
+  карточку и вид: подгонка текста человека «Сутью и переводом» ([`text_fit.py`](../oiltech_digest/text_fit.py)),
+  пересчёт баллов по «Оценка завышена» ([`feedback_rescore.py`](../oiltech_digest/feedback_rescore.py)), перенос
+  атрибутов из рекомендаций агентом ОС ([`feedback_agent.py`](../oiltech_digest/feedback_agent.py)); шаг
+  `feedback-marks` ставит то, что не встало сразу. Всё отменяется из журнала по одному изменению
+  ([`feedback_undo.py`](../oiltech_digest/feedback_undo.py)); отметка участника карточку не меняет.
 - «Разбор ОС» ([`feedback_review.py`](../oiltech_digest/feedback_review.py); недельный срез `feedback-slice`,
   [`feedback_slice.py`](../oiltech_digest/feedback_slice.py)). Раз в неделю по настройке контура (понедельник, 09:00
-  МСК) и по кнопке «собрать сейчас» сводит отметки ОС всех участников по каждому сигналу в одно предложение улучшения
-  карточки (поле, значение, номера отметок, цитата); ответ модели проверяет код, тексты отметок уходят без имён
-  авторов. Предложение ложится в журнал ОС ([`feedback_journal.py`](../oiltech_digest/feedback_journal.py)), его
-  согласует администратор, применяет система ([`feedback_changes.py`](../oiltech_digest/feedback_changes.py)); любое
-  явное действие администратора и применённое улучшение отменяются из журнала. Настройки контура (20 штук) в базе,
-  правит администратор на вкладке «Обратная связь» ([`feedback_settings.py`](../oiltech_digest/feedback_settings.py)).
+  МСК) предлагает правила эксперта агентам по отметкам окна; правок карточки срез больше не предлагает (их сразу делает
+  отметка администратора), прежние ждущие предложения решаются в журнале ОС
+  ([`feedback_journal.py`](../oiltech_digest/feedback_journal.py), вкладки «Применено автоматически», «Изменение правил
+  агентов», «История»). Настройки контура в базе ([`feedback_settings.py`](../oiltech_digest/feedback_settings.py)).
   Правила эксперта агентам и их автопроверка (#190): [`expert_rules.py`](../oiltech_digest/expert_rules.py), [`rule_check.py`](../oiltech_digest/rule_check.py).
 
 Отклонённую публикацию обработка дальше не берёт, ждущую решения «Отбора» тоже. Статья, которую до 08.11 решил гейт
@@ -270,7 +277,7 @@ RSS часто отдаёт только анонс: статья ложится
 Доступ по Bearer-токену; на ядре хранится только его SHA-256 (`EXTERNAL_WORKER_TOKEN_HASH`), сравнение через
 `hmac.compare_digest`. У каждой задачи свой `lease_token`.
 
-Договор сторон в [`contract.py`](../oiltech_digest/contract.py), сейчас контракт 13. Воркер в каждом запросе шлёт
+Договор сторон в [`contract.py`](../oiltech_digest/contract.py), сейчас контракт 16. Воркер в каждом запросе шлёт
 сборку (git SHA) и номер контракта (`X-Worker-Build`, `X-Worker-Contract`); ядро помнит их по контейнеру
 (`external_worker_consumers`), `check-lanes` поднимает тревогу при расхождении, а задачу, которую старая сборка
 исполнила бы неверно, ядро ей не выдаёт (`contract.required_contract`). Порядок выката: ядро, потом NL.
@@ -391,6 +398,7 @@ find-reprints --apply           раз в REPRINTS_INTERVAL_HOURS (12 ч) по �
 enqueue-signal-cards            при SIGNAL_CARD_ENABLED=1: основной вызов «Карточки»
 enqueue-signal-scores           баллы «Карточки»
 feedback-slice                  недельный срез ОС; «устарело» у предложений; автопроверка правил
+feedback-marks                  задачи моделей по отметкам администратора, что не встали сразу; предохранитель за сутки
 enqueue-daily-signal-discovery  радар (раздел 3.6)
 check-lanes                     сторож полос: застой очереди, нет живого воркера, расхождение контракта
 stats
