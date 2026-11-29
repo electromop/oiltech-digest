@@ -13,10 +13,11 @@ BODY = "".join(f"<p>{text}</p>" for text in (
 ))
 
 
-def _title(og: str = "", h1: str = "", page_title: str = "", card: str = "") -> str:
+def _title(og: str = "", h1: str = "", page_title: str = "", card: str = "", headings: str = "") -> str:
     meta = f'<meta property="og:title" content="{og}">' if og else ""
     heading = f"<h1>{h1}</h1>" if h1 else ""
-    page = f"<html><head><title>{page_title}</title>{meta}</head><body>{heading}<article>{BODY}</article></body></html>"
+    page = (f"<html><head><title>{page_title}</title>{meta}</head><body>{heading}{headings}<article>{BODY}</article>"
+            "</body></html>")
     return parse_article_page(page.encode(), card)[0]
 
 
@@ -80,3 +81,19 @@ def test_short_heading_does_not_cut_the_og_title():
     og = "Press Releases | Contractor delivers first gas"
 
     assert _title(og=og, h1="Press Releases") == og
+
+
+def test_section_name_in_og_title_gives_way_to_the_heading_under_it():
+    # og:title и h2 это название раздела, h1 нет, год отдельным h3: заголовок релиза в следующем h3.
+    headings = "<h2>Press Releases</h2><h3>2026</h3><h3>Ministers reaffirm their commitment to market stability</h3>"
+
+    assert _title(og="Press Releases", headings=headings) == "Ministers reaffirm their commitment to market stability"
+    assert _title(og="Press Releases", headings=headings, card=TITLE) == TITLE
+
+
+def test_section_rule_stays_silent_with_a_heading_or_a_real_og_title():
+    headings = f"<h2>Press Releases</h2><h3>{TITLE}</h3>"
+
+    assert _title(og="Press Releases", h1="Ministers meet in Vienna", headings=headings) == "Press Releases"
+    assert _title(og="Ministerial meeting in Vienna today", headings="<h2>Ministerial meeting in Vienna today</h2>"
+                  f"<h3>{TITLE}</h3>") == "Ministerial meeting in Vienna today"

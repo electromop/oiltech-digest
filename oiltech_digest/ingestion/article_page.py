@@ -60,6 +60,7 @@ def _title(doc, card_title: str) -> str:
         doc.xpath("string(//meta[@name='twitter:title']/@content)"),
     ))
     return first_non_empty(
+        _instead_of_section(doc, meta, heading, card_title),
         _without_site_name(meta, heading, card_title, page_title) if meta else "",
         heading,
         # Заголовок карточки ленты: раньше <title> страницы. У CNOOC нет ни og:title, ни
@@ -70,6 +71,22 @@ def _title(doc, card_title: str) -> str:
         page_title,
         card_title,
     )
+
+
+def _instead_of_section(doc, meta: str, heading: str, card_title: str) -> str:
+    """Заголовок вместо og:title, который просто название раздела: у OPEC «Press Releases» у всех релизов, оно же
+    заголовок h2 на странице, а h1 нет. Тогда заголовок карточки ленты или первый годный (usable_title) заголовок
+    h2-h3 после раздела. og:title годной длины или h1 на странице: правило молчит, пусто."""
+    if not meta or usable_title(meta) or normalize.clean_html(heading or ""):
+        return ""
+    subheadings = [normalize.clean_html(" ".join(node.itertext())) for node in doc.xpath("//h2|//h3")[:12]]
+    if meta not in subheadings:
+        return ""
+    after = subheadings[subheadings.index(meta) + 1:]
+    for candidate in (usable_title(card_title), *map(usable_title, after)):
+        if candidate and candidate != meta:
+            return candidate
+    return ""
 
 
 # Разделитель, которым сайт пристёгивает к заголовку своё имя или раздел: с пробелами по краям, поэтому дефис внутри
