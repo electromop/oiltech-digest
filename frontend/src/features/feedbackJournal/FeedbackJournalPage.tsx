@@ -297,7 +297,7 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
                   {Object.entries(EDIT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
               </label>
-              <label className="checkboxField">
+              <label className="checkboxRow journalUndoneToggle">
                 <input type="checkbox" checked={filters.undone} onChange={(event) => patch({ undone: event.target.checked })} />
                 <span>Показать отменённые</span>
               </label>

@@ -47,7 +47,9 @@ def test_admin_noise_removes_the_card_to_removed_by_people_with_its_reason_and_a
     # Автор: почта сессии (у подставной сессии теста своя), за ней вид причины и обоснование.
     reason = _removed(admin)[signal_id]["section_reason"]
     assert (reason.startswith("Люди → Убрано людьми: "), reason.endswith(": шум: Рядовой контракт")) == (True, True)
-    assert applied_entry(admin, signal_id)["result"] == "Убрано (шум)"
+    row = applied_entry(admin, signal_id)
+    # Строка несёт всё, что рисует экран: путь у неё пустой (его заменяет строка итога), а не пропущен.
+    assert (row["result"], row["path"], row["status_label"]) == ("Убрано (шум)", [], "применено")
 
 
 def test_noise_and_not_relevant_do_not_remove_a_card_chosen_for_the_issue_and_say_why(issue, marks_contour):

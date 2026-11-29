@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { JournalChange, JournalEntry, ProposalDecision, RuleDecisionExtra } from "../../api/feedbackJournal";
-import { verdictName } from "../signals/SignalFeedbackForm";
+import { ATTRIBUTE_FIELDS, verdictName } from "../signals/SignalFeedbackForm";
 import { CheckSummary, RuleSummary } from "./RuleProposalView";
 
 // Строка журнала ОС (#189; ОС v2 #220, разбор интерфейса строки): первым заголовок карточки ссылкой в витрину, под ним
@@ -112,11 +112,12 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
   const reasons = entry.confirm_reasons ?? [];
   const meta = [formatMoment(entry.at), [entry.role_label, entry.author].filter(Boolean).join(" "),
     entry.showcase ? SHOWCASE_LABELS[entry.showcase] ?? entry.showcase : null,
-    entry.signal_id ? `${KIND_LABELS[entry.kind].toLowerCase()} №${entry.event_id ?? entry.id}` : null]
+    entry.signal_id ? (entry.event_id ? `отметка №${entry.event_id}` : `${KIND_LABELS[entry.kind].toLowerCase()} №${entry.id}`)
+      : null]
     .filter(Boolean).join(" · ");
   const preview = DETAIL_LABELS.map(([key]) => entry.details?.[key]).find(Boolean) as string | undefined;
   const hasDetails = Boolean(preview || entry.details?.attributes_json || entry.refused?.length
-    || entry.basis?.length || entry.reactions?.length || (entry.changes ?? []).some((change) => change.layers));
+    || entry.basis?.length || entry.reactions?.length || entry.changes?.length);
 
   function startEdit() {
     if (isRule) setRuleText(entry.rule?.text ?? "");
@@ -178,7 +179,7 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
           {open ? <Details entry={entry} /> : preview ? <p className="journalPreview" aria-label="Превью">{preview}</p> : null}
         </div>
       ) : null}
-      {entry.path.length ? (
+      {entry.path?.length ? (
         <ol className="journalPath" aria-label="Путь действия">
           {entry.path.map((step, index) => (
             <li key={`${step.label}-${index}`}>
@@ -337,6 +338,12 @@ function Body({ entry, editing, wording, onWording, ruleText, onRuleText }: {
       </ul>
     );
   }
+  return null;
+}
+
+// Изменения «поле: было → стало» с цитатой и откуда значение; в строке они свёрнуты под подробностями, а строка итога
+// называет первые из них.
+function ChangeList({ entry }: { entry: JournalEntry }) {
   const changes = entry.changes ?? [];
   if (!changes.length) return null;
   return (
@@ -371,6 +378,7 @@ function Details({ entry }: { entry: JournalEntry }) {
   const layered = (entry.changes ?? []).filter((change) => change.layers);
   return (
     <div className="journalDetailsBody">
+      <ChangeList entry={entry} />
       <dl className="journalTexts">
         {DETAIL_LABELS.filter(([key]) => details[key]).map(([key, label]) => (
           <div key={key}>
@@ -381,7 +389,8 @@ function Details({ entry }: { entry: JournalEntry }) {
         {attributes.length ? (
           <div>
             <dt>Атрибуты сигнала</dt>
-            <dd>{attributes.map(([field, value]) => `${field}: ${value}`).join("; ")}</dd>
+            <dd>{attributes.map(([field, value]) => `${ATTRIBUTE_FIELDS.find((one) => one.field === field)?.label
+              ?? field}: ${value}`).join("; ")}</dd>
           </div>
         ) : null}
       </dl>

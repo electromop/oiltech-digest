@@ -2435,6 +2435,10 @@
   font-weight: var(--ot-weight-bold);
 }
 
+.journalUndoneToggle {
+  align-self: end;
+}
+
 .journalEntryTitle {
   margin: 0;
   font-size: var(--ot-size-body-lg);

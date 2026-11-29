@@ -63,7 +63,8 @@ def entry(row: dict[str, Any], *, is_admin: bool) -> dict[str, Any]:
         "status_label": STATUS_LABELS[status], "result": result_line(shown, refused, pending),
         "changes": shown, "refused": refused, "pending": pending, "undo": undo,
         "details": _details(row), "action_id": int(row["id"]),
-        "can_undo": bool(undo),
+        # Путь у этой строки не нужен: его заменяет строка итога (разбор интерфейса строки журнала).
+        "path": [], "can_undo": bool(undo),
     }
 
 
