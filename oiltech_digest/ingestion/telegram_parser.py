@@ -32,6 +32,13 @@ _LINE_BREAK = "\u2028"
 _BLOCK_TAGS = ("p", "div", "blockquote", "li")
 # Первая строка короче: рубрика («#ЦифраДня», «⚡️ Энергофакт»), а не заголовок.
 MIN_TITLE_CHARS = 25
+# Подпись канала в конце поста: строка из одних значков («⭐️⭐️⭐️⭐️⭐️⭐️⭐️⭐️») и строки-меню из коротких подписей
+# ссылок через «|» («все новости | технологии | журнал», «подписаться | поддержать | MAX»). Правило повторов статей её
+# не срезает: в ней меньше двенадцати слов, а пост обычно короче пятисот знаков. В пункте меню нет цифр и знаков конца
+# предложения: строка цен «Brent | $82 | WTI | $78» остаётся.
+_MENU_ITEM = r"[^|.!?\d]{1,30}"
+_MENU_LINE_RE = re.compile(rf"^{_MENU_ITEM}(?:\|{_MENU_ITEM})+$")
+_LETTER_OR_DIGIT_RE = re.compile(r"\w")
 
 
 @dataclass(frozen=True)
@@ -206,7 +213,7 @@ def _post_from_node(node) -> TelegramPost | None:
     url = f"https://t.me/{channel}/{post_id}"
 
     text_nodes = node.xpath(".//*[contains(concat(' ', normalize-space(@class), ' '), ' tgme_widget_message_text ')]")
-    lines = _message_lines(text_nodes[0]) if text_nodes else []
+    lines = _without_signature(_message_lines(text_nodes[0])) if text_nodes else []
     text = " ".join(lines)
     if not text:
         return None
@@ -230,6 +237,14 @@ def _message_lines(node) -> list[str]:
             element.tail = _LINE_BREAK + (element.tail or "")
     parts = (normalize.clean_html(part) for part in node.text_content().split(_LINE_BREAK))
     return [part for part in parts if part]
+
+
+def _without_signature(lines: list[str]) -> list[str]:
+    """Строки поста без подписи канала в конце: строк из одних значков и строк-меню. Первую строку не трогаем."""
+    kept = list(lines)
+    while len(kept) > 1 and (_MENU_LINE_RE.match(kept[-1]) or not _LETTER_OR_DIGIT_RE.search(kept[-1])):
+        kept.pop()
+    return kept
 
 
 def title_from_text(text: str, fallback: str = "Telegram post") -> str:

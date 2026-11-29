@@ -131,3 +131,32 @@ def test_short_first_line_is_a_heading_not_a_title():
         "Нефть подорожала на 2%. Брент вырос до 70 долларов."
     )
 
+
+
+def _post_html(body: str) -> str:
+    return f"""
+    <div class="tgme_widget_message" data-post="channel/9">
+      <div class="tgme_widget_message_text js-message_text">{body}</div>
+      <a class="tgme_widget_message_date" href="https://t.me/channel/9"><time datetime="2026-11-29T10:00:00+00:00"></time></a>
+    </div>
+    """
+
+
+def test_channel_signature_at_the_end_of_a_post_is_dropped():
+    # Подпись канала: строка из одних значков и две строки-меню из ссылок через «|».
+    body = ("Запасы в хранилищах опустились ниже среднего за пять лет.<br/>Спрос в холодные месяцы вырастет.<br/><br/>"
+            "⭐️⭐️⭐️⭐️⭐️⭐️⭐️⭐️<br/><a href='https://t.me/channel'>все новости</a> | <a href='https://example.com/t'>технологии</a>"
+            " | <a href='https://example.com/m'>журнал</a><br/><a href='https://t.me/channel'>подписаться</a> | "
+            "<a href='https://example.com/d'>поддержать</a> | <a href='https://example.com/x'>MAX</a>")
+
+    post = telegram_parser.extract_posts(_post_html(body))[0]
+
+    assert post.text == "Запасы в хранилищах опустились ниже среднего за пять лет. Спрос в холодные месяцы вырастет."
+
+
+def test_price_line_and_a_single_line_post_stay():
+    prices = telegram_parser.extract_posts(_post_html("Котировки на закрытие торгов в пятницу:<br/>Brent | $82 | WTI | $78"))[0]
+    single = telegram_parser.extract_posts(_post_html("Нефть | газ | энергетика"))[0]
+
+    assert prices.text == "Котировки на закрытие торгов в пятницу: Brent | $82 | WTI | $78"
+    assert single.text == "Нефть | газ | энергетика"
