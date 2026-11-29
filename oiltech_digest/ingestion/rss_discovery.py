@@ -97,9 +97,10 @@ def discover_all(only_missing: bool = True, source_id: int | None = None,
             src, rss = fut.result()
             stats["checked"] += 1
             strategy = "rss" if rss else "request"
-            if not dry_run and not repository.update_source_rss(src["id"], rss, strategy):
+            if not dry_run and not repository.update_source_rss(src["id"], rss, strategy, only_missing=only_missing):
                 stats["skipped"] += 1
-                logger.info("%s: пока искали ленту, источник настроили вручную, способ сбора не трогаю", src["name"])
+                logger.info("%s: пока искали ленту, источник изменился (настроен вручную, выключен или удалён), "
+                            "способ сбора не трогаю", src["name"])
                 continue
             stats["rss" if rss else "request"] += 1
             stats["results"].append({"name": src["name"], "rss_url": rss, "strategy": strategy})

@@ -5,6 +5,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from lxml import etree
+from lxml.cssselect import CSSSelector
+
 from oiltech_digest.db import connection
 from oiltech_digest.ingestion import source_overrides, source_overrides_registry
 
@@ -141,6 +144,15 @@ def test_source_overrides_registry_is_well_formed():
         if source_type is not None:
             assert source_type and source_type.strip() == source_type, \
                 f"{name!r}: source_type пустой или с лишними пробелами"
+        for key in ("listing_selector", "article_link_selector", "article_date_selector"):
+            selector = (fields.get(key) or "").strip()
+            if selector:
+                # Сбор понимает XPath (с «/», «.//» или «(») и CSS: кривой селектор он молча пропустит и возьмёт всю
+                # страницу, поэтому проверяем компиляцию здесь.
+                if selector.startswith(("/", ".//", "(")):
+                    etree.XPath(selector)
+                else:
+                    CSSSelector(selector)
 
 
 def test_source_overrides_agree_with_the_seed_sheet():

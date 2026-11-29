@@ -32,13 +32,13 @@ _LINE_BREAK = "\u2028"
 _BLOCK_TAGS = ("p", "div", "blockquote", "li")
 # Первая строка короче: рубрика («#ЦифраДня», «⚡️ Энергофакт»), а не заголовок.
 MIN_TITLE_CHARS = 25
-# Подпись канала в конце поста: строка из одних значков («⭐️⭐️⭐️⭐️⭐️⭐️⭐️⭐️») и строки-меню из коротких подписей
-# ссылок через «|» («все новости | технологии | журнал», «подписаться | поддержать | MAX»). Правило повторов статей её
-# не срезает: в ней меньше двенадцати слов, а пост обычно короче пятисот знаков. В пункте меню нет цифр и знаков конца
-# предложения: строка цен «Brent | $82 | WTI | $78» остаётся.
-_MENU_ITEM = r"[^|.!?\d]{1,30}"
+# Подпись канала в конце поста: блок, который открывает строка из одних значков («⭐️⭐️⭐️⭐️⭐️⭐️⭐️⭐️»), а за ней
+# только строки-меню из коротких подписей ссылок через «|» («все новости | технологии | журнал»). Правило повторов
+# статей её не срезает: подпись короче его порога в словах, а пост короче порога в знаках. Без строки значков сверху
+# меню не снимается: последняя строка «Brent | WTI | Urals» или «Источник: РБК | Интерфакс» это содержание.
+_MENU_ITEM = r"[^|.!?:\d]{1,30}"
 _MENU_LINE_RE = re.compile(rf"^{_MENU_ITEM}(?:\|{_MENU_ITEM})+$")
-_LETTER_OR_DIGIT_RE = re.compile(r"\w")
+_LETTER_OR_DIGIT_RE = re.compile(r"[^\W_]")
 
 
 @dataclass(frozen=True)
@@ -240,11 +240,20 @@ def _message_lines(node) -> list[str]:
 
 
 def _without_signature(lines: list[str]) -> list[str]:
-    """Строки поста без подписи канала в конце: строк из одних значков и строк-меню. Первую строку не трогаем."""
+    """Строки поста без подписи канала в конце (блок: строка значков и за ней только строки-меню). Первую строку не
+    трогаем; подписей подряд может быть несколько."""
     kept = list(lines)
-    while len(kept) > 1 and (_MENU_LINE_RE.match(kept[-1]) or not _LETTER_OR_DIGIT_RE.search(kept[-1])):
-        kept.pop()
+    while (start := _signature_start(kept)) is not None:
+        kept = kept[:start]
     return kept
+
+
+def _signature_start(lines: list[str]) -> int | None:
+    """Номер строки значков, с которой начинается подпись в конце поста, или None."""
+    for index in range(len(lines) - 1, 0, -1):
+        if not _LETTER_OR_DIGIT_RE.search(lines[index]):
+            return index if all(_MENU_LINE_RE.match(line) for line in lines[index + 1:]) else None
+    return None
 
 
 def title_from_text(text: str, fallback: str = "Telegram post") -> str:

@@ -104,3 +104,35 @@ def test_discovery_write_skips_a_source_configured_while_the_step_ran(isolated_d
         rows = dict(conn.execute("SELECT id, parse_strategy FROM sources WHERE id = ANY(%s)",
                                  ([configured_id, plain_id],)).fetchall())
     assert rows == {configured_id: "playwright", plain_id: "rss"}
+
+
+def test_discover_all_counts_sources_changed_while_the_step_ran(isolated_db, monkeypatch):
+    """Шаг целиком: пока искали ленту, одному источнику реестр дал листинг и браузер, другому свою RSS. Оба остаются
+    как их настроили, в статистике это пропуски; третий, обычный, получает найденное."""
+    with connection.get_connection() as conn:
+        ids = {name: conn.execute(
+            "INSERT INTO sources (name, source_type, url, parse_strategy, enabled) VALUES (%s, 'Media', %s, 'request', TRUE) "
+            "RETURNING id", (name, f"https://{name}.example")).fetchone()[0] for name in ("listing", "feed", "plain")}
+        conn.commit()
+
+    def discover_feed(url, timeout):
+        with connection.get_connection() as conn:
+            if url == "https://listing.example":
+                conn.execute("UPDATE sources SET parse_strategy = 'playwright', listing_url = 'https://listing.example/news' "
+                             "WHERE id = %s", (ids["listing"],))
+            if url == "https://feed.example":
+                conn.execute("UPDATE sources SET parse_strategy = 'rss', rss_url = 'https://feed.example/rss' WHERE id = %s",
+                             (ids["feed"],))
+            conn.commit()
+        return None
+
+    monkeypatch.setattr(rss_discovery, "discover_feed", discover_feed)
+    stats = rss_discovery.discover_all(only_missing=True, workers=1)
+
+    with connection.get_connection() as conn:
+        rows = {row[0]: (row[1], row[2]) for row in conn.execute(
+            "SELECT id, parse_strategy, rss_url FROM sources WHERE id = ANY(%s)", (list(ids.values()),)).fetchall()}
+    assert rows[ids["listing"]] == ("playwright", None)
+    assert rows[ids["feed"]] == ("rss", "https://feed.example/rss")
+    assert rows[ids["plain"]] == ("request", None)
+    assert (stats["checked"], stats["skipped"], stats["request"]) == (3, 2, 1)

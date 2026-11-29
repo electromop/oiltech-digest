@@ -132,7 +132,6 @@ def test_short_first_line_is_a_heading_not_a_title():
     )
 
 
-
 def _post_html(body: str) -> str:
     return f"""
     <div class="tgme_widget_message" data-post="channel/9">
@@ -154,9 +153,13 @@ def test_channel_signature_at_the_end_of_a_post_is_dropped():
     assert post.text == "Запасы в хранилищах опустились ниже среднего за пять лет. Спрос в холодные месяцы вырастет."
 
 
-def test_price_line_and_a_single_line_post_stay():
-    prices = telegram_parser.extract_posts(_post_html("Котировки на закрытие торгов в пятницу:<br/>Brent | $82 | WTI | $78"))[0]
-    single = telegram_parser.extract_posts(_post_html("Нефть | газ | энергетика"))[0]
+def test_last_line_with_bars_stays_without_ornament_line_above():
+    # Меню снимается только под строкой значков: иначе последняя строка с «|» это содержание.
+    for last in ("Brent | WTI | Urals", "Источник: РБК | Интерфакс", "Brent | $82 | WTI | $78"):
+        post = telegram_parser.extract_posts(_post_html(f"Котировки на закрытие торгов в пятницу выросли.<br/>{last}"))[0]
 
-    assert prices.text == "Котировки на закрытие торгов в пятницу: Brent | $82 | WTI | $78"
-    assert single.text == "Нефть | газ | энергетика"
+        assert post.text == f"Котировки на закрытие торгов в пятницу выросли. {last}"
+
+
+def test_single_line_post_stays():
+    assert telegram_parser.extract_posts(_post_html("Нефть | газ | энергетика"))[0].text == "Нефть | газ | энергетика"

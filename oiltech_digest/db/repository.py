@@ -97,10 +97,11 @@ def get_enabled_sources(strategy: str | None = None) -> list[dict]:
         return cur.fetchall()
 
 
-# Кому автообнаружение RSS может менять ленту и способ сбора: не Telegram, не браузер, не LinkedIn и не источник с
-# ручным листингом. Одно условие на выборку и на запись (get_sources_for_discovery, update_source_rss).
-_DISCOVERY_CANDIDATE = ("parse_strategy NOT IN ('telegram', 'playwright', 'linkedin') "
-                        "AND (listing_url IS NULL OR listing_url = '')")
+# Кому автообнаружение RSS может менять ленту и способ сбора: включённый источник, не Telegram, не браузер, не LinkedIn
+# и без ручного листинга. Одно условие на выборку и на запись (get_sources_for_discovery, update_source_rss).
+_DISCOVERY_CANDIDATE_SQL = ("enabled = TRUE AND parse_strategy NOT IN ('telegram', 'playwright', 'linkedin') "
+                            "AND (listing_url IS NULL OR listing_url = '')")
+_NO_RSS_SQL = "(rss_url IS NULL OR rss_url = '')"
 
 
 def get_sources_for_discovery(only_missing: bool = True,
@@ -122,10 +123,10 @@ def get_sources_for_discovery(only_missing: bool = True,
     `linkedin`: страница LinkedIn, у неё нет ленты, а главная сайта закрыта; сбрось её discover-rss в request, сбор
     ходил бы на linkedin.com с ядра и получал отказ.
     """
-    query = f"SELECT * FROM sources WHERE enabled = TRUE AND {_DISCOVERY_CANDIDATE}"
+    query = f"SELECT * FROM sources WHERE {_DISCOVERY_CANDIDATE_SQL}"
     params: list = []
     if only_missing:
-        query += " AND (rss_url IS NULL OR rss_url = '')"
+        query += f" AND {_NO_RSS_SQL}"
     if source_id is not None:
         query += " AND id = %s"
         params.append(source_id)
@@ -139,16 +140,17 @@ def get_sources_for_discovery(only_missing: bool = True,
         return cur.fetchall()
 
 
-def update_source_rss(source_id: int, rss_url: str | None, parse_strategy: str) -> bool:
-    """Записать найденную ленту и способ сбора, если источник всё ещё кандидат автообнаружения.
+def update_source_rss(source_id: int, rss_url: str | None, parse_strategy: str, *, only_missing: bool = False) -> bool:
+    """Записать найденную ленту и способ сбора, если источник всё ещё кандидат автообнаружения (с only_missing: и
+    ленты у него всё ещё нет).
 
     discover-rss берёт список источников в начале шага, а пишет через секунды или минуты: реестр, применённый в это
     время, давал источнику листинг и браузер, а запись возвращала request (Jereh 28.11, первый цикл после выката).
-    Возвращает, записано ли."""
+    Возвращает, записано ли: нет, если источник за это время настроили, выключили или удалили."""
     with get_connection() as conn:
         cur = conn.execute(
             "UPDATE sources SET rss_url = %s, parse_strategy = %s, updated_at = now() "
-            f"WHERE id = %s AND {_DISCOVERY_CANDIDATE}",
+            f"WHERE id = %s AND {_DISCOVERY_CANDIDATE_SQL}" + (f" AND {_NO_RSS_SQL}" if only_missing else ""),
             (rss_url, parse_strategy, source_id),
         )
         conn.commit()

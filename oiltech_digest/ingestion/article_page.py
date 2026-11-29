@@ -16,7 +16,7 @@ from oiltech_digest.ingestion import dates, normalize
 from oiltech_digest.ingestion.article_fetcher import _trafilatura_extract, extract_main_text
 from oiltech_digest.ingestion.dates import guess_date_text as _guess_date_from_text
 from oiltech_digest.ingestion.dates import parse_datetime as _parse_datetime
-from oiltech_digest.ingestion.listing_cards import usable_title
+from oiltech_digest.ingestion.listing_cards import spaced_text, usable_title
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +45,9 @@ def parse_article_page(content: bytes | str, fallback_title: str = "", url: str 
 
 
 def _title(doc, card_title: str) -> str:
-    """Заголовок страницы статьи: og:title (или twitter:title) без имени сайта и раздела, h1, заголовок карточки ленты,
-    <title>; первое непустое."""
+    """Заголовок страницы статьи, первое непустое: вместо og:title, который просто название раздела, заголовок под
+    разделом (_instead_of_section); og:title (или twitter:title) без имени сайта и раздела; h1; заголовок карточки
+    ленты; <title>."""
     # НЕ string(//h1[1]): XPath string() склеивает текст всех потомков БЕЗ разделителя.
     # У Neftegaz.ru лид лежит внутри того же <h1>, и на выходе получалось
     # «…развивает российские технологии ГРПНа Южно-Приобском месторождении…»:
@@ -73,18 +74,22 @@ def _title(doc, card_title: str) -> str:
     )
 
 
+# Сколько заголовков h2-h3 с начала страницы смотреть: раздел и заголовок статьи стоят в её шапке.
+_SECTION_HEADINGS_LIMIT = 12
+
+
 def _instead_of_section(doc, meta: str, heading: str, card_title: str) -> str:
     """Заголовок вместо og:title, который просто название раздела: у OPEC «Press Releases» у всех релизов, оно же
-    заголовок h2 на странице, а h1 нет. Тогда заголовок карточки ленты или первый годный (usable_title) заголовок
-    h2-h3 после раздела. og:title годной длины или h1 на странице: правило молчит, пусто."""
+    первый заголовок h2 на странице, а h1 нет. Тогда первый годный (usable_title) заголовок h2-h3 после раздела, без
+    него заголовок карточки ленты. og:title годной длины, h1 на странице или раздел не первым заголовком: правило
+    молчит, пусто."""
     if not meta or usable_title(meta) or normalize.clean_html(heading or ""):
         return ""
-    subheadings = [normalize.clean_html(" ".join(node.itertext())) for node in doc.xpath("//h2|//h3")[:12]]
-    if meta not in subheadings:
+    subheadings = [normalize.clean_html(spaced_text(node)) for node in doc.xpath("//h2|//h3")[:_SECTION_HEADINGS_LIMIT]]
+    if not subheadings or subheadings[0] != meta:
         return ""
-    after = subheadings[subheadings.index(meta) + 1:]
-    for candidate in (usable_title(card_title), *map(usable_title, after)):
-        if candidate and candidate != meta:
+    for candidate in (*map(usable_title, subheadings[1:]), usable_title(card_title)):
+        if candidate:
             return candidate
     return ""
 

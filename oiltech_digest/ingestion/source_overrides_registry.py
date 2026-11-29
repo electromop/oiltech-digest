@@ -141,8 +141,9 @@ SOURCE_OVERRIDES: dict[str, dict] = {
                     "rss_url": "https://ir.halliburton.com/rss/news-releases.xml"},
     # Ссылки релизов ведут в /newsroom/<адрес>. Без селектора статьями становились страницы листания и поиска по дате
     # той же ленты (/news/press-releases?…&page=3, /search/content?f[0]=date:…): 14 «статей» с заголовком «Search».
+    # Исключён только переключатель языка (/newsroom/en/?lang=eng): релиз с меткой в адресе остаётся.
     "TotalEnergies": {"parse_strategy": "playwright", "listing_url": "https://totalenergies.com/news/press-releases",
-                      "article_link_selector": 'a[href*="/newsroom/"]:not([href*="?"])'},
+                      "article_link_selector": 'a[href*="/newsroom/"]:not([href*="lang="])'},
     # Ревизия 17.07: /news/ → /news/news-archive/ (хронологическая лента «25 of 1154», SSR,
     # свежак 15.07.2026); прежний URL молчал с 29.06.
     "Aker Solutions": {"parse_strategy": "playwright",

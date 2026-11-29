@@ -2,6 +2,7 @@
 
 Страницы синтетические: настоящий HTML сайтов в репо не кладём."""
 
+from oiltech_digest.ingestion import article_page, normalize
 from oiltech_digest.ingestion.article_page import parse_article_page
 
 TITLE = "Contractor delivers first gas from the offshore development in Malaysia"
@@ -88,12 +89,17 @@ def test_section_name_in_og_title_gives_way_to_the_heading_under_it():
     headings = "<h2>Press Releases</h2><h3>2026</h3><h3>Ministers reaffirm their commitment to market stability</h3>"
 
     assert _title(og="Press Releases", headings=headings) == "Ministers reaffirm their commitment to market stability"
-    assert _title(og="Press Releases", headings=headings, card=TITLE) == TITLE
+    # Заголовок под разделом главнее карточки ленты; карточка нужна, когда под разделом годного заголовка нет.
+    assert _title(og="Press Releases", headings=headings, card=TITLE) == "Ministers reaffirm their commitment to market stability"
+    assert _title(og="Press Releases", headings="<h2>Press Releases</h2><h3>2026</h3>", card=TITLE) == TITLE
 
 
-def test_section_rule_stays_silent_with_a_heading_or_a_real_og_title():
-    headings = f"<h2>Press Releases</h2><h3>{TITLE}</h3>"
+def test_section_rule_stays_silent_with_a_heading_a_real_og_title_or_a_later_section():
+    def silent(og: str, h1: str, headings: str) -> bool:
+        doc = normalize.parse_html(f"<html><body>{headings}</body></html>")
+        return article_page._instead_of_section(doc, og, h1, card_title=TITLE) == ""
 
-    assert _title(og="Press Releases", h1="Ministers meet in Vienna", headings=headings) == "Press Releases"
-    assert _title(og="Ministerial meeting in Vienna today", headings="<h2>Ministerial meeting in Vienna today</h2>"
-                  f"<h3>{TITLE}</h3>") == "Ministerial meeting in Vienna today"
+    assert silent("Press Releases", "Ministers meet in Vienna", f"<h2>Press Releases</h2><h3>{TITLE}</h3>")
+    assert silent("Ministerial meeting in Vienna today", "", f"<h2>Ministerial meeting in Vienna today</h2><h3>{TITLE}</h3>")
+    # Название раздела не первым заголовком: под ним может быть соседняя новость, а не заголовок этой статьи.
+    assert silent("Итоги года", "", f"<h3>{TITLE}</h3><h2>Итоги года</h2><h3>Соседняя новость о буровой установке</h3>")
