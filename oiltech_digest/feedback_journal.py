@@ -21,16 +21,17 @@ from oiltech_digest import (feedback_changes, feedback_journal_applied, feedback
 from oiltech_digest.db import connection, feedback_journal_store, feedback_store, rule_check_store
 from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DECISION, DISMISSED, DONE, IMMEDIATE,
                                               MODIFIED, PENDING, PROPOSAL, RULE_PROPOSAL, SAMPLE_TASK, SET_CHECK, STALE,
-                                              UNDO, UNDONE)
+                                              UNDONE)
 from oiltech_digest.feed_window import MSK
 from oiltech_digest.feedback_review import REVIEW_AUTHOR
 
 logger = logging.getLogger(__name__)
 
 STATUS_RU = {DONE: "сделано", PENDING: "ждёт решения", APPROVED: "согласовано", MODIFIED: "изменено",
-             DISMISSED: "убрано", APPLIED_STATUS: "применено", UNDONE: "отменено", STALE: "устарело"}
+             DISMISSED: "отклонено", APPLIED_STATUS: "применено", UNDONE: "отменено", STALE: "устарело",
+             "refused": "не применено"}
 DECISIONS = {"approve": APPROVED, "modify": MODIFIED, "dismiss": DISMISSED}
-_DECISION_RU = {APPROVED: "Согласовано", MODIFIED: "Изменено", DISMISSED: "Убрано, остаётся в журнале"}
+_DECISION_RU = {APPROVED: "Согласовано", MODIFIED: "Изменено", DISMISSED: "Отклонено, остаётся в журнале"}
 # Оценки, у которых у администратора есть явное действие (#188): «Не тот блок», «Дубль», «Не релевантно».
 _EXPLICIT_VERDICTS = ("wrong_block", "merge_duplicate", "wrong_domain")
 _AWAITS = "Ждёт недельного среза"
@@ -142,8 +143,11 @@ def _shaped(entry: dict[str, Any]) -> dict[str, Any]:
     """Строка по разбору интерфейса: статус словами по тому, что произошло, строка итога, путь только где шагов больше
     двух (иначе его заменяет строка итога)."""
     path = entry.get("path") or []
+    # Устаревшее предложение: причина в строке итога (путь из двух шагов её больше не несёт).
+    stale = next((step["label"] for step in path if entry.get("status") == STALE
+                  and str(step["label"]).startswith("Устарело")), None)
     return {**entry, "status_label": entry.get("status_label") or _status_label(entry),
-            "result": entry.get("result") or _result(entry), "path": path if len(path) > 2 else []}
+            "result": stale or entry.get("result") or _result(entry), "path": path if len(path) > 2 else []}
 
 
 def _status_label(entry: dict[str, Any]) -> str:
@@ -152,12 +156,16 @@ def _status_label(entry: dict[str, Any]) -> str:
             return STATUS_RU.get(entry["status"], entry["status"])
         if entry.get("awaits_slice"):
             return "ждёт среза"
+        if entry.get("read_by_slice"):
+            return "учтено срезом"
         return "в предложении" if entry.get("proposals") else "записано"
     return STATUS_RU.get(entry["status"], entry["status"])
 
 
 def _result(entry: dict[str, Any]) -> str:
     if entry["kind"] == "mark":
+        if entry.get("read_by_slice"):
+            return "Учтено недельным срезом"
         return "; ".join(entry.get("system") or []) or "Записано, карточку не меняет"
     if entry["kind"] == SAMPLE_TASK:
         return f"Публикаций на просмотр: {len(entry.get('publications') or [])}"
@@ -188,11 +196,14 @@ def _mark_entry(row: dict[str, Any], steps: dict[int, list[dict[str, Any]]], pro
         path.append(_step(f"В предложении №{proposal['id']}: {STATUS_RU.get(proposal['status'], proposal['status'])}",
                           None, None))
     # Срез читает записи блока ОС после выката одной формы ОС; путь отметки с явным действием ведёт «сразу».
+    read = False
     if row["signal_id"] and row["is_block"] and not found and not system and not history:
         waits = slice_end is None or row["created_at"] > slice_end
         label = _AWAITS if waits else "Учтено недельным срезом: без предложения"
         path.append(_step(label, None, None))
         system = [label] if waits else []
+        read = not waits
+    acted = _acted(row)
     return {
         "key": f"mark:{row['id']}", "kind": "mark", "id": int(row["id"]), "at": _iso(row["created_at"]),
         "author": row["author"], "role": row["role"], "signal_id": row["signal_id"],
@@ -200,16 +211,40 @@ def _mark_entry(row: dict[str, Any], steps: dict[int, list[dict[str, Any]]], pro
         "status": row["status"], "verdict": row["verdict"], "reason": row["reason"], "comment": row["comment"],
         "corrected_title": row["corrected_title"], "corrected_thesis": row["corrected_thesis"],
         "duplicate_of_signal_id": row["duplicate_of_signal_id"], "applied": row["applied"], "system": system,
-        "awaits_slice": system == [_AWAITS], "path": path, "action_id": row["im_id"],
-        "can_undo": is_admin and row["im_id"] is not None and row["im_status"] == DONE, "proposals": found,
+        "awaits_slice": system == [_AWAITS], "read_by_slice": read, "path": path, "action_id": row["im_id"],
+        # Отменять есть что, только пока на карточке лежит хоть одно изменение строки «сразу».
+        "can_undo": is_admin and row["im_id"] is not None and row["im_status"] == DONE and acted.get("live", False),
+        "proposals": found, **{key: value for key, value in acted.items() if key != "live"},
+        "details": {key: row[key] for key in ("reason", "comment", "corrected_title", "corrected_thesis",
+                                              "duplicate_of_signal_id") if row.get(key)},
     }
+
+
+def _acted(row: dict[str, Any]) -> dict[str, Any]:
+    """Отметка с действием «сразу»: статус и строка итога по тому, что произошло (как во вкладке «Применено
+    автоматически»), а не «сделано» у отметки, по которой ничего не легло."""
+    if not row["im_id"]:
+        return {}
+    details = row["im_details"] or {}
+    changes, refused = details.get("changes") or [], details.get("refused") or []
+    pending = [{"part": one.get("part"), "label": feedback_journal_applied.PART_LABELS.get(one.get("part"), "")}
+               for one in details.get("pending") or []]
+    status = feedback_journal_applied.status_of(row["im_status"], changes, refused, pending)
+    shown = [{"text": feedback_changes.describe(change), "undone": bool(change.get("undone_at"))} for change in changes]
+    return {"status_label": feedback_journal_applied.STATUS_LABELS[status],
+            "result": feedback_journal_applied.result_line(shown, refused, pending),
+            "live": any(not one["undone"] for one in shown)}
 
 
 def _done_at_once(row: dict[str, Any], history: bool) -> list[str]:
     """Что легло на карточку сразу: по строке «сразу»; у правок и явных действий до журнала ОС (строки «сразу» и отмены
     из журнала у них нет): словами."""
     if row["im_id"]:
-        return [feedback_changes.describe(change) for change in (row["im_details"] or {}).get("changes") or []]
+        details = row["im_details"] or {}
+        return ([feedback_changes.describe(change) for change in details.get("changes") or []]
+                + [f"Ждёт: {feedback_journal_applied.PART_LABELS.get(one.get('part'), one.get('part'))}"
+                   for one in details.get("pending") or []]
+                + [f"Не применено: {one.get('label')}: {one.get('reason')}" for one in details.get("refused") or []])
     has_correction = bool((row["corrected_title"] or "").strip() or (row["corrected_thesis"] or "").strip())
     if row["applied"] and has_correction and (history or row["role"] == "admin"):
         return ["Правка легла на карточку сразу (до журнала ОС)"]

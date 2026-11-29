@@ -103,16 +103,17 @@ def test_otbor_rule_check_counts_toward_and_away_and_takes_the_answer_without_th
     model = CheckModel({first: (take, drop), second: (take, take), third: (take, drop), fourth: (drop, take)})
     _check(monkeypatch, model, action_id)
 
-    # «Не релевантно» администратора поменяло решение: ответ без правила считается; у остальных он из принятых.
+    # «Не релевантно» администратора убрало карточку, а решение «Отбора» до уборки лежит в записи уборки (ОС v2: «Шум»
+    # убирает так же): ответ без правила у всех из принятых, прогон без правила не оплачивается.
     assert sorted((call["input"].splitlines()[0], call["with"]) for call in model.calls) == sorted(
-        [(f"Заголовок: {first}", True), (f"Заголовок: {first}", False), (f"Заголовок: {second}", True),
-         (f"Заголовок: {third}", True), (f"Заголовок: {fourth}", True)])
+        [(f"Заголовок: {first}", True), (f"Заголовок: {second}", True), (f"Заголовок: {third}", True),
+         (f"Заголовок: {fourth}", True)])
     assert all("Правила эксперта" not in call["instructions"] for call in model.calls if not call["with"])
     check = _entry(admin, action_id)["check"]
     assert (check["status"], check["rows"], check["toward"], check["away"], check["unchanged"]) == (
         "done", 4, 2, 1, 1)
     assert (check["advice"], check["little_data"], check["baseline"]) == (
-        "согласовать", False, {"accepted": 3, "computed": 1})
+        "согласовать", False, {"accepted": 4, "computed": 0})
     assert {sample["direction"] for sample in check["samples"]} == {"toward", "away"}
     assert _entry(admin, action_id)["confirm_reasons"] == []
     usage = _usage("rule_check")
@@ -298,7 +299,7 @@ def test_seeded_stage_hints_proposal_is_first_in_the_journal_and_the_scheduler_c
     [seed] = rows
     assert (seed["rule"]["agent"], seed["rule"]["step"], seed["status"]) == ("card", "maturity", "pending")
     assert seed["rule"]["text"].startswith("«expected to contribute» значит ожидаемый, не подтверждённый эффект")
-    assert seed["path"][0]["label"].startswith("Предложено: три подсказки толкования")
+    assert seed["seed"].startswith("три подсказки толкования")
     assert seed["check"] is None
 
     rule_check.scheduler_step(datetime.now(MSK), monthly=False)

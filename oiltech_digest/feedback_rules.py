@@ -181,7 +181,7 @@ def entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: list[dict
     for step in own_steps:
         step_details = step["details"] or {}
         if step["kind"] == DECISION:
-            label = {APPROVED: "Согласовано", MODIFIED: "Изменено", DISMISSED: "Убрано, остаётся в журнале"}.get(
+            label = {APPROVED: "Согласовано", MODIFIED: "Изменено", DISMISSED: "Отклонено, остаётся в журнале"}.get(
                 step["status"], step["status"])
             if step_details.get("confirmed"):
                 label += " с отдельным подтверждением (" + "; ".join(step_details["confirmed"]) + ")"

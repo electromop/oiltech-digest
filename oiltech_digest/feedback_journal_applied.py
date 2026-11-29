@@ -30,7 +30,7 @@ EDIT_KINDS: dict[str, tuple[str, ...]] = {
 EDIT_LABELS = {"removal": "Уборка", "category": "Категория", "merge": "Склейка", "scores": "Баллы", "text": "Текст",
                "attributes": "Атрибуты", "return": "Возврат"}
 STATUS_LABELS = {"applied": "применено", "undone": "отменено", "refused": "не применено", "pending": "ждёт агента"}
-_PART_LABELS = {"fit": "подгонка текста «Сутью и переводом»", "scores": "пересчёт баллов «Карточкой»",
+PART_LABELS = {"fit": "подгонка текста «Сутью и переводом»", "scores": "пересчёт баллов «Карточкой»",
                 "agent": "перенос атрибутов агентом ОС"}
 _ROLE_RU = {"admin": "администратор", "user": "участник"}
 
@@ -48,7 +48,7 @@ def entry(row: dict[str, Any], *, is_admin: bool) -> dict[str, Any]:
     details = row["details"] or {}
     changes = list(details.get("changes") or [])
     refused = [dict(one) for one in details.get("refused") or []]
-    pending = [{"part": one.get("part"), "label": _PART_LABELS.get(one.get("part"), one.get("part"))}
+    pending = [{"part": one.get("part"), "label": PART_LABELS.get(one.get("part"), one.get("part"))}
                for one in details.get("pending") or []]
     status = status_of(row["status"], changes, refused, pending)
     shown = [_change(index, change) for index, change in enumerate(changes)]

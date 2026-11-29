@@ -3,19 +3,21 @@ import type { JournalChange, JournalEntry, ProposalDecision, RuleDecisionExtra }
 import { verdictName } from "../signals/SignalFeedbackForm";
 import { CheckSummary, RuleSummary } from "./RuleProposalView";
 
-// Строка журнала ОС (#189): когда, кто, что пришло, что система сделала или предлагает, статус и путь действия.
-// Кнопки решений, отмены и закрытия задачи сервер разрешает только администратору: экран показывает их по флагам
-// строки (can_decide, can_undo, can_close).
+// Строка журнала ОС (#189; ОС v2 #220, разбор интерфейса строки): первым заголовок карточки ссылкой в витрину, под ним
+// мета (время, кто, витрина), одна строка итога, статус по тому, что произошло; тексты отметки свёрнуты под
+// «Обоснование и рекомендации» с превью. Кнопки решений, отмены и закрытия задачи сервер разрешает только
+// администратору: экран показывает их по флагам строки (can_decide, undo, can_close, can_rollback).
 
 export const STATUS_LABELS: Record<string, string> = {
   done: "сделано",
   pending: "ждёт решения",
   approved: "согласовано",
   modified: "изменено",
-  dismissed: "убрано",
+  dismissed: "отклонено",
   applied: "применено",
   undone: "отменено",
   stale: "устарело",
+  refused: "не применено",
 };
 
 export const AGENT_LABELS: Record<string, string> = {
@@ -51,7 +53,17 @@ const STATUS_TONE: Record<string, string> = {
   dismissed: "muted",
   undone: "muted",
   stale: "muted",
+  refused: "warn",
 };
+
+const DETAIL_LABELS: Array<[keyof NonNullable<JournalEntry["details"]>, string]> = [
+  ["reason", "Обоснование оценки"],
+  ["comment", "Рекомендации AI-агенту"],
+  ["corrected_title", "Рекомендуемый заголовок"],
+  ["corrected_thesis", "Рекомендуемая суть"],
+];
+
+const LAYER_LABELS: Record<string, string> = { title: "Заголовок", summary: "Суть" };
 
 type Props = {
   entry: JournalEntry;
@@ -59,7 +71,7 @@ type Props = {
   busy: boolean;
   onDecide: (entry: JournalEntry, decision: ProposalDecision, changes?: Array<{ field: string; value: string }>,
     extra?: RuleDecisionExtra) => void;
-  onUndo: (entry: JournalEntry) => void;
+  onUndo: (entry: JournalEntry, change?: number) => void;
   onClose: (entry: JournalEntry) => void;
   onRollback?: (entry: JournalEntry) => void;
   onRecheck?: (entry: JournalEntry) => void;
@@ -72,24 +84,43 @@ export function formatMoment(value: string | null | undefined): string {
     hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow" });
 }
 
-// Статус строки словами: у отметки участника «ждёт решения» значит, что её ещё не прочёл недельный срез.
+// Карточка в витрине: бизнес на бизнес-ленте, остальное на технологическом радаре; витрина ищет её по номеру.
+export function cardHref(entry: Pick<JournalEntry, "signal_id" | "showcase">): string {
+  const screen = entry.showcase === "business" ? "business-feed" : "signal-radar";
+  return `?screen=${screen}&q=${encodeURIComponent(`#${entry.signal_id}`)}`;
+}
+
+function entryName(entry: JournalEntry): string {
+  if (entry.signal_id) return entry.signal_title || `Карточка №${entry.signal_id}`;
+  return `${KIND_LABELS[entry.kind]} №${entry.id}`;
+}
+
+// Статус строки словами: что произошло на самом деле (сервер пишет его по вкладке), иначе по статусу действия.
 function statusLabel(entry: JournalEntry): string {
-  if (entry.kind === "mark" && entry.status === "pending") return "ждёт среза";
-  return STATUS_LABELS[entry.status] ?? entry.status;
+  return entry.status_label || STATUS_LABELS[entry.status] || entry.status;
 }
 
 export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, onClose, onRollback, onRecheck }: Props) {
+  const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [wording, setWording] = useState<Record<string, string>>({});
   // Предложение правила (#190): новая формулировка и шаг отдельного подтверждения (мало данных, перевес «от эталона»).
   const [ruleText, setRuleText] = useState("");
   const [confirming, setConfirming] = useState<null | { decision: ProposalDecision; text?: string }>(null);
+  const [askRollback, setAskRollback] = useState(false);
   const isRule = entry.kind === "rule_proposal";
   const reasons = entry.confirm_reasons ?? [];
+  const meta = [formatMoment(entry.at), [entry.role_label, entry.author].filter(Boolean).join(" "),
+    entry.showcase ? SHOWCASE_LABELS[entry.showcase] ?? entry.showcase : null,
+    entry.signal_id ? `${KIND_LABELS[entry.kind].toLowerCase()} №${entry.event_id ?? entry.id}` : null]
+    .filter(Boolean).join(" · ");
+  const preview = DETAIL_LABELS.map(([key]) => entry.details?.[key]).find(Boolean) as string | undefined;
+  const hasDetails = Boolean(preview || entry.details?.attributes_json || entry.refused?.length
+    || entry.basis?.length || entry.reactions?.length || (entry.changes ?? []).some((change) => change.layers));
 
   function startEdit() {
     if (isRule) setRuleText(entry.rule?.text ?? "");
-    else setWording(Object.fromEntries((entry.changes ?? []).map((change) => [change.field, change.shown])));
+    else setWording(Object.fromEntries((entry.changes ?? []).map((change) => [change.field, change.shown ?? ""])));
     setEditing(true);
   }
 
@@ -121,48 +152,44 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
 
   return (
     <article className={`journalEntry${highlighted ? " journalEntryHighlighted" : ""}`} id={`journal-${entry.key}`}
-      aria-label={`${KIND_LABELS[entry.kind]} №${entry.id}`}>
+      aria-label={entryName(entry)} aria-current={highlighted ? "true" : undefined}>
       <header className="journalEntryHead">
-        <span className="journalKind">{KIND_LABELS[entry.kind]} №{entry.id}</span>
+        <h3 className="journalEntryTitle">
+          {entry.signal_id ? <a href={cardHref(entry)}>{entryName(entry)}</a> : entryName(entry)}
+        </h3>
         <span className={`miniPill ${STATUS_TONE[entry.status] ?? "muted"}`}>{statusLabel(entry)}</span>
-        <span className="metaText">{formatMoment(entry.at)} · {entry.author ?? "без имени"}</span>
-        {entry.signal_id ? (
-          <span className="metaText">
-            Карточка №{entry.signal_id}{entry.signal_title ? `: ${entry.signal_title}` : ""}
-            {entry.showcase ? ` · ${SHOWCASE_LABELS[entry.showcase] ?? entry.showcase}` : ""}
-          </span>
-        ) : null}
-        {entry.agents.length ? (
-          <span className="metaText">{entry.agents.map((agent) => AGENT_LABELS[agent] ?? agent).join(", ")}</span>
-        ) : null}
       </header>
-      <div className="journalEntryBody">
-        <section aria-label="Что пришло">
-          <h3 className="journalLabel">Что пришло</h3>
-          <Incoming entry={entry} />
-        </section>
-        <section aria-label="Что сделала система">
-          <h3 className="journalLabel">
-            {entry.kind === "signal_proposal" || isRule ? "Что предлагает система" : "Что сделала система"}
-          </h3>
-          {editing && isRule ? (
-            <label className="field">
-              <span>Новая формулировка правила</span>
-              <textarea value={ruleText} rows={3} onChange={(event) => setRuleText(event.target.value)} />
-            </label>
-          ) : editing ? <Wording changes={entry.changes ?? []} wording={wording} onChange={setWording} /> : <System entry={entry} />}
-        </section>
-      </div>
-      <ol className="journalPath" aria-label="Путь действия">
-        {entry.path.map((step, index) => (
-          <li key={`${step.label}-${index}`}>
-            {step.label}
-            {step.author || step.at ? (
-              <span className="metaText"> · {[step.author, formatMoment(step.at)].filter(Boolean).join(", ")}</span>
-            ) : null}
-          </li>
-        ))}
-      </ol>
+      <p className="metaText journalEntryMeta">{meta}</p>
+      {highlighted && entry.signal_id ? <p className="journalOpened">Открыто с карточки №{entry.signal_id}</p> : null}
+      {entry.result || entry.verdict ? (
+        <p className="journalEntryResult" aria-label="Итог">
+          {entry.verdict ? <span className="miniPill info">{verdictName(entry.verdict)}</span> : null}
+          {entry.verdict && entry.result ? " " : null}
+          {entry.result}
+        </p>
+      ) : null}
+      <Body entry={entry} editing={editing} wording={wording} onWording={setWording} ruleText={ruleText}
+        onRuleText={setRuleText} />
+      {hasDetails ? (
+        <div className="journalDetails">
+          <button type="button" className="ghostButton compactButton" aria-expanded={open} onClick={() => setOpen(!open)}>
+            Обоснование и рекомендации
+          </button>
+          {open ? <Details entry={entry} /> : preview ? <p className="journalPreview" aria-label="Превью">{preview}</p> : null}
+        </div>
+      ) : null}
+      {entry.path.length ? (
+        <ol className="journalPath" aria-label="Путь действия">
+          {entry.path.map((step, index) => (
+            <li key={`${step.label}-${index}`}>
+              {step.label}
+              {step.author || step.at ? (
+                <span className="metaText"> · {[step.author, formatMoment(step.at)].filter(Boolean).join(", ")}</span>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      ) : null}
       {confirming ? (
         <div className="documentAlert warn" role="alert">
           Нужно отдельное подтверждение: {[...reasons, ...(confirming.decision === "modify"
@@ -175,6 +202,12 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
           </div>
         </div>
       ) : null}
+      {askRollback ? (
+        <RollbackConfirm preview={entry.rollback ?? { agent_label: entry.rule?.agent_label ?? "",
+          from_version: entry.version ?? 0, to_version: Math.max((entry.version ?? 1) - 1, 0), stops: [] }}
+          busy={busy} onCancel={() => setAskRollback(false)}
+          onConfirm={() => { setAskRollback(false); onRollback?.(entry); }} />
+      ) : null}
       <div className="journalActions">
         {entry.can_decide && !editing && !confirming ? (
           <>
@@ -182,7 +215,7 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
               onClick={() => (isRule ? decideRule("approve") : onDecide(entry, "approve"))}>Согласовать</button>
             <button type="button" className="ghostButton compactButton" disabled={busy} onClick={startEdit}>Изменить</button>
             <button type="button" className="ghostButton compactButton" disabled={busy}
-              onClick={() => onDecide(entry, "dismiss")}>Убрать</button>
+              onClick={() => onDecide(entry, "dismiss")}>Отклонить</button>
           </>
         ) : null}
         {editing ? (
@@ -193,7 +226,13 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
             <button type="button" className="ghostButton compactButton" onClick={() => setEditing(false)}>Отмена</button>
           </>
         ) : null}
-        {entry.can_undo ? (
+        {(entry.undo ?? []).map((one) => (
+          <button type="button" className="ghostButton compactButton" disabled={busy} key={one.change}
+            onClick={() => onUndo(entry, one.change)}>
+            {one.label}
+          </button>
+        ))}
+        {entry.can_undo && !entry.undo ? (
           <button type="button" className="ghostButton compactButton" disabled={busy} onClick={() => onUndo(entry)}>
             Отменить
           </button>
@@ -208,9 +247,10 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
             Проверить снова
           </button>
         ) : null}
-        {entry.can_rollback && onRollback ? (
-          <button type="button" className="ghostButton compactButton" disabled={busy} onClick={() => onRollback(entry)}>
-            Откатить версию {entry.version}
+        {entry.can_rollback && onRollback && !askRollback ? (
+          <button type="button" className="ghostButton compactButton dangerButton" disabled={busy}
+            onClick={() => setAskRollback(true)}>
+            Откатить к версии {entry.rollback?.to_version ?? Math.max((entry.version ?? 1) - 1, 0)}
           </button>
         ) : null}
       </div>
@@ -218,43 +258,158 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
   );
 }
 
-function Incoming({ entry }: { entry: JournalEntry }) {
-  if (entry.kind === "mark") {
-    const lines = [
-      entry.verdict ? `Оценка: ${verdictName(entry.verdict)}` : null,
-      entry.reason ? `Обоснование: ${entry.reason}` : null,
-      entry.comment ? `Рекомендации AI-агенту: ${entry.comment}` : null,
-      entry.corrected_title ? `Заголовок: ${entry.corrected_title}` : null,
-      entry.corrected_thesis ? `Суть: ${entry.corrected_thesis}` : null,
-      entry.duplicate_of_signal_id ? `Дубль: главная №${entry.duplicate_of_signal_id}` : null,
-    ].filter(Boolean) as string[];
-    return <ul className="journalLines">{lines.map((line) => <li key={line}>{line}</li>)}</ul>;
+// Подтверждение отката версии набора правил: версия и правила, которые перестанут действовать; вернуть их можно
+// только новым предложением, поэтому кнопка опасного вида.
+export function RollbackConfirm({ preview, busy, onConfirm, onCancel }: {
+  preview: NonNullable<JournalEntry["rollback"]>;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const rules = preview.stops.map((rule) => `№${rule.id}`).join(", ");
+  return (
+    <div className="documentAlert warn journalConfirm" role="alertdialog" aria-label="Подтверждение отката">
+      <p>
+        Откатить {preview.agent_label} к версии {preview.to_version}?{" "}
+        {rules ? `Правила ${rules} перестанут действовать для новых решений, вернуть их можно только новым предложением.`
+          : "Новые решения пойдут по прежней версии набора."}
+      </p>
+      {preview.stops.length ? (
+        <ul className="journalLines">
+          {preview.stops.map((rule) => <li key={rule.id}>№{rule.id}: {rule.text}</li>)}
+        </ul>
+      ) : null}
+      <div className="journalActions">
+        <button type="button" className="ghostButton compactButton dangerButton" disabled={busy} onClick={onConfirm}>
+          Откатить к версии {preview.to_version}
+        </button>
+        <button type="button" className="ghostButton compactButton" onClick={onCancel}>Отмена</button>
+      </div>
+    </div>
+  );
+}
+
+function Body({ entry, editing, wording, onWording, ruleText, onRuleText }: {
+  entry: JournalEntry;
+  editing: boolean;
+  wording: Record<string, string>;
+  onWording: (next: Record<string, string>) => void;
+  ruleText: string;
+  onRuleText: (next: string) => void;
+}) {
+  if (entry.kind === "rule_proposal" && editing) {
+    return (
+      <label className="field">
+        <span>Новая формулировка правила</span>
+        <textarea value={ruleText} rows={3} onChange={(event) => onRuleText(event.target.value)} />
+      </label>
+    );
   }
-  if (entry.kind === "sample_task") {
-    return <p>Случайные публикации, отклонённые «Отбором» за месяц{entry.month ? ` (${entry.month})` : ""}, поровну по темам: {entry.publications?.length ?? 0}.</p>;
-  }
-  if (entry.kind === "immediate") {
-    return <p>Кнопка «Вернуть» в «Отклонённых».</p>;
+  if (editing) return <Wording changes={entry.changes ?? []} wording={wording} onChange={onWording} />;
+  if (entry.kind === "rule_proposal" && entry.rule) {
+    return (
+      <>
+        {entry.seed ? <p className="metaText">{entry.seed}</p> : null}
+        <RuleSummary rule={entry.rule} ruleKind={entry.rule_kind} replaced={entry.replaced} proposed={entry.proposed_rule} />
+        <CheckSummary check={entry.check} />
+      </>
+    );
   }
   if (entry.kind === "set_check") {
-    return <p>Первый понедельник месяца: весь набор правил агента {entry.set_agent_label} против голой инструкции.</p>;
+    return (
+      <>
+        <p className="metaText">Первый понедельник месяца: весь набор правил агента {entry.set_agent_label} против
+          голой инструкции.</p>
+        <CheckSummary check={entry.check} />
+      </>
+    );
   }
-  if (entry.kind === "rule_proposal" && entry.seed) {
-    return <p>{entry.seed}{entry.quote ? <span className="journalQuote"> «{entry.quote}»</span> : null}</p>;
-  }
-  return (
-    <>
-      <ul className="journalLines" aria-label="Основание">
-        {(entry.basis ?? []).map((mark) => (
-          <li key={mark.id}>
-            Отметка №{mark.id} · {mark.author ?? "без имени"}
-            {mark.verdict ? ` · ${verdictName(mark.verdict)}` : ""}
-            {[mark.reason, mark.comment, mark.corrected_title, mark.corrected_thesis].filter(Boolean).map((text) => (
-              <span className="journalQuote" key={String(text)}> «{text}»</span>
-            ))}
+  if (entry.kind === "sample_task") {
+    return (
+      <ul className="journalLines" aria-label="Публикации на просмотр">
+        {(entry.publications ?? []).map((publication) => (
+          <li key={publication.signal_id}>
+            {publication.url ? <a href={publication.url} target="_blank" rel="noreferrer">{publication.title}</a>
+              : publication.title}
+            <span className="metaText"> · {publication.theme}{publication.reason ? ` · ${publication.reason}` : ""}</span>
           </li>
         ))}
       </ul>
+    );
+  }
+  const changes = entry.changes ?? [];
+  if (!changes.length) return null;
+  return (
+    <ul className="journalChangeList" aria-label="Изменения">
+      {changes.map((change, index) => (
+        <li key={`${change.field}-${change.change ?? index}`} className={change.undone ? "journalChangeUndone" : undefined}>
+          <span>{changeText(change)}</span>
+          {change.undone ? <span className="miniPill muted">отменено</span> : null}
+          {change.quote || change.source === "agent" || change.event_ids?.length ? (
+            <span className="metaText journalChangeBasis">
+              {[change.source === "agent" ? "из рекомендаций, перенёс агент ОС" : null,
+                change.quote ? `«${change.quote}»` : null,
+                change.event_ids?.length ? `отметки №${change.event_ids.join(", №")}` : null].filter(Boolean).join(" · ")}
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// Изменение «поле: было → стало»: у строки «Применено автоматически» готовым текстом, у предложения разбора ОС по
+// полям.
+function changeText(change: JournalChange): string {
+  if (change.text) return change.text;
+  return `${change.label ?? change.field}: ${change.previous ?? "не определено"} → ${change.shown ?? ""}`;
+}
+
+function Details({ entry }: { entry: JournalEntry }) {
+  const details = entry.details ?? {};
+  const attributes = Object.entries(details.attributes_json ?? {});
+  const layered = (entry.changes ?? []).filter((change) => change.layers);
+  return (
+    <div className="journalDetailsBody">
+      <dl className="journalTexts">
+        {DETAIL_LABELS.filter(([key]) => details[key]).map(([key, label]) => (
+          <div key={key}>
+            <dt>{label}</dt>
+            <dd>{String(details[key])}</dd>
+          </div>
+        ))}
+        {attributes.length ? (
+          <div>
+            <dt>Атрибуты сигнала</dt>
+            <dd>{attributes.map(([field, value]) => `${field}: ${value}`).join("; ")}</dd>
+          </div>
+        ) : null}
+      </dl>
+      {layered.map((change) => Object.entries(change.layers ?? {}).map(([field, layer]) => (
+        <div className="journalLayers" key={`${change.change}-${field}`} aria-label={`${LAYER_LABELS[field] ?? field}: три слоя`}>
+          <p>Текст человека: {layer.human}</p>
+          <p>Итог подгонки: {layer.fitted}</p>
+          <p>Текст до подгонки: {layer.before || "нет"}</p>
+        </div>
+      )))}
+      {entry.refused?.length ? (
+        <ul className="journalLines" aria-label="Не применено">
+          {entry.refused.map((one, index) => <li key={`${one.field}-${index}`}>{one.label}: {one.reason}</li>)}
+        </ul>
+      ) : null}
+      {entry.basis?.length ? (
+        <ul className="journalLines" aria-label="Основание">
+          {entry.basis.map((mark) => (
+            <li key={mark.id}>
+              Отметка №{mark.id} · {mark.author ?? "без имени"}
+              {mark.verdict ? ` · ${verdictName(mark.verdict)}` : ""}
+              {[mark.reason, mark.comment, mark.corrected_title, mark.corrected_thesis].filter(Boolean).map((text) => (
+                <span className="journalQuote" key={String(text)}> «{text}»</span>
+              ))}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {/* Отклики потребителя выпуска (#200): отдельным списком рядом с отметками. */}
       {entry.reactions?.length ? (
         <ul className="journalLines" aria-label="Отклики потребителя">
@@ -263,59 +418,7 @@ function Incoming({ entry }: { entry: JournalEntry }) {
           ))}
         </ul>
       ) : null}
-    </>
-  );
-}
-
-function System({ entry }: { entry: JournalEntry }) {
-  if (entry.kind === "mark" || entry.kind === "immediate") {
-    return entry.system?.length
-      ? <ul className="journalLines">{entry.system.map((line) => <li key={line}>{line}</li>)}</ul>
-      : <p className="metaText">Записано, карточку не меняет.</p>;
-  }
-  if (entry.kind === "rule_proposal" && entry.rule) {
-    return (
-      <>
-        <RuleSummary rule={entry.rule} ruleKind={entry.rule_kind} replaced={entry.replaced} proposed={entry.proposed_rule} />
-        <CheckSummary check={entry.check} />
-      </>
-    );
-  }
-  if (entry.kind === "set_check") {
-    return <CheckSummary check={entry.check} />;
-  }
-  if (entry.kind === "sample_task") {
-    return (
-      <ul className="journalLines" aria-label="Публикации на просмотр">
-        {(entry.publications ?? []).map((publication) => (
-          <li key={publication.signal_id}>
-            {publication.url ? <a href={publication.url} target="_blank" rel="noreferrer">{publication.title}</a> : publication.title}
-            <span className="metaText"> · {publication.theme}{publication.reason ? ` · ${publication.reason}` : ""}</span>
-          </li>
-        ))}
-      </ul>
-    );
-  }
-  const proposed = new Map((entry.proposed_changes ?? []).map((change) => [change.field, change.shown]));
-  return (
-    <table className="journalChanges">
-      <thead><tr><th>Поле</th><th>Было</th><th>Станет</th><th>Цитата</th></tr></thead>
-      <tbody>
-        {(entry.changes ?? []).map((change) => (
-          <tr key={change.field}>
-            <td>{change.label}</td>
-            <td>{change.previous ?? "не определено"}</td>
-            <td>
-              {change.shown}
-              {proposed.has(change.field) && proposed.get(change.field) !== change.shown ? (
-                <span className="metaText"> (разбор ОС предлагал: {proposed.get(change.field)})</span>
-              ) : null}
-            </td>
-            <td>{change.quote ? `«${change.quote}»` : ""}{change.event_ids.length ? ` (отметки №${change.event_ids.join(", №")})` : ""}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    </div>
   );
 }
 
@@ -325,7 +428,7 @@ function Wording({ changes, wording, onChange }: { changes: JournalChange[]; wor
     <div className="journalWording">
       {changes.map((change) => (
         <label className="field" key={change.field}>
-          <span>{change.label}</span>
+          <span>{change.label ?? change.field}</span>
           {change.field === "summary" ? (
             <textarea value={wording[change.field] ?? ""} rows={4}
               onChange={(event) => onChange({ ...wording, [change.field]: event.target.value })} />

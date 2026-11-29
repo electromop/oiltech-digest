@@ -54,8 +54,9 @@ def test_card_without_links_is_hidden_and_human_corrections_survive_rediscovery(
     shown = _signal("shown", "Модельный заголовок", url="https://example.com/shown")
     empty = _signal("empty", "Карточка без ссылок")
 
-    _admin_mark(admin, {"signal_id": shown, "signal_title": "Модельный заголовок",
-                        "corrected_title": "Заголовок от эксперта", "corrected_thesis": "Суть от эксперта"})
+    # Правка людей (итог подгонки текста администратора или правка материала выпуска): запись правки поверх текста модели.
+    repository.record_signal_feedback_event(None, "comment_added", signal_id=shown, user_id=admin,
+                                            corrected_title="Заголовок от эксперта", corrected_thesis="Суть от эксперта")
     # Прогон радара находит ту же карточку снова и переписывает её текст моделью.
     repository.upsert_signal(
         {"signal_key": "shown", "title": "Новый текст модели", "title_ru": "Новый текст модели", "theme": THEME,
@@ -85,7 +86,7 @@ def test_listing_marks_themes_outside_customer_topics(isolated_db):
     assert rows[early]["theme_is_topic"] is False
 
 
-def test_duplicate_verdict_spares_card_chosen_for_the_issue(isolated_db):
+def test_duplicate_verdict_keeps_the_card_chosen_for_the_issue_as_the_main_one(isolated_db):
     admin = _user("admin")
     main = _signal("m", "ZenaTech: дроны", url="https://example.com/m")
     chosen = _signal("c", "ZenaTech дроны для инспекций", url="https://example.com/c")
@@ -94,9 +95,10 @@ def test_duplicate_verdict_spares_card_chosen_for_the_issue(isolated_db):
     result = _admin_mark(admin, {"signal_id": chosen, "signal_title": "ZenaTech дроны", "verdict": "merge_duplicate",
                                  "duplicate_of_signal_id": main})
 
-    # Выбранная в выпуск карточка не исчезает с экрана, оставаясь в выпуске; ответ говорит почему.
-    assert result["merged"] is False and "выбрана «в дайджест»" in result["merge_refused"]
-    assert chosen in {row["id"] for row in repository.list_signals(limit=50)}
+    # Выбранная в выпуск карточка не исчезает с экрана: главной становится она (ОС v2), другая уходит в неё.
+    assert (result["merged"], result["merged_into"], result["merged_signal"]) == (True, chosen, main)
+    listed = {row["id"] for row in repository.list_signals(limit=50)}
+    assert (chosen in listed, main in listed) == (True, False)
 
 
 def test_hidden_duplicate_does_not_enter_the_issue(isolated_db):

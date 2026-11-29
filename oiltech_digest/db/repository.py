@@ -4304,10 +4304,11 @@ def monthly_ai_cost(months: int = 6) -> list[dict]:
                    -- Радар: отдельной строкой от ленты той же модели (стадии radar_*), агенты
                    -- «Карточка сигнала» (#96), «Отбор» (#130), баллы «Карточки» (#132), разбор ОС (#189) и
                    -- автопроверка правил эксперта (#190): своими.
-                   -- Сбор LinkedIn через Apify тоже своей строкой: это не ИИ, но тоже расход платформы.
+                   -- Сбор LinkedIn через Apify тоже своей строкой: это не ИИ, но тоже расход платформы. ОС v2
+                   -- (#220): агент ОС по отметке и подгонка текста человека своими строками.
                    CASE WHEN stage LIKE 'radar\\_%%' THEN 'radar'
                         WHEN stage IN ('signal_card', 'otbor', 'signal_scores', 'feedback_review', 'rule_check',
-                                       'linkedin_apify')
+                                       'linkedin_apify', 'feedback_mark', 'text_fit')
                         THEN stage
                         ELSE 'feed' END AS area,
                    count(*) AS runs,

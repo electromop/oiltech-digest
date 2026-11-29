@@ -248,14 +248,15 @@ def _settle_values(signal_id: int, row: dict[str, Any], chosen: dict[str, Any],
     card = feedback_store.review_cards([signal_id]).get(signal_id) or {}
     accepted: dict[int, dict[str, str]] = {}
     for field, (human, event_id) in chosen["texts"].items():
-        if event_id not in taken:
-            continue
-        answer = (row.get(field) or {}).get("answer")
-        text, problem = (None, closed) if closed else checked(field, answer, human, publication)
+        # Более ранние отметки того же поля: в работу идёт текст последней (в этой задаче или в следующей).
         for other in taken:
             mark = chosen["marks"].get(other) or {}
             if other != event_id and str(mark.get(dict(_FIELDS)[field]) or "").strip():
                 refused.setdefault(other, []).append(_refused(field, f"подогнан текст более поздней отметки №{event_id}"))
+        if event_id not in taken:
+            continue
+        answer = (row.get(field) or {}).get("answer")
+        text, problem = (None, closed) if closed else checked(field, answer, human, publication)
         if problem:
             refused.setdefault(event_id, []).append(_refused(field, problem))
             continue

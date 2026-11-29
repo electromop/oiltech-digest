@@ -1565,8 +1565,12 @@ def signal_card_dictionaries(user: dict[str, Any] = Depends(require_user)) -> di
     from oiltech_digest.otbor_answer import return_choices
     from oiltech_digest.otbor_pack_format import load_dictionaries
 
+    from oiltech_digest import signal_themes
+
     return {**signal_card_filters.screen_dictionaries(), "otbor_return": return_choices(load_dictionaries()),
-            "collected_via": collection_methods.choices()}
+            "collected_via": collection_methods.choices(),
+            # Темы радара: значения поля формы ОС «Атрибуты сигнала» (ОС v2).
+            "themes": signal_themes.names(repository.list_enabled_tags())}
 
 
 def _guard_hidden_radar(filters: dict[str, Any], user: dict[str, Any]) -> None:

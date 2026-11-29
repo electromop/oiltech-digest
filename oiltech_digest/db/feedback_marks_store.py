@@ -78,16 +78,17 @@ def settle(action_id: int, part: str, *, changes: Sequence[dict[str, Any]] = (),
     return True
 
 
-def count_attempt(action_ids: Sequence[int], part: str, *, conn) -> None:
-    """Поставлена задача модели за этой частью: попытка +1 (после двух отказ «модель не ответила»)."""
+def count_attempt(action_ids: Sequence[int], part: str, *, conn, reset: bool = False) -> None:
+    """Поставлена задача модели за этой частью: попытка +1 (после двух отказ «задача не выполнена»); reset: попытки с
+    нуля (задачи падали из-за старой сборки NL, модель их не видела)."""
     for action_id in sorted({int(one) for one in action_ids}):
         row = conn.cursor(row_factory=dict_row).execute(
             "SELECT details FROM feedback_actions WHERE id = %s FOR UPDATE", (action_id,)).fetchone()
         if row is None:
             continue
         details = dict(row["details"] or {})
-        details["pending"] = [{**one, "attempts": int(one.get("attempts") or 0) + 1} if one.get("part") == part
-                              else one for one in details.get("pending") or []]
+        details["pending"] = [{**one, "attempts": 0 if reset else int(one.get("attempts") or 0) + 1}
+                              if one.get("part") == part else one for one in details.get("pending") or []]
         conn.execute("UPDATE feedback_actions SET details = %s, updated_at = now() WHERE id = %s",
                      (Json(details), action_id))
 
@@ -100,6 +101,17 @@ def unfinished_job(kind: str, signal_id: int, *, mode: str | None = None) -> boo
             " AND payload_json->'signal_ids' @> %s::jsonb AND COALESCE(payload_json->>'mode', '') = %s LIMIT 1",
             (kind, list(_UNFINISHED), TRIGGER, Json([int(signal_id)]), mode or "")).fetchone()
     return row is not None
+
+
+def last_job_error(kind: str, signal_id: int, *, mode: str | None = None) -> str | None:
+    """Причина последней упавшей задачи по отметке этого вида у карточки (сбой модели, старая сборка NL)."""
+    with connection.get_connection() as conn:
+        row = conn.execute(
+            "SELECT error_message FROM background_jobs WHERE kind = %s AND status = 'failed'"
+            " AND payload_json->>'trigger' = %s AND payload_json->'signal_ids' @> %s::jsonb"
+            " AND COALESCE(payload_json->>'mode', '') = %s ORDER BY id DESC LIMIT 1",
+            (kind, TRIGGER, Json([int(signal_id)]), mode or "")).fetchone()
+    return str(row[0])[:300] if row and row[0] else None
 
 
 def calls_last_day() -> int:

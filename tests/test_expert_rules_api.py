@@ -48,6 +48,12 @@ def test_approval_issues_a_new_rule_set_version_and_rollback_makes_the_previous_
     # Откатить можно только действующую версию.
     assert entry(admin, f"action:{first}")["can_rollback"] is False
     assert rollback(admin, first).status_code == 409
+    # Без подтверждения откат не идёт: правила версии перестали бы действовать, вернуть их можно только новым
+    # предложением.
+    assert rollback(admin, second, confirm=False).status_code == 409
+    assert applied["rollback"] == {"agent_label": "«Карточка»", "from_version": 2, "to_version": 1,
+                                   "stops": [{"id": applied["rollback"]["stops"][0]["id"],
+                                              "text": "Обзор рынка одной технологии относится к теме рынка."}]}
 
     response = rollback(admin, second)
     assert response.status_code == 200, response.text
@@ -144,8 +150,9 @@ def test_modify_applies_the_admin_wording_and_a_search_rule_with_free_text_is_re
 
     assert decide(admin, search_rule, "dismiss").json() == {"status": "dismissed"}
     dismissed = entry(admin, f"action:{search_rule}")
-    assert (dismissed["status"], _labels(dismissed)[-1], dismissed["can_decide"]) == (
-        "dismissed", "Убрано, остаётся в журнале", False)
+    # Путь из двух шагов заменяет строка статуса: «отклонено».
+    assert (dismissed["status"], dismissed["status_label"], dismissed["path"], dismissed["can_decide"]) == (
+        "dismissed", "отклонено", [], False)
 
 
 def test_rule_decisions_rollback_and_recheck_are_admin_only_and_the_rules_are_visible_to_all(issue):

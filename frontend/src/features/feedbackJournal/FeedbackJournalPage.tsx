@@ -14,6 +14,7 @@ import {
   type JournalEntry,
   type JournalOverview,
   type JournalPage,
+  type JournalTab,
   type ProposalDecision,
   type RuleDecisionExtra,
 } from "../../api/feedbackJournal";
@@ -22,8 +23,11 @@ import { ContourSettingsPanel } from "./ContourSettingsPanel";
 import { ExpertRulesPanel } from "./ExpertRulesPanel";
 import { AGENT_LABELS, formatMoment, JournalEntryCard, SHOWCASE_LABELS, STATUS_LABELS } from "./JournalEntryCard";
 
-// Вкладка «Обратная связь» (#189, спека #187): журнал ОС по обеим витринам, недельный срез и настройки контура.
-// Ссылка со значка карточки: ?screen=feedback-journal&signal=<номер карточки>&action=<строка журнала>.
+// Вкладка «Обратная связь» (#189; ОС v2 #220): журнал ОС из вкладок. «Применено автоматически»: что отметки
+// администратора сделали с карточкой сразу, с отменой; «Изменение правил агентов»: предложения правил эксперта,
+// проверки наборов, недельный срез и наборы правил; «История»: отметки без действия, прежние предложения по карточке,
+// задачи выборки, настройки контура. Общие фильтры над вкладками: неделя (по умолчанию текущая), витрина, агент,
+// карточка. Ссылка со значка карточки: ?screen=feedback-journal&signal=<номер карточки>&action=<строка журнала>.
 
 type Props = {
   onUnauthorized: () => void;
@@ -31,11 +35,44 @@ type Props = {
   isAdmin?: boolean;
 };
 
-type Filters = { status: string; showcase: string; agent: string; author: string; signal: string };
+const TABS: Array<{ key: JournalTab; label: string }> = [
+  { key: "applied", label: "Применено автоматически" },
+  { key: "rules", label: "Изменение правил агентов" },
+  { key: "history", label: "История" },
+];
+
+// Вид правки у вкладки «Применено автоматически» (сервер: feedback_journal_applied.EDIT_KINDS).
+const EDIT_LABELS: Record<string, string> = {
+  removal: "Уборка", category: "Категория", merge: "Склейка", scores: "Баллы", text: "Текст", attributes: "Атрибуты",
+  return: "Возврат",
+};
+const WEEKS_BACK = 8;
+
+type Filters = {
+  week: string;
+  showcase: string;
+  agent: string;
+  q: string;
+  edit: string;
+  undone: boolean;
+  status: string;
+  author: string;
+};
+
+const EMPTY_FILTERS: Filters = { week: "", showcase: "", agent: "", q: "", edit: "", undone: false, status: "",
+  author: "" };
 
 function filtersFromUrl(): Filters {
   const params = new URLSearchParams(window.location.search);
-  return { status: "", showcase: "", agent: "", author: "", signal: params.get("signal") ?? "" };
+  return { ...EMPTY_FILTERS, q: params.get("signal") ?? "" };
+}
+
+function tabFromUrl(): JournalTab {
+  const params = new URLSearchParams(window.location.search);
+  const tab = params.get("tab");
+  if (tab === "applied" || tab === "rules" || tab === "history") return tab;
+  // Значок карточки ведёт к прежнему предложению по карточке: оно лежит в «Истории».
+  return params.get("action") ? "history" : "applied";
 }
 
 function actionFromUrl(): string | null {
@@ -43,14 +80,56 @@ function actionFromUrl(): string | null {
   return action ? `action:${action}` : null;
 }
 
+// Недели для фильтра: текущая и прошлые, с понедельника по воскресенье по Москве; значение: понедельник ГГГГ-ММ-ДД.
+function weekOptions(today = new Date()): Array<{ value: string; label: string }> {
+  const moscow = new Date(today.toLocaleString("en-US", { timeZone: "Europe/Moscow" }));
+  const monday = new Date(moscow);
+  monday.setDate(moscow.getDate() - ((moscow.getDay() + 6) % 7));
+  const short = (day: Date) => `${String(day.getDate()).padStart(2, "0")}.${String(day.getMonth() + 1).padStart(2, "0")}`;
+  const iso = (day: Date) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+  const options = [];
+  for (let back = 0; back < WEEKS_BACK; back += 1) {
+    const start = new Date(monday);
+    start.setDate(monday.getDate() - 7 * back);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 6);
+    options.push({ value: back === 0 ? "" : iso(start), label: `${back === 0 ? "Текущая: " : ""}с ${short(start)} по ${short(end)}` });
+  }
+  return [...options, { value: "all", label: "Все недели" }];
+}
+
+function dayMonth(value: string): string {
+  const [, month, day] = value.split("-");
+  return `${day}.${month}`;
+}
+
+// Пустой результат называет неделю и фильтры: «За неделю с 23.11 по 29.11 по фильтрам «Бизнес-лента», «Баллы» ничего
+// нет.»
+function emptyText(page: JournalPage | null, filters: Filters, tab: JournalTab): string {
+  const names = [
+    filters.showcase ? SHOWCASE_LABELS[filters.showcase] : null,
+    filters.agent ? AGENT_LABELS[filters.agent] : null,
+    filters.q ? filters.q : null,
+    tab === "applied" && filters.edit ? EDIT_LABELS[filters.edit] : null,
+    tab !== "applied" && filters.status ? STATUS_LABELS[filters.status] : null,
+    tab === "history" && filters.author ? filters.author : null,
+  ].filter(Boolean).map((name) => `«${String(name).replace(/^[«"]|[»"]$/g, "")}»`);
+  const week = page?.week ? `За неделю с ${dayMonth(page.week.start)} по ${dayMonth(page.week.end)}` : "За все недели";
+  return `${week}${names.length ? ` по фильтрам ${names.join(", ")}` : ""} ничего нет.`;
+}
+
 export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false }: Props) {
+  const [tab, setTab] = useState<JournalTab>(tabFromUrl);
   const [filters, setFilters] = useState<Filters>(filtersFromUrl);
+  // Слова карточки уходят в запрос не на каждую букву.
+  const [query, setQuery] = useState(filters.q);
   const [page, setPage] = useState<JournalPage | null>(null);
   const [overview, setOverview] = useState<JournalOverview | null>(null);
   const [rules, setRules] = useState<ExpertRulesOverview | null>(null);
   const [closed, setClosed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const highlighted = useMemo(actionFromUrl, []);
+  const weeks = useMemo(() => weekOptions(), []);
 
   function handleError(error: unknown) {
     if (error instanceof ApiError && error.status === 401) {
@@ -60,12 +139,25 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
     showToast(error instanceof Error ? error.message : "Не удалось выполнить запрос", "error");
   }
 
-  // Перечитать журнал и срез: при смене фильтров и после действия; от обработчиков App не зависит, иначе каждая
-  // перерисовка App (тост) перечитывала бы журнал.
+  useEffect(() => {
+    if (query === filters.q) return undefined;
+    const timer = window.setTimeout(() => setFilters((current) => ({ ...current, q: query })), 300);
+    return () => window.clearTimeout(timer);
+  }, [query, filters.q]);
+
+  // Перечитать вкладку и срез: при смене вкладки и фильтров и после действия; от обработчиков App не зависит, иначе
+  // каждая перерисовка App (тост) перечитывала бы журнал.
   const reload = useCallback(async () => {
     try {
       const [loaded, state, agents] = await Promise.all([
-        listJournal({ ...filters, signal_id: filters.signal ? Number(filters.signal) : undefined, limit: 200 }),
+        listJournal({
+          tab, week: filters.week || undefined, showcase: filters.showcase || undefined,
+          agent: filters.agent || undefined, q: filters.q.trim() || undefined,
+          edit: tab === "applied" ? filters.edit || undefined : undefined,
+          undone: tab === "applied" && filters.undone,
+          status: tab !== "applied" ? filters.status || undefined : undefined,
+          author: tab === "history" ? filters.author || undefined : undefined, limit: 200,
+        }),
         journalOverview(),
         listExpertRules(),
       ]);
@@ -78,7 +170,7 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
       else handleError(error);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters]);
+  }, [tab, filters]);
 
   useEffect(() => { void reload(); }, [reload]);
 
@@ -86,11 +178,11 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
     if (highlighted && page) document.getElementById(`journal-${highlighted}`)?.scrollIntoView?.({ block: "center" });
   }, [highlighted, page]);
 
-  async function act(run: () => Promise<unknown>, done: string) {
+  async function act<T>(run: () => Promise<T>, done: string | ((result: T) => string)) {
     setBusy(true);
     try {
-      await run();
-      showToast(done, "default");
+      const result = await run();
+      showToast(typeof done === "string" ? done : done(result), "default");
       await reload();
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
@@ -111,13 +203,28 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
       approve: rule ? "Согласовано: система выпустила новую версию набора правил агента"
         : "Согласовано: система применила улучшение",
       modify: rule ? "Новая формулировка правила согласована" : "Новая формулировка применена",
-      dismiss: "Предложение убрано, остаётся в журнале",
+      dismiss: "Предложение отклонено, остаётся в журнале",
     }[decision];
     void act(() => decideProposal(entry.id, decision, changes, extra), done);
   }
 
   function rollback(proposalId: number) {
     void act(() => rollbackRule(proposalId), "Откат: действует прежняя версия набора правил");
+  }
+
+  function undo(entry: JournalEntry, change?: number) {
+    const actionId = entry.kind === "mark" ? Number(entry.action_id) : entry.id;
+    void act(() => undoAction(actionId, change),
+      (result) => `Отменено: ${result.consequence || "карточка в прежнем состоянии"}`);
+  }
+
+  function patch(next: Partial<Filters>) {
+    setFilters((current) => ({ ...current, ...next }));
+  }
+
+  function reset() {
+    setQuery("");
+    setFilters(EMPTY_FILTERS);
   }
 
   const authors = page?.authors ?? [];
@@ -138,53 +245,33 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
       <header className="screenHeader">
         <div>
           <h1>Обратная связь</h1>
-          <p>Журнал ОС обеих витрин: каждая отметка и что с ней сделала или предлагает система.</p>
+          <p>Журнал ОС обеих витрин: что отметки сделали с карточкой сразу, что предлагают агентам и что было раньше.</p>
         </div>
       </header>
 
-      <section className="panel" aria-label="Недельный срез">
-        <div className="panelHeader">
-          <h2>Недельный срез</h2>
-          {overview?.can_collect ? (
-            <div className="panelActions">
-              <button type="button" className="primaryButton compactButton" disabled={busy || overview.running}
-                onClick={() => void act(collectNow, "Срез запущен: предложения появятся в журнале")}>
-                {overview.running ? "Срез идёт…" : "Собрать сейчас"}
-              </button>
-            </div>
-          ) : null}
-        </div>
-        {overview ? (
-          <div className="journalOverview">
-            <p>Следующий срез по расписанию: {formatMoment(overview.next_slice_at)} (МСК).</p>
-            {lastSlice ? (
-              <p className="metaText">
-                Последний срез №{lastSlice.id}: {lastSlice.status === "done" ? "выполнен" : lastSlice.status === "running"
-                  ? "идёт" : lastSlice.status === "postponed" ? "отложен" : "не выполнен"}, сигналов {lastSlice.signals},
-                {" "}предложений {lastSlice.proposals}{lastSlice.note ? `; ${lastSlice.note}` : ""}.
-              </p>
-            ) : null}
-            <p className="metaText">
-              Расход контура ОС (разбор и автопроверка) в этом месяце: ${overview.month_spend_usd.toFixed(2)} из
-              {" "}${overview.ceiling_usd.toFixed(2)}.
-            </p>
-            {overview.warning ? <div className="documentAlert warn" role="alert">{overview.warning}</div> : null}
-          </div>
-        ) : null}
-      </section>
+      <div className="viewTabs journalTabs" role="tablist" aria-label="Вкладки журнала ОС">
+        {TABS.map((one) => {
+          const count = page?.counts?.[one.key] ?? 0;
+          return (
+            <button key={one.key} type="button" role="tab" aria-selected={tab === one.key}
+              className={tab === one.key ? "primaryButton" : "ghostButton"} onClick={() => setTab(one.key)}>
+              {one.label}{count ? <span className="journalTabCount">{` ${count}`}</span> : null}
+            </button>
+          );
+        })}
+      </div>
 
       <section className="panel" aria-label="Журнал ОС">
         <div className="jobsFilters">
           <label className="field">
-            <span>Статус</span>
-            <select value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}>
-              <option value="">Все</option>
-              {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            <span>Неделя</span>
+            <select value={filters.week} onChange={(event) => patch({ week: event.target.value })}>
+              {weeks.map((week) => <option key={week.value || "current"} value={week.value}>{week.label}</option>)}
             </select>
           </label>
           <label className="field">
             <span>Витрина</span>
-            <select value={filters.showcase} onChange={(event) => setFilters({ ...filters, showcase: event.target.value })}>
+            <select value={filters.showcase} onChange={(event) => patch({ showcase: event.target.value })}>
               <option value="">Обе</option>
               <option value="business">{SHOWCASE_LABELS.business}</option>
               <option value="technology">{SHOWCASE_LABELS.technology}</option>
@@ -192,32 +279,62 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
           </label>
           <label className="field">
             <span>Агент</span>
-            <select value={filters.agent} onChange={(event) => setFilters({ ...filters, agent: event.target.value })}>
+            <select value={filters.agent} onChange={(event) => patch({ agent: event.target.value })}>
               <option value="">Все</option>
               {Object.entries(AGENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
           <label className="field">
-            <span>Автор</span>
-            <select value={filters.author} onChange={(event) => setFilters({ ...filters, author: event.target.value })}>
-              <option value="">Все</option>
-              {authors.map((author) => <option key={author} value={author}>{author}</option>)}
-            </select>
+            <span>Карточка</span>
+            <input value={query} placeholder="номер или слова заголовка" onChange={(event) => setQuery(event.target.value)} />
           </label>
-          <label className="field">
-            <span>Карточка №</span>
-            <input inputMode="numeric" value={filters.signal}
-              onChange={(event) => setFilters({ ...filters, signal: event.target.value.replace(/\D/g, "") })} />
-          </label>
+          {tab === "applied" ? (
+            <>
+              <label className="field">
+                <span>Вид правки</span>
+                <select value={filters.edit} onChange={(event) => patch({ edit: event.target.value })}>
+                  <option value="">Все</option>
+                  {Object.entries(EDIT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+              <label className="checkboxField">
+                <input type="checkbox" checked={filters.undone} onChange={(event) => patch({ undone: event.target.checked })} />
+                <span>Показать отменённые</span>
+              </label>
+            </>
+          ) : (
+            <label className="field">
+              <span>Статус</span>
+              <select value={filters.status} onChange={(event) => patch({ status: event.target.value })}>
+                <option value="">Все</option>
+                {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          )}
+          {tab === "history" ? (
+            <label className="field">
+              <span>Автор</span>
+              <select value={filters.author} onChange={(event) => patch({ author: event.target.value })}>
+                <option value="">Все</option>
+                {authors.map((author) => <option key={author} value={author}>{author}</option>)}
+              </select>
+            </label>
+          ) : null}
         </div>
+        {tab === "applied" && overview?.marks_warning ? (
+          <div className="documentAlert warn" role="alert">{overview.marks_warning}</div>
+        ) : null}
         {page === null ? <SkeletonList rows={4} label="Загружаем журнал ОС" /> : null}
-        {page !== null && entries.length === 0 ? <div className="emptyState">По этим фильтрам в журнале пусто.</div> : null}
+        {page !== null && entries.length === 0 ? (
+          <div className="emptyState">
+            <p>{emptyText(page, filters, tab)}</p>
+            <button type="button" className="ghostButton compactButton" onClick={reset}>Сбросить фильтры</button>
+          </div>
+        ) : null}
         <div className="journalList">
           {entries.map((entry) => (
             <JournalEntryCard key={entry.key} entry={entry} highlighted={entry.key === highlighted} busy={busy}
-              onDecide={decide}
-              onUndo={(one) => void act(() => undoAction(one.kind === "mark" ? Number(one.action_id) : one.id),
-                "Отменено: карточка в прежнем состоянии")}
+              onDecide={decide} onUndo={undo}
               onClose={(one) => void act(() => closeTask(one.id), "Задача выборки закрыта")}
               onRollback={(one) => rollback(one.id)}
               onRecheck={(one) => void act(() => recheckRule(one.id), "Автопроверка поставлена: итог появится в журнале")} />
@@ -225,9 +342,44 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
         </div>
       </section>
 
-      <ExpertRulesPanel rules={rules} busy={busy} onRollback={rollback} />
+      {tab === "rules" ? (
+        <>
+          <section className="panel" aria-label="Недельный срез">
+            <div className="panelHeader">
+              <h2>Недельный срез</h2>
+              {overview?.can_collect ? (
+                <div className="panelActions">
+                  <button type="button" className="primaryButton compactButton" disabled={busy || overview.running}
+                    onClick={() => void act(collectNow, "Срез запущен: предложения появятся в журнале")}>
+                    {overview.running ? "Срез идёт…" : "Собрать сейчас"}
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            {overview ? (
+              <div className="journalOverview">
+                <p>Следующий срез по расписанию: {formatMoment(overview.next_slice_at)} (МСК).</p>
+                {lastSlice ? (
+                  <p className="metaText">
+                    Последний срез №{lastSlice.id}: {lastSlice.status === "done" ? "выполнен" : lastSlice.status === "running"
+                      ? "идёт" : lastSlice.status === "postponed" ? "отложен" : "не выполнен"}, сигналов {lastSlice.signals},
+                    {" "}предложений {lastSlice.proposals}{lastSlice.note ? `; ${lastSlice.note}` : ""}.
+                  </p>
+                ) : null}
+                <p className="metaText">
+                  Расход контура ОС в этом месяце: ${overview.month_spend_usd.toFixed(2)} из ${overview.ceiling_usd.toFixed(2)}.
+                </p>
+                {overview.warning ? <div className="documentAlert warn" role="alert">{overview.warning}</div> : null}
+              </div>
+            ) : null}
+          </section>
+          <ExpertRulesPanel rules={rules} busy={busy} onRollback={rollback} />
+        </>
+      ) : null}
 
-      {isAdmin && overview?.can_configure ? <ContourSettingsPanel onError={handleError} showToast={showToast} /> : null}
+      {tab === "history" && isAdmin && overview?.can_configure ? (
+        <ContourSettingsPanel onError={handleError} showToast={showToast} />
+      ) : null}
     </section>
   );
 }

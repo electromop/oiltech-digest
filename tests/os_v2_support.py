@@ -31,8 +31,8 @@ def marks_contour(monkeypatch, contour):
 
 class Models:
     """Подставная модель всех вызовов по отметке: ответ по виду вызова (имя схемы) и номеру карточки или заголовку;
-    вызовы запоминает. fit: поле → ответ подгонки (или функция от входа); agent: номер карточки → атрибуты; scores:
-    ответ второго вызова (или функция от схемы)."""
+    вызовы запоминает (с схемой ответа). fit: поле → ответ подгонки (или функция от входа); agent: номер карточки →
+    атрибуты; scores: заголовок публикации → ответ второго вызова."""
 
     def __init__(self, *, fit=None, agent=None, scores=None):
         self.fit, self.agent, self.scores = dict(fit or {}), dict(agent or {}), scores
@@ -42,7 +42,7 @@ class Models:
                       reasoning_effort=None):
         name = schema["name"]
         self.calls.append({"name": name, "instructions": instructions, "input": user_input, "model": model,
-                           "reasoning": reasoning_effort})
+                           "reasoning": reasoning_effort, "schema": schema})
         if name == "text_fit":
             field = "title" if "Заголовок эксперта:" in user_input else "summary"
             reply = self.fit[field]
@@ -50,11 +50,13 @@ class Models:
             number = int(user_input.splitlines()[0].split("№", 1)[1])
             reply = {"attributes": self.agent.get(number, [])}
         else:
-            reply = self.scores
+            title = next(line.split(":", 1)[1].strip() for line in user_input.splitlines()
+                         if line.startswith("Заголовок:"))
+            reply = (self.scores or {})[title]
         if isinstance(reply, Exception):
             raise reply
         if callable(reply):
-            reply = reply(schema if name == "signal_scores" else user_input)
+            reply = reply(user_input)
         return AIResponse(data=reply, model=f"{model}-2026-11-01", input_tokens=1200, output_tokens=150)
 
 

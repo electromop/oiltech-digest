@@ -238,10 +238,10 @@ def queue(signal_id: int) -> dict[str, Any]:
     что ждёт предохранителя."""
     from oiltech_digest import feedback_agent, feedback_rescore, text_fit
 
-    enqueue = {FIT: text_fit.enqueue, SCORES: feedback_rescore.enqueue, AGENT: feedback_agent.enqueue}
+    enqueuers = {FIT: text_fit.enqueue, SCORES: feedback_rescore.enqueue, AGENT: feedback_agent.enqueue}
     kinds = {FIT: (text_fit.KIND, text_fit.MODE), SCORES: (feedback_rescore.KIND, None),
              AGENT: (feedback_agent.KIND, None)}
-    result: dict[str, Any] = {"jobs": [], "capped": []}
+    result: dict[str, Any] = {"jobs": [], "capped": [], "held": []}
     for part in PARTS:
         actions = feedback_marks_store.pending_actions(signal_id, part)
         if not actions:
@@ -249,17 +249,28 @@ def queue(signal_id: int) -> dict[str, Any]:
         kind, mode = kinds[part]
         if feedback_marks_store.unfinished_job(kind, signal_id, mode=mode):
             continue
+        error = feedback_marks_store.last_job_error(kind, signal_id, mode=mode)
+        if error and _CONTRACT_REFUSAL in error:
+            # Задачу отклонила старая сборка NL (модель её не видела): ждём пересборки, попытки не сгорают.
+            if not nl_ready():
+                result["held"].append(part)
+                continue
+            with connection.get_connection() as conn:
+                feedback_marks_store.count_attempt([one["id"] for one in actions], part, conn=conn, reset=True)
+                conn.commit()
+            actions = feedback_marks_store.pending_actions(signal_id, part)
+            error = None
         spent = [one for one in actions if int((feedback_marks_store.part_of(one, part) or {}).get("attempts") or 0)
                  >= MAX_ATTEMPTS]
         if spent:
-            _give_up(spent, part)
+            _give_up(spent, part, error)
         live = [one for one in actions if one not in spent]
         if not live:
             continue
         if capped():
             result["capped"].append(part)
             continue
-        job = enqueue(signal_id)
+        job = enqueuers[part](signal_id)
         if job is None:
             continue
         with connection.get_connection() as conn:
@@ -269,12 +280,28 @@ def queue(signal_id: int) -> dict[str, Any]:
     return result
 
 
-def _give_up(actions: list[dict[str, Any]], part: str) -> None:
+def _give_up(actions: list[dict[str, Any]], part: str, error: str | None) -> None:
+    reason = (f"задача не выполнена за {MAX_ATTEMPTS} попытки" + (f": {error}" if error else "")
+              + "; оставьте отметку снова")
     with connection.get_connection() as conn:
         for action in actions:
-            feedback_marks_store.settle(action["id"], part, refused=[_refusal(
-                part, f"модель не ответила за {MAX_ATTEMPTS} попытки: оставьте отметку снова")], conn=conn)
+            feedback_marks_store.settle(action["id"], part, refused=[_refusal(part, reason)], conn=conn)
         conn.commit()
+
+
+_CONTRACT_REFUSAL = "нужен контракт"
+
+
+def nl_ready() -> bool:
+    """Есть живой воркер NL полосы пересчётов, которому задачи по отметкам по силам (контракт не старше нынешнего)."""
+    from datetime import datetime, timedelta, timezone
+
+    from oiltech_digest import contract, lanes
+
+    fresh = datetime.now(timezone.utc) - timedelta(hours=lanes.CONSUMER_ACTIVE_HOURS)
+    return any((one.get("contract") or 0) >= contract.CONTRACT and one.get("last_seen_at") and one["last_seen_at"] >= fresh
+               and set(one.get("queues") or []) & {lanes.AI_BULK, lanes.AI_LIVE}
+               for one in repository.list_external_consumers())
 
 
 def capped() -> bool:
@@ -284,7 +311,7 @@ def capped() -> bool:
 def scheduler_step() -> dict[str, Any]:
     """Шаг планировщика каждого цикла: ждущие части отметок без идущей задачи ставятся снова (упала, вернулась,
     пришла после выдачи, ждала предохранителя). Итог: сколько задач, сколько ждёт предохранителя."""
-    jobs, capped_signals = 0, 0
+    jobs, capped_signals, held = 0, 0, 0
     for signal_id in feedback_marks_store.signals_with_pending():
         try:
             found = queue(signal_id)
@@ -293,7 +320,9 @@ def scheduler_step() -> dict[str, Any]:
             continue
         jobs += len(found["jobs"])
         capped_signals += bool(found["capped"])
-    return {"jobs": jobs, "capped": capped_signals, "calls_last_day": feedback_marks_store.calls_last_day(),
+        held += bool(found["held"])
+    return {"jobs": jobs, "capped": capped_signals, "held": held,
+            "calls_last_day": feedback_marks_store.calls_last_day(),
             "limit": int(feedback_settings.current()["mark_calls_per_day"])}
 
 

@@ -11,7 +11,9 @@
 
 from __future__ import annotations
 
-from oiltech_digest import feed_window
+import json
+
+from oiltech_digest import cli, feed_window
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk, set_card
 from tests.os_journal_support import business, cards
@@ -197,3 +199,39 @@ def test_participant_attributes_are_kept_in_their_block_and_change_nothing_on_th
     assert shown["region"] == "Россия"
     assert shown["feedback_blocks"][-1]["proposed_attributes"] == {"region": "Европа"}
     assert saved["block"]["proposed_attributes"] == {"region": "Европа"}
+
+
+def _past_noise(admin, signal_id: int, reason: str) -> int:
+    """«Шум» администратора до ОС v2: отметка записана, карточку она не меняла."""
+    from oiltech_digest.db import repository
+
+    return repository.record_signal_feedback_event(None, "comment_added", signal_id=signal_id, user_id=admin.id,
+                                                   verdict="reject", reason=reason, comment="")
+
+
+def test_one_off_cleanup_of_past_admin_noise_lists_cards_by_name_and_removes_them_only_with_apply(
+        issue, marks_contour, tmp_path, capsys):
+    admin, analyst, colleague, a = issue["admin"], issue["analyst"], issue["colleague"], issue["a"]
+    noise, chosen, changed_mind, participant = (business(a[key]) for key in ("hi", "mid", "low", "nodate"))
+    event_id = _past_noise(admin, noise, "Рядовой контракт")
+    _past_noise(admin, chosen, "Шум")
+    analyst.mark(a["mid"])
+    _past_noise(admin, changed_mind, "Шум")
+    mark(admin, changed_mind, verdict="approved")
+    mark(colleague, participant, verdict="reject")
+    listed = tmp_path / "noise.json"
+
+    cli.main(["noise-cleanup", "--json", str(listed)])
+
+    assert [one["signal_id"] for one in json.loads(listed.read_text())] == [noise]
+    assert "сухой прогон, ничего не изменено): карточек 1" in capsys.readouterr().out
+    assert noise in cards(analyst)
+
+    cli.main(["noise-cleanup", "--json", str(listed), "--apply"])
+
+    assert noise not in cards(analyst) and {chosen, changed_mind, participant} <= set(cards(analyst))
+    assert listed.with_suffix(".before.json").exists() and listed.with_suffix(".after.json").exists()
+    row = applied_entry(admin, noise)
+    assert (row["event_id"], row["result"], row["undo"][0]["label"]) == (event_id, "Убрано (шум)", "Вернуть в витрину")
+    assert _undo(admin, row["id"], 0).status_code == 200
+    assert noise in cards(analyst)

@@ -248,9 +248,10 @@ describe("кто меняет карточку (#188)", () => {
       "Отметка сохранена и видна на карточке; заголовок, суть, категорию и склейку меняет администратор");
   });
 
-  it("правка администратора сразу на карточке", async () => {
+  it("текст администратора уходит «Сути и переводу» на подгонку: карточка до неё прежняя (ОС v2)", async () => {
     serve({ business: [contract] });
-    vi.mocked(createSignalFeedback).mockResolvedValue({ ok: true, event_id: 5, applied: true, block: null });
+    vi.mocked(createSignalFeedback).mockResolvedValue({ ok: true, event_id: 5, applied: true, block: null,
+      pending: ["fit"] });
     renderShowcase("business", true);
     const card = await cardOf(contract.title_ru as string);
     const { box } = openForm(card);
@@ -259,9 +260,39 @@ describe("кто меняет карточку (#188)", () => {
 
     fireEvent.click(within(box).getByRole("button", { name: "Сохранить" }));
 
-    expect(await within(card).findByText("Контракт на 40 скважин")).toBeInTheDocument();
-    expect(within(card).getByText("Суть эксперта.")).toBeInTheDocument();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      "Отметка сохранена: текст ушёл «Сути и переводу» на подгонку, на карточке появится после неё"));
+    expect(within(card).queryByText("Контракт на 40 скважин")).toBeNull();
+    expect(within(card).getByText(contract.title_ru as string)).toBeInTheDocument();
   });
+
+  it("поле «Атрибуты сигнала» свёрнуто, раскрывается с текущим значением рядом, выбранное уходит в отметке",
+    async () => {
+      serve({ business: [{ ...contract, region: "Россия", event_date: "2026-09-10", event_date_precision: "day" }] });
+      vi.mocked(createSignalFeedback).mockResolvedValue({ ok: true, event_id: 8, applied: true, attributes: 2,
+        block: null });
+      renderShowcase("business", true);
+      const { box } = openForm(await cardOf(contract.title_ru as string));
+      const toggle = within(box).getByRole("button", { name: "Атрибуты сигнала" });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(within(box).queryByLabelText("Регион")).toBeNull();
+
+      fireEvent.click(toggle);
+      const region = within(box).getByLabelText("Регион");
+      expect(within(region.closest(".signalAttributeRow") as HTMLElement).getByText("сейчас: Россия")).toBeInTheDocument();
+      expect(within(region).getAllByRole("option").map((one) => one.textContent)).toEqual([
+        "не менять", "Россия", "Европа", "Ближний Восток", "не определено"]);
+      const date = within(box).getByLabelText("Дата события");
+      expect(within(date.closest(".signalAttributeRow") as HTMLElement).getByText("сейчас: 2026-09-10"))
+        .toBeInTheDocument();
+      fireEvent.change(region, { target: { value: "Ближний Восток" } });
+      fireEvent.change(date, { target: { value: "2025-03" } });
+      fireEvent.click(within(box).getByRole("button", { name: "Сохранить" }));
+
+      await waitFor(() => expect(createSignalFeedback).toHaveBeenCalledWith(expect.objectContaining({
+        signal_id: contract.id, attributes: { region: "Ближний Восток", event_date: "2025-03" } })));
+      expect(toast).toHaveBeenCalledWith("Отметка сохранена: атрибутов на карточке изменено: 2");
+    });
 
   it("«Не тот блок» администратора у карточки не после «Отбора»: экран говорит, почему категория прежняя", async () => {
     serve({ business: [contract] });
