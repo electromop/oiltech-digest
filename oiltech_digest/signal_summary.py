@@ -70,7 +70,7 @@ def enqueue(signal_ids: list[int], *, trigger: str, bulk: bool = False) -> list[
 
 def build_payload(job_payload: dict[str, Any]) -> dict[str, Any]:
     """Самодостаточный пакет для воркера без базы: публикации сигналов, поля «Отбора», чего не хватает; действующие
-    правила эксперта агента (#190). Режим подгонки текста человека (ОС v2, #220): text_fit."""
+    правила эксперта агента (#190). Режим подгонки текста человека (ОС v2): text_fit."""
     from oiltech_digest.db import expert_rules_store
 
     if job_payload.get("mode") == text_fit.MODE:

@@ -1,4 +1,4 @@
-"""Общее для тестов ОС v2 (#220, спека #205): отметка администратора сразу меняет карточку. Подставная модель на три
+"""Общее для тестов ОС v2: отметка администратора сразу меняет карточку. Подставная модель на три
 вызова по отметке (подгонка текста «Сутью и переводом», второй вызов «Карточки» с оценкой человека, агент ОС с
 атрибутами из рекомендаций) и воркер NL полосы пересчётов против тестового ядра. Сами тесты: test_os_v2_marks.py (шов 1:
 HTTP API на тестовой базе) и test_os_v2_tasks.py (шов 2: задачи через внешний воркер с подставной моделью).
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from oiltech_digest import api, signal_scores
+from oiltech_digest import api, external_worker, signal_scores
 from oiltech_digest.db import connection
 from oiltech_digest.processing import pipeline
 from oiltech_digest.processing.openai_client import AIResponse
@@ -65,6 +65,13 @@ def run_marks(monkeypatch, models: Models) -> list[dict]:
     monkeypatch.setattr(pipeline, "make_client", lambda offline=False: models)
     monkeypatch.setattr(signal_scores, "make_client", lambda offline=False: models)
     return run_worker(BULK)
+
+
+def finish(monkeypatch, models: Models, client, job) -> None:
+    """Доделать задачу, которую воркер уже взял (выдача раньше, итог позже), с подставной моделью."""
+    monkeypatch.setattr(pipeline, "make_client", lambda offline=False: models)
+    monkeypatch.setattr(signal_scores, "make_client", lambda offline=False: models)
+    external_worker._run_job(client, job, lambda done=None: None)
 
 
 def fitted(text: str) -> dict:

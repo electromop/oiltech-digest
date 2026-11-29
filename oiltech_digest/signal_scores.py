@@ -305,7 +305,14 @@ def apply_result(result: dict[str, Any], *, job_id: int | None = None,
             applied["errors"].append({"signal_id": signal_id, "error": problem})
             continue
         hinted = feedback_rescore.pending(signal_id, row)
-        if hinted is not None and (refused := feedback_rescore.refusal(hinted, values)):
+        if hinted is None and feedback_rescore.echoed(row):
+            # Пересчёт шёл с оценкой человека, а часть отметки с тех пор закрыта (отменили, месяц закрылся): баллы,
+            # посчитанные по ней, не пишутся.
+            applied["errors"].append({"signal_id": signal_id,
+                                      "error": "пересчёт по отметке больше не ждёт: баллы прежние"})
+            continue
+        if hinted is not None and (refused := feedback_changes.closed_issue_problem(signal_id)
+                                   or feedback_rescore.refusal(hinted, values)):
             feedback_rescore.settle(signal_id, hinted, refused=refused)
             applied["errors"].append({"signal_id": signal_id, "error": refused})
             continue

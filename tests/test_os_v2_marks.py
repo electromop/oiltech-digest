@@ -1,4 +1,4 @@
-"""ОС v2 (#220, спека #205), шов 1: HTTP API платформы на тестовой базе.
+"""ОС v2, шов 1: HTTP API платформы на тестовой базе.
 
 Поле формы ОС в отметке администратора задаёт действие, и оно ложится на эту карточку сразу, с отменой из журнала:
 «Не релевантно» и «Низкая ценность / шум» убирают в «Убрано людьми», «Дубль» с номером склеивает с раньше поступившей
@@ -16,7 +16,7 @@ import json
 from oiltech_digest import cli, feed_window
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk, set_card
-from tests.os_journal_support import business, cards
+from tests.os_journal_support import business, cards, journal
 from tests.os_v2_support import applied_entry, jobs, mark, marks_contour  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 
@@ -237,3 +237,34 @@ def test_one_off_cleanup_of_past_admin_noise_lists_cards_by_name_and_removes_the
     assert (row["event_id"], row["result"], row["undo"][0]["label"]) == (event_id, "Убрано (шум)", "Вернуть в витрину")
     assert _undo(admin, row["id"], 0).status_code == 200
     assert noise in cards(analyst)
+
+
+def test_history_is_not_crowded_out_by_marks_with_an_action_and_shows_the_role(issue, marks_contour):
+    """«История» берёт отметки без действия запросом, а не отсевом после выборки: пачка отметок администратора с
+    действием не выталкивает отметку участника; у отметки в строке мета роль автора."""
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    signal_id = business(a["hi"], region="Россия")
+    by_colleague = mark(colleague, signal_id, comment="Похоже на рекламу")
+    for region in ("Европа", "Африка", "Россия"):
+        mark(admin, signal_id, attributes={"region": region})
+
+    [row] = journal(admin, tab="history", week="all", limit=1)
+
+    assert (row["id"], row["role_label"]) == (by_colleague["event_id"], "участник")
+
+
+def test_undo_of_a_glue_is_refused_once_the_issue_of_its_card_is_closed(issue, marks_contour, monkeypatch):
+    """Склейку, сделанную при открытом месяце, после закрытия выпуска не отменить: главная карточка в выпуске, а
+    закрытый выпуск только на просмотр."""
+    admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
+    chosen, other = business(a["hi"]), business(a["mid"])
+    analyst.mark(a["hi"])
+    saved = mark(admin, other, verdict="merge_duplicate", duplicate_of_signal_id=chosen)
+    assert (saved["merged"], saved["merged_into"]) == (True, chosen)
+    monkeypatch.setattr(feed_window, "_now", lambda: msk(2026, 10, 12, 12, 0))
+
+    response = _undo(admin, saved["action_id"], 0)
+
+    assert response.status_code == 409, response.text
+    assert "закрытого месяца" in response.json()["detail"]
+    assert other not in cards(analyst)

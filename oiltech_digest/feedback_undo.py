@@ -1,4 +1,4 @@
-"""Отмена из журнала ОС (#189; ОС v2 #220): прежнее состояние карточки по записи изменения, целиком или по одному
+"""Отмена из журнала ОС (#189; ОС v2): прежнее состояние карточки по записи изменения, целиком или по одному
 изменению.
 
 Отменяемые изменения лежат в строке «сразу» (действие по отметке администратора, «Вернуть») или в применении
@@ -124,6 +124,7 @@ def _settle(action: dict[str, Any], target: dict[str, Any], claimed: list[int], 
         everything = bool(changes) and all(one.get("undone_at") for one in changes)
         status = UNDONE if everything else action["status"]
         if everything:
+            _cancel_pending(locked, conn=conn)
             feedback_store.set_status(locked["id"], UNDONE, conn=conn)
             if locked["id"] != action["id"]:
                 feedback_store.set_status(action["id"], UNDONE, conn=conn)
@@ -133,6 +134,17 @@ def _settle(action: dict[str, Any], target: dict[str, Any], claimed: list[int], 
                                          author=author, user_id=user_id, conn=conn)
         conn.commit()
     return status
+
+
+def _cancel_pending(action: dict[str, Any], *, conn) -> None:
+    """Строку отменили целиком, пока модель ещё работала по её отметке: ждущие части закрыты вместе со строкой, и
+    поздний итог модели на карточку не ляжет (итог берёт только ждущие части)."""
+    from oiltech_digest import feedback_marks
+    from oiltech_digest.db import feedback_marks_store
+
+    reason = "отменено вместе со строкой: поздний итог модели на карточку не ляжет"
+    for part in [one.get("part") for one in (action["details"] or {}).get("pending") or []]:
+        feedback_marks_store.settle(action["id"], part, conn=conn, refused=[feedback_marks.refused_entry(part, reason)])
 
 
 def after_restore(signal_id: int, *, author: str | None, user_id: int | None) -> None:

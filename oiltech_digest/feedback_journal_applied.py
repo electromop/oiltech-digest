@@ -1,4 +1,4 @@
-"""Вкладка «Применено автоматически» журнала ОС (ОС v2, #220, ADR 0010): что отметки администратора сделали с
+"""Вкладка «Применено автоматически» журнала ОС (ОС v2): что отметки администратора сделали с
 карточкой сразу.
 
 Строка: действие «сразу» по отметке администратора (и «Вернуть» без отметки): заголовок карточки, кто и когда, витрина,
@@ -14,6 +14,7 @@ from typing import Any
 
 from oiltech_digest import feedback_describe
 from oiltech_digest.db import feedback_journal_store
+from oiltech_digest.db.feedback_marks_store import PART_LABELS
 from oiltech_digest.db.feedback_store import DONE, UNDONE
 
 # Вид правки (фильтр вкладки): поля изменений, отказов и ждущих частей.
@@ -29,10 +30,8 @@ EDIT_KINDS: dict[str, tuple[str, ...]] = {
 }
 EDIT_LABELS = {"removal": "Уборка", "category": "Категория", "merge": "Склейка", "scores": "Баллы", "text": "Текст",
                "attributes": "Атрибуты", "return": "Возврат"}
-STATUS_LABELS = {"applied": "применено", "undone": "отменено", "refused": "не применено", "pending": "ждёт агента"}
-PART_LABELS = {"fit": "подгонка текста «Сутью и переводом»", "scores": "пересчёт баллов «Карточкой»",
-                "agent": "перенос атрибутов агентом ОС"}
-_ROLE_RU = {"admin": "администратор", "user": "участник"}
+STATUS_LABELS = {"applied": "применено", "undone": "отменено", "refused": "не применено", "pending": "ждёт агента",
+                 "recorded": "записано"}
 
 
 def entries(*, is_admin: bool, since: Any, until: Any, showcase: str | None, agent: str | None,
@@ -57,7 +56,7 @@ def entry(row: dict[str, Any], *, is_admin: bool) -> dict[str, Any]:
     return {
         "key": f"action:{row['id']}", "kind": "immediate", "tab": "applied", "id": int(row["id"]),
         "at": _iso(row["created_at"]), "author": row["author"], "role": row.get("author_role"),
-        "role_label": _ROLE_RU.get(row.get("author_role") or "", ""), "signal_id": row["signal_id"],
+        "role_label": feedback_describe.role_label(row.get("author_role")), "signal_id": row["signal_id"],
         "signal_title": row["signal_title"], "showcase": row["showcase"], "agents": list(row["agents"] or []),
         "event_id": row.get("mark_id"), "verdict": row.get("verdict"), "status": status,
         "status_label": STATUS_LABELS[status], "result": result_line(shown, refused, pending),
@@ -71,7 +70,8 @@ def entry(row: dict[str, Any], *, is_admin: bool) -> dict[str, Any]:
 def status_of(action_status: str, changes: list[dict[str, Any]], refused: list[dict[str, Any]],
               pending: list[dict[str, Any]]) -> str:
     """Что стало с отметкой: применено (хоть одно изменение на карточке), отменено (все изменения отменены), не
-    применено (только отказы), ждёт агента (модель ещё не ответила)."""
+    применено (только отказы), ждёт агента (модель ещё не ответила), записано (ничего не легло и не отказано: агент ОС
+    не нашёл, что перенести)."""
     live = [one for one in changes if not one.get("undone_at")]
     if changes and (action_status == UNDONE or not live):
         return "undone"
@@ -79,7 +79,7 @@ def status_of(action_status: str, changes: list[dict[str, Any]], refused: list[d
         return "applied"
     if pending:
         return "pending"
-    return "refused"
+    return "refused" if refused else "recorded"
 
 
 def result_line(shown: list[dict[str, Any]], refused: list[dict[str, Any]], pending: list[dict[str, Any]]) -> str:

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { JournalEntry, JournalOverview } from "../../api/feedbackJournal";
 import { FeedbackJournalPage } from "./FeedbackJournalPage";
 
-// Вкладка «Обратная связь» (#189; ОС v2 #220), шов 3: экран на подставном API. Журнал из вкладок: «Применено
+// Вкладка «Обратная связь» (#189; ОС v2), шов 3: экран на подставном API. Журнал из вкладок: «Применено
 // автоматически» (что отметки администратора сделали с карточкой сразу, с отменой), «Изменение правил агентов» и
 // «История». Строка начинается с заголовка карточки ссылкой в витрину, под ним мета, одна строка итога, подробности
 // свёрнуты. Кнопки решений, отмены и настройки только у администратора.
@@ -247,7 +247,8 @@ describe("журнал ОС из вкладок (ОС v2)", () => {
       expect(screen.getByRole("tab", { name: "История" })).toHaveAttribute("aria-selected", "true");
       expect(row).toHaveAttribute("aria-current", "true");
       expect(within(row).getByText("Открыто с карточки №602")).toBeInTheDocument();
-      expect(journalCalls()[0]).toMatchObject({ tab: "history", q: "602" });
+      // Предложение прошлых недель (живёт 30 дней) видно: строку с карточки ищем по всем неделям.
+      expect(journalCalls()[0]).toMatchObject({ tab: "history", q: "602", week: "all" });
       fireEvent.click(within(row).getByRole("button", { name: "Согласовать" }));
       await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/feedback-journal/proposals/78/decision",
         expect.objectContaining({ method: "POST" })));

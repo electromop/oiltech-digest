@@ -1,4 +1,4 @@
-"""Пересчёт баллов по отметке ОС администратора (ОС v2, #220, ADR 0010).
+"""Пересчёт баллов по отметке ОС администратора (ОС v2).
 
 «Оценка завышена»: второй вызов «Карточки» (signal_scores) по полосе пересчётов NL, одна задача на карточку, пока
 прежняя не выполнена; во входе оценка и обоснование человека и прежний итог (signal_scores_prompt.human_lines). Ядро
@@ -61,6 +61,11 @@ def hints(job_payload: dict[str, Any], signal_ids: list[int]) -> dict[int, dict[
             "score_before": first.get("score_before"), "band_label": signal_scoring.BAND_LABELS.get(band or ""),
         }
     return found
+
+
+def echoed(row: dict[str, Any]) -> bool:
+    """Ответ задачи по отметке: воркер вернул номера отметок, с оценкой которых считал."""
+    return any(isinstance(one, int) for one in row.get("human_event_ids") or [])
 
 
 def pending(signal_id: int, row: dict[str, Any]) -> dict[str, Any] | None:

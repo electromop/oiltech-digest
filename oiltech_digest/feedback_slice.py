@@ -15,14 +15,14 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
-from oiltech_digest import feedback_journal, feedback_review, feedback_settings, rule_check
+from oiltech_digest import feedback_agent, feedback_journal, feedback_review, feedback_settings, rule_check, text_fit
 from oiltech_digest.db import feedback_store, repository
 from oiltech_digest.db.feedback_store import PENDING, SAMPLE_TASK
 from oiltech_digest.feed_window import MSK
 
-# Стадии расхода контура ОС под потолком: разбор ОС и автопроверка правил эксперта (#190); с ОС v2 (#220) агент ОС по
-# отметке и подгонка текста (задачи по отметкам потолок не держит: их держит предохранитель за сутки).
-STAGES = (feedback_review.STAGE, rule_check.STAGE, "feedback_mark", "text_fit")
+# Стадии расхода контура ОС под потолком: разбор ОС, автопроверка правил эксперта, агент ОС по отметке и подгонка
+# текста (задачи по отметкам потолок не держит: их держит предохранитель за сутки).
+STAGES = (feedback_review.STAGE, rule_check.STAGE, feedback_agent.STAGE, text_fit.STAGE)
 SLICE_AUTHOR = "Недельный срез"
 _SAMPLE_POOL_DAYS = 31
 

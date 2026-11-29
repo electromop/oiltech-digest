@@ -1,4 +1,4 @@
-"""Журнал ОС (#189, спека #187; ОС v2 #220): вкладка «Обратная связь», один журнал отметок и действий по обеим
+"""Журнал ОС (#189, спека #187; ОС v2): вкладка «Обратная связь», один журнал отметок и действий по обеим
 витринам.
 
 С ОС v2 журнал из вкладок: «Применено автоматически» (что отметки администратора сделали с карточкой сразу:
@@ -16,9 +16,10 @@ import logging
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from oiltech_digest import (feedback_changes, feedback_journal_applied, feedback_review_reactions, feedback_rules,
-                            feedback_settings, feedback_undo)
+from oiltech_digest import (feedback_changes, feedback_describe, feedback_journal_applied, feedback_review_reactions,
+                            feedback_rules, feedback_settings, feedback_undo)
 from oiltech_digest.db import connection, feedback_journal_store, feedback_store, rule_check_store
+from oiltech_digest.db.feedback_marks_store import PART_LABELS
 from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DECISION, DISMISSED, DONE, IMMEDIATE,
                                               MODIFIED, PENDING, PROPOSAL, RULE_PROPOSAL, SAMPLE_TASK, SET_CHECK, STALE,
                                               UNDONE)
@@ -113,11 +114,11 @@ def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None
     common = {"showcase": showcase, "agent": agent, "author": author, "signal_id": signal_id, "since": since,
               "until": until, "q": q}
     with_marks = (tab in (None, "history")) and kind in (None, "mark")
+    # Отметки с действием «сразу» живут во вкладке «Применено автоматически»: «История» отбирает их запросом, чтобы
+    # пачка таких отметок не вытесняла остальные за предел страницы.
     marks = feedback_journal_store.journal_marks(status=status, limit=take, history_end=history_end,
-                                                 slice_end=slice_end, **common) if with_marks else []
-    if tab == "history":
-        # Отметки с действием «сразу» живут во вкладке «Применено автоматически».
-        marks = [row for row in marks if not row["im_id"]]
+                                                 slice_end=slice_end, without_action=tab == "history",
+                                                 **common) if with_marks else []
     allowed = _TAB_KINDS.get(tab or "", feedback_store.TOP_KINDS)
     kinds = [kind] if kind in allowed else list(allowed)
     actions = [] if kind == "mark" else feedback_journal_store.journal_actions(status=status, kinds=kinds, limit=take,
@@ -143,11 +144,8 @@ def _shaped(entry: dict[str, Any]) -> dict[str, Any]:
     """Строка по разбору интерфейса: статус словами по тому, что произошло, строка итога, путь только где шагов больше
     двух (иначе его заменяет строка итога)."""
     path = entry.get("path") or []
-    # Устаревшее предложение: причина в строке итога (путь из двух шагов её больше не несёт).
-    stale = next((step["label"] for step in path if entry.get("status") == STALE
-                  and str(step["label"]).startswith("Устарело")), None)
     return {**entry, "status_label": entry.get("status_label") or _status_label(entry),
-            "result": stale or entry.get("result") or _result(entry), "path": path if len(path) > 2 else []}
+            "result": entry.get("result") or _result(entry), "path": path if len(path) > 2 else []}
 
 
 def _status_label(entry: dict[str, Any]) -> str:
@@ -186,7 +184,7 @@ def _mark_entry(row: dict[str, Any], steps: dict[int, list[dict[str, Any]]], pro
     path = [_step("Записано" if row["role"] != "admin" else "Записано: отметка администратора", row["created_at"],
                   row["author"])]
     system = _done_at_once(row, history)
-    if row["im_id"]:
+    if row["im_id"] and system:
         path.append(_step("Сразу: " + "; ".join(system), row["created_at"], None))
         path += [_step(_undo_label(step), step["created_at"], step["author"]) for step in steps.get(row["im_id"], [])]
     elif system:
@@ -206,7 +204,9 @@ def _mark_entry(row: dict[str, Any], steps: dict[int, list[dict[str, Any]]], pro
     acted = _acted(row)
     return {
         "key": f"mark:{row['id']}", "kind": "mark", "id": int(row["id"]), "at": _iso(row["created_at"]),
-        "author": row["author"], "role": row["role"], "signal_id": row["signal_id"],
+        "author": row["author"], "role": row["role"],
+        "role_label": feedback_describe.role_label(row["role"], without="автор материала"),
+        "signal_id": row["signal_id"],
         "signal_title": row["signal_title"], "showcase": row["showcase"], "agents": list(row["agents"] or []),
         "status": row["status"], "verdict": row["verdict"], "reason": row["reason"], "comment": row["comment"],
         "corrected_title": row["corrected_title"], "corrected_thesis": row["corrected_thesis"],
@@ -227,10 +227,10 @@ def _acted(row: dict[str, Any]) -> dict[str, Any]:
         return {}
     details = row["im_details"] or {}
     changes, refused = details.get("changes") or [], details.get("refused") or []
-    pending = [{"part": one.get("part"), "label": feedback_journal_applied.PART_LABELS.get(one.get("part"), "")}
+    pending = [{"part": one.get("part"), "label": PART_LABELS.get(one.get("part"), "")}
                for one in details.get("pending") or []]
     status = feedback_journal_applied.status_of(row["im_status"], changes, refused, pending)
-    shown = [{"text": feedback_changes.describe(change), "undone": bool(change.get("undone_at"))} for change in changes]
+    shown = [{"text": feedback_describe.describe(change), "undone": bool(change.get("undone_at"))} for change in changes]
     return {"status_label": feedback_journal_applied.STATUS_LABELS[status],
             "result": feedback_journal_applied.result_line(shown, refused, pending),
             "live": any(not one["undone"] for one in shown)}
@@ -241,8 +241,8 @@ def _done_at_once(row: dict[str, Any], history: bool) -> list[str]:
     из журнала у них нет): словами."""
     if row["im_id"]:
         details = row["im_details"] or {}
-        return ([feedback_changes.describe(change) for change in details.get("changes") or []]
-                + [f"Ждёт: {feedback_journal_applied.PART_LABELS.get(one.get('part'), one.get('part'))}"
+        return ([feedback_describe.describe(change) for change in details.get("changes") or []]
+                + [f"Ждёт: {PART_LABELS.get(one.get('part'), one.get('part'))}"
                    for one in details.get("pending") or []]
                 + [f"Не применено: {one.get('label')}: {one.get('reason')}" for one in details.get("refused") or []])
     has_correction = bool((row["corrected_title"] or "").strip() or (row["corrected_thesis"] or "").strip())
@@ -270,7 +270,7 @@ def _action_entry(row: dict[str, Any], steps: dict[int, list[dict[str, Any]]], b
     if row["kind"] == SET_CHECK:
         return feedback_rules.set_check_entry(row, (checks or {}).get(int(row["id"])), entry)
     if row["kind"] == IMMEDIATE:
-        system = [feedback_changes.describe(change) for change in details.get("changes") or []]
+        system = [feedback_describe.describe(change) for change in details.get("changes") or []]
         path = [_step("Сразу: " + "; ".join(system), row["created_at"], row["author"])]
         path += [_step(_undo_label(step), step["created_at"], step["author"]) for step in own_steps]
         return {**entry, "system": system, "path": path, "action_id": int(row["id"]),
@@ -285,10 +285,13 @@ def _action_entry(row: dict[str, Any], steps: dict[int, list[dict[str, Any]]], b
     path = [_step(f"Предложено разбором ОС (срез №{row['slice_id']})" if row["slice_id"] else
                   "Предложено разбором ОС", row["created_at"], None)]
     path += [_path_step(step) for step in own_steps]
+    stale = None
     if row["status"] == STALE:
         reason = details.get("stale_reason") or (f"заменено предложением №{details['superseded_by']}"
                                                 if details.get("superseded_by") else "без решения")
-        path.append(_step(f"Устарело: {reason}", row["updated_at"], None))
+        # Причина и в строке итога: путь из двух шагов строка не показывает.
+        stale = f"Устарело: {reason}"
+        path.append(_step(stale, row["updated_at"], None))
     proposed = details.get("changes") or []
     # «Изменить»: на карточку легла формулировка администратора, её и показываем; предложение разбора рядом.
     modified = next(((step["details"] or {}).get("changes") for step in own_steps
@@ -301,6 +304,7 @@ def _action_entry(row: dict[str, Any], steps: dict[int, list[dict[str, Any]]], b
                       if one in (reaction_basis or {})],
         "can_decide": is_admin and _decidable(row, own_steps),
         "can_undo": is_admin and row["status"] == APPLIED_STATUS,
+        **({"result": stale} if stale else {}),
     }
 
 

@@ -1,4 +1,4 @@
-"""ОС v2 (#220, спека #205), шов 2: задачи по отметке администратора через настоящий клиент воркера NL с подставной
+"""ОС v2, шов 2: задачи по отметке администратора через настоящий клиент воркера NL с подставной
 моделью (tests/os_v2_support.py).
 
 Что требует модели, ставится задачей сразу по отметке в полосу пересчётов NL, одна задача на карточку, пока прежняя не
@@ -17,7 +17,7 @@ from tests.card_pipeline_support import even, profile_names, scores
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk
 from tests.os_journal_support import business, cards, journal
-from tests.os_v2_support import (BULK, Models, applied_entry, attribute, fitted, jobs, mark,
+from tests.os_v2_support import (BULK, Models, applied_entry, attribute, finish, fitted, jobs, mark,
                                  marks_contour, run_marks)  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 from tests.signal_card_support import worker
@@ -67,7 +67,7 @@ def test_admin_title_and_summary_go_to_the_summary_agent_and_land_fitted_with_th
 
 
 def test_fitted_text_of_a_card_in_a_closed_issue_is_not_undone(issue, marks_contour, monkeypatch):
-    """Карточку выпуска закрытого месяца не меняет ни один путь (решение владельца 29.11), и отмена правки текста из
+    """Карточку выпуска закрытого месяца не меняет ни один путь, и отмена правки текста из
     журнала тоже: отказ с причиной, на витрине остаётся подогнанный текст."""
     admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
     signal_id = business(a["hi"])
@@ -89,7 +89,7 @@ def test_fit_refuses_numbers_and_names_from_nowhere_and_a_text_not_about_the_pub
     admin, a = issue["admin"], issue["a"]
     signal_id = business(a["hi"])
     mark(admin, signal_id, corrected_title=HUMAN_TITLE, corrected_thesis="Спасибо, посмотрю позже")
-    models = Models(fit={"title": fitted("Контракт на ремонт 55 скважин у Газпрома"),
+    models = Models(fit={"title": fitted("Контракт на ремонт 55 скважин у Примернефти"),
                          "summary": {"about_publication": False, "text": "", "reason": "служебная пометка"}})
 
     run_marks(monkeypatch, models)
@@ -227,3 +227,82 @@ def test_safety_cap_holds_tasks_by_mark_above_the_daily_limit_and_the_admin_sees
     admin.put("/api/feedback-journal/settings", json={"values": {"mark_calls_per_day": 500}})
     cli.main(["feedback-marks"])
     assert [job["payload"]["signal_ids"] for job in jobs("feedback_mark")] == [[first], [second]]
+
+
+def test_admin_mark_that_changed_nothing_stays_in_the_history_as_recorded(issue, marks_contour, monkeypatch):
+    """Отметка администратора, по которой ничего не легло (агент ОС не нашёл атрибутов в рекомендациях): строки
+    «Применено автоматически» у неё нет, и она остаётся в «Истории» со статусом «записано», а не пропадает."""
+    admin, a = issue["admin"], issue["a"]
+    signal_id = business(a["hi"])
+    saved = mark(admin, signal_id, verdict="approved", comment="Хороший пример для выпуска")
+    assert saved["pending"] == ["agent"]
+
+    run_marks(monkeypatch, Models(agent={signal_id: []}))
+
+    assert [row for row in journal(admin, tab="applied", week="all") if row.get("signal_id") == signal_id] == []
+    [row] = [row for row in journal(admin, tab="history", week="all") if row.get("signal_id") == signal_id]
+    assert (row["id"], row["status_label"], row["result"], row["role_label"]) == (
+        saved["event_id"], "записано", "Записано", "администратор")
+
+
+def test_rescore_by_a_mark_that_lands_after_the_month_closed_does_not_touch_a_closed_issue(
+        issue, marks_contour, monkeypatch):
+    """Карточку выпуска закрытого месяца не меняет ни один путь: пересчёт по «Оценка завышена», ответ которого пришёл
+    после закрытия месяца, баллы не пишет, часть закрыта отказом с причиной."""
+    admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
+    signal_id = _scored(a["hi"], score=81, band="strong")
+    assert mark(admin, signal_id, verdict="overrated", reason="Рядовой контракт")["pending"] == ["scores"]
+    client = worker(BULK)
+    claimed = client.claim()
+    assert claimed is not None and claimed["kind"] == "signal_scores"
+    # Задача выдана, пока месяц открыт; потом карточку выбрали в выпуск, и месяц закрылся.
+    analyst.mark(a["hi"])
+    monkeypatch.setattr(feed_window, "_now", lambda: msk(2026, 10, 12, 12, 0))
+
+    finish(monkeypatch, Models(scores={"Материал hi": scores(even("business", 50))}), client, claimed)
+
+    assert cards(analyst)[signal_id]["score"] == 81
+    assert applied_entry(admin, signal_id)["refused"][0]["reason"] == (
+        "карточка в выпуске закрытого месяца: закрытый выпуск только на просмотр")
+
+
+def test_parts_waiting_on_a_card_whose_month_closed_are_refused_without_a_task(issue, marks_contour, monkeypatch):
+    """Часть ждала предохранителя, а месяц выпуска карточки тем временем закрылся: шаг планировщика задачи не ставит
+    (вызов модели не оплачивается), часть закрыта отказом с причиной."""
+    admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
+    admin.put("/api/feedback-journal/settings", json={"values": {"mark_calls_per_day": 1}})
+    first, waiting = business(a["hi"]), business(a["mid"])
+    analyst.mark(a["mid"])
+    mark(admin, first, comment="Регион: Европа")
+    mark(admin, waiting, comment="Регион: Европа")
+    assert applied_entry(admin, waiting)["status"] == "pending"
+    admin.put("/api/feedback-journal/settings", json={"values": {"mark_calls_per_day": 500}})
+    monkeypatch.setattr(feed_window, "_now", lambda: msk(2026, 10, 12, 12, 0))
+
+    cli.main(["feedback-marks"])
+
+    assert [job["payload"]["signal_ids"] for job in jobs("feedback_mark")] == [[first]]
+    row = applied_entry(admin, waiting)
+    assert (row["status"], row["refused"][0]["reason"]) == (
+        "refused", "карточка в выпуске закрытого месяца: закрытый выпуск только на просмотр")
+
+
+def test_undoing_everything_while_the_agent_still_works_cancels_its_part(issue, marks_contour, monkeypatch):
+    """Администратор отменил всё, что легло по отметке, пока агент ОС ещё думал: часть агента закрыта вместе со
+    строкой, и его поздний ответ на карточку не ложится."""
+    admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
+    signal_id = business(a["hi"], region="Россия", technology_class="неприменимо")
+    saved = mark(admin, signal_id, attributes={"region": "Европа"}, comment="Класс технологии: датчики")
+    assert (saved["attributes"], saved["pending"]) == (1, ["agent"])
+
+    undo = admin.post(f"/api/feedback-journal/actions/{saved['action_id']}/undo", json={})
+    assert undo.status_code == 200, undo.text
+    run_marks(monkeypatch, Models(agent={signal_id: [
+        attribute("technology_class", "датчики", saved["event_id"], "Класс технологии: датчики")]}))
+
+    shown = cards(analyst)[signal_id]
+    assert (shown["region"], shown["technology_class"]) == ("Россия", "неприменимо")
+    row = [one for one in journal(admin, tab="applied", week="all", undone="true")
+           if one.get("signal_id") == signal_id][0]
+    assert row["status"] == "undone" and row["pending"] == []
+    assert row["refused"][-1]["reason"] == "отменено вместе со строкой: поздний итог модели на карточку не ляжет"

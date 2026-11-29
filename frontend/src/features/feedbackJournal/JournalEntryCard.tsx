@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type { JournalChange, JournalEntry, ProposalDecision, RuleDecisionExtra } from "../../api/feedbackJournal";
-import { ATTRIBUTE_FIELDS, verdictName } from "../signals/SignalFeedbackForm";
+import { attributesText, verdictName } from "../signals/SignalFeedbackForm";
 import { CheckSummary, RuleSummary } from "./RuleProposalView";
 
-// Строка журнала ОС (#189; ОС v2 #220, разбор интерфейса строки): первым заголовок карточки ссылкой в витрину, под ним
+// Строка журнала ОС (#189; ОС v2): первым заголовок карточки ссылкой в витрину, под ним
 // мета (время, кто, витрина), одна строка итога, статус по тому, что произошло; тексты отметки свёрнуты под
 // «Обоснование и рекомендации» с превью. Кнопки решений, отмены и закрытия задачи сервер разрешает только
 // администратору: экран показывает их по флагам строки (can_decide, undo, can_close, can_rollback).
@@ -389,8 +389,7 @@ function Details({ entry }: { entry: JournalEntry }) {
         {attributes.length ? (
           <div>
             <dt>Атрибуты сигнала</dt>
-            <dd>{attributes.map(([field, value]) => `${ATTRIBUTE_FIELDS.find((one) => one.field === field)?.label
-              ?? field}: ${value}`).join("; ")}</dd>
+            <dd>{attributesText(attributes)}</dd>
           </div>
         ) : null}
       </dl>

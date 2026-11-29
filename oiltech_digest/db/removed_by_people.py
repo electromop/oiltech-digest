@@ -29,7 +29,7 @@ _FIELDS = ("otbor_decision", "reject_reason", "verdict_reason", "otbor_disputed"
            "otbor_failure_reason", "maturity")
 
 
-# Почему убрано, видом: оценка администратора «Не релевантно» или «Низкая ценность / шум» (ОС v2, #220).
+# Почему убрано, видом: оценка администратора «Не релевантно» или «Низкая ценность / шум» (ОС v2).
 CAUSE_LABELS = {"not_relevant": "Не релевантно", "noise": "Шум"}
 
 

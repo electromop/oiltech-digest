@@ -90,7 +90,7 @@ def test_update_goes_only_when_the_sent_card_changes(exchange, monkeypatch, hypo
 
     assert _update().built is None
     assert len(packages()) == 1 and consumer.take() == []
-    # Карточку выпуска закрытого месяца ОС не меняет ни одним путём (решение владельца 29.11): правка администратора с
+    # Карточку выпуска закрытого месяца ОС не меняет ни одним путём: правка администратора с
     # формы получает отказ с причиной, и обновления нет.
     refused = _correct(exchange.admin, sep, "Правка после выпуска")
     assert {one["field"]: one["reason"] for one in refused["refused"]} == {

@@ -1,4 +1,4 @@
-"""Изменения карточки контура ОС словами (#189, ОС v2 #220): строка журнала и итог отметки, кнопка отмены с объектом.
+"""Изменения карточки контура ОС словами (#189, ОС v2): строка журнала и итог отметки, кнопка отмены с объектом.
 
 Запись изменения (change) лежит в действии журнала ОС (feedback_changes): что поменяно и каким было до него. Здесь из
 неё делается текст для человека: «Убрано (шум)», «Склеено: №12 → №7», «Баллы: 81 → 64», «Регион: Россия → Ближний
@@ -10,8 +10,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from oiltech_digest.db.removed_by_people import CAUSE_LABELS
+
 CATEGORY_RU = {"business": "бизнес", "technology": "технология", "other": "другое"}
-REMOVAL_CAUSE_RU = {"noise": "шум", "not_relevant": "не релевантно"}
+REMOVAL_CAUSE_RU = {cause: label.lower() for cause, label in CAUSE_LABELS.items()}
+ROLE_RU = {"admin": "администратор", "user": "участник"}
 _UNDO_LABELS = {
     "correction": "Вернуть текст модели",
     "signal_category": "Вернуть категорию",
@@ -106,3 +109,15 @@ def _score(value: Any) -> str:
         return "нет"
     number = float(value)
     return f"{number:g}" if number != int(number) else str(int(number))
+
+
+def role_label(role: str | None, *, without: str = "") -> str:
+    """Роль автора словами: администратор или участник; без учётки (автор материала из бота): without."""
+    return ROLE_RU.get(role or "", "участник") if role else without
+
+
+def day(moment: Any) -> str:
+    """День по Москве (дата отметки во входе модели и в эталоне), а не по поясу сессии базы."""
+    from oiltech_digest.feed_window import MSK
+
+    return moment.astimezone(MSK).date().isoformat() if hasattr(moment, "astimezone") else str(moment)[:10]

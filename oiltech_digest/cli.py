@@ -2103,7 +2103,7 @@ def cmd_feedback_slice(args: argparse.Namespace) -> None:
 
 
 def cmd_feedback_marks(args: argparse.Namespace) -> None:
-    """Шаг планировщика «задачи по отметкам» контура ОС v2 (#220): ждущие части отметок администратора (подгонка текста,
+    """Шаг планировщика «задачи по отметкам» контура ОС v2: ждущие части отметок администратора (подгонка текста,
     пересчёт по «Оценка завышена», агент ОС) без идущей задачи ставятся снова; сверх предохранителя за сутки ждут."""
     from oiltech_digest import feedback_marks
 
@@ -2115,18 +2115,21 @@ def cmd_feedback_marks(args: argparse.Namespace) -> None:
 
 
 def cmd_noise_cleanup(args: argparse.Namespace) -> None:
-    """Разовая уборка прошлого «Шума» администратора (ОС v2, #220): карточки в витринах с последней оценкой
+    """Разовая уборка прошлого «Шума» администратора (ОС v2): карточки в витринах с последней оценкой
     администратора «Шум» за окно. По умолчанию сухой прогон: поимённый список; --apply: уборка в «Убрано людьми» по
     «да» владельца (дамп до и после: списком из --json, снимки рядом с ним)."""
-    from datetime import datetime, time, timezone
+    from datetime import datetime, time
     from pathlib import Path
 
     from oiltech_digest import feedback_noise_cleanup
     from oiltech_digest.feed_window import MSK
 
+    if args.apply and not args.json:
+        raise SystemExit("noise-cleanup: --apply только с --json <файл списка>: рядом лягут снимки до и после")
     since = datetime.combine(datetime.fromisoformat(args.since).date(), time(), MSK)
-    until = datetime.fromisoformat(args.until) if args.until else datetime.now(timezone.utc)
-    if until.tzinfo is None:
+    # Без --until окно по сей момент по часам базы.
+    until = datetime.fromisoformat(args.until) if args.until else None
+    if until is not None and until.tzinfo is None:
         until = until.replace(tzinfo=MSK)
     result = feedback_noise_cleanup.run(since=since, until=until, apply=args.apply,
                                         json_path=Path(args.json) if args.json else None)
@@ -2142,7 +2145,7 @@ def cmd_noise_cleanup(args: argparse.Namespace) -> None:
 
 
 def cmd_feedback_marks_exam_pack(args: argparse.Namespace) -> None:
-    """Эталон проверки моделей задач по отметке (ОС v2, #220) с ядра, только чтение: JSON в stdout, без имён авторов."""
+    """Эталон проверки моделей задач по отметке (ОС v2) с ядра, только чтение: JSON в stdout, без имён авторов."""
     from datetime import datetime, time
 
     from oiltech_digest import feedback_marks_exam
@@ -2153,7 +2156,7 @@ def cmd_feedback_marks_exam_pack(args: argparse.Namespace) -> None:
 
 
 def cmd_feedback_marks_exam(args: argparse.Namespace) -> None:
-    """Проверка моделей подгонки текста и переноса атрибутов на эталоне (ОС v2, #220). По умолчанию сухой прогон:
+    """Проверка моделей подгонки текста и переноса атрибутов на эталоне (ОС v2). По умолчанию сухой прогон:
     строки, вызовы и цена по моделям; --run: вызовы и счёт, отчёт в --out."""
     from oiltech_digest import feedback_marks_exam
     from oiltech_digest.processing.pipeline import make_client

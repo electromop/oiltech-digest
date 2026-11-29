@@ -57,7 +57,7 @@ def test_package_card_is_the_showcase_card_with_corrections_and_the_closed_issue
     ready(sep)
     _correct(exchange.admin, sep, "Правка до закрытия", "Суть до закрытия.", at=msk(2026, 10, 3, 12, 0))
     freeze(monkeypatch, exchange.after_close)
-    # После закрытия сентября карточку его выпуска не меняет ни один путь (решение владельца 29.11): правка
+    # После закрытия сентября карточку его выпуска не меняет ни один путь: правка
     # администратора с формы ОС получает отказ с причиной.
     refused = exchange.admin.post("/api/signals/feedback", json={
         "signal_id": sep, "corrected_title": "Правка после закрытия", "corrected_thesis": "Суть после закрытия."})

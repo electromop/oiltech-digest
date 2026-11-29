@@ -156,7 +156,7 @@ class SignalFeedbackCreate(BaseModel):
     corrected_title: str | None = None
     corrected_thesis: str | None = None
     duplicate_of_signal_id: int | None = None
-    # ОС v2 (#220): поле формы «Атрибуты сигнала»: {поле: значение строкой}, пустое значение «не менять».
+    # ОС v2: поле формы «Атрибуты сигнала»: {поле: значение строкой}, пустое значение «не менять».
     attributes: dict[str, str] | None = Field(default=None, max_length=20)
 
 
@@ -2194,7 +2194,7 @@ def external_worker_claim(
     if given < needed:
         # Сборка постарше исполнила бы новую форму задачи по-старому, молча (#131): отказ с причиной, видно сразу.
         repository.fail_background_job(
-            int(job["id"]), f"сборке NL с контрактом {given} задача не по силам: нужен контракт {needed} — "
+            int(job["id"]), f"сборке NL с контрактом {given} задача не по силам: {contract.REFUSAL} {needed} — "
                             "пересоберите NL (deploy-nl.sh)")
         return {"job": None}
     return {"job": {**_job_payload(job), "payload": worker_payload, "lease_token": lease_token}}
@@ -2660,7 +2660,7 @@ _EXTERNAL_PAYLOAD_BUILDERS: dict[str, Any] = {
     "signal_scores": lambda payload, job_id: signal_scores.build_payload(payload),
     # «Разбор ОС» (#189): карточки, публикации, отметки без имён авторов и справочники: воркеру без базы.
     "feedback_review": lambda payload, job_id: feedback_review.build_payload(payload),
-    # Агент ОС по отметке (ОС v2, #220): карточка, публикация, отметки без имён и справочники атрибутов.
+    # Агент ОС по отметке (ОС v2): карточка, публикация, отметки без имён и справочники атрибутов.
     "feedback_mark": lambda payload, job_id: feedback_agent.build_payload(payload),
     # Автопроверка правила эксперта (#190): два набора правил агента и вход строк эталона ОС.
     "rule_check": lambda payload, job_id: rule_check.build_payload(payload),

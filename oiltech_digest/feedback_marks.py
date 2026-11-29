@@ -1,4 +1,4 @@
-"""ОС v2 (#220, ADR 0010): что отметка администратора делает с карточкой, сразу.
+"""ОС v2: что отметка администратора делает с карточкой, сразу.
 
 Поле формы задаёт действие, и оно ложится на эту карточку сразу, с отменой из журнала ОС:
 - «Не релевантно» и «Низкая ценность / шум»: уборка в «Убрано людьми» (вид причины и обоснование в записи уборки);
@@ -24,20 +24,18 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from oiltech_digest import feedback_attributes, feedback_changes, feedback_settings
+from oiltech_digest import contract, feedback_attributes, feedback_changes, feedback_settings
 from oiltech_digest.db import connection, feedback_marks_store, feedback_store, repository
-from oiltech_digest.db.feedback_marks_store import AGENT, FIT, PARTS, SCORES
+from oiltech_digest.db.feedback_marks_store import AGENT, FIT, PART_LABELS, PARTS, SCORES
 from oiltech_digest.db.feedback_store import DONE, IMMEDIATE
+from oiltech_digest.signal_feedback import (DUPLICATE, NOISE, NOT_RECATEGORIZED, NOT_RELEVANT, OVERRATED,
+                                            WRONG_BLOCK)
 
 logger = logging.getLogger(__name__)
 
-WRONG_BLOCK, DUPLICATE, NOT_RELEVANT, NOISE, OVERRATED = (
-    "wrong_block", "merge_duplicate", "wrong_domain", "reject", "overrated")
 REMOVAL_CAUSES = {NOT_RELEVANT: "not_relevant", NOISE: "noise"}
 # Части, которые идут агентам: чей шаг (фильтр журнала по агенту).
 PART_AGENTS = {FIT: "summary", SCORES: "scores", AGENT: "card"}
-PART_LABELS = {FIT: "подгонка текста «Сутью и переводом»", SCORES: "пересчёт баллов «Карточкой»",
-               AGENT: "перенос атрибутов агентом ОС"}
 # Попыток модели на часть: вторая на случай сбоя, дальше «модель не ответила».
 MAX_ATTEMPTS = 2
 
@@ -64,7 +62,6 @@ def apply(event_id: int, signal_id: int, mark: dict[str, Any], *, author: str | 
         away = refusal is None
     elif verdict == WRONG_BLOCK:
         from oiltech_digest import signal_scores
-        from oiltech_digest.signal_feedback import NOT_RECATEGORIZED
 
         before = feedback_changes.category_snapshot(signal_id)
         category = None if closed else signal_scores.wrong_block(signal_id, author)
@@ -73,7 +70,7 @@ def apply(event_id: int, signal_id: int, mark: dict[str, Any], *, author: str | 
             changes.append(feedback_changes.category_change(before, category))
         else:
             outcome["recategorize_refused"] = closed or NOT_RECATEGORIZED
-            refused.append(_refusal("signal_category", outcome["recategorize_refused"]))
+            refused.append(refused_entry("signal_category", outcome["recategorize_refused"]))
     elif verdict == DUPLICATE and mark.get("duplicate_of") is not None:
         change, refusal = merge(signal_id, int(mark["duplicate_of"]), author=author, reason=reason or mark.get("comment"))
         _record(outcome, changes, refused, "duplicate_of", change, refusal, done_key="merged", refused_key="merge_refused")
@@ -86,7 +83,7 @@ def apply(event_id: int, signal_id: int, mark: dict[str, Any], *, author: str | 
             changes.append(change)
             outcome["attributes"] = outcome.get("attributes", 0) + 1
         elif refusal:
-            refused.append(_refusal(field, refusal))
+            refused.append(refused_entry(field, refusal))
     for part, wanted, extra in _parts(mark, verdict):
         if not wanted:
             continue
@@ -94,7 +91,7 @@ def apply(event_id: int, signal_id: int, mark: dict[str, Any], *, author: str | 
         if part == SCORES and problem is None:
             extra, problem = _scores_before(signal_id)
         if problem:
-            refused.append(_refusal(part, problem))
+            refused.append(refused_entry(part, problem))
         else:
             pending.append({"part": part, "attempts": 0, **extra})
     if refused:
@@ -130,10 +127,11 @@ def _record(outcome: dict[str, Any], changes: list, refused: list, field: str, c
         return
     outcome[done_key] = False
     outcome[refused_key] = refusal or "не записалось"
-    refused.append(_refusal(field, outcome[refused_key]))
+    refused.append(refused_entry(field, outcome[refused_key]))
 
 
-def _refusal(field: str, reason: str) -> dict[str, Any]:
+def refused_entry(field: str, reason: str) -> dict[str, Any]:
+    """Запись «не применено»: поле или часть отметки, подпись словами, причина."""
     spec = feedback_changes.FIELDS.get(field)
     label = spec.label if spec else PART_LABELS.get(field, field)
     return {"field": field, "label": label, "reason": str(reason)[:500]}
@@ -242,15 +240,20 @@ def queue(signal_id: int) -> dict[str, Any]:
     kinds = {FIT: (text_fit.KIND, text_fit.MODE), SCORES: (feedback_rescore.KIND, None),
              AGENT: (feedback_agent.KIND, None)}
     result: dict[str, Any] = {"jobs": [], "capped": [], "held": []}
+    closed = feedback_changes.closed_issue_problem(signal_id)
     for part in PARTS:
         actions = feedback_marks_store.pending_actions(signal_id, part)
         if not actions:
+            continue
+        if closed:
+            # Месяц выпуска карточки закрылся, пока часть ждала: модель не зовём, часть закрыта отказом с причиной.
+            _refuse_parts(actions, part, closed)
             continue
         kind, mode = kinds[part]
         if feedback_marks_store.unfinished_job(kind, signal_id, mode=mode):
             continue
         error = feedback_marks_store.last_job_error(kind, signal_id, mode=mode)
-        if error and _CONTRACT_REFUSAL in error:
+        if error and contract.REFUSAL in error:
             # Задачу отклонила старая сборка NL (модель её не видела): ждём пересборки, попытки не сгорают.
             if not nl_ready():
                 result["held"].append(part)
@@ -281,22 +284,23 @@ def queue(signal_id: int) -> dict[str, Any]:
 
 
 def _give_up(actions: list[dict[str, Any]], part: str, error: str | None) -> None:
-    reason = (f"задача не выполнена за {MAX_ATTEMPTS} попытки" + (f": {error}" if error else "")
-              + "; оставьте отметку снова")
+    _refuse_parts(actions, part, f"задача не выполнена за {MAX_ATTEMPTS} попытки" + (f": {error}" if error else "")
+                  + "; оставьте отметку снова")
+
+
+def _refuse_parts(actions: list[dict[str, Any]], part: str, reason: str) -> None:
     with connection.get_connection() as conn:
         for action in actions:
-            feedback_marks_store.settle(action["id"], part, refused=[_refusal(part, reason)], conn=conn)
+            feedback_marks_store.settle(action["id"], part, refused=[refused_entry(part, reason)], conn=conn)
         conn.commit()
 
-
-_CONTRACT_REFUSAL = "нужен контракт"
 
 
 def nl_ready() -> bool:
     """Есть живой воркер NL полосы пересчётов, которому задачи по отметкам по силам (контракт не старше нынешнего)."""
     from datetime import datetime, timedelta, timezone
 
-    from oiltech_digest import contract, lanes
+    from oiltech_digest import lanes
 
     fresh = datetime.now(timezone.utc) - timedelta(hours=lanes.CONSUMER_ACTIVE_HOURS)
     return any((one.get("contract") or 0) >= contract.CONTRACT and one.get("last_seen_at") and one["last_seen_at"] >= fresh

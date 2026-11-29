@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { listSignals, type SignalDictionaries } from "../../api/signals";
 import type { Signal, SignalFeedbackPayload } from "../../api/types";
 
-// Форма ОС (#188, спека #187; ОС v2 #220): одна, как в технологическом радаре, у любой карточки обеих витрин и в
+// Форма ОС (#188, спека #187; ОС v2): одна, как в технологическом радаре, у любой карточки обеих витрин и в
 // «Отклонённых», при любом происхождении (находка поиска, сигнал ленты, материал коллеги) и категории. Действия по
 // полям формы сразу применяет только отметка администратора; это решает сервер. Раскрывающееся поле «Атрибуты
 // сигнала» правит атрибут карточки значением из справочников витрин.
@@ -23,6 +23,13 @@ export const ATTRIBUTE_FIELDS: Array<{ field: AttributeField; label: string; hin
   { field: "oilfield_relevance", label: "Связь с нефтесервисом" },
 ];
 const TEXT_ATTRIBUTES = new Set<AttributeField>(["event_countries", "participants", "event_date"]);
+
+// Атрибуты отметки одной строкой: «Регион: Европа; Тема: …» (блок участника на карточке, подробности строки журнала).
+export function attributesText(values: Record<string, string> | [string, string][]): string {
+  const pairs = Array.isArray(values) ? values : Object.entries(values);
+  return pairs.map(([field, value]) => `${ATTRIBUTE_FIELDS.find((one) => one.field === field)?.label ?? field}: ${value}`)
+    .join("; ");
+}
 const UNDEFINED = "не определено";
 
 export type FeedbackDraft = {

@@ -1,4 +1,4 @@
-"""Агент ОС по отметке (ОС v2, #220, ADR 0010): атрибуты, которые администратор написал словами в «Рекомендациях
+"""Агент ОС по отметке (ОС v2): атрибуты, которые администратор написал словами в «Рекомендациях
 AI-агенту», ложатся в эту карточку сразу.
 
 Вид задачи feedback_mark на внешнем воркере (контракт 16), полоса пересчётов, одна задача на карточку, пока прежняя не
@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any, Callable
 
-from oiltech_digest import feedback_attributes, feedback_settings
+from oiltech_digest import feedback_attributes, feedback_describe, feedback_settings
 from oiltech_digest.db import feedback_marks_store, feedback_store, repository
 from oiltech_digest.db.feedback_marks_store import AGENT, TRIGGER
 
@@ -28,8 +28,6 @@ _TEXT_CHARS = 4000
 _MARK_CHARS = 2000
 _WINDOW_DAYS = 30
 _QUOTE_MIN = 4
-_ROLE_RU = {"admin": "администратор", "user": "участник"}
-
 _TASK = """Ты агент ОС платформы мониторинга нефтесервиса. Эксперты оставляют на карточке сигнала отметки обратной связи.
 В отметках администратора в «Рекомендациях AI-агенту» бывают правки атрибутов этой карточки, написанные словами:
 «дата события март 2025», «регион: Ближний Восток», «участники: SLB; ADNOC», «это пилот, а не внедрение».
@@ -91,7 +89,6 @@ def _item(signal_id: int) -> dict[str, Any] | None:
     card = feedback_store.review_cards([signal_id]).get(signal_id)
     if card is None:
         return None
-    from oiltech_digest import feedback_describe
 
     # Часы базы, а не приложения: свежая отметка записана по ним и иначе выпала бы из окна.
     now = feedback_store.db_now()
@@ -114,8 +111,8 @@ def _mark(mark: dict[str, Any], wanted: list[int], rows: dict[int, dict[str, Any
     from oiltech_digest.feedback_review_rules import VERDICT_RU
 
     own = rows.get(int(mark["id"])) or {}
-    return {"id": int(mark["id"]), "role": _ROLE_RU.get(mark.get("role") or "", "автор материала"),
-            "day": str(mark["created_at"])[:10], "transfer": int(mark["id"]) in wanted,
+    return {"id": int(mark["id"]), "role": feedback_describe.role_label(mark.get("role"), without="автор материала"),
+            "day": feedback_describe.day(mark["created_at"]), "transfer": int(mark["id"]) in wanted,
             "verdict": VERDICT_RU.get(mark.get("verdict") or "", mark.get("verdict") or ""),
             "reason": _cut(mark.get("reason")), "comment": _cut(mark.get("comment")),
             "form_fields": sorted((own.get("attributes_json") or {}).keys())}

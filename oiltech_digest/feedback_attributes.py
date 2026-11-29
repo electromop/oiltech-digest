@@ -1,4 +1,4 @@
-"""«Атрибуты сигнала» (ОС v2, #220, ADR 0010): поле формы ОС, где отметка правит атрибут карточки, и перенос атрибутов,
+"""«Атрибуты сигнала» (ОС v2): поле формы ОС, где отметка правит атрибут карточки, и перенос атрибутов,
 которые администратор написал словами в «Рекомендациях AI-агенту», агентом ОС (feedback_agent). Правила значения одни
 для обоих путей и для улучшений карточки разбора ОС (feedback_review.parse_value): значение из справочников витрин (тот
 же источник, что у фильтров), проверка кодом. У администратора значение ложится сразу с отметкой «поставил человек»
@@ -102,7 +102,7 @@ def parse(field: str, raw: str, card: dict[str, Any], ctx: dict[str, Any]) -> tu
         current = [one for one in card.get("participants_json") or [] if isinstance(one, dict)]
         if names == [one.get("name") for one in current]:
             return None, SAME
-        # Участник, который уже был, остаётся со своей цитатой и страной; новый: без них (решение владельца 28.10).
+        # Участник, который уже был, остаётся со своей цитатой и страной; новый: без них.
         known = {one.get("name"): one for one in current}
         return {"participants_json": [known.get(name) or {"name": name, "quote": "", "verified": False}
                                       for name in names]}, None

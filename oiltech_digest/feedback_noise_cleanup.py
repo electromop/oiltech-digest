@@ -1,14 +1,14 @@
-"""Разовая уборка прошлого «Шума» администратора (ОС v2, #220, ADR 0010).
+"""Разовая уборка прошлого «Шума» администратора (ОС v2).
 
 До ОС v2 оценка администратора «Низкая ценность / шум» карточку не меняла; с ОС v2 такая отметка сразу убирает карточку
-в «Убрано людьми». Прошлые отметки сами не применяются (решение владельца 28.11): их карточки убираются один раз по
+в «Убрано людьми». Прошлые отметки сами не применяются: их карточки убираются один раз по
 поимённому списку, по отдельному «да» владельца, с дампом до и после.
 
 Список: карточки, у которых последняя оценка администратора за окно «Шум», которые сейчас видны в витрине (не дубли, не
 убраны людьми), не выбраны «в дайджест» и не в выпуске закрытого месяца. Сухой прогон по умолчанию: список и число,
-ничего не меняется. Применение (apply): уборка тем же путём, что у отметки (removed_by_people, вид причины «шум», её
-обоснование), и строка «сразу» в журнале ОС с отменой; снимки полей решения «Отбора» до и после в файлы рядом со
-списком, если он назван.
+ничего не меняется. Применение (apply, только с файлом списка): уборка тем же путём, что у отметки (removed_by_people,
+вид причины «шум», её обоснование), и строка «сразу» в журнале ОС с отменой; снимки полей решения «Отбора» до и после в
+файлы рядом со списком.
 """
 
 from __future__ import annotations
@@ -21,14 +21,17 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from oiltech_digest.db import connection
+from oiltech_digest.signal_feedback import NOISE
 
 AUTHOR = "Разовая уборка «Шума»"
 # Поля решения «Отбора», которые уборка меняет: снимок до и после.
 _SNAPSHOT = ("id", "otbor_decision", "reject_reason", "verdict_reason", "maturity", "card_set_by", "human_removal")
 
 
-def candidates(*, since: datetime, until: datetime) -> list[dict[str, Any]]:
-    """Карточки в витринах с последней оценкой администратора «Шум» за окно: номер, заголовок, витрина, отметка."""
+def candidates(*, since: datetime, until: datetime | None) -> list[dict[str, Any]]:
+    """Карточки в витринах с последней оценкой администратора «Шум» за окно: номер, заголовок, витрина, отметка.
+    until не задан: по сей момент по часам базы (время отметки пишет база; часы машины с ней расходятся, и свежая
+    отметка «передумал» выпала бы из окна)."""
     from oiltech_digest import feedback_changes
     from oiltech_digest.db.repository import _BUSINESS_VISIBLE_SQL, _RADAR_VISIBLE_SQL, signal_digest_sql
 
@@ -41,21 +44,25 @@ def candidates(*, since: datetime, until: datetime) -> list[dict[str, Any]]:
                      sfe.created_at, sfe.user_id, u.email
               FROM signal_feedback_events sfe JOIN users u ON u.id = sfe.user_id AND u.role = 'admin'
               WHERE sfe.signal_id IS NOT NULL AND sfe.event_type = 'comment_added'
-                AND COALESCE(sfe.verdict, '') <> '' AND sfe.created_at >= %(since)s AND sfe.created_at < %(until)s
+                AND COALESCE(sfe.verdict, '') <> '' AND sfe.created_at >= %(since)s
+                AND sfe.created_at < COALESCE(%(until)s::timestamptz, now())
               ORDER BY sfe.signal_id, sfe.created_at DESC, sfe.id DESC
             )
             SELECT s.id, COALESCE(s.title_ru, s.title) AS title, s.signal_category, l.event_id, l.reason,
                    l.created_at AS marked_at, l.email, l.user_id
             FROM latest l JOIN signals s ON s.id = l.signal_id
-            WHERE l.verdict = 'reject' AND s.human_removal IS NULL AND s.merged_into_signal_id IS NULL
+            WHERE l.verdict = %(noise)s AND s.human_removal IS NULL AND s.merged_into_signal_id IS NULL
               AND NOT {signal_digest_sql('s')} AND ({_RADAR_VISIBLE_SQL} OR {_BUSINESS_VISIBLE_SQL})
             ORDER BY l.created_at, s.id
-            """, {"since": since, "until": until}).fetchall()
+            """, {"since": since, "until": until, "noise": NOISE}).fetchall()
     return [row for row in rows if feedback_changes.closed_issue_problem(int(row["id"])) is None]
 
 
-def run(*, since: datetime, until: datetime, apply: bool, json_path: Path | None = None) -> dict[str, Any]:
-    """Сухой прогон (список) или уборка по списку; при json_path: список, а при уборке и снимки до и после."""
+def run(*, since: datetime, until: datetime | None, apply: bool, json_path: Path | None = None) -> dict[str, Any]:
+    """Сухой прогон (список) или уборка по списку; при json_path: список, а при уборке и снимки до и после. Уборка
+    без json_path не идёт: без снимков до и после её нечем проверить и откатить."""
+    if apply and json_path is None:
+        raise ValueError("уборка только с файлом списка (--json): рядом лягут снимки до и после")
     found = candidates(since=since, until=until)
     listed = [{"signal_id": int(row["id"]), "title": row["title"], "showcase": row["signal_category"],
                "event_id": int(row["event_id"]), "marked_at": row["marked_at"].isoformat(), "author": row["email"],

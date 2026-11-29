@@ -29,7 +29,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from oiltech_digest import feedback_changes
+from oiltech_digest import feedback_changes, feedback_describe
 from oiltech_digest.card_scores_exam_score import EXPERT_BANDS as VERDICT_BAND
 from oiltech_digest.db import connection
 from oiltech_digest.db.feedback_store import APPLIED, APPLIED_STATUS, PROPOSAL
@@ -355,5 +355,5 @@ def search_rows(topic: str, days: int) -> list[dict[str, Any]]:
 def card_field_value(field: str, values: dict[str, Any]) -> Any:
     """Значение поля «Карточки» для сравнения с эталоном: как его видят люди (подписи), а не как хранится."""
     spec = feedback_changes.FIELDS[field]
-    return feedback_changes.display_value(field, {column: values.get(column) for column in spec.columns}
+    return feedback_describe.display_value(field, {column: values.get(column) for column in spec.columns}
                                           | {"event_date_precision": values.get("event_date_precision")})

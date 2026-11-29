@@ -23,7 +23,7 @@ import { ContourSettingsPanel } from "./ContourSettingsPanel";
 import { ExpertRulesPanel } from "./ExpertRulesPanel";
 import { AGENT_LABELS, formatMoment, JournalEntryCard, SHOWCASE_LABELS, STATUS_LABELS } from "./JournalEntryCard";
 
-// Вкладка «Обратная связь» (#189; ОС v2 #220): журнал ОС из вкладок. «Применено автоматически»: что отметки
+// Вкладка «Обратная связь» (#189; ОС v2): журнал ОС из вкладок. «Применено автоматически»: что отметки
 // администратора сделали с карточкой сразу, с отменой; «Изменение правил агентов»: предложения правил эксперта,
 // проверки наборов, недельный срез и наборы правил; «История»: отметки без действия, прежние предложения по карточке,
 // задачи выборки, настройки контура. Общие фильтры над вкладками: неделя (по умолчанию текущая), витрина, агент,
@@ -64,7 +64,9 @@ const EMPTY_FILTERS: Filters = { week: "", showcase: "", agent: "", q: "", edit:
 
 function filtersFromUrl(): Filters {
   const params = new URLSearchParams(window.location.search);
-  return { ...EMPTY_FILTERS, q: params.get("signal") ?? "" };
+  const signal = params.get("signal") ?? "";
+  // Строка с карточки (прежнее предложение живёт 30 дней) может быть не этой недели: ищем по всем.
+  return { ...EMPTY_FILTERS, q: signal, week: (signal || params.get("action")) ? "all" : "" };
 }
 
 function tabFromUrl(): JournalTab {

@@ -1,4 +1,4 @@
-"""Изменения карточки контура ОС (#189, спека #187; ОС v2 #220): как система применяет действие по отметке
+"""Изменения карточки контура ОС (#189, спека #187; ОС v2): как система применяет действие по отметке
 администратора и согласованное улучшение карточки и как отменяет их из журнала ОС.
 
 Каждое применённое изменение оставляет запись (change) в действии журнала: что поменяно и каким было до него. По ней
@@ -66,10 +66,6 @@ PROPOSAL_EVENT = "proposal_applied"
 SCORE_COLUMNS = ("score", "score_profile", "score_items_json", "criteria_snapshot", "score_band", "scores_recipe",
                  "scores_stale_since")
 _JSON_COLUMNS = frozenset({"participants_json", "score_items_json", "criteria_snapshot", "scores_recipe"})
-
-describe = feedback_describe.describe
-display_value = feedback_describe.display_value
-
 
 class ChangeRefused(Exception):
     """Изменение не применено или не отменено: причина словами для журнала и ответа администратору."""
@@ -248,8 +244,8 @@ def undo_problem(signal_id: int, change: dict[str, Any]) -> str | None:
                               (int(change["event_id"]),)).fetchone()
             if not row or row["correction_undone_at"] is not None:
                 return "правка уже отменена"
-            # Карточку выпуска закрытого месяца не меняет ни один путь, и отмена правки текста тоже (решение владельца
-            # 29.11): закрытый выпуск только на просмотр.
+            # Карточку выпуска закрытого месяца не меняет ни один путь, и отмена правки текста тоже: закрытый
+            # выпуск только на просмотр.
             return closed_issue_problem(signal_id)
         # Склейка: смотрим ту карточку, что стала дублем (у склейки к раньше поступившей это бывает не карточка
         # отметки).
@@ -257,6 +253,11 @@ def undo_problem(signal_id: int, change: dict[str, Any]) -> str | None:
         row = cur.execute("SELECT * FROM signals WHERE id = %s", (target,)).fetchone()
     if row is None:
         return f"карточки №{target} нет"
+    if field == "duplicate_of":
+        # Разделить карточки, одна из которых в закрытом выпуске, значит поменять его: отказ, как и у самой склейки.
+        problem = closed_issue_problem(int(change.get("root") or signal_id)) or closed_issue_problem(target)
+        if problem:
+            return problem
     spec = FIELDS.get(str(field))
     if field in ("signal_category", "scores") or (spec is not None and spec.kind in CARD_KINDS):
         problem = closed_issue_problem(signal_id)

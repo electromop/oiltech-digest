@@ -456,7 +456,7 @@ _HANDLERS: dict[str, tuple[Any, str]] = {
     "signal_scores": (signal_scores, "process_payload"),
     # «Разбор ОС» недельного среза контура ОС (#189, контракт 12).
     "feedback_review": (feedback_review, "process_payload"),
-    # Агент ОС по отметке администратора (ОС v2, #220, контракт 16): атрибуты из рекомендаций.
+    # Агент ОС по отметке администратора (ОС v2, контракт 16): атрибуты из рекомендаций.
     "feedback_mark": (feedback_agent, "process_payload"),
     "rule_check": (rule_check, "process_payload"),
     # Код допуска в чат подтверждающих (#113, контракт 3): воркер сбора, полоса external-notify.

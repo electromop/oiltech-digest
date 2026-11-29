@@ -1,4 +1,4 @@
-"""Выборки журнала ОС для вкладки «Обратная связь» (#189; ОС v2 #220): отметки и действия по фильтрам.
+"""Выборки журнала ОС для вкладки «Обратная связь» (#189; ОС v2): отметки и действия по фильтрам.
 
 Общие фильтры всех вкладок (ОС v2): неделя (с понедельника по воскресенье по Москве, since и until), витрина, агент,
 карточка по номеру или словам заголовка (signal_id, q). Вкладка «Применено автоматически»: строки «сразу» (действие по
@@ -35,10 +35,17 @@ _MARK_STATUS_SQL = (
     f" THEN '{PENDING}' ELSE '{DONE}' END)"
     f" ELSE '{DONE}' END"
 )
-# Что строка «сразу» несёт: применённое, отказ или ждущее модели (у строк до ОС v2 только применённое).
-_ACTION_HAS_SQL = ("(jsonb_array_length(COALESCE(fa.details->'changes', '[]'::jsonb)) > 0"
-                   " OR jsonb_array_length(COALESCE(fa.details->'refused', '[]'::jsonb)) > 0"
-                   " OR fa.details ? 'pending')")
+
+
+def _has_action_sql(alias: str) -> str:
+    """Строка «сразу» что-то несёт: применённое, отказ или ждущее модели (у строк до ОС v2 только применённое). Пустая
+    (агент ОС ничего не нашёл) в «Применено автоматически» не идёт, а её отметка остаётся в «Истории»."""
+    return (f"(jsonb_array_length(COALESCE({alias}.details->'changes', '[]'::jsonb)) > 0"
+            f" OR jsonb_array_length(COALESCE({alias}.details->'refused', '[]'::jsonb)) > 0"
+            f" OR {alias}.details ? 'pending')")
+
+
+_ACTION_HAS_SQL = _has_action_sql("fa")
 _ACTION_PARTS_SQL = ("jsonb_array_elements(COALESCE(fa.details->'changes', '[]'::jsonb)"
                      " || COALESCE(fa.details->'refused', '[]'::jsonb) || COALESCE(fa.details->'pending', '[]'::jsonb))")
 
@@ -77,13 +84,16 @@ def _card_clauses(alias_time: str, *, since: datetime | None, until: datetime | 
 def journal_marks(*, status: str | None, showcase: str | None, agent: str | None, author: str | None,
                   signal_id: int | None, limit: int, history_end: datetime | None,
                   slice_end: datetime | None, since: datetime | None = None, until: datetime | None = None,
-                  q: str | None = None) -> list[dict[str, Any]]:
+                  q: str | None = None, without_action: bool = False) -> list[dict[str, Any]]:
     """Отметки журнала ОС, новые сверху: с явным действием администратора по отметке (im_*), если оно было, и
-    статусом последнего предложения, в которое отметка вошла (proposal_status)."""
+    статусом последнего предложения, в которое отметка вошла (proposal_status). without_action: только отметки, у
+    которых строки «сразу» нет или она пустая (вкладка «История»: остальные живут в «Применено автоматически»)."""
     params: dict[str, Any] = {"history_end": history_end, "slice_end": slice_end, "limit": int(limit)}
     clauses = [JOURNAL_MARK_SQL, *_card_clauses("sfe.created_at", since=since, until=until, showcase=showcase,
                                                 signal_id=signal_id, q=q, params=params,
                                                 signal_column="sfe.signal_id")]
+    if without_action:
+        clauses.append(f"(im.id IS NULL OR NOT {_has_action_sql('im')})")
     if status:
         clauses.append(f"({_MARK_STATUS_SQL}) = %(status)s")
         params["status"] = status

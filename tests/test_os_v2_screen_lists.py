@@ -1,0 +1,29 @@
+"""Списки ОС v2 на экране и на сервере одними словами: виды правки вкладки «Применено автоматически» и поля «Атрибуты
+сигнала» формы ОС. Экран держит свою копию (подписи без запроса к серверу), тест не даёт им разойтись."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from oiltech_digest import feedback_attributes, feedback_changes, feedback_journal_applied
+
+FRONTEND = Path(__file__).resolve().parents[1] / "frontend/src/features"
+
+
+def _block(path: str, start: str) -> str:
+    return (FRONTEND / path).read_text(encoding="utf-8").split(start, 1)[1].split("\n};", 1)[0].split("\n];", 1)[0]
+
+
+def test_edit_kinds_of_the_applied_tab_are_the_server_ones():
+    block = _block("feedbackJournal/FeedbackJournalPage.tsx", "const EDIT_LABELS")
+
+    assert dict(re.findall(r'(\w+): "([^"]+)"', block)) == feedback_journal_applied.EDIT_LABELS
+    assert set(feedback_journal_applied.EDIT_LABELS) == set(feedback_journal_applied.EDIT_KINDS)
+
+
+def test_signal_attribute_fields_of_the_form_are_the_server_ones_in_the_same_order():
+    block = _block("signals/SignalFeedbackForm.tsx", "export const ATTRIBUTE_FIELDS")
+
+    assert re.findall(r'field: "(\w+)", label: "([^"]+)"', block) == [
+        (field, feedback_changes.FIELDS[field].label) for field in feedback_attributes.ATTRIBUTES]

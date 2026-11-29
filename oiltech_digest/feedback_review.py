@@ -17,14 +17,14 @@ import re
 from datetime import datetime
 from typing import Any, Callable
 
-from oiltech_digest import config, feedback_changes, feedback_review_reactions, feedback_review_rules, feedback_settings
+from oiltech_digest import (config, feedback_changes, feedback_describe, feedback_review_reactions,
+                            feedback_review_rules, feedback_settings)
 from oiltech_digest.db import connection, feedback_store, repository
 from oiltech_digest.db.feedback_store import PENDING, PROPOSAL, STALE
 from oiltech_digest.feedback_review_prompt import answer_schema, instructions, model_input
 from oiltech_digest.processing.external_ai import StopRequested
 from oiltech_digest.processing.openai_client import output_budget
 from oiltech_digest.processing.pipeline import make_client
-from oiltech_digest.signal_card_pack import publication_text
 
 KIND = "feedback_review"
 # Стадия расхода в учёте расхода ИИ: расход разбора ОС отдельной стадией.
@@ -32,7 +32,6 @@ STAGE = KIND
 PROMPT_VERSION = "2026-11-23.1"
 REVIEW_AUTHOR = "Разбор ОС"
 _OUTPUT_TOKENS = 1500
-_TEXT_CHARS = 4000
 # Оценка шкалы коротко, как в списке вердиктов материалов коллег (он сверен с формой ОС тестом).
 _VERDICT_RU = feedback_review_rules.VERDICT_RU
 # Цитата: не короче стольких знаков. Подпись оценки («Наблюдать») цитатой служит только изменениям, которые от оценки и
@@ -65,30 +64,15 @@ def enqueue(slice_id: int, signal_ids: list[int], *, since: datetime, until: dat
 
 
 def build_payload(job_payload: dict[str, Any]) -> dict[str, Any]:
-    """Пакет для воркера без базы. ОС v2 (#220, ADR 0010): недельный срез больше не предлагает правок карточки (их
-    сразу делает отметка администратора), поэтому вызовов по сигналам нет, только вызов о правилах эксперта по
-    отметкам окна. Разбор сигнала (items) остаётся в коде для правок участников."""
+    """Пакет для воркера без базы. С ОС v2 недельный срез правок карточки не предлагает (их сразу делает отметка
+    администратора), поэтому вызовов по сигналам нет, только вызов о правилах эксперта по отметкам окна. Итог по
+    сигналам ядро ещё принимает: его вернёт задача, которую собрала прежняя сборка ядра."""
     return {
         "kind": KIND, "model": job_payload.get("model"), "reasoning": job_payload.get("reasoning"),
         "prompt_version": PROMPT_VERSION, "choices": {}, "items": [],
         # Правила эксперта (#190): один вызов по отметкам окна и действующим правилам агентов.
         "rules_review": feedback_review_rules.payload(job_payload),
     }
-
-
-def signal_items(job_payload: dict[str, Any]) -> list[dict[str, Any]]:
-    """Разбор сигналов, как его вёл срез до ОС v2: карточки, публикации, отметки без имён авторов, отклики
-    потребителя. Срез его больше не шлёт; путь остаётся для правок участников."""
-    from oiltech_digest.db import signal_card_store
-
-    ids = [int(one) for one in job_payload.get("signal_ids") or []]
-    since, until = _moment(job_payload.get("since")), _moment(job_payload.get("until"))
-    cards = feedback_store.review_cards(ids)
-    marks = feedback_store.signal_marks(ids, since, until)
-    reactions = feedback_review_reactions.for_signals(ids, _reactions_since(job_payload), until)
-    publications = {int(row["signal_id"]): row for row in signal_card_store.card_inputs(ids)}
-    return [_item(cards[one], publications.get(one), marks.get(one) or [], reactions.get(one) or [])
-            for one in ids if one in cards and (marks.get(one) or reactions.get(one))]
 
 
 def choices_context() -> dict[str, Any]:
@@ -104,21 +88,6 @@ def _reactions_since(job_payload: dict[str, Any]) -> datetime:
     return _moment(job_payload.get("window_from") or job_payload.get("since"))
 
 
-def _item(card: dict[str, Any], publication: dict[str, Any] | None, marks: list[dict[str, Any]],
-          reactions: list[dict[str, Any]]) -> dict[str, Any]:
-    item = {
-        "signal_id": int(card["id"]),
-        "card": card_lines(card),
-        "publication": {"title": publication_text((publication or {}).get("title"))[:500],
-                        "text": publication_text((publication or {}).get("text"))[:_TEXT_CHARS]},
-        "marks": [_mark(mark) for mark in marks],
-    }
-    # Без откликов пакет прежней формы: его исполнит и сборка воркера до контракта 14.
-    if reactions:
-        item["reactions"] = feedback_review_reactions.payload(reactions)
-    return item
-
-
 def card_lines(card: dict[str, Any]) -> dict[str, str]:
     """Карточка, как её видят люди: подписи полей и значения."""
     columns = {key: card.get(key) for key in ("event_date", "event_date_precision", "event_countries",
@@ -131,22 +100,8 @@ def card_lines(card: dict[str, Any]) -> dict[str, str]:
     for field in ("theme", "event_type", "technology_maturity", "event_date", "event_countries", "region",
                   "technology_class", "participants"):
         spec = feedback_changes.FIELDS[field]
-        values[spec.label] = feedback_changes.display_value(field, {**columns, **{c: card.get(c) for c in spec.columns}})
+        values[spec.label] = feedback_describe.display_value(field, {**columns, **{c: card.get(c) for c in spec.columns}})
     return {key: str(value) for key, value in values.items()}
-
-
-def _mark(mark: dict[str, Any]) -> dict[str, Any]:
-    """Отметка без имени автора: роль, день, поля формы и применена ли её правка."""
-    role = "администратор" if mark.get("role") == "admin" else "участник" if mark.get("role") else "автор материала"
-    undone = mark.get("correction_undone_at") is not None
-    return {
-        "id": int(mark["id"]), "role": role, "day": str(mark["created_at"])[:10],
-        "verdict": _VERDICT_RU.get(mark.get("verdict") or "", mark.get("verdict") or ""),
-        "reason": mark.get("reason") or "", "comment": mark.get("comment") or "",
-        "proposed_title": "" if undone else (mark.get("corrected_title") or "").strip(),
-        "proposed_summary": "" if undone else (mark.get("corrected_thesis") or "").strip(),
-        "duplicate_of": mark.get("duplicate_of_signal_id"), "applied": bool(mark.get("applied")),
-    }
 
 
 # --- Вызов модели (воркер, без базы) -------------------------------------------------------------
@@ -323,8 +278,8 @@ def _change(field: str, value: Any, card: dict[str, Any], *, quote: str | None, 
             reaction_ids: list[int] | None = None) -> dict[str, Any]:
     spec = feedback_changes.FIELDS[field]
     if spec.kind in feedback_changes.CARD_KINDS:
-        shown = feedback_changes.display_value(field, value)
-        previous = feedback_changes.display_value(field, {column: card.get(column) for column in spec.columns}
+        shown = feedback_describe.display_value(field, value)
+        previous = feedback_describe.display_value(field, {column: card.get(column) for column in spec.columns}
                                                   | {"event_date_precision": card.get("event_date_precision")})
     elif spec.kind == "text":
         previous = (card.get("title_ru") or card.get("title")) if field == "title" else card.get("summary")

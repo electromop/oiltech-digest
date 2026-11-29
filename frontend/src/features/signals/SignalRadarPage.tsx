@@ -36,7 +36,7 @@ import {
   anyCardFilter, arrivalPeriod, collectedViaText,
 } from "./SignalCardFilters";
 import type { CardFilterValues } from "./SignalCardFilters";
-import { ATTRIBUTE_FIELDS, EMPTY_FEEDBACK_DRAFT, SignalFeedbackForm, draftAttributes, duplicateMainId, verdictName }
+import { EMPTY_FEEDBACK_DRAFT, SignalFeedbackForm, attributesText, draftAttributes, duplicateMainId, verdictName }
   from "./SignalFeedbackForm";
 import type { FeedbackDraft } from "./SignalFeedbackForm";
 import { SignalReturnForm } from "./SignalReturnForm";
@@ -618,7 +618,7 @@ export function SignalRadarPage({
     }
   }
 
-  // Отметка ОС (#188; ОС v2 #220): одна форма у любой карточки, сервер пишет её одним путём. Карточку сразу меняет
+  // Отметка ОС (#188; ОС v2): одна форма у любой карточки, сервер пишет её одним путём. Карточку сразу меняет
   // только отметка администратора; что стало с карточкой и что ждёт модели, говорит ответ сервера.
   async function submitFeedback(signal: Signal) {
     const draft = feedbackDrafts[signal.id] || EMPTY_FEEDBACK_DRAFT;
@@ -1255,9 +1255,7 @@ export function SignalRadarPage({
                               {block.proposed_title ? <span>Предлагает заголовок: {block.proposed_title}</span> : null}
                               {block.proposed_thesis ? <span>Предлагает суть: {block.proposed_thesis}</span> : null}
                               {block.proposed_attributes && Object.keys(block.proposed_attributes).length ? (
-                                <span>Предлагает атрибуты: {Object.entries(block.proposed_attributes)
-                                  .map(([field, value]) => `${ATTRIBUTE_FIELDS.find((one) => one.field === field)?.label
-                                    ?? field}: ${value}`).join("; ")}</span>
+                                <span>Предлагает атрибуты: {attributesText(block.proposed_attributes)}</span>
                               ) : null}
                               {block.duplicate_of_signal_id ? (
                                 <span>Предлагает главную: №{block.duplicate_of_signal_id}</span>

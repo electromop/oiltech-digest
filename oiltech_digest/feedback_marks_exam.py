@@ -1,6 +1,6 @@
-"""Проверка моделей задач по отметке на эталоне (ОС v2, #220): подгонка текста человека и перенос атрибутов агентом ОС.
+"""Проверка моделей задач по отметке на эталоне (ОС v2): подгонка текста человека и перенос атрибутов агентом ОС.
 
-Модели новых шагов выбираются проверкой до включения, цена прогона называется до запуска (решение владельца 26.11). Два
+Модели новых шагов выбираются проверкой до включения, цена прогона называется до запуска. Два
 шага, как у прежних экзаменов: база на ядре, ключ модели там, где идёт прогон.
 1. pack (ядро, только чтение): эталон с 13.11 в JSON без имён авторов. Подгонка: правки заголовка и сути
    администратора (текст человека и публикация). Атрибуты: согласованные изменения атрибутов из предложений разбора ОС
@@ -74,7 +74,7 @@ def _fit_rows(since: datetime) -> list[dict[str, Any]]:
 def _agent_rows(since: datetime) -> list[dict[str, Any]]:
     from psycopg.rows import dict_row
 
-    from oiltech_digest import feedback_changes
+    from oiltech_digest import feedback_changes, feedback_describe
     from oiltech_digest.db import connection, feedback_store
     from oiltech_digest.feedback_review import card_lines
 
@@ -99,11 +99,11 @@ def _agent_rows(since: datetime) -> list[dict[str, Any]]:
         found.append({
             "id": f"{row['signal_id']}:{min(row['event_ids'] or [0])}", "signal_id": int(row["signal_id"]),
             "card": card_lines(before), "before": _jsonable(before),
-            "marks": [{"id": int(mark["id"]), "role": "администратор" if mark.get("role") == "admin" else "участник",
-                       "day": str(mark["created_at"])[:10], "transfer": mark.get("role") == "admin",
+            "marks": [{"id": int(mark["id"]), "role": feedback_describe.role_label(mark.get("role"), without="автор материала"),
+                       "day": feedback_describe.day(mark["created_at"]), "transfer": mark.get("role") == "admin",
                        "verdict": mark.get("verdict") or "", "reason": mark.get("reason") or "",
                        "comment": mark.get("comment") or "", "form_fields": []} for mark in marks.values()],
-            "expected": [{"field": change["field"], "value": feedback_changes.display_value(
+            "expected": [{"field": change["field"], "value": feedback_describe.display_value(
                 change["field"], (change.get("after") or {}).get("columns") or {})} for change in changes],
         })
     return found
@@ -199,7 +199,7 @@ def _agent_item(row: dict[str, Any]) -> dict[str, Any]:
 
 def _agent_score(pack: dict[str, Any], model: str, reasoning: str, client: Any) -> dict[str, Any]:
     from oiltech_digest import feedback_agent, feedback_attributes
-    from oiltech_digest.feedback_changes import display_value
+    from oiltech_digest.feedback_describe import display_value
     from oiltech_digest.signal_card_countries import Countries
     from oiltech_digest.signal_card_pack import load_dictionaries
 
