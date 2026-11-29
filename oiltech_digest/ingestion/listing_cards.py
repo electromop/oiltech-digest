@@ -116,32 +116,56 @@ def card_of(node, home_url: str, url: str):
     return card
 
 
+def usable_title(value: str | None) -> str:
+    """Подпись годится в заголовок: не короче 18 знаков и не «Подробнее» с собратьями. Не годится: пустая строка."""
+    value = normalize.clean_html(value or "")
+    return value if len(value) >= 18 and not GENERIC_LINK_TEXT_RE.match(value) else ""
+
+
+def wrapped_card_title(node, link_text: str) -> str:
+    """Заголовок ссылки, которая обнимает всю карточку: её текст `link_text` это раздел, заголовок, анонс и дата вместе.
+
+    Такой текст становится и заголовком статьи, если у страницы статьи нет своего: у Jereh нет og:title, а
+    единственный h1 это пустой логотип, и заголовком легло «Jereh Group <заголовок> <анонс>… Nov 12, 2026».
+    Заголовок тогда: целый элемент внутри ссылки, когда в ней есть и другой текст. Первым элемент, чей текст повторяет
+    подпись картинки (у Jereh div с заголовком и alt картинки), затем заголовки h1-h4 по уровню. Кусок подписи или
+    текста не берём: подпись короче заголовка обрезала бы его. Не подошло ничего: текст ссылки как есть."""
+    try:
+        alts = {usable_title(str(alt)) for alt in node.xpath(".//img/@alt")} - {""}
+        confirmed = [element for element in node.iterdescendants()
+                     if alts and isinstance(element.tag, str) and usable_title(safe_text_content(element)) in alts]
+        headings = [heading for level in ("h1", "h2", "h3", "h4") for heading in node.iterdescendants(level)]
+        for element in confirmed + headings:
+            value = usable_title(safe_text_content(element))
+            if value and len(value) < len(link_text):
+                return value
+    except (AttributeError, ValueError, UnicodeDecodeError):
+        return link_text
+    return link_text
+
+
 def fallback_title(node, card) -> str:
     """Заголовок для ссылки без текста: атрибуты ссылки, заголовок карточки, alt картинки."""
-    def usable(value: str) -> str:
-        value = normalize.clean_html(value or "")
-        return value if len(value) >= 18 and not GENERIC_LINK_TEXT_RE.match(value) else ""
-
     try:
         for attr in ("title", "aria-label"):
-            if found := usable(node.get(attr)):
+            if found := usable_title(node.get(attr)):
                 return found
         if card is not None:
             for heading in card.xpath(".//h1|.//h2|.//h3|.//h4|.//*[contains(@class, 'title')]"):
-                if found := usable(safe_text_content(heading)):
+                if found := usable_title(safe_text_content(heading)):
                     return found
         for alt in node.xpath(".//img/@alt"):
-            if found := usable(alt):
+            if found := usable_title(alt):
                 return found
         if card is not None:
-            text = usable(spaced_text(card))
+            text = usable_title(spaced_text(card))
             if text and len(text) <= 300:
                 return text
             # Карточка с анонсом длиннее 300 знаков, заголовок не в h1-h4 (Mubadala:
             # «1 Sep | Mubadala Energy Publishes 2025 Sustainability Report… | анонс |
             # Learn more»). Заголовок: первый содержательный фрагмент карточки.
             for part in card.itertext():
-                if (found := usable(part)) and len(found) <= 300:
+                if (found := usable_title(part)) and len(found) <= 300:
                     return found
     except (AttributeError, ValueError, UnicodeDecodeError):
         return ""

@@ -26,6 +26,7 @@ from oiltech_digest.ingestion.listing_cards import (
     safe_text_content as _safe_text_content,
     same_site as _same_site,
     spaced_text as _spaced_text,
+    wrapped_card_title as _wrapped_card_title,
 )
 from oiltech_digest.ingestion.listing_cards import link_key as _link_key
 # Разбор страницы статьи живёт в article_page; здесь: реэкспорт для прежних вызовов
@@ -331,7 +332,9 @@ def _build_candidate_from_anchor(home_url: str, base_host: str, node,
     """`trusted`: ссылку выбрал селектор, заданный человеком под эту ленту. Тогда
     общие эвристики «мусорности» её не отбрасывают: у Белоруснефти новости лежат по
     адресам `/detail-pages/event/…`, и фильтр против календарей мероприятий
-    (слово `event`) резал всю ленту даже при правильном селекторе."""
+    (слово `event`) резал всю ленту даже при правильном селекторе. И заголовок
+    тогда берётся из карточки внутри ссылки, если ссылка обнимает её целиком
+    (wrapped_card_title)."""
     href = (node.get("href") or "").strip()
     if not href or href.startswith(("#", "javascript:", "mailto:")):
         return None
@@ -370,7 +373,8 @@ def _build_candidate_from_anchor(home_url: str, base_host: str, node,
     # Ссылка на саму ленту («Новости» в меню, «перейти к содержимому»): не статья.
     if not query and _link_key(clean_url) == _link_key(home_url):
         return None
-    title = normalize.clean_html(_safe_text_content(node))
+    link_text = normalize.clean_html(_safe_text_content(node))
+    title = link_text
     card = None
     if len(title) < 18 or _GENERIC_LINK_TEXT_RE.match(title):
         # Ссылка-картинка или «Подробнее»: заголовок: рядом, в карточке. Раньше такие
@@ -404,6 +408,10 @@ def _build_candidate_from_anchor(home_url: str, base_host: str, node,
         if not trusted:
             return None
         score = 1
+    if trusted and title == link_text:
+        # Балл уже посчитан по тексту ссылки: выбор и порядок кандидатов от этого не меняются. Заголовок, взятый из
+        # карточки вокруг ссылки-картинки, не трогаем: обрезанная подпись картинки его не вытеснит.
+        title = _wrapped_card_title(node, link_text)
     return CandidateLink(clean_url, title[:500], score, published_at)
 
 
