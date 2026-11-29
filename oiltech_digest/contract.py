@@ -67,6 +67,12 @@
    15: вид задачи source_watch_notify, сообщение админам от сторожа вёрстки источников в полосе external-notify (тот
    же бот и чат, что код допуска). Сборка контракта 14 его не знает: ядро ей задачу не выдаёт, а ставит её только
    при SOURCE_WATCH_NOTIFY_ENABLED, который включается после пересборки NL.
+   16 (ОС v2, #220): правки карточки по отметке администратора. Вид задачи feedback_mark (агент ОС переносит атрибуты
+   из рекомендаций); режим подгонки текста человека у «Сути и перевода» (mode fit в пакете signal_summary) и оценка
+   человека во входе второго вызова «Карточки» (human у сигнала пакета signal_scores). Сборка контракта 15 вид
+   feedback_mark не знает, пакет подгонки исполнила бы обычной сутью (полей нужных стадий в нём нет: пустой итог), а
+   оценку человека молча пропустила бы, и пересчёт по «Оценка завышена» шёл бы без неё: такие задачи ядро ей не
+   выдаёт. Задачи прежней формы годятся прежним сборкам.
    Совместимые добавки номер не меняют, старая сторона их молча пропускает: 28.09: поле
    result у fail (снимок сделанного у зависшего пакета) и only в payload process_articles;
    29.09 (сессия G, ADR 0002): profile у критериев в payload и profile + criteria_snapshot в
@@ -93,7 +99,7 @@ from __future__ import annotations
 
 from typing import Any
 
-CONTRACT = 15
+CONTRACT = 16
 HEADER_BUILD = "X-Worker-Build"
 HEADER_CONTRACT = "X-Worker-Contract"
 
@@ -127,6 +133,10 @@ def required_contract(kind: str | None, worker_payload: dict[str, Any]) -> int:
 
 
 def _required(kind: str | None, worker_payload: dict[str, Any]) -> int:
+    if kind == "feedback_mark" or (kind == "signal_summary" and worker_payload.get("mode") == "fit") or (
+            kind == "signal_scores" and any(isinstance(item, dict) and item.get("human")
+                                            for item in worker_payload.get("items") or [])):
+        return 16
     if kind == "source_watch_notify":
         return 15
     if kind == "feedback_review":
@@ -166,7 +176,7 @@ _ARTICLE_BATCHES = frozenset({"process_articles", "translate_titles"})
 # сигналов (#96): по строке на сигнал, как статьи; решения «Отбора» (#130): по строке на публикацию;
 # «Суть и перевод» сигналов (#131), баллы второго вызова «Карточки» (#132) и разбор ОС (#189): по строке на сигнал.
 PARTIAL_KINDS = _ARTICLE_BATCHES | {"reprint_review", "signal_card", "otbor", "signal_summary", "signal_scores",
-                                    "feedback_review"}
+                                    "feedback_review", "feedback_mark"}
 
 
 def accepts_partial(kind: str | None, result: dict[str, Any] | None,
@@ -194,7 +204,7 @@ def done_count(result: dict[str, Any] | None) -> int:
     result = result or {}
     return len(result.get("articles") or result.get("verdicts") or result.get("cards")
                or result.get("decisions") or result.get("summaries") or result.get("scores")
-               or result.get("reviews") or [])
+               or result.get("reviews") or result.get("marks") or [])
 
 
 
@@ -247,9 +257,9 @@ def remaining_after_partial(kind: str | None, payload: dict[str, Any],
     if not accepts_partial(kind, result, payload):
         return rest
     kind = str(kind)
-    if kind in ("signal_card", "signal_summary", "signal_scores", "feedback_review"):
+    if kind in ("signal_card", "signal_summary", "signal_scores", "feedback_review", "feedback_mark"):
         rows = result.get({"signal_card": "cards", "signal_summary": "summaries", "signal_scores": "scores",
-                           "feedback_review": "reviews"}[kind]) or []
+                           "feedback_review": "reviews", "feedback_mark": "marks"}[kind]) or []
         answered = {str(row.get("signal_id")) for row in rows if isinstance(row, dict)}
         left = [signal_id for signal_id in rest.get("signal_ids") or [] if str(signal_id) not in answered]
         if not left and kind == "feedback_review" and result.get("rules_pending"):

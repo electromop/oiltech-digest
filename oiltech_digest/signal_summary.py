@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from oiltech_digest import config, expert_rules
+from oiltech_digest import config, expert_rules, text_fit
 from oiltech_digest.db import repository, signal_summary_store
 from oiltech_digest.db.repository import SIGNAL_ORIGIN_MATERIAL
 from oiltech_digest.processing.external_ai import StopRequested, _core_glossary
@@ -70,8 +70,11 @@ def enqueue(signal_ids: list[int], *, trigger: str, bulk: bool = False) -> list[
 
 def build_payload(job_payload: dict[str, Any]) -> dict[str, Any]:
     """Самодостаточный пакет для воркера без базы: публикации сигналов, поля «Отбора», чего не хватает; действующие
-    правила эксперта агента (#190)."""
+    правила эксперта агента (#190). Режим подгонки текста человека (ОС v2, #220): text_fit."""
     from oiltech_digest.db import expert_rules_store
+
+    if job_payload.get("mode") == text_fit.MODE:
+        return text_fit.build_payload(job_payload)
 
     items = [_item(row) for row in signal_summary_store.summary_inputs(job_payload.get("signal_ids") or [])]
     return {"kind": KIND, "items": [item for item in items if item["needs"]],
@@ -104,7 +107,10 @@ def _item(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def process_payload(payload: dict[str, Any], heartbeat: Callable[..., None] | None = None) -> dict[str, Any]:
-    """Сторона воркера: суть и перевод заголовка: что нужно сигналу; ответы модели: как есть."""
+    """Сторона воркера: суть и перевод заголовка: что нужно сигналу; ответы модели: как есть. Режим подгонки текста
+    человека (ОС v2): text_fit."""
+    if payload.get("mode") == text_fit.MODE:
+        return text_fit.process_payload(payload, heartbeat)
     client = make_client()
     summaries: list[dict[str, Any]] = []
     rules = payload.get("expert_rules")
@@ -145,9 +151,12 @@ def _answer(response: Any, field: str, value: Any = None) -> dict[str, Any]:
 
 
 def apply_result(result: dict[str, Any], *, job_id: int | None = None,
-                 signal_ids: list[Any] | None = None) -> dict[str, Any]:
+                 signal_ids: list[Any] | None = None, mode: str | None = None) -> dict[str, Any]:
     """Сторона ядра: суть и русский заголовок: в сигнал, только в пустые поля (signal_summary_store.write_summary),
-    словарь терминов: версией ядра. Строка чужого сигнала не пишется; расход: по ставкам ядра."""
+    словарь терминов: версией ядра. Строка чужого сигнала не пишется; расход: по ставкам ядра. Итог подгонки текста
+    человека (ОС v2): text_fit; режим берётся из задачи ядра (mode), а не из ответа воркера."""
+    if mode == text_fit.MODE:
+        return text_fit.apply_result(result, job_id=job_id, signal_ids=signal_ids)
     rows = [row for row in result.get("summaries") or [] if isinstance(row, dict)]
     expected = None if signal_ids is None else {str(value) for value in signal_ids}
     ids = [signal_id for row in rows if (signal_id := _signal_id(row, expected)) is not None]

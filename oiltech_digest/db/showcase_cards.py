@@ -25,15 +25,18 @@ _FEED = "feed"
 # последнее непустое по карточке. Накладываются при чтении: текст модели в signals не
 # затирается, и повторная находка той же карточки прогоном радара правку не перепишет. Только применённые (#188):
 # правка администратора и правка материала выпуска; правка участника без прав администратора лежит в его блоке ОС.
-# Правка, отменённая из журнала ОС (#189), не ложится: снова текст модели или прежняя правка ({undone}).
+# Правка, отменённая из журнала ОС (#189), не ложится: снова текст модели или прежняя правка ({undone}). Текст отметки
+# администратора с подгонкой (ОС v2, #220, text_fit) сам не ложится: ложится итог подгонки своей записью.
 _CORRECTIONS_LATERAL = """
 LEFT JOIN LATERAL (
   SELECT
     (SELECT e.corrected_title FROM signal_feedback_events e
-     WHERE e.signal_id = {alias}.id AND e.applied AND btrim(COALESCE(e.corrected_title, '')) <> ''{until}{undone}
+     WHERE e.signal_id = {alias}.id AND e.applied AND NOT e.text_fit
+       AND btrim(COALESCE(e.corrected_title, '')) <> ''{until}{undone}
      ORDER BY e.id DESC LIMIT 1) AS corrected_title,
     (SELECT e.corrected_thesis FROM signal_feedback_events e
-     WHERE e.signal_id = {alias}.id AND e.applied AND btrim(COALESCE(e.corrected_thesis, '')) <> ''{until}{undone}
+     WHERE e.signal_id = {alias}.id AND e.applied AND NOT e.text_fit
+       AND btrim(COALESCE(e.corrected_thesis, '')) <> ''{until}{undone}
      ORDER BY e.id DESC LIMIT 1) AS corrected_thesis
 ) corr ON TRUE
 """

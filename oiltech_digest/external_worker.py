@@ -13,8 +13,9 @@ from typing import Any, Callable
 
 import requests
 
-from oiltech_digest import (admission, config, contract, feedback_review, otbor, rule_check, signal_card,
-                            signal_discovery, signal_scores, signal_summary, source_watch, worker_shutdown)
+from oiltech_digest import (admission, config, contract, feedback_agent, feedback_review, otbor, rule_check,
+                            signal_card, signal_discovery, signal_scores, signal_summary, source_watch,
+                            worker_shutdown)
 from oiltech_digest.ingestion import core_page, external_fetch, publisher_page
 from oiltech_digest.documents import external as documents_external
 from oiltech_digest.processing import external_ai
@@ -290,8 +291,9 @@ _JOB_STALL_SECONDS = {
     "otbor": 1200,
     "signal_summary": 1200,
     "signal_scores": 1200,
-    # Разбор ОС (#189): один вызов модели на сигнал.
+    # Разбор ОС (#189): один вызов модели на сигнал; агент ОС по отметке (ОС v2): один вызов на карточку.
     "feedback_review": 1200,
+    "feedback_mark": 1200,
     # Автопроверка правила эксперта (#190): один-два вызова агента на строку эталона; у поиска: вызов поиска.
     "rule_check": 1200,
 }
@@ -454,6 +456,8 @@ _HANDLERS: dict[str, tuple[Any, str]] = {
     "signal_scores": (signal_scores, "process_payload"),
     # «Разбор ОС» недельного среза контура ОС (#189, контракт 12).
     "feedback_review": (feedback_review, "process_payload"),
+    # Агент ОС по отметке администратора (ОС v2, #220, контракт 16): атрибуты из рекомендаций.
+    "feedback_mark": (feedback_agent, "process_payload"),
     "rule_check": (rule_check, "process_payload"),
     # Код допуска в чат подтверждающих (#113, контракт 3): воркер сбора, полоса external-notify.
     "admission_notify": (admission, "send_notification"),

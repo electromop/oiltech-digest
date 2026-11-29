@@ -107,6 +107,12 @@ def history(agent: str, *, limit: int = 20) -> list[dict[str, Any]]:
             " WHERE s.agent = %s ORDER BY s.version DESC LIMIT %s", (agent, int(limit))).fetchall()
 
 
+def set_by_id(set_id: int) -> dict[str, Any] | None:
+    with connection.get_connection() as conn:
+        return conn.cursor(row_factory=dict_row).execute("SELECT * FROM expert_rule_sets WHERE id = %s",
+                                                         (int(set_id),)).fetchone()
+
+
 def set_of_action(action_id: int, *, conn=None) -> dict[str, Any] | None:
     """Версия набора, которую выпустило согласование предложения."""
     sql = "SELECT * FROM expert_rule_sets WHERE action_id = %s ORDER BY id DESC LIMIT 1"

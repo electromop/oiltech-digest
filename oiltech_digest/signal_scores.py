@@ -18,7 +18,7 @@ import json
 from datetime import date, datetime, timezone
 from typing import Any, Callable
 
-from oiltech_digest import config, event_dates, expert_rules, signal_scoring
+from oiltech_digest import config, event_dates, expert_rules, feedback_changes, feedback_rescore, signal_scoring
 from oiltech_digest.db import repository, signal_scores_store
 from oiltech_digest.otbor_answer import code_label
 from oiltech_digest.otbor_pack_format import load_dictionaries as otbor_dictionaries
@@ -27,8 +27,9 @@ from oiltech_digest.processing.external_ai import InvalidJobPayload, StopRequest
 from oiltech_digest.processing.openai_client import output_budget
 from oiltech_digest.processing.pipeline import keyword_score_for_criterion, make_client
 from oiltech_digest.scoring_profiles import criteria_snapshot
-from oiltech_digest.signal_card import EXPERT_RULES
 from oiltech_digest.signal_card_pack import CATEGORY_RU, UNDEFINED, publication_day, publication_text
+# Промпт второго вызова: свой модуль, имена здесь прежние (экзамен и автопроверка зовут их отсюда).
+from oiltech_digest.signal_scores_prompt import answer_schema, instructions, model_input, profile_category  # noqa: F401
 
 KIND = signal_scores_store.KIND
 # Агент в правилах эксперта (#190, expert_rules.AGENTS).
@@ -40,7 +41,6 @@ STAGE = "«Карточка», баллы"
 _OUTPUT_TOKENS = 900
 # Потолок длины «почему такой балл» (недоверенный ввод).
 _WHY_CHARS = 300
-_SCALE_LABELS = (("strong", "80 и выше"), ("useful", "65-79"), ("watch", "40-64"), ("weak", "ниже 40"))
 
 
 class ScoresSetupError(ValueError):
@@ -124,6 +124,11 @@ def build_payload(job_payload: dict[str, Any]) -> dict[str, Any]:
     записи узнает, что модель оценивала то же, что увидела бы сейчас."""
     rubrics = load_rubrics()
     contexts = [context(row) for row in signal_scores_store.score_inputs(job_payload.get("signal_ids") or [])]
+    # Пересчёт по «Оценка завышена» (ОС v2): во входе оценка человека; в задаче по отметке карточка без ждущей оценки
+    # не оценивается.
+    human = feedback_rescore.hints(job_payload, [one["signal_id"] for one in contexts])
+    if job_payload.get("trigger") == feedback_rescore.TRIGGER:
+        contexts = [one for one in contexts if one["signal_id"] in human]
     profiles = {}
     for profile in sorted({one["profile"] for one in contexts}):
         criteria = repository.list_enabled_scoring_criteria(profile)
@@ -137,7 +142,8 @@ def build_payload(job_payload: dict[str, Any]) -> dict[str, Any]:
             "rubrics_version": rubrics["version"], "profiles": profiles,
             "criteria_fingerprints": {profile: _fingerprint(seen) for profile, seen in profiles.items()},
             "expert_rules": expert_rules_store.payload_block(AGENT),
-            "items": [payload_item(one) for one in contexts]}
+            "items": [payload_item(one) | ({"human": human[one["signal_id"]]} if one["signal_id"] in human else {})
+                      for one in contexts]}
 
 
 def context(row: dict[str, Any]) -> dict[str, Any]:
@@ -235,9 +241,12 @@ def process_payload(payload: dict[str, Any], heartbeat: Callable[..., None] | No
                 break
         criteria = profiles.get(item.get("profile")) or []
         row = {"signal_id": item.get("signal_id"), "profile": item.get("profile"), "publication": item.get("publication")}
+        if isinstance(item.get("human"), dict):
+            row["human_event_ids"] = item["human"].get("event_ids") or []
         try:
             response = client.complete_json(
-                instructions(criteria, rules, category=profile_category(item.get("profile"))), model_input(item),
+                instructions(criteria, rules, category=profile_category(item.get("profile")), human=item.get("human")),
+                model_input(item),
                 answer_schema(criteria),
                 max_output_tokens=output_budget(_OUTPUT_TOKENS, payload.get("reasoning")),
                 model=model, reasoning_effort=payload.get("reasoning"),
@@ -248,74 +257,6 @@ def process_payload(payload: dict[str, Any], heartbeat: Callable[..., None] | No
         rows.append({**row, "answer": response.data, "model": response.model,
                      "input_tokens": response.input_tokens, "output_tokens": response.output_tokens})
     return result
-
-
-_TASK = """Ты оцениваешь сигнал рынка нефтесервиса по критериям ниже — по тексту ОДНОЙ публикации и полям её
-карточки. Опирайся только на вход, не выдумывай фактов.
-
-Каждому критерию — балл от 0 до 100 по его линейке: ступень (80 и выше, 65-79, 40-64, ниже 40) — по правилу ступени,
-внутри ступени выше то, что подтверждено цифрами, названными участниками и независимыми источниками. why — коротко
-по-русски, почему такой балл; что линейка велит писать в «почему» раздельно (масштаб и эффект), пиши раздельно."""
-
-
-def profile_category(profile: Any) -> str | None:
-    """Профиль баллов → категория сигнала (правила эксперта своей категории, #190)."""
-    return next((category for category, one in signal_scores_store.PROFILES.items() if one == profile), None)
-
-
-def instructions(criteria: list[dict[str, Any]], rules_block: Any = None, *, category: str | None = None) -> str:
-    """Инструкция с критериями профиля и правилами эксперта своей категории (#190); правил нет: прежняя."""
-    return expert_rules.with_rules(_base_instructions(criteria), rules_block, category=category)
-
-
-def _base_instructions(criteria: list[dict[str, Any]]) -> str:
-    lines = [_TASK, "", EXPERT_RULES, "", "Критерии:"]
-    for number, criterion in enumerate(criteria, start=1):
-        lines.append(f"{number}. {criterion['name']}. {criterion['description']} {criterion['note']}".rstrip())
-        for code, scale in _SCALE_LABELS:
-            band = criterion["bands"].get(code) or {}
-            example = f" Пример: {band['example']}." if band.get("example") else ""
-            lines.append(f"   {scale}: {band.get('rule', '')}{example}")
-        if criterion.get("stage_bands"):
-            stages = "; ".join(f"{stage} — {dict(_SCALE_LABELS)[band]}" for stage, band in criterion["stage_bands"].items())
-            lines.append(f"   Ступень задаёт «Стадия зрелости» во входе: {stages}. Внедрение — 80 и выше, только если "
-                         "в тексте назван заказчик, у которого технология внедрена; иначе это запуск продукта: 40-64. "
-                         "named_customer — назван ли такой заказчик.")
-    return "\n".join(lines)
-
-
-def answer_schema(criteria: list[dict[str, Any]]) -> dict[str, Any]:
-    """Схема ответа модели (строгий JSON): балл и «почему» по каждому критерию; при «Зрелости»: назван ли заказчик
-    внедрения. По ней же ядро проверяет ответ (score_values)."""
-    properties: dict[str, Any] = {"scores": {"type": "array", "items": {
-        "type": "object", "additionalProperties": False, "required": ["criterion", "score", "why"],
-        "properties": {"criterion": {"type": "string", "enum": [criterion["name"] for criterion in criteria]},
-                       "score": {"type": "integer", "minimum": 0, "maximum": 100}, "why": {"type": "string"}},
-    }}}
-    if any(criterion.get("stage_bands") for criterion in criteria):
-        properties["named_customer"] = {"type": "boolean"}
-    return {"name": "signal_scores", "schema": {
-        "type": "object", "additionalProperties": False, "required": list(properties), "properties": properties,
-    }}
-
-
-def model_input(item: dict[str, Any]) -> str:
-    """Вход модели о сигнале: публикация и поля по договорённости; рассуждений других агентов в нём нет."""
-    application = item.get("oilfield_application")
-    return "\n".join([
-        f"Заголовок: {item.get('title') or ''}",
-        f"Издатель: {item.get('publisher') or 'не указан'}",
-        f"Дата публикации: {item.get('published') or 'не указана'}",
-        f"Категория: {item.get('category') or UNDEFINED}",
-        f"Отрасль: {item.get('industry') or UNDEFINED}",
-        f"Связь с нефтесервисом: {item.get('oilfield_relevance') or UNDEFINED}",
-        *([f"Применение в нефтесервисе: {application}"] if application else []),
-        f"Дата события из текста: {item.get('event_date') or 'не названа'}",
-        f"Стадия зрелости: {item.get('stage') or UNDEFINED}",
-        f"Суть: {item.get('summary') or 'не указана'}",
-        "Текст публикации:",
-        item.get("text") or "",
-    ])
 
 
 # --- Применение (ядро) ---------------------------------------------------------------------------
@@ -363,6 +304,12 @@ def apply_result(result: dict[str, Any], *, job_id: int | None = None,
         if values is None:
             applied["errors"].append({"signal_id": signal_id, "error": problem})
             continue
+        hinted = feedback_rescore.pending(signal_id, row)
+        if hinted is not None and (refused := feedback_rescore.refusal(hinted, values)):
+            feedback_rescore.settle(signal_id, hinted, refused=refused)
+            applied["errors"].append({"signal_id": signal_id, "error": refused})
+            continue
+        before = feedback_changes.scores_snapshot(signal_id) if hinted is not None else None
         recipe = {"agent": KIND, "prompt_version": str(result.get("prompt_version") or "")[:50] or None,
                   "expert_rules_version": rules_version, "criteria_fingerprint": sent.get(item["profile"]),
                   "model": _model_name(row), "rubrics_version": rubrics["version"], "totals": values["totals"],
@@ -371,6 +318,8 @@ def apply_result(result: dict[str, Any], *, job_id: int | None = None,
         if signal_scores_store.write_scores(signal_id, values, category=item["category"], recipe=recipe,
                                             log=[_step(values)]):
             applied["written"] += 1
+            if hinted is not None:
+                feedback_rescore.settle(signal_id, hinted, change=feedback_changes.scores_change(before, values))
     return applied
 
 

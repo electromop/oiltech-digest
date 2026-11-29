@@ -1,0 +1,205 @@
+"""Выборки журнала ОС для вкладки «Обратная связь» (#189; ОС v2 #220): отметки и действия по фильтрам.
+
+Общие фильтры всех вкладок (ОС v2): неделя (с понедельника по воскресенье по Москве, since и until), витрина, агент,
+карточка по номеру или словам заголовка (signal_id, q). Вкладка «Применено автоматически»: строки «сразу» (действие по
+отметке администратора и «Вернуть» без отметки) с тем, что применено, что нет и что ждёт модели (applied_actions).
+Прочие вкладки берут прежние выборки отметок и действий (journal_marks, journal_actions).
+
+ВНИМАНИЕ про тесты: соединение: `connection.get_connection()` атрибутом модуля: изоляция тестов держится на подмене
+этого атрибута.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any
+
+from psycopg.rows import dict_row
+
+from oiltech_digest.db import connection
+from oiltech_digest.db.feedback_store import (_AUTHOR_SQL, _MARK_FIELDS, DONE, IMMEDIATE, JOURNAL_MARK_SQL,
+                                              MARK_AGENTS_SQL, PENDING, PROPOSAL, RULE_PROPOSAL, UNDONE)
+from oiltech_digest.db.repository import _FEEDBACK_IS_BLOCK_SQL, _like_contains
+
+# Витрина карточки так, как её видят экраны: находка поиска без категории живёт на радаре (_radar_quality_sql).
+SHOWCASE_SQL = "COALESCE(s.signal_category, CASE WHEN s.origin = 'radar' THEN 'technology' END)"
+_TITLE_SQL = "COALESCE(s.title_ru, s.title)"
+# Статус отметки в журнале: у отметки с явным действием администратора: его статус; у отметки участника после выката
+# одной формы ОС (history_end): статус предложения, в которое она вошла, а до среза (slice_end) «ждёт решения»; у
+# остальных: «сделано».
+_MARK_STATUS_SQL = (
+    "CASE WHEN im.id IS NOT NULL THEN im.status"
+    " WHEN NOT sfe.applied AND sfe.created_at > COALESCE(%(history_end)s::timestamptz, '-infinity')"
+    f" THEN COALESCE(pr.status, CASE WHEN sfe.created_at > COALESCE(%(slice_end)s::timestamptz, '-infinity')"
+    f" THEN '{PENDING}' ELSE '{DONE}' END)"
+    f" ELSE '{DONE}' END"
+)
+# Что строка «сразу» несёт: применённое, отказ или ждущее модели (у строк до ОС v2 только применённое).
+_ACTION_HAS_SQL = ("(jsonb_array_length(COALESCE(fa.details->'changes', '[]'::jsonb)) > 0"
+                   " OR jsonb_array_length(COALESCE(fa.details->'refused', '[]'::jsonb)) > 0"
+                   " OR fa.details ? 'pending')")
+_ACTION_PARTS_SQL = ("jsonb_array_elements(COALESCE(fa.details->'changes', '[]'::jsonb)"
+                     " || COALESCE(fa.details->'refused', '[]'::jsonb) || COALESCE(fa.details->'pending', '[]'::jsonb))")
+
+
+def slice_bounds() -> tuple[datetime | None, datetime | None]:
+    """(конец истории: окно seed, выкат одной формы ОС; конец окна последнего выполненного среза)."""
+    with connection.get_connection() as conn:
+        row = conn.execute(
+            "SELECT max(window_to) FILTER (WHERE trigger = 'seed'), max(window_to) FILTER (WHERE status = 'done')"
+            " FROM feedback_slices").fetchone()
+    return (row[0], row[1]) if row else (None, None)
+
+
+def _card_clauses(alias_time: str, *, since: datetime | None, until: datetime | None, showcase: str | None,
+                  signal_id: int | None, q: str | None, params: dict[str, Any], signal_column: str) -> list[str]:
+    """Общие фильтры вкладок: неделя, витрина, карточка по номеру или словам заголовка."""
+    clauses = []
+    if since is not None:
+        clauses.append(f"{alias_time} >= %(since)s")
+        params["since"] = since
+    if until is not None:
+        clauses.append(f"{alias_time} < %(until)s")
+        params["until"] = until
+    if showcase:
+        clauses.append(f"{SHOWCASE_SQL} = %(showcase)s")
+        params["showcase"] = showcase
+    if signal_id is not None:
+        clauses.append(f"{signal_column} = %(signal_id)s")
+        params["signal_id"] = int(signal_id)
+    if q:
+        clauses.append(f"{_TITLE_SQL} ILIKE %(q)s")
+        params["q"] = _like_contains(q)
+    return clauses
+
+
+def journal_marks(*, status: str | None, showcase: str | None, agent: str | None, author: str | None,
+                  signal_id: int | None, limit: int, history_end: datetime | None,
+                  slice_end: datetime | None, since: datetime | None = None, until: datetime | None = None,
+                  q: str | None = None, role: str | None = None) -> list[dict[str, Any]]:
+    """Отметки журнала ОС, новые сверху: с явным действием администратора по отметке (im_*), если оно было, и
+    статусом последнего предложения, в которое отметка вошла (proposal_status). role: только отметки этой роли
+    (participant: не администратора)."""
+    params: dict[str, Any] = {"history_end": history_end, "slice_end": slice_end, "limit": int(limit)}
+    clauses = [JOURNAL_MARK_SQL, *_card_clauses("sfe.created_at", since=since, until=until, showcase=showcase,
+                                                signal_id=signal_id, q=q, params=params,
+                                                signal_column="sfe.signal_id")]
+    if status:
+        clauses.append(f"({_MARK_STATUS_SQL}) = %(status)s")
+        params["status"] = status
+    if agent:
+        clauses.append(f"%(agent)s = ANY({MARK_AGENTS_SQL})")
+        params["agent"] = agent
+    if author:
+        clauses.append(f"{_AUTHOR_SQL} = %(author)s")
+        params["author"] = author
+    if role == "participant":
+        clauses.append("COALESCE(u.role, '') <> 'admin'")
+    with connection.get_connection() as conn:
+        return conn.cursor(row_factory=dict_row).execute(
+            f"""
+            SELECT {_MARK_FIELDS}, {_AUTHOR_SQL} AS author, {MARK_AGENTS_SQL} AS agents,
+                   {_TITLE_SQL} AS signal_title, {SHOWCASE_SQL} AS showcase,
+                   {_FEEDBACK_IS_BLOCK_SQL} AS is_block, {_MARK_STATUS_SQL} AS status, pr.status AS proposal_status,
+                   im.id AS im_id, im.status AS im_status, im.details AS im_details
+            FROM signal_feedback_events sfe
+            LEFT JOIN users u ON u.id = sfe.user_id
+            LEFT JOIN signals s ON s.id = sfe.signal_id
+            LEFT JOIN LATERAL (
+              SELECT fa.id, fa.status, fa.details FROM feedback_actions fa
+              WHERE fa.kind = '{IMMEDIATE}' AND fa.event_ids @> ARRAY[sfe.id]
+              ORDER BY fa.id DESC LIMIT 1
+            ) im ON TRUE
+            LEFT JOIN LATERAL (
+              SELECT fa.status FROM feedback_actions fa
+              WHERE fa.kind = '{PROPOSAL}' AND fa.event_ids @> ARRAY[sfe.id]
+              ORDER BY fa.id DESC LIMIT 1
+            ) pr ON TRUE
+            WHERE {' AND '.join(clauses)}
+            ORDER BY sfe.created_at DESC, sfe.id DESC
+            LIMIT %(limit)s
+            """, params).fetchall()
+
+
+def journal_actions(*, status: str | None, showcase: str | None, agent: str | None, author: str | None,
+                    signal_id: int | None, kinds: Sequence[str], limit: int, since: datetime | None = None,
+                    until: datetime | None = None, q: str | None = None) -> list[dict[str, Any]]:
+    """Предложения, задачи выборки и явные действия без отметки журнала ОС, новые сверху. Автор у предложения: автор
+    любой отметки основания, у явного действия: администратор."""
+    params: dict[str, Any] = {"kinds": list(kinds), "limit": int(limit)}
+    clauses = [f"fa.kind = ANY(%(kinds)s) AND (fa.kind <> '{IMMEDIATE}' OR cardinality(fa.event_ids) = 0)",
+               *_card_clauses("fa.created_at", since=since, until=until, showcase=showcase, signal_id=signal_id, q=q,
+                              params=params, signal_column="fa.signal_id")]
+    if status:
+        clauses.append("fa.status = %(status)s")
+        params["status"] = status
+    if agent:
+        clauses.append("%(agent)s = ANY(fa.agents)")
+        params["agent"] = agent
+    if author:
+        clauses.append("(fa.author = %(author)s OR EXISTS (SELECT 1 FROM signal_feedback_events sfe LEFT JOIN users u"
+                       f" ON u.id = sfe.user_id WHERE sfe.id = ANY(fa.event_ids) AND {_AUTHOR_SQL} = %(author)s))")
+        params["author"] = author
+    with connection.get_connection() as conn:
+        return conn.cursor(row_factory=dict_row).execute(
+            f"""
+            SELECT fa.*, {_TITLE_SQL} AS signal_title, {SHOWCASE_SQL} AS showcase
+            FROM feedback_actions fa
+            LEFT JOIN signals s ON s.id = fa.signal_id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY fa.created_at DESC, fa.id DESC
+            LIMIT %(limit)s
+            """, params).fetchall()
+
+
+def applied_actions(*, since: datetime | None, until: datetime | None, showcase: str | None, agent: str | None,
+                    signal_id: int | None, q: str | None, fields: Sequence[str] | None, undone: bool,
+                    limit: int, offset: int = 0) -> list[dict[str, Any]]:
+    """Строки вкладки «Применено автоматически», новые сверху: действие «сразу» по отметке администратора (с полями
+    отметки: оценка, тексты, атрибуты) и «Вернуть» без отметки. fields: только строки, где есть изменение, отказ или
+    ждущая часть этих полей (вид правки); undone: показывать и целиком отменённые."""
+    params: dict[str, Any] = {"limit": int(limit), "offset": int(offset)}
+    clauses = [f"fa.kind = '{IMMEDIATE}'", _ACTION_HAS_SQL,
+               *_card_clauses("fa.created_at", since=since, until=until, showcase=showcase, signal_id=signal_id, q=q,
+                              params=params, signal_column="fa.signal_id")]
+    if agent:
+        clauses.append("%(agent)s = ANY(fa.agents)")
+        params["agent"] = agent
+    if not undone:
+        clauses.append(f"fa.status <> '{UNDONE}'")
+    if fields:
+        clauses.append(f"EXISTS (SELECT 1 FROM {_ACTION_PARTS_SQL} part"
+                       " WHERE part->>'field' = ANY(%(fields)s) OR part->>'part' = ANY(%(fields)s))")
+        params["fields"] = list(fields)
+    with connection.get_connection() as conn:
+        return conn.cursor(row_factory=dict_row).execute(
+            f"""
+            SELECT fa.*, {_TITLE_SQL} AS signal_title, {SHOWCASE_SQL} AS showcase, u.role AS author_role,
+                   sfe.id AS mark_id, sfe.verdict, sfe.reason, sfe.comment, sfe.corrected_title, sfe.corrected_thesis,
+                   sfe.duplicate_of_signal_id, sfe.attributes_json
+            FROM feedback_actions fa
+            LEFT JOIN signals s ON s.id = fa.signal_id
+            LEFT JOIN signal_feedback_events sfe ON sfe.id = fa.event_ids[1]
+            LEFT JOIN users u ON u.id = fa.user_id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY fa.created_at DESC, fa.id DESC
+            LIMIT %(limit)s OFFSET %(offset)s
+            """, params).fetchall()
+
+
+def mark_authors() -> list[str]:
+    """Авторы отметок журнала: варианты фильтра «по автору»."""
+    with connection.get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT DISTINCT {_AUTHOR_SQL} FROM signal_feedback_events sfe LEFT JOIN users u ON u.id = sfe.user_id"
+            f" WHERE {JOURNAL_MARK_SQL} AND {_AUTHOR_SQL} IS NOT NULL ORDER BY 1").fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def pending_rule_proposals() -> int:
+    """Предложений правил, ждущих решения: число на вкладке «Изменение правил агентов»."""
+    with connection.get_connection() as conn:
+        row = conn.execute(f"SELECT count(*) FROM feedback_actions WHERE kind = '{RULE_PROPOSAL}'"
+                           f" AND status = '{PENDING}'").fetchone()
+    return int(row[0] or 0)

@@ -14,7 +14,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from oiltech_digest import feedback_journal, feedback_rules, feedback_settings, feedback_slice, rule_check
+from oiltech_digest import (feedback_journal, feedback_journal_applied, feedback_rules, feedback_settings,
+                            feedback_slice, rule_check)
 from oiltech_digest.api_access import require_admin, require_user
 from oiltech_digest.db import feedback_store
 
@@ -50,20 +51,37 @@ def feedback_journal_entries(
     author: str | None = Query(None, max_length=200),
     signal_id: int | None = Query(None, ge=1),
     kind: str | None = Query(None, max_length=30),
+    tab: str | None = Query(None, pattern="^(applied|rules|history)$"),
+    week: str | None = Query(None, max_length=10),
+    q: str | None = Query(None, max_length=200),
+    edit: str | None = Query(None, max_length=20),
+    undone: bool = False,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0, le=100_000),
     user: dict[str, Any] = Depends(_reader),
 ) -> dict[str, Any]:
-    """Строки журнала ОС обеих витрин: отметки, предложения разбора ОС и задачи выборки, новые сверху, с фильтрами."""
+    """Строки журнала ОС обеих витрин, новые сверху. tab (ОС v2): «Применено автоматически», «Изменение правил
+    агентов», «История»; общие фильтры: неделя (любой её день, «all»: без недели; по умолчанию текущая), витрина,
+    агент, карточка номером или словами заголовка (q); у первой вкладки вид правки (edit) и «показать отменённые»."""
     if status and status not in feedback_store.STATUSES:
         raise HTTPException(status_code=422, detail=f"Неизвестный статус журнала: {status}")
     if agent and agent not in feedback_store.AGENTS:
         raise HTTPException(status_code=422, detail=f"Неизвестный агент: {agent}")
     if kind and kind not in _KINDS:
         raise HTTPException(status_code=422, detail=f"Неизвестный вид строки журнала: {kind}")
-    return feedback_journal.entries(is_admin=_is_admin(user), status=status, showcase=showcase, agent=agent,
-                                    author=(author or "").strip() or None, signal_id=signal_id, kind=kind,
-                                    limit=limit, offset=offset)
+    if edit and edit not in feedback_journal_applied.EDIT_KINDS:
+        raise HTTPException(status_code=422, detail=f"Неизвестный вид правки: {edit}")
+    if week and week != "all":
+        try:
+            feedback_journal.week_bounds(week)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Неделя: день ГГГГ-ММ-ДД или all") from exc
+    words = " ".join((q or "").split())
+    if words.lstrip("#№").strip().isdigit():
+        signal_id, words = int(words.lstrip("#№").strip()), ""
+    return feedback_journal.entries(is_admin=_is_admin(user), tab=tab, status=status, showcase=showcase, agent=agent,
+                                    author=(author or "").strip() or None, signal_id=signal_id, q=words or None,
+                                    kind=kind, week=week, edit=edit, undone=undone, limit=limit, offset=offset)
 
 
 @router.get("/api/feedback-journal/overview")
@@ -108,9 +126,19 @@ def feedback_journal_decide(proposal_id: int, payload: ProposalDecision,
                                        text=payload.text, confirm=payload.confirm)
 
 
+class RollbackConfirm(BaseModel):
+    # Откат необратим (вернуть правила можно только новым предложением): без подтверждения на экране не идёт (ОС v2).
+    confirm: bool = False
+
+
 @router.post("/api/feedback-journal/proposals/{proposal_id}/rollback")
-def feedback_journal_rollback(proposal_id: int, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    """Откат версии набора правил, которую выпустило согласование предложения: действует прежняя (#190)."""
+def feedback_journal_rollback(proposal_id: int, payload: RollbackConfirm | None = None,
+                              user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """Откат версии набора правил, которую выпустило согласование предложения: действует прежняя (#190). Только с
+    подтверждением: экран называет версию и правила, которые перестанут действовать."""
+    if payload is None or not payload.confirm:
+        raise HTTPException(status_code=409, detail="Откат нужно подтвердить: правила этой версии перестанут "
+                                                    "действовать, вернуть их можно только новым предложением")
     with _refusals():
         return feedback_rules.rollback(proposal_id, author=user.get("email"), user_id=int(user["id"]))
 
@@ -128,11 +156,19 @@ def feedback_journal_rules(user: dict[str, Any] = Depends(_reader)) -> dict[str,
     return {**feedback_rules.overview(), "can_rollback": _is_admin(user)}
 
 
+class UndoChange(BaseModel):
+    # Номер изменения в строке (кнопка «Отменить склейку», «Вернуть категорию»); нет: все действующие изменения строки.
+    change: int | None = Field(None, ge=0, le=100)
+
+
 @router.post("/api/feedback-journal/actions/{action_id}/undo")
-def feedback_journal_undo(action_id: int, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    """Отменить явное действие администратора или применённое улучшение: прежнее состояние карточки."""
+def feedback_journal_undo(action_id: int, payload: UndoChange | None = None,
+                          user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """Отменить действие по отметке администратора или применённое улучшение: прежнее состояние карточки, целиком или
+    одно изменение; итог называет последствие."""
     with _refusals():
-        return feedback_journal.undo(action_id, author=user.get("email"), user_id=int(user["id"]))
+        return feedback_journal.undo(action_id, author=user.get("email"), user_id=int(user["id"]),
+                                     change=payload.change if payload else None)
 
 
 @router.post("/api/feedback-journal/tasks/{action_id}/close")

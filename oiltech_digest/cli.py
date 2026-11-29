@@ -2102,6 +2102,16 @@ def cmd_feedback_slice(args: argparse.Namespace) -> None:
     print("feedback-slice: " + ("; ".join(parts) or "не время среза"))
 
 
+def cmd_feedback_marks(args: argparse.Namespace) -> None:
+    """Шаг планировщика «задачи по отметкам» контура ОС v2 (#220): ждущие части отметок администратора (подгонка текста,
+    пересчёт по «Оценка завышена», агент ОС) без идущей задачи ставятся снова; сверх предохранителя за сутки ждут."""
+    from oiltech_digest import feedback_marks
+
+    result = feedback_marks.scheduler_step()
+    capped = f", ждут предохранителя карточек {result['capped']}" if result["capped"] else ""
+    print(f"feedback-marks: задач {result['jobs']}{capped}; за сутки {result['calls_last_day']} из {result['limit']}")
+
+
 def cmd_enqueue_signal_scores(args: argparse.Namespace) -> None:
     """Шаг планировщика «баллы», второй вызов «Карточки» (#132): сигналы после основного вызова без баллов и с
     баллами, которые «пересчитываются» после «не тот блок», ставит в задачи по полосе ежедневной обработки. Модель:
@@ -3137,6 +3147,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_feedback_slice.add_argument("--now", action="store_true",
                                   help="срез сейчас, вне расписания (как кнопка «собрать сейчас»)")
     p_feedback_slice.set_defaults(func=cmd_feedback_slice)
+
+    p_feedback_marks = sub.add_parser(
+        "feedback-marks",
+        help="шаг планировщика ОС v2: ждущие части отметок администратора (подгонка текста, пересчёт баллов, агент "
+             "ОС) ставятся задачами в полосу пересчётов, не больше предохранителя за сутки",
+    )
+    p_feedback_marks.set_defaults(func=cmd_feedback_marks)
 
     p_otbor_materials = sub.add_parser(
         "otbor-materials",

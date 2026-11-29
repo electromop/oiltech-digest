@@ -290,7 +290,8 @@ def dedup_rows(limit: int) -> list[dict[str, Any]]:
 
 def summary_rows(steps: list[str], category: str | None, limit: int) -> list[dict[str, Any]]:
     """Последние правки заголовка и сути администратора (форма ОС, «Дайджест», «Материалы») и согласованные улучшения
-    текста, неотменённые: текст эксперта рядом с «было / стало»."""
+    текста, неотменённые: текст эксперта рядом с «было / стало». Итог подгонки (text_fit, ОС v2) текст модели, а не
+    эксперта: эталоном служит текст самой отметки."""
     fields = {field for step in steps for field in SUMMARY_STEP_FIELDS.get(step, ())}
     found = _rows(
         f"""
@@ -299,6 +300,7 @@ def summary_rows(steps: list[str], category: str | None, limit: int) -> list[dic
         FROM signal_feedback_events sfe {_ADMIN_MARK_SQL}
         JOIN signals s ON s.id = sfe.signal_id
         WHERE sfe.applied AND sfe.correction_undone_at IS NULL AND s.merged_into_signal_id IS NULL
+          AND sfe.event_type <> 'text_fit'
           AND (btrim(COALESCE(sfe.corrected_title, '')) <> '' OR btrim(COALESCE(sfe.corrected_thesis, '')) <> '')
         ORDER BY sfe.created_at DESC, sfe.id DESC
         LIMIT %s

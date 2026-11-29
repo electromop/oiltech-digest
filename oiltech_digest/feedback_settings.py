@@ -41,6 +41,7 @@ class Setting:
     choices: tuple[tuple[str, str], ...] = ()
 
 
+REASONING = (("low", "низкий"), ("medium", "средний"), ("high", "высокий"))
 WEEKDAYS = (("1", "понедельник"), ("2", "вторник"), ("3", "среда"), ("4", "четверг"), ("5", "пятница"),
             ("6", "суббота"), ("7", "воскресенье"))
 
@@ -73,6 +74,14 @@ SETTINGS: tuple[Setting, ...] = (
             choices=(("admin", "только администратор"), ("all", "все допущенные"))),
     Setting("review_model", "Модель разбора ОС", "model", "gpt-6-sol"),
     Setting("monthly_ceiling_usd", "Потолок расходов контура в месяц, $", "number", 50, 0, 10000),
+    # ОС v2 (#220): задачи моделей по отметке администратора. Модели выбирает проверка на эталоне
+    # (feedback-marks-exam); до неё: подгонка на модели сути, агент ОС на модели разбора.
+    Setting("mark_calls_per_day", "Предохранитель: задач моделей по отметкам за сутки, не больше", "int", 500, 0,
+            100000),
+    Setting("fit_model", "Модель подгонки текста человека («Суть и перевод»)", "model", "gpt-6.1-terra"),
+    Setting("fit_reasoning", "Уровень рассуждения подгонки текста", "choice", "low", choices=REASONING),
+    Setting("agent_model", "Модель агента ОС по отметке (атрибуты из рекомендаций)", "model", "gpt-6-sol"),
+    Setting("agent_reasoning", "Уровень рассуждения агента ОС по отметке", "choice", "low", choices=REASONING),
 )
 _BY_KEY = {setting.key: setting for setting in SETTINGS}
 

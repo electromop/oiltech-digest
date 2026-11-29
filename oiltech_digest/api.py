@@ -29,7 +29,8 @@ from oiltech_digest.db.connection import get_connection
 from oiltech_digest.db import analytics, collection_methods, documents_repo, marks, rejected_sections, repository
 from oiltech_digest.logging_utils import setup_logging
 from oiltech_digest.maintenance import maintenance_cleanup, maintenance_status
-from oiltech_digest import (contract, feedback_changes, feedback_journal, feedback_review, feedback_settings, lanes,
+from oiltech_digest import (contract, feedback_agent, feedback_changes, feedback_journal, feedback_review,
+                            feedback_settings, lanes,
                             rule_check,
                             network_policy, otbor, signal_card, signal_card_filters, signal_scores, signal_scoring,
                             signal_summary)
@@ -155,6 +156,8 @@ class SignalFeedbackCreate(BaseModel):
     corrected_title: str | None = None
     corrected_thesis: str | None = None
     duplicate_of_signal_id: int | None = None
+    # ОС v2 (#220): поле формы «Атрибуты сигнала»: {поле: значение строкой}, пустое значение «не менять».
+    attributes: dict[str, str] | None = Field(default=None, max_length=20)
 
 
 class SignalPatch(BaseModel):
@@ -1790,11 +1793,23 @@ def _feedback_block(event_id: Any, payload: SignalFeedbackCreate, user: dict[str
     title = None if applied else " ".join((payload.corrected_title or "").split()) or None
     thesis = None if applied else (payload.corrected_thesis or "").strip() or None
     duplicate_of = None if applied else payload.duplicate_of_signal_id
-    if not (verdict or reason or comment or title or thesis or duplicate_of):
+    attributes = None if applied else _block_attributes(payload.attributes)
+    if not (verdict or reason or comment or title or thesis or duplicate_of or attributes):
         return None
     return {"id": event_id, "author": user.get("email"), "verdict": verdict, "reason": reason, "comment": comment,
             "proposed_title": title, "proposed_thesis": thesis, "duplicate_of_signal_id": duplicate_of,
-            "applied": applied, "created_at": datetime.now(timezone.utc).isoformat()}
+            "proposed_attributes": attributes, "applied": applied,
+            "created_at": datetime.now(timezone.utc).isoformat()}
+
+
+def _block_attributes(raw: dict[str, str] | None) -> dict[str, str] | None:
+    """«Атрибуты сигнала» отметки участника, как их хранит запись (пустые не пишутся): в её блоке на карточке."""
+    from oiltech_digest import feedback_attributes
+
+    try:
+        return feedback_attributes.form_values(raw) or None
+    except ValueError:
+        return None
 
 
 @app.get("/api/signals/memory")
@@ -2325,15 +2340,21 @@ def _apply_external_result(job: dict[str, Any], result: dict[str, Any], job_id: 
                                      shadow=otbor.is_shadow(job_payload))
         result = {"otbor": True, "applied": applied}
     if job.get("kind") == signal_summary.KIND and result.get("signal_summary"):
-        # Конверт ЗАМЕНЯЕТСЯ итогом: суть и заголовки уже записаны в сигналы.
-        applied = signal_summary.apply_result(result, job_id=job_id,
-                                              signal_ids=(job.get("payload_json") or {}).get("signal_ids") or [])
+        # Конверт ЗАМЕНЯЕТСЯ итогом: суть и заголовки (у подгонки текста человека: правка) уже записаны в сигналы.
+        job_payload = job.get("payload_json") or {}
+        applied = signal_summary.apply_result(result, job_id=job_id, signal_ids=job_payload.get("signal_ids") or [],
+                                              mode=job_payload.get("mode"))
         result = {"signal_summary": True, "applied": applied}
     if job.get("kind") == signal_scores.KIND and result.get("signal_scores"):
         # Конверт ЗАМЕНЯЕТСЯ итогом: баллы уже записаны в сигналы.
         applied = signal_scores.apply_result(result, job_id=job_id,
                                              signal_ids=(job.get("payload_json") or {}).get("signal_ids") or [])
         result = {"signal_scores": True, "applied": applied}
+    if job.get("kind") == feedback_agent.KIND and result.get("feedback_mark"):
+        # Конверт ЗАМЕНЯЕТСЯ итогом: атрибуты из рекомендаций уже на карточке, итог в строке «сразу» отметки (ОС v2).
+        applied = feedback_agent.apply_result(result, job_id=job_id,
+                                              signal_ids=(job.get("payload_json") or {}).get("signal_ids") or [])
+        result = {"feedback_mark": True, "applied": applied}
     if job.get("kind") == feedback_review.KIND and result.get("feedback_review"):
         # Конверт ЗАМЕНЯЕТСЯ итогом: предложения уже лежат в журнале ОС (#189).
         applied = feedback_review.apply_result(result, job_id=job_id, job_payload=job.get("payload_json") or {})
@@ -2635,6 +2656,8 @@ _EXTERNAL_PAYLOAD_BUILDERS: dict[str, Any] = {
     "signal_scores": lambda payload, job_id: signal_scores.build_payload(payload),
     # «Разбор ОС» (#189): карточки, публикации, отметки без имён авторов и справочники: воркеру без базы.
     "feedback_review": lambda payload, job_id: feedback_review.build_payload(payload),
+    # Агент ОС по отметке (ОС v2, #220): карточка, публикация, отметки без имён и справочники атрибутов.
+    "feedback_mark": lambda payload, job_id: feedback_agent.build_payload(payload),
     # Автопроверка правила эксперта (#190): два набора правил агента и вход строк эталона ОС.
     "rule_check": lambda payload, job_id: rule_check.build_payload(payload),
 }

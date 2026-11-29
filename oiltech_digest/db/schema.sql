@@ -1398,6 +1398,13 @@ CREATE TABLE IF NOT EXISTS feedback_settings (
 -- Отмена правки заголовка и сути из журнала ОС (#189): правка больше не ложится на карточку и в открытый выпуск;
 -- закрытый выпуск по-прежнему берёт правки, какими они были до закрытия.
 ALTER TABLE signal_feedback_events ADD COLUMN IF NOT EXISTS correction_undone_at TIMESTAMPTZ;
+-- ОС v2 (#220): поле формы «Атрибуты сигнала» ({поле: значение}, пустое не пишется) и текст администратора, который идёт
+-- подгонкой «Сути и перевода» (text_fit): на карточку ложится итог подгонки своей записью (вид text_fit), а не сам текст
+-- отметки. Ждущие модели части отметки лежат в её строке «сразу» (details.pending): по ним частичный индекс.
+ALTER TABLE signal_feedback_events ADD COLUMN IF NOT EXISTS attributes_json JSONB;
+ALTER TABLE signal_feedback_events ADD COLUMN IF NOT EXISTS text_fit BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE INDEX IF NOT EXISTS idx_feedback_actions_pending ON feedback_actions(signal_id)
+  WHERE kind = 'immediate' AND details ? 'pending';
 -- Пары «одно ли событие» от людей (#189): отмена склейки из журнала ОС пишет пару «не одно событие» для «Дедупа» (эталон
 -- его автопроверки). Строки не правятся: последняя по паре действует.
 CREATE TABLE IF NOT EXISTS signal_event_pairs (

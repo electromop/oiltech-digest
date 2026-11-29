@@ -20,8 +20,9 @@ from oiltech_digest.db import feedback_store, repository
 from oiltech_digest.db.feedback_store import PENDING, SAMPLE_TASK
 from oiltech_digest.feed_window import MSK
 
-# Стадии расхода контура ОС под потолком: разбор ОС и автопроверка правил эксперта (#190).
-STAGES = (feedback_review.STAGE, rule_check.STAGE)
+# Стадии расхода контура ОС под потолком: разбор ОС и автопроверка правил эксперта (#190); с ОС v2 (#220) агент ОС по
+# отметке и подгонка текста (задачи по отметкам потолок не держит: их держит предохранитель за сутки).
+STAGES = (feedback_review.STAGE, rule_check.STAGE, "feedback_mark", "text_fit")
 SLICE_AUTHOR = "Недельный срез"
 _SAMPLE_POOL_DAYS = 31
 
@@ -119,9 +120,16 @@ def overview(*, is_admin: bool, now: datetime | None = None) -> dict[str, Any]:
         "next_slice_at": next_slice_at(now, settings).isoformat(),
         "month_spend_usd": round(spent, 2), "ceiling_usd": ceiling,
         "warning": warning if is_admin else None,
+        "marks_warning": _marks_warning() if is_admin else None,
         "can_collect": is_admin and bool(settings["manual_slice"]),
         "can_configure": is_admin,
     }
+
+
+def _marks_warning() -> str | None:
+    from oiltech_digest import feedback_marks
+
+    return feedback_marks.cap_warning()
 
 
 def month_spend(now: datetime) -> float:
