@@ -73,3 +73,66 @@ def test_discovery_skips_sources_configured_by_overrides(isolated_db):
     )
     # Источник без ручной настройки автообнаружение по-прежнему видит.
     assert plain_id in candidate_ids
+
+
+def test_discovery_write_skips_a_source_configured_while_the_step_ran(isolated_db):
+    """discover-rss берёт список в начале шага, а пишет позже. Реестр, применённый в это время, дал источнику листинг и
+    браузер: запись результата их не трогает. Источник без ручной настройки запись по-прежнему получает."""
+    from oiltech_digest.db import repository
+
+    with connection.get_connection() as conn:
+        configured_id = conn.execute(
+            """INSERT INTO sources (name, source_type, url, parse_strategy, enabled)
+               VALUES ('Компания с лентой релизов', 'Company', 'https://example.org', 'request', TRUE) RETURNING id"""
+        ).fetchone()[0]
+        plain_id = conn.execute(
+            """INSERT INTO sources (name, source_type, url, parse_strategy, enabled)
+               VALUES ('Обычный сайт', 'Media', 'https://example.net', 'request', TRUE) RETURNING id"""
+        ).fetchone()[0]
+        conn.commit()
+    assert {configured_id, plain_id} <= {s["id"] for s in repository.get_sources_for_discovery(only_missing=True)}
+
+    # Пока шёл поиск лент, реестр применили: у первого источника листинг и браузер.
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE sources SET parse_strategy = 'playwright', listing_url = 'https://example.org/news' "
+                     "WHERE id = %s", (configured_id,))
+        conn.commit()
+
+    assert repository.update_source_rss(configured_id, None, "request") is False
+    assert repository.update_source_rss(plain_id, "https://example.net/feed", "rss") is True
+    with connection.get_connection() as conn:
+        rows = dict(conn.execute("SELECT id, parse_strategy FROM sources WHERE id = ANY(%s)",
+                                 ([configured_id, plain_id],)).fetchall())
+    assert rows == {configured_id: "playwright", plain_id: "rss"}
+
+
+def test_discover_all_counts_sources_changed_while_the_step_ran(isolated_db, monkeypatch):
+    """Шаг целиком: пока искали ленту, одному источнику реестр дал листинг и браузер, другому свою RSS. Оба остаются
+    как их настроили, в статистике это пропуски; третий, обычный, получает найденное."""
+    with connection.get_connection() as conn:
+        ids = {name: conn.execute(
+            "INSERT INTO sources (name, source_type, url, parse_strategy, enabled) VALUES (%s, 'Media', %s, 'request', TRUE) "
+            "RETURNING id", (name, f"https://{name}.example")).fetchone()[0] for name in ("listing", "feed", "plain")}
+        conn.commit()
+
+    def discover_feed(url, timeout):
+        with connection.get_connection() as conn:
+            if url == "https://listing.example":
+                conn.execute("UPDATE sources SET parse_strategy = 'playwright', listing_url = 'https://listing.example/news' "
+                             "WHERE id = %s", (ids["listing"],))
+            if url == "https://feed.example":
+                conn.execute("UPDATE sources SET parse_strategy = 'rss', rss_url = 'https://feed.example/rss' WHERE id = %s",
+                             (ids["feed"],))
+            conn.commit()
+        return None
+
+    monkeypatch.setattr(rss_discovery, "discover_feed", discover_feed)
+    stats = rss_discovery.discover_all(only_missing=True, workers=1)
+
+    with connection.get_connection() as conn:
+        rows = {row[0]: (row[1], row[2]) for row in conn.execute(
+            "SELECT id, parse_strategy, rss_url FROM sources WHERE id = ANY(%s)", (list(ids.values()),)).fetchall()}
+    assert rows[ids["listing"]] == ("playwright", None)
+    assert rows[ids["feed"]] == ("rss", "https://feed.example/rss")
+    assert rows[ids["plain"]] == ("request", None)
+    assert (stats["checked"], stats["skipped"], stats["request"]) == (3, 2, 1)

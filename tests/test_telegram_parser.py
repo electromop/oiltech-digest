@@ -131,3 +131,35 @@ def test_short_first_line_is_a_heading_not_a_title():
         "Нефть подорожала на 2%. Брент вырос до 70 долларов."
     )
 
+
+def _post_html(body: str) -> str:
+    return f"""
+    <div class="tgme_widget_message" data-post="channel/9">
+      <div class="tgme_widget_message_text js-message_text">{body}</div>
+      <a class="tgme_widget_message_date" href="https://t.me/channel/9"><time datetime="2026-11-29T10:00:00+00:00"></time></a>
+    </div>
+    """
+
+
+def test_channel_signature_at_the_end_of_a_post_is_dropped():
+    # Подпись канала: строка из одних значков и две строки-меню из ссылок через «|».
+    body = ("Запасы в хранилищах опустились ниже среднего за пять лет.<br/>Спрос в холодные месяцы вырастет.<br/><br/>"
+            "⭐️⭐️⭐️⭐️⭐️⭐️⭐️⭐️<br/><a href='https://t.me/channel'>все новости</a> | <a href='https://example.com/t'>технологии</a>"
+            " | <a href='https://example.com/m'>журнал</a><br/><a href='https://t.me/channel'>подписаться</a> | "
+            "<a href='https://example.com/d'>поддержать</a> | <a href='https://example.com/x'>MAX</a>")
+
+    post = telegram_parser.extract_posts(_post_html(body))[0]
+
+    assert post.text == "Запасы в хранилищах опустились ниже среднего за пять лет. Спрос в холодные месяцы вырастет."
+
+
+def test_last_line_with_bars_stays_without_ornament_line_above():
+    # Меню снимается только под строкой значков: иначе последняя строка с «|» это содержание.
+    for last in ("Brent | WTI | Urals", "Источник: РБК | Интерфакс", "Brent | $82 | WTI | $78"):
+        post = telegram_parser.extract_posts(_post_html(f"Котировки на закрытие торгов в пятницу выросли.<br/>{last}"))[0]
+
+        assert post.text == f"Котировки на закрытие торгов в пятницу выросли. {last}"
+
+
+def test_single_line_post_stays():
+    assert telegram_parser.extract_posts(_post_html("Нефть | газ | энергетика"))[0].text == "Нефть | газ | энергетика"

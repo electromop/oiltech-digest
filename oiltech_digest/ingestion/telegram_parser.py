@@ -32,6 +32,13 @@ _LINE_BREAK = "\u2028"
 _BLOCK_TAGS = ("p", "div", "blockquote", "li")
 # Первая строка короче: рубрика («#ЦифраДня», «⚡️ Энергофакт»), а не заголовок.
 MIN_TITLE_CHARS = 25
+# Подпись канала в конце поста: блок, который открывает строка из одних значков («⭐️⭐️⭐️⭐️⭐️⭐️⭐️⭐️»), а за ней
+# только строки-меню из коротких подписей ссылок через «|» («все новости | технологии | журнал»). Правило повторов
+# статей её не срезает: подпись короче его порога в словах, а пост короче порога в знаках. Без строки значков сверху
+# меню не снимается: последняя строка «Brent | WTI | Urals» или «Источник: РБК | Интерфакс» это содержание.
+_MENU_ITEM = r"[^|.!?:\d]{1,30}"
+_MENU_LINE_RE = re.compile(rf"^{_MENU_ITEM}(?:\|{_MENU_ITEM})+$")
+_LETTER_OR_DIGIT_RE = re.compile(r"[^\W_]")
 
 
 @dataclass(frozen=True)
@@ -206,7 +213,7 @@ def _post_from_node(node) -> TelegramPost | None:
     url = f"https://t.me/{channel}/{post_id}"
 
     text_nodes = node.xpath(".//*[contains(concat(' ', normalize-space(@class), ' '), ' tgme_widget_message_text ')]")
-    lines = _message_lines(text_nodes[0]) if text_nodes else []
+    lines = _without_signature(_message_lines(text_nodes[0])) if text_nodes else []
     text = " ".join(lines)
     if not text:
         return None
@@ -230,6 +237,23 @@ def _message_lines(node) -> list[str]:
             element.tail = _LINE_BREAK + (element.tail or "")
     parts = (normalize.clean_html(part) for part in node.text_content().split(_LINE_BREAK))
     return [part for part in parts if part]
+
+
+def _without_signature(lines: list[str]) -> list[str]:
+    """Строки поста без подписи канала в конце (блок: строка значков и за ней только строки-меню). Первую строку не
+    трогаем; подписей подряд может быть несколько."""
+    kept = list(lines)
+    while (start := _signature_start(kept)) is not None:
+        kept = kept[:start]
+    return kept
+
+
+def _signature_start(lines: list[str]) -> int | None:
+    """Номер строки значков, с которой начинается подпись в конце поста, или None."""
+    for index in range(len(lines) - 1, 0, -1):
+        if not _LETTER_OR_DIGIT_RE.search(lines[index]):
+            return index if all(_MENU_LINE_RE.match(line) for line in lines[index + 1:]) else None
+    return None
 
 
 def title_from_text(text: str, fallback: str = "Telegram post") -> str:

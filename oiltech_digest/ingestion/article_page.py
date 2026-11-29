@@ -16,7 +16,7 @@ from oiltech_digest.ingestion import dates, normalize
 from oiltech_digest.ingestion.article_fetcher import _trafilatura_extract, extract_main_text
 from oiltech_digest.ingestion.dates import guess_date_text as _guess_date_from_text
 from oiltech_digest.ingestion.dates import parse_datetime as _parse_datetime
-from oiltech_digest.ingestion.listing_cards import usable_title
+from oiltech_digest.ingestion.listing_cards import spaced_text, usable_title
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +45,9 @@ def parse_article_page(content: bytes | str, fallback_title: str = "", url: str 
 
 
 def _title(doc, card_title: str) -> str:
-    """Заголовок страницы статьи: og:title (или twitter:title) без имени сайта и раздела, h1, заголовок карточки ленты,
-    <title>; первое непустое."""
+    """Заголовок страницы статьи, первое непустое: вместо og:title, который просто название раздела, заголовок под
+    разделом (_instead_of_section); og:title (или twitter:title) без имени сайта и раздела; h1; заголовок карточки
+    ленты; <title>."""
     # НЕ string(//h1[1]): XPath string() склеивает текст всех потомков БЕЗ разделителя.
     # У Neftegaz.ru лид лежит внутри того же <h1>, и на выходе получалось
     # «…развивает российские технологии ГРПНа Южно-Приобском месторождении…»:
@@ -60,6 +61,7 @@ def _title(doc, card_title: str) -> str:
         doc.xpath("string(//meta[@name='twitter:title']/@content)"),
     ))
     return first_non_empty(
+        _instead_of_section(doc, meta, heading, card_title),
         _without_site_name(meta, heading, card_title, page_title) if meta else "",
         heading,
         # Заголовок карточки ленты: раньше <title> страницы. У CNOOC нет ни og:title, ни
@@ -70,6 +72,26 @@ def _title(doc, card_title: str) -> str:
         page_title,
         card_title,
     )
+
+
+# Сколько заголовков h2-h3 с начала страницы смотреть: раздел и заголовок статьи стоят в её шапке.
+_SECTION_HEADINGS_LIMIT = 12
+
+
+def _instead_of_section(doc, meta: str, heading: str, card_title: str) -> str:
+    """Заголовок вместо og:title, который просто название раздела: у OPEC «Press Releases» у всех релизов, оно же
+    первый заголовок h2 на странице, а h1 нет. Тогда первый годный (usable_title) заголовок h2-h3 после раздела, без
+    него заголовок карточки ленты. og:title годной длины, h1 на странице или раздел не первым заголовком: правило
+    молчит, пусто."""
+    if not meta or usable_title(meta) or normalize.clean_html(heading or ""):
+        return ""
+    subheadings = [normalize.clean_html(spaced_text(node)) for node in doc.xpath("//h2|//h3")[:_SECTION_HEADINGS_LIMIT]]
+    if not subheadings or subheadings[0] != meta:
+        return ""
+    for candidate in (*map(usable_title, subheadings[1:]), usable_title(card_title)):
+        if candidate:
+            return candidate
+    return ""
 
 
 # Разделитель, которым сайт пристёгивает к заголовку своё имя или раздел: с пробелами по краям, поэтому дефис внутри

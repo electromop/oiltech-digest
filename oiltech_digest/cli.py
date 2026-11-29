@@ -162,6 +162,7 @@ def cmd_discover_rss(args: argparse.Namespace) -> None:
     print(
         f"discover-rss: проверено={stats['checked']}, "
         f"найден RSS={stats['rss']}, без RSS (request)={stats['request']}"
+        + (f", пропущено (источник изменился, пока шёл поиск)={stats['skipped']}" if stats["skipped"] else "")
         + (" [dry-run, без записи]" if args.dry_run else "")
     )
     print("\nОтчёт применимости (распределение в БД):")

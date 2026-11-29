@@ -2,6 +2,7 @@
 
 Страницы синтетические: настоящий HTML сайтов в репо не кладём."""
 
+from oiltech_digest.ingestion import article_page, normalize
 from oiltech_digest.ingestion.article_page import parse_article_page
 
 TITLE = "Contractor delivers first gas from the offshore development in Malaysia"
@@ -13,10 +14,11 @@ BODY = "".join(f"<p>{text}</p>" for text in (
 ))
 
 
-def _title(og: str = "", h1: str = "", page_title: str = "", card: str = "") -> str:
+def _title(og: str = "", h1: str = "", page_title: str = "", card: str = "", headings: str = "") -> str:
     meta = f'<meta property="og:title" content="{og}">' if og else ""
     heading = f"<h1>{h1}</h1>" if h1 else ""
-    page = f"<html><head><title>{page_title}</title>{meta}</head><body>{heading}<article>{BODY}</article></body></html>"
+    page = (f"<html><head><title>{page_title}</title>{meta}</head><body>{heading}{headings}<article>{BODY}</article>"
+            "</body></html>")
     return parse_article_page(page.encode(), card)[0]
 
 
@@ -80,3 +82,24 @@ def test_short_heading_does_not_cut_the_og_title():
     og = "Press Releases | Contractor delivers first gas"
 
     assert _title(og=og, h1="Press Releases") == og
+
+
+def test_section_name_in_og_title_gives_way_to_the_heading_under_it():
+    # og:title и h2 это название раздела, h1 нет, год отдельным h3: заголовок релиза в следующем h3.
+    headings = "<h2>Press Releases</h2><h3>2026</h3><h3>Ministers reaffirm their commitment to market stability</h3>"
+
+    assert _title(og="Press Releases", headings=headings) == "Ministers reaffirm their commitment to market stability"
+    # Заголовок под разделом главнее карточки ленты; карточка нужна, когда под разделом годного заголовка нет.
+    assert _title(og="Press Releases", headings=headings, card=TITLE) == "Ministers reaffirm their commitment to market stability"
+    assert _title(og="Press Releases", headings="<h2>Press Releases</h2><h3>2026</h3>", card=TITLE) == TITLE
+
+
+def test_section_rule_stays_silent_with_a_heading_a_real_og_title_or_a_later_section():
+    def silent(og: str, h1: str, headings: str) -> bool:
+        doc = normalize.parse_html(f"<html><body>{headings}</body></html>")
+        return article_page._instead_of_section(doc, og, h1, card_title=TITLE) == ""
+
+    assert silent("Press Releases", "Ministers meet in Vienna", f"<h2>Press Releases</h2><h3>{TITLE}</h3>")
+    assert silent("Ministerial meeting in Vienna today", "", f"<h2>Ministerial meeting in Vienna today</h2><h3>{TITLE}</h3>")
+    # Название раздела не первым заголовком: под ним может быть соседняя новость, а не заголовок этой статьи.
+    assert silent("Итоги года", "", f"<h3>{TITLE}</h3><h2>Итоги года</h2><h3>Соседняя новость о буровой установке</h3>")
