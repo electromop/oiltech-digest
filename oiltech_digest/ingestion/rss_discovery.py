@@ -86,7 +86,7 @@ def discover_all(only_missing: bool = True, source_id: int | None = None,
         source_id=source_id,
         limit=limit,
     )
-    stats = {"checked": 0, "rss": 0, "request": 0, "results": []}
+    stats = {"checked": 0, "rss": 0, "request": 0, "skipped": 0, "results": []}
 
     def work(src: dict):
         return src, discover_feed(src.get("url"), timeout=timeout)
@@ -97,10 +97,12 @@ def discover_all(only_missing: bool = True, source_id: int | None = None,
             src, rss = fut.result()
             stats["checked"] += 1
             strategy = "rss" if rss else "request"
+            if not dry_run and not repository.update_source_rss(src["id"], rss, strategy):
+                stats["skipped"] += 1
+                logger.info("%s: пока искали ленту, источник настроили вручную, способ сбора не трогаю", src["name"])
+                continue
             stats["rss" if rss else "request"] += 1
             stats["results"].append({"name": src["name"], "rss_url": rss, "strategy": strategy})
-            if not dry_run:
-                repository.update_source_rss(src["id"], rss, strategy)
             logger.info("%s → %s", src["name"], rss or "RSS не найден → request")
 
     return stats

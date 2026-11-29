@@ -73,3 +73,34 @@ def test_discovery_skips_sources_configured_by_overrides(isolated_db):
     )
     # Источник без ручной настройки автообнаружение по-прежнему видит.
     assert plain_id in candidate_ids
+
+
+def test_discovery_write_skips_a_source_configured_while_the_step_ran(isolated_db):
+    """discover-rss берёт список в начале шага, а пишет позже. Реестр, применённый в это время, дал источнику листинг и
+    браузер: запись результата их не трогает. Источник без ручной настройки запись по-прежнему получает."""
+    from oiltech_digest.db import repository
+
+    with connection.get_connection() as conn:
+        configured_id = conn.execute(
+            """INSERT INTO sources (name, source_type, url, parse_strategy, enabled)
+               VALUES ('Компания с лентой релизов', 'Company', 'https://example.org', 'request', TRUE) RETURNING id"""
+        ).fetchone()[0]
+        plain_id = conn.execute(
+            """INSERT INTO sources (name, source_type, url, parse_strategy, enabled)
+               VALUES ('Обычный сайт', 'Media', 'https://example.net', 'request', TRUE) RETURNING id"""
+        ).fetchone()[0]
+        conn.commit()
+    assert {configured_id, plain_id} <= {s["id"] for s in repository.get_sources_for_discovery(only_missing=True)}
+
+    # Пока шёл поиск лент, реестр применили: у первого источника листинг и браузер.
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE sources SET parse_strategy = 'playwright', listing_url = 'https://example.org/news' "
+                     "WHERE id = %s", (configured_id,))
+        conn.commit()
+
+    assert repository.update_source_rss(configured_id, None, "request") is False
+    assert repository.update_source_rss(plain_id, "https://example.net/feed", "rss") is True
+    with connection.get_connection() as conn:
+        rows = dict(conn.execute("SELECT id, parse_strategy FROM sources WHERE id = ANY(%s)",
+                                 ([configured_id, plain_id],)).fetchall())
+    assert rows == {configured_id: "playwright", plain_id: "rss"}

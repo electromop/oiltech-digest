@@ -97,6 +97,12 @@ def get_enabled_sources(strategy: str | None = None) -> list[dict]:
         return cur.fetchall()
 
 
+# Кому автообнаружение RSS может менять ленту и способ сбора: не Telegram, не браузер, не LinkedIn и не источник с
+# ручным листингом. Одно условие на выборку и на запись (get_sources_for_discovery, update_source_rss).
+_DISCOVERY_CANDIDATE = ("parse_strategy NOT IN ('telegram', 'playwright', 'linkedin') "
+                        "AND (listing_url IS NULL OR listing_url = '')")
+
+
 def get_sources_for_discovery(only_missing: bool = True,
                               source_id: int | None = None,
                               limit: int | None = None) -> list[dict]:
@@ -116,9 +122,7 @@ def get_sources_for_discovery(only_missing: bool = True,
     `linkedin`: страница LinkedIn, у неё нет ленты, а главная сайта закрыта; сбрось её discover-rss в request, сбор
     ходил бы на linkedin.com с ядра и получал отказ.
     """
-    query = ("SELECT * FROM sources WHERE enabled = TRUE "
-             "AND parse_strategy NOT IN ('telegram', 'playwright', 'linkedin') "
-             "AND (listing_url IS NULL OR listing_url = '')")
+    query = f"SELECT * FROM sources WHERE enabled = TRUE AND {_DISCOVERY_CANDIDATE}"
     params: list = []
     if only_missing:
         query += " AND (rss_url IS NULL OR rss_url = '')"
@@ -135,13 +139,20 @@ def get_sources_for_discovery(only_missing: bool = True,
         return cur.fetchall()
 
 
-def update_source_rss(source_id: int, rss_url: str | None, parse_strategy: str) -> None:
+def update_source_rss(source_id: int, rss_url: str | None, parse_strategy: str) -> bool:
+    """Записать найденную ленту и способ сбора, если источник всё ещё кандидат автообнаружения.
+
+    discover-rss берёт список источников в начале шага, а пишет через секунды или минуты: реестр, применённый в это
+    время, давал источнику листинг и браузер, а запись возвращала request (Jereh 28.11, первый цикл после выката).
+    Возвращает, записано ли."""
     with get_connection() as conn:
-        conn.execute(
-            "UPDATE sources SET rss_url = %s, parse_strategy = %s, updated_at = now() WHERE id = %s",
+        cur = conn.execute(
+            "UPDATE sources SET rss_url = %s, parse_strategy = %s, updated_at = now() "
+            f"WHERE id = %s AND {_DISCOVERY_CANDIDATE}",
             (rss_url, parse_strategy, source_id),
         )
         conn.commit()
+        return cur.rowcount > 0
 
 
 def set_source_enabled(source_id: int, enabled: bool) -> None:
