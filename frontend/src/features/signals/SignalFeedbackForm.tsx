@@ -1,10 +1,36 @@
 import { useEffect, useId, useState } from "react";
-import { listSignals } from "../../api/signals";
+import { listSignals, type SignalDictionaries } from "../../api/signals";
 import type { Signal, SignalFeedbackPayload } from "../../api/types";
 
-// Форма ОС (#188, спека #187): одна, как в технологическом радаре, у любой карточки обеих витрин и в «Отклонённых»,
-// при любом происхождении (находка поиска, сигнал ленты, материал коллеги) и категории. Явные действия (правки, «Не тот
-// блок», «Дубль», «Не релевантно») сразу применяет только отметка администратора; это решает сервер.
+// Форма ОС (#188, спека #187; ОС v2): одна, как в технологическом радаре, у любой карточки обеих витрин и в
+// «Отклонённых», при любом происхождении (находка поиска, сигнал ленты, материал коллеги) и категории. Действия по
+// полям формы сразу применяет только отметка администратора; это решает сервер. Раскрывающееся поле «Атрибуты
+// сигнала» правит атрибут карточки значением из справочников витрин.
+
+// Атрибуты карточки в поле «Атрибуты сигнала»: поле отметки, подпись, справочник (choice) или строка (text).
+export type AttributeField = "theme" | "event_type" | "region" | "event_countries" | "technology_class"
+  | "technology_maturity" | "participants" | "event_date" | "oilfield_relevance";
+
+export const ATTRIBUTE_FIELDS: Array<{ field: AttributeField; label: string; hint?: string }> = [
+  { field: "theme", label: "Тема" },
+  { field: "event_type", label: "Тип события" },
+  { field: "region", label: "Регион" },
+  { field: "event_countries", label: "Страны события", hint: "до трёх через «;»" },
+  { field: "technology_class", label: "Класс технологии" },
+  { field: "technology_maturity", label: "Стадия (зрелость)" },
+  { field: "participants", label: "Компании-участники", hint: "через «;»" },
+  { field: "event_date", label: "Дата события", hint: "ГГГГ-ММ-ДД, ГГГГ-ММ или ГГГГ" },
+  { field: "oilfield_relevance", label: "Связь с нефтесервисом" },
+];
+const TEXT_ATTRIBUTES = new Set<AttributeField>(["event_countries", "participants", "event_date"]);
+
+// Атрибуты отметки одной строкой: «Регион: Европа; Тема: …» (блок участника на карточке, подробности строки журнала).
+export function attributesText(values: Record<string, string> | [string, string][]): string {
+  const pairs = Array.isArray(values) ? values : Object.entries(values);
+  return pairs.map(([field, value]) => `${ATTRIBUTE_FIELDS.find((one) => one.field === field)?.label ?? field}: ${value}`)
+    .join("; ");
+}
+const UNDEFINED = "не определено";
 
 export type FeedbackDraft = {
   verdict: NonNullable<SignalFeedbackPayload["verdict"]> | "";
@@ -16,6 +42,8 @@ export type FeedbackDraft = {
   duplicateText: string;
   duplicatePick: DuplicateChoice | null;
   comment: string;
+  // «Атрибуты сигнала»: пустое значение «не менять».
+  attributes: Partial<Record<AttributeField, string>>;
 };
 
 export type DuplicateChoice = { id: number; title: string };
@@ -28,7 +56,14 @@ export const EMPTY_FEEDBACK_DRAFT: FeedbackDraft = {
   duplicateText: "",
   duplicatePick: null,
   comment: "",
+  attributes: {},
 };
+
+// Атрибуты для отметки: только вписанные.
+export function draftAttributes(draft: FeedbackDraft): Record<string, string> {
+  return Object.fromEntries(Object.entries(draft.attributes ?? {})
+    .map(([field, value]) => [field, String(value ?? "").trim()]).filter(([, value]) => value));
+}
 
 // Шкала заказчика (список эксперта заказчика от 13.09). Это оценка ЧЕЛОВЕКА и она намеренно
 // отличается от «Решения платформы»: та: оценка модели. «Наблюдать» встречается в обеих,
@@ -162,10 +197,89 @@ function DuplicateField({ signal, draft, onChange }: {
   );
 }
 
+// Значение атрибута карточки сейчас, как его показывает витрина.
+function currentValue(signal: Signal, field: AttributeField, dictionaries?: SignalDictionaries | null): string {
+  if (field === "event_countries") return (signal.event_countries ?? []).join("; ") || "нет";
+  if (field === "participants") return (signal.participants_json ?? []).map((one) => one.name).join("; ") || "нет";
+  if (field === "event_date") {
+    const day = signal.event_date ?? "";
+    if (!day) return "не названа";
+    return signal.event_date_precision === "year" ? day.slice(0, 4)
+      : signal.event_date_precision === "month" ? day.slice(0, 7) : day.slice(0, 10);
+  }
+  if (field === "oilfield_relevance") {
+    const code = signal.oilfield_relevance;
+    return dictionaries?.otbor_return?.oilfield_relevance.find((one) => one.code === code)?.label ?? code ?? UNDEFINED;
+  }
+  return (signal[field] as string | null | undefined) || UNDEFINED;
+}
+
+function choices(field: AttributeField, dictionaries?: SignalDictionaries | null): Array<{ value: string; label: string }> {
+  if (field === "theme") return (dictionaries?.themes ?? []).map((value) => ({ value, label: value }));
+  if (field === "oilfield_relevance") {
+    return (dictionaries?.otbor_return?.oilfield_relevance ?? []).map((one) => ({ value: one.code, label: one.label }));
+  }
+  const listed = (dictionaries?.[field as "event_type" | "region" | "technology_class" | "technology_maturity"] ?? []);
+  return [...listed, UNDEFINED].map((value) => ({ value, label: value }));
+}
+
+// Поле «Атрибуты сигнала» (ОС v2): свёрнуто; раскрытое по строке на атрибут, рядом текущее значение карточки.
+function AttributesField({ signal, draft, dictionaries, onChange }: {
+  signal: Signal;
+  draft: FeedbackDraft;
+  dictionaries?: SignalDictionaries | null;
+  onChange: (patch: Partial<FeedbackDraft>) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rowsId = useId();
+  const prefix = useId();
+  const values = draft.attributes ?? {};
+  const set = (field: AttributeField, value: string) => onChange({ attributes: { ...values, [field]: value } });
+  return (
+    <div className="signalFeedbackAttributes">
+      <button type="button" className="ghostButton compactButton" aria-expanded={open} aria-controls={rowsId}
+        onClick={() => setOpen(!open)}>
+        Атрибуты сигнала
+      </button>
+      {open ? (
+        <div id={rowsId} className="signalAttributeRows">
+          <p className="metaText">Пустое значение: не менять. Значение администратора ложится на карточку сразу.</p>
+          {ATTRIBUTE_FIELDS.map(({ field, label, hint }) => {
+            const id = `${prefix}-${field}`;
+            return (
+              <div className="field signalAttributeRow" key={field}>
+                <label htmlFor={id}>{label}</label>
+                {TEXT_ATTRIBUTES.has(field) ? (
+                  <input id={id} value={values[field] ?? ""} placeholder={hint}
+                    list={field === "event_date" ? undefined : `${id}-hints`}
+                    onChange={(event) => set(field, event.target.value)} />
+                ) : (
+                  <select id={id} value={values[field] ?? ""} onChange={(event) => set(field, event.target.value)}>
+                    <option value="">не менять</option>
+                    {choices(field, dictionaries).map((one) => <option key={one.value} value={one.value}>{one.label}</option>)}
+                  </select>
+                )}
+                {field === "event_countries" || field === "participants" ? (
+                  <datalist id={`${id}-hints`}>
+                    {(field === "event_countries" ? dictionaries?.country : dictionaries?.companies ?? [])?.map(
+                      (name) => <option key={name} value={name} />)}
+                  </datalist>
+                ) : null}
+                <small className="metaText">сейчас: {currentValue(signal, field, dictionaries)}</small>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 type Props = {
   signal: Signal;
   draft: FeedbackDraft;
   saving: boolean;
+  dictionaries?: SignalDictionaries | null;
   onChange: (patch: Partial<FeedbackDraft>) => void;
   onCancel: () => void;
   onSubmit: () => void;
@@ -173,7 +287,7 @@ type Props = {
 
 // Форма ОС (документ заказчика 19.09: «сделать поприятнее оформление»): на десктопе две колонки, пары полей одной
 // высоты, подписи как в остальных формах, «Отмена» и «Сохранить» справа.
-export function SignalFeedbackForm({ signal, draft, saving, onChange, onCancel, onSubmit }: Props) {
+export function SignalFeedbackForm({ signal, draft, saving, dictionaries, onChange, onCancel, onSubmit }: Props) {
   return (
     <div className="signalFeedbackBox">
       <div className="signalFeedbackGrid">
@@ -222,6 +336,7 @@ export function SignalFeedbackForm({ signal, draft, saving, onChange, onCancel, 
           />
         </label>
       </div>
+      <AttributesField signal={signal} draft={draft} dictionaries={dictionaries} onChange={onChange} />
       <div className="signalFeedbackActions">
         <span className="metaText">Обратная связь: {signal.feedback_count || 0}</span>
         <div className="signalFeedbackButtons">

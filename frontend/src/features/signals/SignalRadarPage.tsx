@@ -13,6 +13,7 @@ import {
 } from "../../api/signals";
 import type {
   SignalDictionaries,
+  SignalFeedbackResult,
   SignalFilters,
   SignalReturnPayload,
   SignalSearchHealth,
@@ -35,7 +36,8 @@ import {
   anyCardFilter, arrivalPeriod, collectedViaText,
 } from "./SignalCardFilters";
 import type { CardFilterValues } from "./SignalCardFilters";
-import { EMPTY_FEEDBACK_DRAFT, SignalFeedbackForm, duplicateMainId, verdictName } from "./SignalFeedbackForm";
+import { EMPTY_FEEDBACK_DRAFT, SignalFeedbackForm, attributesText, draftAttributes, duplicateMainId, verdictName }
+  from "./SignalFeedbackForm";
 import type { FeedbackDraft } from "./SignalFeedbackForm";
 import { SignalReturnForm } from "./SignalReturnForm";
 
@@ -233,6 +235,44 @@ function searchHealthNotice(health: SignalSearchHealth | null): string {
     `Прогон${when ? ` ${when}` : ""}: поиск не ответил в ${health.failed} из ${health.topics} ${topicsWord}` +
     `${cause ? ` (${cause})` : ""}.${noSignals}`
   );
+}
+
+// Что ждёт модели после отметки администратора (ОС v2): словами для сообщения.
+const PENDING_TEXT: Record<string, string> = {
+  fit: "текст ушёл «Сути и переводу» на подгонку, на карточке появится после неё",
+  scores: "баллы пересчитываются с учётом оценки",
+  agent: "агент ОС переносит атрибуты из рекомендаций",
+};
+
+// Сообщение после отметки: что легло на карточку, что ждёт модели и что не применено; у участника: что отметка видна
+// на карточке, а меняет её администратор.
+export function feedbackToast(result: SignalFeedbackResult, signalId: number): string {
+  const parts: string[] = [];
+  let refusal: string | null = null;
+  if (result.recategorized) {
+    const target = result.recategorized === "technology" ? "технологический радар" : "бизнес-ленту";
+    parts.push(`карточка перешла в ${target}, баллы пересчитываются`);
+  }
+  if (result.recategorize_refused) refusal = `категория не сменилась: ${result.recategorize_refused}`;
+  if (result.merged) {
+    parts.push(result.merged_signal && result.merged_signal !== signalId
+      ? `с карточкой склеена №${result.merged_signal}: та поступила позже`
+      : "карточка склеена с главной, её ссылки в главной карточке");
+  }
+  if (result.merge_refused) refusal = `карточка не склеена: ${result.merge_refused}`;
+  if (result.removed) parts.push("карточка убрана в «Убрано людьми», вернуть её можно в «Отклонённых»");
+  if (result.remove_refused) refusal = `карточка не убрана: ${result.remove_refused}`;
+  if (result.attributes) parts.push(`атрибутов на карточке изменено: ${result.attributes}`);
+  for (const part of result.pending ?? []) parts.push(PENDING_TEXT[part] ?? part);
+  if (!refusal && !parts.length && result.refused?.length) {
+    refusal = `не применено: ${result.refused[0].label}: ${result.refused[0].reason}`;
+  }
+  if (refusal) return parts.length ? `Отметка сохранена: ${parts.join("; ")}; ${refusal}` : `Отметка сохранена, ${refusal}`;
+  if (parts.length) return `Отметка сохранена: ${parts.join("; ")}`;
+  if (!result.applied) {
+    return "Отметка сохранена и видна на карточке; заголовок, суть, категорию и склейку меняет администратор";
+  }
+  return "Отметка сохранена";
 }
 
 export function SignalRadarPage({
@@ -578,20 +618,22 @@ export function SignalRadarPage({
     }
   }
 
-  // Отметка ОС (#188): одна форма у любой карточки, сервер пишет её одним путём. Явные действия сразу применяет только
-  // отметка администратора; что стало с карточкой, говорит ответ сервера.
+  // Отметка ОС (#188; ОС v2): одна форма у любой карточки, сервер пишет её одним путём. Карточку сразу меняет
+  // только отметка администратора; что стало с карточкой и что ждёт модели, говорит ответ сервера.
   async function submitFeedback(signal: Signal) {
     const draft = feedbackDrafts[signal.id] || EMPTY_FEEDBACK_DRAFT;
     const comment = draft.comment.trim();
     const reason = draft.reason.trim();
     const correctedTitle = draft.correctedTitle.trim();
     const correctedThesis = draft.correctedThesis.trim();
+    const attributes = draftAttributes(draft);
     const duplicate = duplicateMainId(draft);
     if (duplicate === "words") {
       showToast("Выберите главную карточку из подсказок или впишите её номер", "error");
       return;
     }
-    if (!comment && !draft.verdict && !reason && !correctedTitle && !correctedThesis && !duplicate) {
+    if (!comment && !draft.verdict && !reason && !correctedTitle && !correctedThesis && !duplicate
+        && !Object.keys(attributes).length) {
       showToast("Заполни вердикт, причину или комментарий по сигналу", "error");
       return;
     }
@@ -610,52 +652,32 @@ export function SignalRadarPage({
         corrected_title: correctedTitle || null,
         corrected_thesis: correctedThesis || null,
         duplicate_of_signal_id: duplicate,
+        ...(Object.keys(attributes).length ? { attributes } : {}),
       });
       setFeedbackDrafts((current) => ({ ...current, [signal.id]: EMPTY_FEEDBACK_DRAFT }));
       // Сохранено, форма закрывается. Сохранённый блок ОС ложится в список на карточке (#130), и счётчик
       // «Обратная связь: N» растёт: он считает записи этого списка, как сервер (решение владельца 03.11). Применённая
-      // правка без оценки, причины и комментария блоком не приходит: она уже на карточке.
+      // правка без оценки, причины и комментария блоком не приходит. Текст администратора идёт подгонкой «Сути и
+      // перевода» (ОС v2): на карточке он появится после неё, поэтому здесь карточка прежняя.
       closeFeedback(signal.id);
       const block = result.block;
-      // Правка администратора применена сразу: карточка показывает новый текст, как покажет и сервер.
-      const edited = result.applied ? {
-        ...(correctedTitle ? { title_ru: correctedTitle } : {}),
-        ...(correctedThesis ? { summary: correctedThesis } : {}),
-      } : {};
       setSignals((current) =>
         current.map((item) =>
-          item.id === signal.id
-            ? {
-              ...item,
-              ...edited,
-              ...(block ? { feedback_count: (item.feedback_count || 0) + 1, feedback_blocks: [...(item.feedback_blocks || []), block] } : {}),
-            }
+          item.id === signal.id && block
+            ? { ...item, feedback_count: (item.feedback_count || 0) + 1, feedback_blocks: [...(item.feedback_blocks || []), block] }
             : item,
         ),
       );
-      if (result.recategorized) {
-        // «Не тот блок» у сигнала после «Отбора» (#132): категория сменилась сразу: карточка уже в другой
-        // витрине, баллы там пересчитываются по профилю новой категории.
-        const target = result.recategorized === "technology" ? "технологический радар" : "бизнес-ленту";
-        showToast(`Отметка сохранена: карточка перешла в ${target}, баллы пересчитываются`);
-      } else if (result.recategorize_refused) {
-        showToast(`Отметка сохранена, категория не сменилась: ${result.recategorize_refused}`);
-      } else if (result.merged) {
-        showToast("Отметка сохранена: карточка склеена с главной, её ссылки в главной карточке");
-      } else if (result.merge_refused) {
-        showToast(`Отметка сохранена, карточка не склеена: ${result.merge_refused}`);
-      } else if (result.removed) {
-        showToast("Отметка сохранена: карточка убрана в «Убрано людьми», вернуть её можно в «Отклонённых»");
-      } else if (result.remove_refused) {
-        showToast(`Отметка сохранена, карточка не убрана: ${result.remove_refused}`);
-      } else if (!result.applied) {
-        showToast("Отметка сохранена и видна на карточке; заголовок, суть, категорию и склейку меняет администратор");
-      } else {
-        showToast("Отметка сохранена");
-      }
-      if (result.recategorized || result.merged || result.removed) {
+      showToast(feedbackToast(result, signal.id));
+      const away = result.recategorized || result.removed
+        || (result.merged && (result.merged_signal ?? signal.id) === signal.id);
+      if (away) {
         // Карточка ушла из этой выборки: в другую витрину, в главную карточку или в «Убрано людьми».
         setSignals((current) => current.filter((item) => item.id !== signal.id));
+        reload({ keepLoaded: true });
+      } else if (result.merged || result.attributes) {
+        // С этой карточкой склеена другая (она поступила позже) или поменялись атрибуты: витрина перечитывается.
+        setSignals((current) => current.filter((item) => item.id !== result.merged_signal));
         reload({ keepLoaded: true });
       } else {
         afterListChange();
@@ -1232,6 +1254,9 @@ export function SignalRadarPage({
                                   легли, видно их здесь. */}
                               {block.proposed_title ? <span>Предлагает заголовок: {block.proposed_title}</span> : null}
                               {block.proposed_thesis ? <span>Предлагает суть: {block.proposed_thesis}</span> : null}
+                              {block.proposed_attributes && Object.keys(block.proposed_attributes).length ? (
+                                <span>Предлагает атрибуты: {attributesText(block.proposed_attributes)}</span>
+                              ) : null}
                               {block.duplicate_of_signal_id ? (
                                 <span>Предлагает главную: №{block.duplicate_of_signal_id}</span>
                               ) : null}
@@ -1248,6 +1273,7 @@ export function SignalRadarPage({
                         signal={signal}
                         draft={draftOf(signal.id)}
                         saving={savingThis}
+                        dictionaries={dictionaries}
                         onChange={(patch) => updateFeedbackDraft(signal.id, patch)}
                         onCancel={() => cancelFeedback(signal.id)}
                         onSubmit={() => void submitFeedback(signal)}

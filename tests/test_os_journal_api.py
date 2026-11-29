@@ -12,13 +12,15 @@ from __future__ import annotations
 
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.os_journal_support import business, cards, entry, journal, mark, settings
+from tests.os_v2_support import Models, fitted, marks_contour, run_marks  # noqa: F401: фикстура
+from tests.otbor_support import contour  # noqa: F401: фикстура
 
 
 def _labels(found: dict) -> list[str]:
     return [step["label"] for step in found["path"]]
 
 
-def test_journal_shows_marks_of_both_showcases_with_status_path_and_filters(issue):
+def test_journal_shows_marks_of_both_showcases_with_status_result_and_filters(issue):
     admin, colleague = issue["admin"], issue["colleague"]
     feed = business(issue["a"]["hi"])
     # Находка поиска без категории: на радаре, как её показывает экран.
@@ -30,14 +32,17 @@ def test_journal_shows_marks_of_both_showcases_with_status_path_and_filters(issu
     rows = journal(colleague)
     by_key = {row["key"]: row for row in rows}
     edited, rated = by_key[f"mark:{edit['event_id']}"], by_key[f"mark:{rating['event_id']}"]
-    assert (edited["showcase"], edited["status"], edited["author"]) == ("business", "done", "admin@example.test")
-    assert _labels(edited) == ["Записано: отметка администратора", "Сразу: Правка: заголовок"]
+    assert (edited["showcase"], edited["author"]) == ("business", "admin@example.test")
+    # ОС v2: статус говорит, что произошло: текст ждёт подгонки «Сутью и переводом», а не «сделано».
+    assert (edited["status_label"], edited["result"]) == ("ждёт агента", "Ждёт: подгонка текста «Сутью и переводом»")
     # Отметка участника ждёт среза: «ждёт решения», пока срез её не прочёл.
     assert (rated["showcase"], rated["status"], rated["author"]) == ("technology", "pending", "colleague@example.test")
-    assert _labels(rated) == ["Записано", "Ждёт недельного среза"]
-    # Участник видит журнал без кнопок решений.
+    assert (rated["status_label"], rated["result"]) == ("ждёт среза", "Ждёт недельного среза")
+    # Путь только где шагов больше двух: здесь его заменяет строка итога.
+    assert (_labels(edited), _labels(rated)) == ([], [])
+    # Участник видит журнал без кнопок решений; отменять, пока ничего не легло, нечего.
     assert not any(row.get("can_undo") or row.get("can_decide") for row in rows)
-    assert entry(admin, edited["key"])["can_undo"] is True
+    assert entry(admin, edited["key"])["can_undo"] is False
 
     assert [row["key"] for row in journal(colleague, showcase="business")] == [edited["key"]]
     assert [row["key"] for row in journal(colleague, author="colleague@example.test")] == [rated["key"]]
@@ -52,7 +57,7 @@ def test_journal_shows_marks_of_both_showcases_with_status_path_and_filters(issu
 def test_participant_gets_a_refusal_for_decisions_undo_settings_and_collect_now(issue):
     admin, colleague = issue["admin"], issue["colleague"]
     feed = business(issue["a"]["hi"])
-    action_id = mark(admin, feed, corrected_title="Правка администратора")["action_id"]
+    action_id = mark(admin, feed, attributes={"region": "Европа"})["action_id"]
 
     refused = [
         colleague.post(f"/api/feedback-journal/actions/{action_id}/undo"),
@@ -63,7 +68,7 @@ def test_participant_gets_a_refusal_for_decisions_undo_settings_and_collect_now(
     ]
 
     assert [response.status_code for response in refused] == [403] * 5
-    assert cards(colleague)[feed]["title_ru"] == "Правка администратора"
+    assert cards(colleague)[feed]["region"] == "Европа"
     overview = colleague.get("/api/feedback-journal/overview").json()
     assert (overview["can_collect"], overview["can_configure"]) == (False, False)
     assert colleague.get("/api/feedback-journal/settings").json()["can_edit"] is False
@@ -75,12 +80,22 @@ def _undo(person, action_id: int) -> dict:
     return response.json()
 
 
-def test_undo_of_an_admin_edit_brings_back_the_earlier_edit_and_then_the_model_text(issue):
+def _as_written(field: str):
+    """Подгонка «Сути и перевода» на подставной модели: текст человека как есть."""
+    label = "Заголовок эксперта: " if field == "title" else "Суть эксперта: "
+    return lambda user_input: fitted(user_input.split(label, 1)[1].splitlines()[0])
+
+
+def test_undo_of_an_admin_edit_brings_back_the_earlier_edit_and_then_the_model_text(issue, marks_contour,
+                                                                                     monkeypatch):
     admin, analyst = issue["admin"], issue["analyst"]
     feed = business(issue["a"]["hi"])
     model_title = cards(analyst)[feed]["title_ru"]
+    models = Models(fit={"title": _as_written("title"), "summary": _as_written("summary")})
     first = mark(admin, feed, corrected_title="Первая правка", corrected_thesis="Суть эксперта.")
+    run_marks(monkeypatch, models)
     second = mark(admin, feed, corrected_title="Вторая правка")
+    run_marks(monkeypatch, models)
     assert cards(analyst)[feed]["title_ru"] == "Вторая правка"
 
     _undo(admin, second["action_id"])

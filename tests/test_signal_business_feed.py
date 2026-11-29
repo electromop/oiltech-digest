@@ -13,6 +13,8 @@ from oiltech_digest import api
 from oiltech_digest.db import company_parents_repo, repository, signal_card_store
 from tests.signal_card_support import api_get, business, feed_signal, radar_finding
 from tests.signal_card_support import admin, user  # noqa: F401: фикстуры
+from tests.os_v2_support import Models, fitted, marks_contour, run_marks  # noqa: F401: фикстура
+from tests.otbor_support import contour  # noqa: F401: фикстура
 
 
 def _feed(user, title):
@@ -281,13 +283,15 @@ def test_feedback_tile_and_card_counter_count_the_same_records_as_the_filter(use
     assert business(user)["Контракт ленты"]["feedback_count"] == 1
 
 
-def test_applied_edit_without_a_rating_reason_or_comment_is_not_a_feedback_block(user, admin):
-    # Правка заголовка администратора без оценки, причины и комментария пишется в журнал и ложится на карточку, но
-    # записью блока ОС не становится: ответ без блока, счётчик 0, карточка «Нет ОС», плашка её не считает (решение
-    # владельца 03.11).
+def test_applied_edit_without_a_rating_reason_or_comment_is_not_a_feedback_block(user, admin, contour, marks_contour,
+                                                                                   monkeypatch):
+    # Правка заголовка администратора без оценки, причины и комментария пишется в журнал и после подгонки «Сутью и
+    # переводом» (ОС v2) ложится на карточку, но записью блока ОС не становится ни она, ни подгонка: ответ без блока,
+    # счётчик 0, карточка «Нет ОС», плашка её не считает (решение владельца 03.11).
     robot = radar_finding("robot", "Робот-бурильщик", "Equinor испытала робота-бурильщика.")
 
     saved = _edit("POST", "/api/signals/feedback", admin, signal_id=robot, corrected_title="Буровой робот Equinor")
+    run_marks(monkeypatch, Models(fit={"title": fitted("Буровой робот Equinor")}))
 
     assert saved["block"] is None
     [card] = api_get("/api/signals", user)

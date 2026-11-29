@@ -266,6 +266,8 @@ SIGNAL_FEEDBACK_EVENTS = (
     "comment_added",
     # Правка заголовка и сути по согласованному улучшению карточки из журнала ОС (#189, feedback_changes).
     "proposal_applied",
+    # Итог подгонки текста администратора агентом «Суть и перевод» (ОС v2, text_fit): правка с автором отметки.
+    "text_fit",
 )
 
 
@@ -295,10 +297,14 @@ def record_signal_feedback_event(
     corrected_thesis: str | None = None,
     duplicate_of_signal_id: int | None = None,
     applied: bool = True,
+    attributes: dict | None = None,
+    text_fit: bool = False,
 ) -> int:
     """Запись журнала ОС. applied (#188): явные действия отметки применены сразу (отметка администратора, правка
     материала выпуска); False: отметка участника без прав администратора: записана и видна блоком, а её правки
-    заголовка и сути на карточку не ложатся (showcase_cards.corrections_lateral)."""
+    заголовка и сути на карточку не ложатся (showcase_cards.corrections_lateral). attributes (ОС v2): поле формы
+    «Атрибуты сигнала»; text_fit: заголовок и суть отметки идут подгонкой «Сути и перевода», на карточку они сами не
+    ложатся (ложится итог подгонки своей записью)."""
     if event_type not in SIGNAL_FEEDBACK_EVENTS:
         raise ValueError(f"Unknown signal feedback event_type: {event_type}")
     if article_id is None and signal_id is None and not source_url:
@@ -309,8 +315,9 @@ def record_signal_feedback_event(
             INSERT INTO signal_feedback_events
               (article_id, signal_id, signal_evidence_id, source_url, signal_title,
                user_id, event_type, old_value, new_value, comment,
-               verdict, reason, corrected_title, corrected_thesis, duplicate_of_signal_id, applied)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+               verdict, reason, corrected_title, corrected_thesis, duplicate_of_signal_id, applied,
+               attributes_json, text_fit)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id
             """,
             (
@@ -330,6 +337,8 @@ def record_signal_feedback_event(
                 corrected_thesis,
                 duplicate_of_signal_id,
                 applied,
+                Json(attributes) if attributes else None,
+                bool(text_fit),
             ),
         )
         event_id = int(cur.fetchone()[0])
@@ -1743,7 +1752,8 @@ _FEEDBACK_OF_SIGNAL_SQL = f"""(
 # видно их только в блоке. Применённая правка без оценки, причины и комментария не блок: она уже на карточке.
 _NOT_APPLIED_PROPOSAL_SQL = (
     "(NOT sfe.applied AND (btrim(COALESCE(sfe.corrected_title, '')) <> ''"
-    " OR btrim(COALESCE(sfe.corrected_thesis, '')) <> '' OR sfe.duplicate_of_signal_id IS NOT NULL))"
+    " OR btrim(COALESCE(sfe.corrected_thesis, '')) <> '' OR sfe.duplicate_of_signal_id IS NOT NULL"
+    " OR sfe.attributes_json IS NOT NULL))"
 )
 _FEEDBACK_IS_BLOCK_SQL = (
     "(sfe.event_type = 'comment_added'"
@@ -1762,6 +1772,7 @@ _FEEDBACK_BLOCKS_SQL = f"""(
            'proposed_title', CASE WHEN NOT sfe.applied THEN NULLIF(btrim(sfe.corrected_title), '') END,
            'proposed_thesis', CASE WHEN NOT sfe.applied THEN NULLIF(btrim(sfe.corrected_thesis), '') END,
            'duplicate_of_signal_id', CASE WHEN NOT sfe.applied THEN sfe.duplicate_of_signal_id END,
+           'proposed_attributes', CASE WHEN NOT sfe.applied THEN sfe.attributes_json END,
            'applied', sfe.applied, 'created_at', sfe.created_at) ORDER BY sfe.created_at, sfe.id),
          '[]'::jsonb)
   FROM signal_feedback_events sfe
@@ -4306,10 +4317,11 @@ def monthly_ai_cost(months: int = 6) -> list[dict]:
                    -- Радар: отдельной строкой от ленты той же модели (стадии radar_*), агенты
                    -- «Карточка сигнала» (#96), «Отбор» (#130), баллы «Карточки» (#132), разбор ОС (#189) и
                    -- автопроверка правил эксперта (#190): своими.
-                   -- Сбор LinkedIn через Apify тоже своей строкой: это не ИИ, но тоже расход платформы.
+                   -- Сбор LinkedIn через Apify тоже своей строкой: это не ИИ, но тоже расход платформы. ОС v2
+                   -- агент ОС по отметке и подгонка текста человека своими строками.
                    CASE WHEN stage LIKE 'radar\\_%%' THEN 'radar'
                         WHEN stage IN ('signal_card', 'otbor', 'signal_scores', 'feedback_review', 'rule_check',
-                                       'linkedin_apify')
+                                       'linkedin_apify', 'feedback_mark', 'text_fit')
                         THEN stage
                         ELSE 'feed' END AS area,
                    count(*) AS runs,

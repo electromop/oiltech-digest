@@ -14,18 +14,17 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any, Callable
 
-from oiltech_digest import config, feedback_changes, feedback_review_reactions, feedback_review_rules, feedback_settings
+from oiltech_digest import (config, feedback_changes, feedback_describe, feedback_review_reactions,
+                            feedback_review_rules, feedback_settings)
 from oiltech_digest.db import connection, feedback_store, repository
 from oiltech_digest.db.feedback_store import PENDING, PROPOSAL, STALE
 from oiltech_digest.feedback_review_prompt import answer_schema, instructions, model_input
 from oiltech_digest.processing.external_ai import StopRequested
 from oiltech_digest.processing.openai_client import output_budget
 from oiltech_digest.processing.pipeline import make_client
-from oiltech_digest.signal_card_countries import EVENT_LIMIT, Countries
-from oiltech_digest.signal_card_pack import load_dictionaries, publication_text
 
 KIND = "feedback_review"
 # Стадия расхода в учёте расхода ИИ: расход разбора ОС отдельной стадией.
@@ -33,9 +32,6 @@ STAGE = KIND
 PROMPT_VERSION = "2026-11-23.1"
 REVIEW_AUTHOR = "Разбор ОС"
 _OUTPUT_TOKENS = 1500
-_TEXT_CHARS = 4000
-_COMPANY_CHARS, _COMPANIES = 120, 10
-_DATE_RE = re.compile(r"(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?")
 # Оценка шкалы коротко, как в списке вердиктов материалов коллег (он сверен с формой ОС тестом).
 _VERDICT_RU = feedback_review_rules.VERDICT_RU
 # Цитата: не короче стольких знаков. Подпись оценки («Наблюдать») цитатой служит только изменениям, которые от оценки и
@@ -68,61 +64,28 @@ def enqueue(slice_id: int, signal_ids: list[int], *, since: datetime, until: dat
 
 
 def build_payload(job_payload: dict[str, Any]) -> dict[str, Any]:
-    """Самодостаточный пакет для воркера без базы: карточки, публикации, отметки без имён авторов, справочники."""
-    from oiltech_digest.db import signal_card_store
-
-    ids = [int(one) for one in job_payload.get("signal_ids") or []]
-    since, until = _moment(job_payload.get("since")), _moment(job_payload.get("until"))
-    cards = feedback_store.review_cards(ids)
-    marks = feedback_store.signal_marks(ids, since, until)
-    reactions = feedback_review_reactions.for_signals(ids, _reactions_since(job_payload), until)
-    publications = {int(row["signal_id"]): row for row in signal_card_store.card_inputs(ids)}
-    context = choices_context()
+    """Пакет для воркера без базы. С ОС v2 недельный срез правок карточки не предлагает (их сразу делает отметка
+    администратора), поэтому вызовов по сигналам нет, только вызов о правилах эксперта по отметкам окна. Итог по
+    сигналам ядро ещё принимает: его вернёт задача, которую собрала прежняя сборка ядра."""
     return {
         "kind": KIND, "model": job_payload.get("model"), "reasoning": job_payload.get("reasoning"),
-        "prompt_version": PROMPT_VERSION, "choices": context["choices"],
-        "items": [_item(cards[one], publications.get(one), marks.get(one) or [], reactions.get(one) or [])
-                  for one in ids if one in cards and (marks.get(one) or reactions.get(one))],
-        # Правила эксперта (#190): после сигналов один вызов по отметкам окна и действующим правилам агентов.
+        "prompt_version": PROMPT_VERSION, "choices": {}, "items": [],
+        # Правила эксперта (#190): один вызов по отметкам окна и действующим правилам агентов.
         "rules_review": feedback_review_rules.payload(job_payload),
     }
 
 
 def choices_context() -> dict[str, Any]:
-    """Справочники значений полей карточки: модели в пакет и коду ядра для проверки ответа."""
-    dictionaries = load_dictionaries()
-    themes = _themes()
-    choices = {field: [str(one) for one in (dictionaries.get(spec.dictionary) or {}).get("values") or []]
-               for field, spec in feedback_changes.FIELDS.items() if spec.kind == "choice"}
-    choices["theme"] = themes
-    choices["signal_category"] = ["бизнес", "технология"]
-    return {"choices": choices, "countries": Countries(dictionaries)}
+    """Справочники значений полей карточки: модели в пакет и коду ядра для проверки ответа (те же, что у поля формы
+    «Атрибуты сигнала»)."""
+    from oiltech_digest import feedback_attributes
 
-
-def _themes() -> list[str]:
-    from oiltech_digest import signal_themes
-
-    return signal_themes.names(repository.list_enabled_tags())
+    return feedback_attributes.context()
 
 
 def _reactions_since(job_payload: dict[str, Any]) -> datetime:
     """Отклики берутся с прошлого среза (начало окна среза); задача без него (до #190): с начала окна похожих отметок."""
     return _moment(job_payload.get("window_from") or job_payload.get("since"))
-
-
-def _item(card: dict[str, Any], publication: dict[str, Any] | None, marks: list[dict[str, Any]],
-          reactions: list[dict[str, Any]]) -> dict[str, Any]:
-    item = {
-        "signal_id": int(card["id"]),
-        "card": card_lines(card),
-        "publication": {"title": publication_text((publication or {}).get("title"))[:500],
-                        "text": publication_text((publication or {}).get("text"))[:_TEXT_CHARS]},
-        "marks": [_mark(mark) for mark in marks],
-    }
-    # Без откликов пакет прежней формы: его исполнит и сборка воркера до контракта 14.
-    if reactions:
-        item["reactions"] = feedback_review_reactions.payload(reactions)
-    return item
 
 
 def card_lines(card: dict[str, Any]) -> dict[str, str]:
@@ -137,22 +100,8 @@ def card_lines(card: dict[str, Any]) -> dict[str, str]:
     for field in ("theme", "event_type", "technology_maturity", "event_date", "event_countries", "region",
                   "technology_class", "participants"):
         spec = feedback_changes.FIELDS[field]
-        values[spec.label] = feedback_changes.display_value(field, {**columns, **{c: card.get(c) for c in spec.columns}})
+        values[spec.label] = feedback_describe.display_value(field, {**columns, **{c: card.get(c) for c in spec.columns}})
     return {key: str(value) for key, value in values.items()}
-
-
-def _mark(mark: dict[str, Any]) -> dict[str, Any]:
-    """Отметка без имени автора: роль, день, поля формы и применена ли её правка."""
-    role = "администратор" if mark.get("role") == "admin" else "участник" if mark.get("role") else "автор материала"
-    undone = mark.get("correction_undone_at") is not None
-    return {
-        "id": int(mark["id"]), "role": role, "day": str(mark["created_at"])[:10],
-        "verdict": _VERDICT_RU.get(mark.get("verdict") or "", mark.get("verdict") or ""),
-        "reason": mark.get("reason") or "", "comment": mark.get("comment") or "",
-        "proposed_title": "" if undone else (mark.get("corrected_title") or "").strip(),
-        "proposed_summary": "" if undone else (mark.get("corrected_thesis") or "").strip(),
-        "duplicate_of": mark.get("duplicate_of_signal_id"), "applied": bool(mark.get("applied")),
-    }
 
 
 # --- Вызов модели (воркер, без базы) -------------------------------------------------------------
@@ -296,29 +245,12 @@ def parse_value(field: str, raw: str, card: dict[str, Any], context: dict[str, A
             return None, f"{label}: пусто или длиннее {spec.limit} знаков"
         current = (card.get("title_ru") or card.get("title")) if field == "title" else card.get("summary")
         return (None, f"{label}: уже такой") if value == (current or "").strip() else (value, None)
-    if spec.kind in ("theme", "choice"):
-        listed = context["choices"].get(field) or []
-        value = next((item for item in listed if _plain(item) == _plain(text)), None)
-        if value is None:
-            return None, f"{label}: «{text[:60]}» не из справочника"
-        return (None, f"{label}: уже такое") if value == card.get(spec.columns[0]) else ({spec.columns[0]: value}, None)
-    if spec.kind == "date":
-        return _date_value(text, card)
-    if spec.kind == "countries":
-        names = [part.strip() for part in re.split(r"[;,]", text) if part.strip()]
-        found = [context["countries"].canonical(name) for name in names]
-        if not names or None in found or len(set(found)) > EVENT_LIMIT:
-            return None, f"{label}: страна не из справочника или больше {EVENT_LIMIT}"
-        value = list(dict.fromkeys(found))
-        return (None, f"{label}: уже такие") if value == list(card.get("event_countries") or []) else (
-            {"event_countries": value}, None)
-    if spec.kind == "companies":
-        names = list(dict.fromkeys(" ".join(part.split()) for part in text.split(";") if part.strip()))
-        if not names or len(names) > _COMPANIES or any(len(name) > _COMPANY_CHARS for name in names):
-            return None, f"{label}: от 1 до {_COMPANIES} компаний через «;»"
-        if names == [one.get("name") for one in card.get("participants_json") or []]:
-            return None, f"{label}: уже такие"
-        return {"participants_json": [{"name": name, "quote": "", "verified": False} for name in names]}, None
+    if spec.kind in feedback_changes.CARD_KINDS:
+        # Атрибут карточки: тот же разбор, что у поля формы «Атрибуты сигнала» (ОС v2).
+        from oiltech_digest import feedback_attributes
+
+        value, problem = feedback_attributes.parse(field, raw, card, context)
+        return (None, f"{label}: уже такое") if problem == feedback_attributes.SAME else (value, problem)
     if spec.kind == "category":
         value = _CATEGORY_CODES.get(_plain(text))
         if value is None:
@@ -342,28 +274,12 @@ def parse_value(field: str, raw: str, card: dict[str, Any], context: dict[str, A
     return True, None
 
 
-def _date_value(text: str, card: dict[str, Any]) -> tuple[Any, str | None]:
-    match = _DATE_RE.fullmatch(text)
-    try:
-        year, month, day = (int(match.group(1)), int(match.group(2) or 1), int(match.group(3) or 1)) if match else (0, 0, 0)
-        moment = date(year, month, day)
-    except ValueError:
-        moment = None
-    if moment is None:
-        return None, "Дата события: ГГГГ-ММ-ДД, ГГГГ-ММ или ГГГГ"
-    precision = "day" if match.group(3) else "month" if match.group(2) else "year"
-    value = {"event_date": moment.isoformat(), "event_date_precision": precision}
-    current = {"event_date": str(card.get("event_date") or "")[:10] or None,
-               "event_date_precision": card.get("event_date_precision") or "day"}
-    return (None, "Дата события: уже такая") if value == current else (value, None)
-
-
 def _change(field: str, value: Any, card: dict[str, Any], *, quote: str | None, event_ids: list[int],
             reaction_ids: list[int] | None = None) -> dict[str, Any]:
     spec = feedback_changes.FIELDS[field]
     if spec.kind in feedback_changes.CARD_KINDS:
-        shown = feedback_changes.display_value(field, value)
-        previous = feedback_changes.display_value(field, {column: card.get(column) for column in spec.columns}
+        shown = feedback_describe.display_value(field, value)
+        previous = feedback_describe.display_value(field, {column: card.get(column) for column in spec.columns}
                                                   | {"event_date_precision": card.get("event_date_precision")})
     elif spec.kind == "text":
         previous = (card.get("title_ru") or card.get("title")) if field == "title" else card.get("summary")

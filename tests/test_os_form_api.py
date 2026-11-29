@@ -20,6 +20,7 @@ from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.otbor_support import BOT, answer, api_request, api_send, colleague_material, decide, showcase
 from tests.otbor_support import contour  # noqa: F401: фикстура
 from tests.signal_card_support import admin, api_get, user  # noqa: F401: фикстуры
+from tests.os_v2_support import Models, fitted, marks_contour, run_marks  # noqa: F401: фикстура
 
 
 def _mark(person, signal_id: int, **fields) -> dict:
@@ -47,8 +48,8 @@ def _issue_news(person, article_id: int) -> dict:
     return news
 
 
-def test_admin_edit_of_a_feed_signal_shows_at_once_on_the_card_in_the_search_and_in_the_open_issue(
-        issue, monkeypatch):
+def test_admin_edit_of_a_feed_signal_lands_after_the_summary_agent_fits_it_on_the_card_search_and_open_issue(
+        issue, marks_contour, monkeypatch):
     admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
     signal_id = _business(a["hi"])
     analyst.mark(a["hi"])
@@ -56,7 +57,11 @@ def test_admin_edit_of_a_feed_signal_shows_at_once_on_the_card_in_the_search_and
     saved = _mark(admin, signal_id, verdict="approved", corrected_title="Контракт на бурение сорока скважин",
                   corrected_thesis="Суть эксперта о контракте.")
 
-    assert saved["applied"] is True
+    # ОС v2: текст администратора берёт «Суть и перевод» и подгоняет под свои правила; до подгонки карточка прежняя.
+    assert (saved["applied"], saved["pending"]) == (True, ["fit"])
+    assert _cards(analyst, "business")[signal_id]["title_ru"] is None
+    run_marks(monkeypatch, Models(fit={"title": fitted("Контракт на бурение сорока скважин"),
+                                       "summary": fitted("Суть эксперта о контракте.")}))
     card = _cards(analyst, "business")[signal_id]
     assert (card["title_ru"], card["summary"]) == ("Контракт на бурение сорока скважин", "Суть эксперта о контракте.")
     assert signal_id in _cards(analyst, "business", q="сорока скважин")
@@ -107,7 +112,7 @@ def _content(block: dict) -> dict:
     return {key: value for key, value in block.items() if key not in ("author", "created_at")}
 
 
-def test_admin_duplicate_merges_into_the_root_of_the_group_but_never_the_card_chosen_for_the_issue(issue):
+def test_admin_duplicate_merges_into_the_root_of_the_group_and_the_card_chosen_for_the_issue_stays_main(issue):
     admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
     root, middle, late, chosen = (_business(a[key]) for key in ("hi", "mid", "low", "nodate"))
 
@@ -117,13 +122,14 @@ def test_admin_duplicate_merges_into_the_root_of_the_group_but_never_the_card_ch
     shown = _cards(analyst, "business")
     assert (middle in shown, late in shown, shown[root]["merged_count"]) == (False, False, 2)
 
-    # У сигнала ленты «в дайджест» стоит на его статье: склейка такую карточку не прячет и говорит почему.
+    # У сигнала ленты «в дайджест» стоит на его статье: склейка такую карточку не прячет, главной становится она (ОС
+    # v2), и вся группа уходит к ней одним шагом.
     analyst.mark(a["nodate"])
-    refused = _mark(admin, chosen, verdict="merge_duplicate", duplicate_of_signal_id=root)
+    glued = _mark(admin, chosen, verdict="merge_duplicate", duplicate_of_signal_id=root)
 
-    assert refused["merged"] is False
-    assert "выбрана «в дайджест»" in refused["merge_refused"]
-    assert chosen in _cards(analyst, "business")
+    assert (glued["merged"], glued["merged_into"], glued["merged_signal"]) == (True, chosen, root)
+    shown = _cards(analyst, "business")
+    assert (chosen in shown, root in shown, shown[chosen]["merged_count"]) == (True, False, 3)
     unknown = _mark(admin, chosen, verdict="merge_duplicate", duplicate_of_signal_id=999999)
     assert (unknown["merged"], unknown["merge_refused"]) == (False, "главной карточки №999999 нет")
 
@@ -206,7 +212,7 @@ def test_admin_not_relevant_moves_the_card_to_removed_by_people_and_return_bring
     assert DEAL not in showcase(user)
     removed = _rejected_cards(admin)[signal_id]
     assert removed["section_reason"] == (
-        "Люди → Убрано людьми: signal-card-admin@example.test: Ремонт скважин вне интересов Компании")
+        "Люди → Убрано людьми: signal-card-admin@example.test: не релевантно: Ремонт скважин вне интересов Компании")
     assert (removed["otbor_decision"], removed["card_set_by"]["otbor_decision"]) == ("reject", "human")
     # Повтор «Отбора» решение человека не меняет: ни названной командой, ни запоздалым итогом задачи.
     decide(monkeypatch, {DEAL: answer()}, "--ids", str(ids[DEAL]))
@@ -233,7 +239,7 @@ def _colleague_material(user, monkeypatch) -> int:
     return showcase(user)[MATERIAL]["id"]
 
 
-def test_admin_edits_and_merges_a_colleague_material_like_any_other_card(user, admin, contour, monkeypatch):
+def test_admin_edits_and_merges_a_colleague_material_like_any_other_card(user, admin, marks_contour, monkeypatch):
     material = _colleague_material(user, monkeypatch)
     accepted(monkeypatch, {DEAL: answer()}, {DEAL: DEAL_TEXT})
     main = showcase(user)[DEAL]["id"]
@@ -241,15 +247,18 @@ def test_admin_edits_and_merges_a_colleague_material_like_any_other_card(user, a
     api_send("POST", "/api/signals/feedback", admin, {
         "signal_id": material, "corrected_title": "Подрядчик по ГРП выбран на три года",
         "corrected_thesis": "Суть эксперта о тендере.", "comment": ""})
+    run_marks(monkeypatch, Models(fit={"title": fitted("Подрядчик по ГРП выбран на три года"),
+                                       "summary": fitted("Суть эксперта о тендере.")}))
 
     shown = {card["id"]: card for card in api_get("/api/signals", user, showcase="business")}
     assert (shown[material]["title_ru"], shown[material]["summary"]) == (
         "Подрядчик по ГРП выбран на три года", "Суть эксперта о тендере.")
     merged = api_send("POST", "/api/signals/feedback", admin, {
         "signal_id": material, "verdict": "merge_duplicate", "duplicate_of_signal_id": main, "comment": ""})
-    assert merged["merged"] is True
+    # Главная та, что поступила раньше (ОС v2): материал пришёл до статьи, статья ушла в него.
+    assert (merged["merged"], merged["merged_into"], merged["merged_signal"]) == (True, material, main)
     shown = {card["id"]: card for card in api_get("/api/signals", user, showcase="business")}
-    assert (material in shown, shown[main]["merged_count"]) == (False, 1)
+    assert (main in shown, shown[material]["merged_count"]) == (False, 1)
 
 
 def _material_notices() -> list[dict]:

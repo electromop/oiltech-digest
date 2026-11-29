@@ -97,7 +97,8 @@ def test_review_proposes_rules_from_two_similar_marks_or_one_explicit_request_an
     assert stage["confirm_reasons"] == ["мало данных: 0"]
     # У «Сути и перевода» числа нет, но без единой правки эксперта «было / стало» не с чем сравнить: подтверждение.
     assert proposals["Переводить well control как контроль скважины."]["confirm_reasons"] == ["мало данных: 0"]
-    assert [step["label"] for step in stage["path"]][0].startswith("Предложено разбором ОС (срез №")
+    # Путь из одного шага («Предложено разбором ОС») заменяет строка итога: текст правила.
+    assert (stage["path"], stage["result"]) == ([], "«PoC» не промышленное внедрение.")
     slices = admin.get("/api/feedback-journal/overview").json()["slices"]
     assert slices[0]["proposals"] == 2
     assert agent_rules(admin, "card")["rules"] == []

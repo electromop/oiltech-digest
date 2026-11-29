@@ -181,7 +181,7 @@ def entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: list[dict
     for step in own_steps:
         step_details = step["details"] or {}
         if step["kind"] == DECISION:
-            label = {APPROVED: "Согласовано", MODIFIED: "Изменено", DISMISSED: "Убрано, остаётся в журнале"}.get(
+            label = {APPROVED: "Согласовано", MODIFIED: "Изменено", DISMISSED: "Отклонено, остаётся в журнале"}.get(
                 step["status"], step["status"])
             if step_details.get("confirmed"):
                 label += " с отдельным подтверждением (" + "; ".join(step_details["confirmed"]) + ")"
@@ -206,6 +206,7 @@ def entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: list[dict
         "version": int(applied_set["version"]) if applied_set else None, "basis": basis, "path": path,
         "can_decide": is_admin and row["status"] == PENDING,
         "can_rollback": is_admin and applied_set is not None and bool(applied_set["current"]),
+        "rollback": rollback_preview(applied_set) if is_admin else None,
         "can_recheck": is_admin and row["status"] == PENDING and (check is None or check["status"] in (
             rule_check_store.FAILED, rule_check_store.POSTPONED, rule_check_store.DONE)),
         "seed": details.get("seed"), "at": _iso(row["created_at"]),
@@ -249,6 +250,20 @@ def _origin(row: dict[str, Any]) -> str:
 # --- Набор правил для вкладки --------------------------------------------------------------------
 
 
+def rollback_preview(applied_set: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Что сделает откат действующей версии (подтверждение на экране, ОС v2): к какой версии и какие правила
+    перестанут действовать для новых решений. Не действующая версия: None."""
+    if not applied_set or not applied_set.get("current"):
+        return None
+    previous = expert_rules_store.set_by_id(applied_set["previous_id"]) if applied_set.get("previous_id") else None
+    kept = {int(one) for one in (previous or {}).get("rule_ids") or []}
+    stops = [int(one) for one in applied_set.get("rule_ids") or [] if int(one) not in kept]
+    rules = expert_rules_store.rules_by_ids(stops)
+    return {"agent_label": expert_rules.agent_label(applied_set["agent"]), "from_version": int(applied_set["version"]),
+            "to_version": int(previous["version"]) if previous else 0,
+            "stops": [{"id": one, "text": rules[one]["text"]} for one in stops if one in rules]}
+
+
 def overview() -> dict[str, Any]:
     """Правила эксперта по агентам: шаги, действующая версия и её правила, прежние версии, потолок."""
     current = expert_rules_store.current_sets()
@@ -259,6 +274,7 @@ def overview() -> dict[str, Any]:
             "agent": agent, "label": spec.label, "steps": [{"step": key, "label": label}
                                                            for key, label in spec.steps.items()],
             "version": int(found["version"]) if found else 0, "action_id": found["action_id"] if found else None,
+            "rollback": rollback_preview(found),
             "rules": [describe(rule) | {"id": int(rule["id"]), "approved_by": rule["approved_by"],
                                         "approved_at": rule["created_at"].isoformat()} for rule in (found or {}).get(
                 "rules") or []],

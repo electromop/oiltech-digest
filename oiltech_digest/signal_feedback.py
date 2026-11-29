@@ -1,11 +1,13 @@
-"""Отметка ОС (#188, спека #187): одна форма у любой карточки обеих витрин и в «Отклонённых», один путь записи.
+"""Отметка ОС (#188, спека #187; ОС v2): одна форма у любой карточки обеих витрин и в «Отклонённых»,
+один путь записи.
 
 Отметка ложится в журнал ОС (signal_feedback_events) с автором, у любой карточки: находки поиска, сигнала ленты,
-материала коллеги, любой категории. Явные действия применяет сразу только отметка администратора: правка заголовка и
-сути (запись журнала поверх текста модели, как в #162), «Не тот блок» (категория и баллы только этой карточки), «Дубль»
-(склейка с корнем группы; выбранную «в дайджест» не склеивает и говорит почему), «Не релевантно» (решение человека «не
-брать» в полях «Отбора», раздел «Убрано людьми»). Отметка остальных участников только записывается: её видно блоком на
-карточке, а карточку она не меняет. Оценка карточку не двигает: место и «Решение платформы» по баллу платформы.
+материала коллеги, любой категории. Карточку сразу меняет только отметка администратора (feedback_marks): «Не
+релевантно» и «Низкая ценность / шум» убирают в «Убрано людьми», «Не тот блок» меняет категорию, «Дубль» с номером
+склеивает с раньше поступившей карточкой, поле «Атрибуты сигнала» меняет атрибут; заголовок и суть подгоняет «Суть и
+перевод», «Оценка завышена» пересчитывает баллы, атрибуты из рекомендаций переносит агент ОС. Отметка остальных
+участников только записывается: её видно блоком на карточке, а карточку она не меняет. Положительная оценка карточку не
+двигает: место и «Решение платформы» по баллу платформы.
 
 Старая память агента (signal_agent_memory) отметкой не пишется и агентами не читается (#188): её читатель, судья прежней
 цепочки радара, снят 08.11, а словарь замен, который разбор «Рекомендаций AI-агенту» заводил из каждой стрелки «А → Б»,
@@ -32,10 +34,12 @@ FEEDBACK_MEMORY_TYPES = {
     "signal_duplicate",
 }
 
-# Оценки, которые у администратора меняют карточку сразу (явные действия). Остальные оценки карточку не меняют.
+# Оценки, которые у администратора меняют карточку сразу (ОС v2: feedback_marks). Остальные оценки карточку не двигают.
 WRONG_BLOCK = "wrong_block"
 DUPLICATE = "merge_duplicate"
 NOT_RELEVANT = "wrong_domain"
+NOISE = "reject"
+OVERRATED = "overrated"
 # Почему «Не тот блок» администратора не сменил категорию (signal_scores.wrong_block, #132): как сейчас, только у
 # принятого «Отбором» бизнеса или технологии.
 NOT_RECATEGORIZED = ("«Не тот блок» сразу меняет категорию только у карточки, принятой «Отбором» в бизнес-ленту или "
@@ -44,26 +48,32 @@ NOT_RECATEGORIZED = ("«Не тот блок» сразу меняет кате�
 
 def record_feedback(fields: dict[str, Any], *, user_id: int | None, author: str | None,
                     applies: bool) -> dict[str, Any]:
-    """Записать отметку ОС одним путём для любой карточки. applies: у отметки есть право на явные действия (отметка
-    администратора); без него отметка только записывается, её правки заголовка и сути лежат в её блоке.
+    """Записать отметку ОС одним путём для любой карточки. applies: у отметки есть право на действия (отметка
+    администратора); без него отметка только записывается, её правки и атрибуты лежат в её блоке.
 
-    Возвращает номер записи журнала, applied и итог явного действия, если оно было: recategorized (новая категория
-    после «Не тот блок») или recategorize_refused (почему категория прежняя), merged и merge_refused (почему не
-    склеено), removed и remove_refused (почему не убрано).
-    ValueError: пустая отметка или нет карточки, к которой она."""
+    У администратора (ОС v2) поле формы задаёт действие сразу (feedback_marks): уборка, категория, склейка,
+    атрибуты кодом; подгонка текста, пересчёт по «Оценка завышена» и перенос атрибутов из рекомендаций задачами моделей.
+    Возвращает номер записи журнала, applied и итог действий: recategorized или recategorize_refused, merged и
+    merge_refused, removed и remove_refused, attributes (сколько атрибутов легло), pending (что ждёт модели), refused
+    (что не применено и почему). ValueError: пустая отметка, поле атрибутов не по форме или нет карточки."""
+    from oiltech_digest import feedback_attributes
+
     comment = str(fields.get("comment") or "").strip()
     verdict = _normalize_verdict(fields.get("verdict"))
     reason = str(fields.get("reason") or "").strip()
     corrected_title = " ".join(str(fields.get("corrected_title") or "").split())
     corrected_thesis = str(fields.get("corrected_thesis") or "").strip()
     duplicate_of = _optional_int(fields.get("duplicate_of_signal_id"))
+    attributes = feedback_attributes.form_values(fields.get("attributes"))
     article_id = _optional_int(fields.get("article_id"))
     signal_id = _optional_int(fields.get("signal_id"))
     source_url = str(fields.get("source_url") or "").strip()
-    if not any([comment, verdict, reason, corrected_title, corrected_thesis, duplicate_of]):
+    if not any([comment, verdict, reason, corrected_title, corrected_thesis, duplicate_of, attributes]):
         raise ValueError("comment or structured feedback is required")
     if article_id is None and signal_id is None and not source_url:
         raise ValueError("article_id, signal_id or source_url is required")
+    # Текст администратора у карточки идёт подгонкой «Сути и перевода»: сам на карточку не ложится.
+    acts = applies and signal_id is not None
     event_id = repository.record_signal_feedback_event(
         article_id,
         "comment_added",
@@ -79,56 +89,19 @@ def record_feedback(fields: dict[str, Any], *, user_id: int | None, author: str 
         corrected_thesis=corrected_thesis or None,
         duplicate_of_signal_id=duplicate_of,
         applied=applies,
+        attributes=attributes or None,
+        text_fit=acts and bool(corrected_title or corrected_thesis),
     )
     repository.attach_feedback_to_signal_training_examples(event_id, signal_id=signal_id)
     result: dict[str, Any] = {"event_id": event_id, "applied": applies}
-    if applies and signal_id is not None:
-        from oiltech_digest import feedback_changes, feedback_journal
+    if acts:
+        from oiltech_digest import feedback_marks
 
-        # Что применено сразу и каким было до него: строка «сразу» журнала ОС, по ней отмена (#189).
-        changes = [feedback_changes.correction_change(event_id, title=bool(corrected_title),
-                                                      summary=bool(corrected_thesis))] if (
-            corrected_title or corrected_thesis) else []
-        outcome, change = _explicit_action(signal_id, verdict, duplicate_of, author=author, reason=reason or comment)
-        result.update(outcome)
-        action_id = feedback_journal.record_immediate(event_id, signal_id, [*changes, change], author=author,
-                                                      user_id=user_id)
-        if action_id is not None:
-            result["action_id"] = action_id
+        result.update(feedback_marks.apply(event_id, int(signal_id), {
+            "verdict": verdict, "reason": reason, "comment": comment, "corrected_title": corrected_title,
+            "corrected_thesis": corrected_thesis, "duplicate_of": duplicate_of, "attributes": attributes,
+        }, author=author, user_id=user_id))
     return result
-
-
-def _explicit_action(signal_id: int, verdict: str | None, duplicate_of: int | None, *, author: str | None,
-                     reason: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Явное действие отметки администратора по её оценке: итог для ответа и запись изменения для журнала ОС (прежнее
-    состояние для отмены). Правки заголовка и сути отдельного действия не требуют: применённая запись журнала
-    ложится поверх текста модели при чтении."""
-    from oiltech_digest import feedback_changes
-
-    if verdict == WRONG_BLOCK:
-        from oiltech_digest import signal_scores
-
-        before = feedback_changes.category_snapshot(signal_id)
-        category = signal_scores.wrong_block(signal_id, author)
-        if not category:
-            return {"recategorize_refused": NOT_RECATEGORIZED}, None
-        return {"recategorized": category}, feedback_changes.category_change(before, category)
-    if verdict == DUPLICATE and duplicate_of is not None:
-        refusal = repository.merge_refusal(signal_id, duplicate_of)
-        merge_reason = f"обратная связь: дубль #{duplicate_of}" + (f": {reason}" if reason else "")
-        children = feedback_changes.merge_children(signal_id) if refusal is None else []
-        if refusal is None and not repository.mark_signal_merged(signal_id, duplicate_of, reason=merge_reason,
-                                                                 respect_review=False):
-            refusal = "карточка изменилась, пока сохранялась отметка: обновите витрину"
-        change = feedback_changes.merge_change(signal_id, children) if refusal is None else None
-        return {"merged": refusal is None, **({"merge_refused": refusal} if refusal else {})}, change
-    if verdict == NOT_RELEVANT:
-        from oiltech_digest.db import removed_by_people
-
-        refusal = removed_by_people.remove(signal_id, author=author, reason=reason)
-        change = feedback_changes.removal_change() if refusal is None else None
-        return {"removed": refusal is None, **({"remove_refused": refusal} if refusal else {})}, change
-    return {}, None
 
 
 def import_signal_feedback_csv(path: str | Path, *, user_id: int | None = None, dry_run: bool = False) -> dict[str, Any]:

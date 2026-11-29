@@ -30,15 +30,14 @@ def _freeze(monkeypatch, moment: datetime) -> None:
 
 
 def _correct(person: Person, signal_id: int, title: str, thesis: str, *, at: datetime) -> None:
-    """Правка заголовка и сути в обратной связи радара, поданная в момент `at`."""
+    """Правка заголовка и сути людей (запись правки, как её кладут итог подгонки и правка материала), поданная в
+    момент `at`. С ОС v2 отметка администратора текст сразу не кладёт (его подгоняет «Суть и перевод»), а карточку
+    выпуска закрытого месяца не меняет ни один путь; здесь проверяется правило чтения: закрытый выпуск берёт только
+    правки до закрытия."""
+    event_id = repository.record_signal_feedback_event(None, "comment_added", signal_id=signal_id, user_id=person.id,
+                                                       corrected_title=title, corrected_thesis=thesis)
     with connection.get_connection() as conn:
-        before = conn.execute("SELECT COALESCE(max(id), 0) FROM signal_feedback_events").fetchone()[0]
-    response = person.post("/api/signals/feedback", json={
-        "signal_id": signal_id, "corrected_title": title, "corrected_thesis": thesis,
-    })
-    assert response.status_code == 200, response.text
-    with connection.get_connection() as conn:
-        conn.execute("UPDATE signal_feedback_events SET created_at = %s WHERE id > %s", (at, before))
+        conn.execute("UPDATE signal_feedback_events SET created_at = %s WHERE id = %s", (at, event_id))
         conn.commit()
 
 

@@ -2103,6 +2103,96 @@ def cmd_feedback_slice(args: argparse.Namespace) -> None:
     print("feedback-slice: " + ("; ".join(parts) or "не время среза"))
 
 
+def cmd_feedback_marks(args: argparse.Namespace) -> None:
+    """Шаг планировщика «задачи по отметкам» контура ОС v2: ждущие части отметок администратора (подгонка текста,
+    пересчёт по «Оценка завышена», агент ОС) без идущей задачи ставятся снова; сверх предохранителя за сутки ждут."""
+    from oiltech_digest import feedback_marks
+
+    result = feedback_marks.scheduler_step()
+    capped = f", ждут предохранителя карточек {result['capped']}" if result["capped"] else ""
+    held = f", ждут пересборки NL карточек {result['held']}" if result["held"] else ""
+    print(f"feedback-marks: задач {result['jobs']}{capped}{held}; за сутки {result['calls_last_day']} из "
+          f"{result['limit']}")
+
+
+def cmd_noise_cleanup(args: argparse.Namespace) -> None:
+    """Разовая уборка прошлого «Шума» администратора (ОС v2): карточки в витринах с последней оценкой
+    администратора «Шум» за окно. По умолчанию сухой прогон: поимённый список; --apply: уборка в «Убрано людьми» по
+    «да» владельца (дамп до и после: списком из --json, снимки рядом с ним)."""
+    from datetime import datetime, time
+    from pathlib import Path
+
+    from oiltech_digest import feedback_noise_cleanup
+    from oiltech_digest.feed_window import MSK
+
+    if args.apply and not args.json:
+        raise SystemExit("noise-cleanup: --apply только с --json <файл списка>: рядом лягут снимки до и после")
+    since = datetime.combine(datetime.fromisoformat(args.since).date(), time(), MSK)
+    # Без --until окно по сей момент по часам базы.
+    until = datetime.fromisoformat(args.until) if args.until else None
+    if until is not None and until.tzinfo is None:
+        until = until.replace(tzinfo=MSK)
+    result = feedback_noise_cleanup.run(since=since, until=until, apply=args.apply,
+                                        json_path=Path(args.json) if args.json else None)
+    mode = "уборка" if args.apply else "сухой прогон, ничего не изменено"
+    print(f"noise-cleanup ({mode}): карточек {result['count']}")
+    for one in result["cards"]:
+        print(f"  №{one['signal_id']} · {one['showcase'] or 'без категории'} · {one['title']} · отметка "
+              f"№{one['event_id']} {one['marked_at'][:16]} · {one['reason'] or 'без обоснования'}")
+    if args.apply:
+        print(f"  убрано {len(result['removed'])}, не убрано {len(result['refused'])}")
+        for one in result["refused"]:
+            print(f"  №{one['signal_id']}: {one['reason']}")
+
+
+def cmd_feedback_marks_exam_pack(args: argparse.Namespace) -> None:
+    """Эталон проверки моделей задач по отметке (ОС v2) с ядра, только чтение: JSON в stdout, без имён авторов."""
+    from datetime import datetime, time
+
+    from oiltech_digest import feedback_marks_exam
+    from oiltech_digest.feed_window import MSK
+
+    since = datetime.combine(datetime.fromisoformat(args.since).date(), time(), MSK)
+    print(json.dumps(feedback_marks_exam.build_pack(since), ensure_ascii=False, indent=1, default=str))
+
+
+def cmd_feedback_marks_exam(args: argparse.Namespace) -> None:
+    """Проверка моделей подгонки текста и переноса атрибутов на эталоне (ОС v2). По умолчанию сухой прогон:
+    строки, вызовы и цена по моделям; --run: вызовы и счёт, отчёт в --out."""
+    from oiltech_digest import feedback_marks_exam
+    from oiltech_digest.processing.pipeline import make_client
+
+    def models(value: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(one.strip() for one in (value or "").split(",") if one.strip()) or default
+
+    try:
+        pack = json.loads(Path(args.pack).read_text(encoding="utf-8"))
+        fit, agent = (models(args.fit_models, feedback_marks_exam.FIT_MODELS),
+                      models(args.agent_models, feedback_marks_exam.AGENT_MODELS))
+        if not args.run:
+            plan = feedback_marks_exam.plan(pack, fit_models=fit, agent_models=agent, reasoning=args.reasoning)
+            print(f"feedback-marks-exam (сухой прогон, рассуждение {args.reasoning}): строк подгонки "
+                  f"{plan['rows']['fit']}, атрибутов {plan['rows']['agent']}")
+            for part in ("fit", "agent"):
+                for one in plan[part]:
+                    print(f"  {part}: {one['model']}: вызовов {one['calls']}, около {_usd(one['cost_usd'])}")
+            return
+        report = feedback_marks_exam.run(pack, fit_models=fit, agent_models=agent, reasoning=args.reasoning,
+                                         client=make_client())
+    except (feedback_marks_exam.ExamError, OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"feedback-marks-exam: {exc}") from exc
+    if args.out:
+        Path(args.out).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    for one in report["fit"]:
+        print(f"  подгонка {one['model']}: прошло проверку {one['passed']:.0%}, близость к тексту человека "
+              f"{one['similarity']:.2f}, не применено {len(one['refused'])}")
+    for one in report["agent"]:
+        print(f"  атрибуты {one['model']}: точность {one['precision']:.2f}, полнота {one['recall']:.2f}, "
+              f"F1 {one['f1']:.2f}")
+    print(f"feedback-marks-exam: совет: подгонка {report['advice']['fit'] or 'ни одна не прошла'}, атрибуты "
+          f"{report['advice']['agent'] or 'нет данных'}")
+
+
 def cmd_enqueue_signal_scores(args: argparse.Namespace) -> None:
     """Шаг планировщика «баллы», второй вызов «Карточки» (#132): сигналы после основного вызова без баллов и с
     баллами, которые «пересчитываются» после «не тот блок», ставит в задачи по полосе ежедневной обработки. Модель:
@@ -3138,6 +3228,47 @@ def build_parser() -> argparse.ArgumentParser:
     p_feedback_slice.add_argument("--now", action="store_true",
                                   help="срез сейчас, вне расписания (как кнопка «собрать сейчас»)")
     p_feedback_slice.set_defaults(func=cmd_feedback_slice)
+
+    p_feedback_marks = sub.add_parser(
+        "feedback-marks",
+        help="шаг планировщика ОС v2: ждущие части отметок администратора (подгонка текста, пересчёт баллов, агент "
+             "ОС) ставятся задачами в полосу пересчётов, не больше предохранителя за сутки",
+    )
+    p_feedback_marks.set_defaults(func=cmd_feedback_marks)
+
+    p_noise_cleanup = sub.add_parser(
+        "noise-cleanup",
+        help="разовая уборка прошлого «Шума» администратора в «Убрано людьми» (ОС v2); по умолчанию сухой прогон",
+    )
+    p_noise_cleanup.add_argument("--since", default="2026-11-13",
+                                 help="с какого дня (МСК) брать отметки, по умолчанию выкат одной формы ОС 2026-11-13")
+    p_noise_cleanup.add_argument("--until", default=None,
+                                 help="до какого момента (ISO, по умолчанию сейчас): отметки до выката ОС v2")
+    p_noise_cleanup.add_argument("--json", default=None,
+                                 help="файл поимённого списка; при --apply рядом снимки полей до и после")
+    p_noise_cleanup.add_argument("--apply", action="store_true", help="убрать карточки списка (по «да» владельца)")
+    p_noise_cleanup.set_defaults(func=cmd_noise_cleanup)
+
+    p_marks_pack = sub.add_parser(
+        "feedback-marks-exam-pack",
+        help="эталон проверки моделей задач по отметке (ОС v2) с ядра, только чтение: JSON в stdout",
+    )
+    p_marks_pack.add_argument("--since", default="2026-11-13", help="с какого дня (МСК), по умолчанию 2026-11-13")
+    p_marks_pack.set_defaults(func=cmd_feedback_marks_exam_pack)
+
+    p_marks_exam = sub.add_parser(
+        "feedback-marks-exam",
+        help="проверка моделей подгонки текста и переноса атрибутов на эталоне (ОС v2); по умолчанию сухой прогон с "
+             "ценой",
+    )
+    p_marks_exam.add_argument("pack", help="файл эталона из feedback-marks-exam-pack")
+    p_marks_exam.add_argument("--fit-models", default=None, help="модели подгонки через запятую (только gpt-6)")
+    p_marks_exam.add_argument("--agent-models", default=None, help="модели агента ОС через запятую (только gpt-6)")
+    p_marks_exam.add_argument("--reasoning", default="low", choices=("low", "medium", "high"),
+                              help="уровень рассуждения")
+    p_marks_exam.add_argument("--run", action="store_true", help="вызвать модели (платно, по «да» владельца)")
+    p_marks_exam.add_argument("--out", default=None, help="файл отчёта")
+    p_marks_exam.set_defaults(func=cmd_feedback_marks_exam)
 
     p_otbor_materials = sub.add_parser(
         "otbor-materials",

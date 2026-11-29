@@ -44,8 +44,9 @@ def approve(person, action_id: int, **body) -> dict:
     return response.json()
 
 
-def rollback(person, action_id: int):
-    return person.post(f"/api/feedback-journal/proposals/{action_id}/rollback")
+def rollback(person, action_id: int, *, confirm: bool = True):
+    """Откат версии набора правил: с ОС v2 только с подтверждением (экран его спрашивает)."""
+    return person.post(f"/api/feedback-journal/proposals/{action_id}/rollback", json={"confirm": confirm})
 
 
 def agent_rules(person, agent: str) -> dict:

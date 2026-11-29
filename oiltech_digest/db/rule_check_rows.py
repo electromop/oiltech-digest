@@ -29,7 +29,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from oiltech_digest import feedback_changes
+from oiltech_digest import feedback_changes, feedback_describe
 from oiltech_digest.card_scores_exam_score import EXPERT_BANDS as VERDICT_BAND
 from oiltech_digest.db import connection
 from oiltech_digest.db.feedback_store import APPLIED, APPLIED_STATUS, PROPOSAL
@@ -88,7 +88,7 @@ def otbor_rows(steps: list[str], category: str | None, limit: int, *, reasons: d
         f"""
         SELECT DISTINCT ON (sfe.signal_id) sfe.id AS event_id, sfe.signal_id, sfe.verdict, sfe.reason, sfe.comment,
                sfe.created_at AS at, s.origin, s.origin_article_id, s.otbor_decision, s.signal_category, s.card_set_by,
-               s.otbor_recipe, s.reject_reason, COALESCE(s.title_ru, s.title) AS label
+               s.otbor_recipe, s.reject_reason, s.human_removal, COALESCE(s.title_ru, s.title) AS label
         FROM signal_feedback_events sfe {_ADMIN_MARK_SQL}
         JOIN signals s ON s.id = sfe.signal_id
         WHERE sfe.verdict = ANY(%s) AND s.otbor_decision IS NOT NULL AND s.merged_into_signal_id IS NULL
@@ -99,7 +99,8 @@ def otbor_rows(steps: list[str], category: str | None, limit: int, *, reasons: d
         SELECT DISTINCT ON (fa.signal_id) NULL::bigint AS event_id, fa.signal_id, CASE
                  WHEN fa.details->'changes' @> '[{{"field": "removed"}}]' THEN 'removed' ELSE 'category' END AS verdict,
                NULL AS reason, NULL AS comment, fa.created_at AS at, s.origin, s.origin_article_id, s.otbor_decision,
-               s.signal_category, s.card_set_by, s.otbor_recipe, s.reject_reason, COALESCE(s.title_ru, s.title) AS label
+               s.signal_category, s.card_set_by, s.otbor_recipe, s.reject_reason, s.human_removal,
+               COALESCE(s.title_ru, s.title) AS label
         FROM feedback_actions fa JOIN feedback_actions p ON p.id = fa.parent_id AND p.kind = '{PROPOSAL}'
         JOIN signals s ON s.id = fa.signal_id
         WHERE fa.kind = '{APPLIED}' AND fa.status = '{APPLIED_STATUS}' AND s.merged_into_signal_id IS NULL
@@ -122,10 +123,17 @@ def otbor_rows(steps: list[str], category: str | None, limit: int, *, reasons: d
         version = _accepted_version(row["otbor_recipe"], prompt_version=otbor.PROMPT_VERSION,
                                     dictionaries_key="dictionaries_version",
                                     dictionaries_version=dictionaries.get("version"))
-        machine = (set_by.get("otbor_decision") != CARD_SET_BY_HUMAN and not human_category
+        # ОС v2: «Шум» и «Не релевантно» администратора убирают карточку в «Убрано людьми»; решение «Отбора», каким оно
+        # было до уборки, лежит в записи уборки: оно и есть принятый ответ агента.
+        previous = (row["human_removal"] or {}).get("previous") or {} if row.get("human_removal") else None
+        decided = ({"otbor_decision": previous.get("otbor_decision"), "reject_reason": previous.get("reject_reason"),
+                    "by": previous.get("set_by")} if previous is not None else
+                   {"otbor_decision": row["otbor_decision"], "reject_reason": row["reject_reason"],
+                    "by": set_by.get("otbor_decision")})
+        machine = (decided["by"] != CARD_SET_BY_HUMAN and decided["otbor_decision"] is not None and not human_category
                    and row["verdict"] not in ("removed", "category"))
-        accepted = ({"decision": row["otbor_decision"], "category": row["signal_category"],
-                     "reason": row["reject_reason"]} if machine and version is not None else None)
+        accepted = ({"decision": decided["otbor_decision"], "category": row["signal_category"],
+                     "reason": decided["reject_reason"]} if machine and version is not None else None)
         ref = (f"article:{int(row['origin_article_id'])}" if row["origin"] == "feed" and row["origin_article_id"]
                else f"signal:{int(row['signal_id'])}")
         rows.append({"key": f"{kind}:{int(row['signal_id'])}", "signal_id": int(row["signal_id"]), "ref": ref,
@@ -290,7 +298,8 @@ def dedup_rows(limit: int) -> list[dict[str, Any]]:
 
 def summary_rows(steps: list[str], category: str | None, limit: int) -> list[dict[str, Any]]:
     """Последние правки заголовка и сути администратора (форма ОС, «Дайджест», «Материалы») и согласованные улучшения
-    текста, неотменённые: текст эксперта рядом с «было / стало»."""
+    текста, неотменённые: текст эксперта рядом с «было / стало». Итог подгонки (text_fit, ОС v2) текст модели, а не
+    эксперта: эталоном служит текст самой отметки."""
     fields = {field for step in steps for field in SUMMARY_STEP_FIELDS.get(step, ())}
     found = _rows(
         f"""
@@ -299,6 +308,7 @@ def summary_rows(steps: list[str], category: str | None, limit: int) -> list[dic
         FROM signal_feedback_events sfe {_ADMIN_MARK_SQL}
         JOIN signals s ON s.id = sfe.signal_id
         WHERE sfe.applied AND sfe.correction_undone_at IS NULL AND s.merged_into_signal_id IS NULL
+          AND sfe.event_type <> 'text_fit'
           AND (btrim(COALESCE(sfe.corrected_title, '')) <> '' OR btrim(COALESCE(sfe.corrected_thesis, '')) <> '')
         ORDER BY sfe.created_at DESC, sfe.id DESC
         LIMIT %s
@@ -345,5 +355,5 @@ def search_rows(topic: str, days: int) -> list[dict[str, Any]]:
 def card_field_value(field: str, values: dict[str, Any]) -> Any:
     """Значение поля «Карточки» для сравнения с эталоном: как его видят люди (подписи), а не как хранится."""
     spec = feedback_changes.FIELDS[field]
-    return feedback_changes.display_value(field, {column: values.get(column) for column in spec.columns}
+    return feedback_describe.display_value(field, {column: values.get(column) for column in spec.columns}
                                           | {"event_date_precision": values.get("event_date_precision")})

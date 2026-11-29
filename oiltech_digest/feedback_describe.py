@@ -1,0 +1,123 @@
+"""Изменения карточки контура ОС словами (#189, ОС v2): строка журнала и итог отметки, кнопка отмены с объектом.
+
+Запись изменения (change) лежит в действии журнала ОС (feedback_changes): что поменяно и каким было до него. Здесь из
+неё делается текст для человека: «Убрано (шум)», «Склеено: №12 → №7», «Баллы: 81 → 64», «Регион: Россия → Ближний
+Восток», и подпись отмены, которая называет, что вернётся: «Отменить склейку», «Вернуть категорию», «Вернуть текст
+модели».
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from oiltech_digest.db.removed_by_people import CAUSE_LABELS
+
+CATEGORY_RU = {"business": "бизнес", "technology": "технология", "other": "другое"}
+REMOVAL_CAUSE_RU = {cause: label.lower() for cause, label in CAUSE_LABELS.items()}
+ROLE_RU = {"admin": "администратор", "user": "участник"}
+_UNDO_LABELS = {
+    "correction": "Вернуть текст модели",
+    "signal_category": "Вернуть категорию",
+    "duplicate_of": "Отменить склейку",
+    "removed": "Вернуть в витрину",
+    "returned": "Отменить возврат",
+    "scores": "Вернуть баллы",
+}
+
+
+def describe(change: dict[str, Any]) -> str:
+    """Изменение словами для журнала."""
+    from oiltech_digest.feedback_changes import FIELDS
+
+    field = change.get("field")
+    if field == "correction":
+        parts = [name for name, flag in (("заголовок", change.get("title")), ("суть", change.get("summary"))) if flag]
+        if not change.get("fitted"):
+            return "Правка: " + " и ".join(parts or ["текст"])
+        if len(parts) == 2:
+            return "Заголовок и суть подогнаны"
+        return "Суть подогнана" if parts == ["суть"] else "Заголовок подогнан"
+    if field == "signal_category":
+        return f"Категория: {CATEGORY_RU.get(change.get('after'), change.get('after'))}"
+    if field == "duplicate_of":
+        merged = change.get("merged")
+        return f"Склеено: №{merged} → №{change.get('root')}" if merged else f"Склеено с №{change.get('root')}"
+    if field == "removed":
+        cause = REMOVAL_CAUSE_RU.get(change.get("cause") or "")
+        return f"Убрано ({cause})" if cause else "Убрано в «Убрано людьми»"
+    if field == "returned":
+        category = (change.get("after") or {}).get("signal_category")
+        section = f" ({change['section']})" if change.get("section") else ""
+        return f"Вернул из «Отклонённых»{section}: {CATEGORY_RU.get(category, category or 'без категории')}"
+    if field == "scores":
+        before, after = change.get("before") or {}, change.get("after") or {}
+        return f"Баллы: {_score(before.get('score'))} → {_score(after.get('score'))}"
+    spec = FIELDS.get(str(field))
+    label = spec.label if spec else str(field)
+    if field in ("title", "summary"):
+        return f"{label}: {change.get('after')}"
+    after = display_value(str(field), (change.get("after") or {}).get("columns") or {})
+    before_columns = (change.get("before") or {}).get("columns")
+    if before_columns is None:
+        return f"{label}: {after}"
+    return f"{label}: {display_value(str(field), before_columns)} → {after}"
+
+
+def undo_label(change: dict[str, Any]) -> str:
+    """Кнопка отмены одного изменения: что вернётся."""
+    from oiltech_digest.feedback_changes import FIELDS
+
+    field = str(change.get("field") or "")
+    if field in _UNDO_LABELS:
+        return _UNDO_LABELS[field]
+    spec = FIELDS.get(field)
+    return f"Вернуть: {spec.label.lower()}" if spec else "Отменить"
+
+
+def display_value(field: str, columns: dict[str, Any]) -> str:
+    """Значение поля карточки для человека."""
+    from oiltech_digest.feedback_changes import FIELDS
+
+    if field == "event_date":
+        day, precision = columns.get("event_date"), columns.get("event_date_precision")
+        if not day:
+            return "не названа"
+        text = str(day)
+        return text[:4] if precision == "year" else text[:7] if precision == "month" else text[:10]
+    if field == "event_countries":
+        return "; ".join(columns.get("event_countries") or []) or "нет"
+    if field == "participants":
+        return "; ".join(one.get("name", "") for one in columns.get("participants_json") or []) or "нет"
+    if field == "oilfield_relevance":
+        return relevance_label(columns.get("oilfield_relevance"))
+    spec = FIELDS[field]
+    return str(columns.get(spec.columns[0]) or "не определено")
+
+
+def relevance_label(code: Any) -> str:
+    """Связь с нефтесервисом словами справочника «Отбора»."""
+    from oiltech_digest.otbor_answer import code_label
+    from oiltech_digest.otbor_pack_format import load_dictionaries
+
+    if not code:
+        return "не определено"
+    return code_label(load_dictionaries(), "oilfield_relevance", code) or str(code)
+
+
+def _score(value: Any) -> str:
+    if value is None:
+        return "нет"
+    number = float(value)
+    return f"{number:g}" if number != int(number) else str(int(number))
+
+
+def role_label(role: str | None, *, without: str = "") -> str:
+    """Роль автора словами: администратор или участник; без учётки (автор материала из бота): without."""
+    return ROLE_RU.get(role or "", "участник") if role else without
+
+
+def day(moment: Any) -> str:
+    """День по Москве (дата отметки во входе модели и в эталоне), а не по поясу сессии базы."""
+    from oiltech_digest.feed_window import MSK
+
+    return moment.astimezone(MSK).date().isoformat() if hasattr(moment, "astimezone") else str(moment)[:10]

@@ -446,7 +446,8 @@ def _run_signal_summary(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
 
     repository.update_background_job_progress(job_id, 20)
     result = signal_summary.process_payload(signal_summary.build_payload(payload))
-    applied = signal_summary.apply_result(result, job_id=job_id, signal_ids=payload.get("signal_ids") or [])
+    applied = signal_summary.apply_result(result, job_id=job_id, signal_ids=payload.get("signal_ids") or [],
+                                          mode=payload.get("mode"))
     repository.update_background_job_progress(job_id, 95)
     return {"signal_summary": True, "applied": applied}
 
@@ -471,6 +472,15 @@ def _run_feedback_review(payload: dict[str, Any], job_id: int) -> dict[str, Any]
     applied = feedback_review.apply_result(result, job_id=job_id, job_payload=payload)
     repository.update_background_job_progress(job_id, 95)
     return {"feedback_review": True, "applied": applied}
+
+
+def _run_feedback_mark(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
+    """Агент ОС по отметке (ОС v2) в местном контуре: как разбор ОС."""
+    from oiltech_digest import feedback_agent
+
+    result = feedback_agent.process_payload(feedback_agent.build_payload(payload))
+    applied = feedback_agent.apply_result(result, job_id=job_id, signal_ids=payload.get("signal_ids") or [])
+    return {"feedback_mark": True, "applied": applied}
 
 
 def _run_rule_check(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
@@ -503,6 +513,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any], int], dict[str, Any]]] = {
     "signal_summary": _run_signal_summary,
     "signal_scores": _run_signal_scores,
     "feedback_review": _run_feedback_review,
+    "feedback_mark": _run_feedback_mark,
     "rule_check": _run_rule_check,
     "admission_notify": _nl_only("admission_notify"),
     "source_watch_notify": _nl_only("source_watch_notify"),

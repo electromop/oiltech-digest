@@ -304,122 +304,6 @@ def marks_by_id(event_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
     return {int(row["id"]): row for row in rows}
 
 
-# --- Журнал --------------------------------------------------------------------------------------
-
-
-# Витрина карточки так, как её видят экраны: находка поиска без категории живёт на радаре (_radar_quality_sql).
-SHOWCASE_SQL = "COALESCE(s.signal_category, CASE WHEN s.origin = 'radar' THEN 'technology' END)"
-# Статус отметки в журнале: у отметки с явным действием администратора: его статус; у отметки участника после выката
-# одной формы ОС (history_end): статус предложения, в которое она вошла, а до среза (slice_end) «ждёт решения»; у
-# остальных: «сделано».
-_MARK_STATUS_SQL = (
-    "CASE WHEN im.id IS NOT NULL THEN im.status"
-    " WHEN NOT sfe.applied AND sfe.created_at > COALESCE(%(history_end)s::timestamptz, '-infinity')"
-    f" THEN COALESCE(pr.status, CASE WHEN sfe.created_at > COALESCE(%(slice_end)s::timestamptz, '-infinity')"
-    f" THEN '{PENDING}' ELSE '{DONE}' END)"
-    f" ELSE '{DONE}' END"
-)
-
-
-def slice_bounds() -> tuple[datetime | None, datetime | None]:
-    """(конец истории: окно seed, выкат одной формы ОС; конец окна последнего выполненного среза)."""
-    with connection.get_connection() as conn:
-        row = conn.execute(
-            "SELECT max(window_to) FILTER (WHERE trigger = 'seed'), max(window_to) FILTER (WHERE status = 'done')"
-            " FROM feedback_slices").fetchone()
-    return (row[0], row[1]) if row else (None, None)
-
-
-def journal_marks(*, status: str | None, showcase: str | None, agent: str | None, author: str | None,
-                  signal_id: int | None, limit: int, history_end: datetime | None,
-                  slice_end: datetime | None) -> list[dict[str, Any]]:
-    """Отметки журнала ОС, новые сверху: с явным действием администратора по отметке (im_*), если оно было, и
-    статусом последнего предложения, в которое отметка вошла (proposal_status)."""
-    params: dict[str, Any] = {"history_end": history_end, "slice_end": slice_end, "limit": int(limit)}
-    clauses = [JOURNAL_MARK_SQL]
-    if status:
-        clauses.append(f"({_MARK_STATUS_SQL}) = %(status)s")
-        params["status"] = status
-    if showcase:
-        clauses.append(f"{SHOWCASE_SQL} = %(showcase)s")
-        params["showcase"] = showcase
-    if agent:
-        clauses.append(f"%(agent)s = ANY({MARK_AGENTS_SQL})")
-        params["agent"] = agent
-    if author:
-        clauses.append(f"{_AUTHOR_SQL} = %(author)s")
-        params["author"] = author
-    if signal_id is not None:
-        clauses.append("sfe.signal_id = %(signal_id)s")
-        params["signal_id"] = int(signal_id)
-    with connection.get_connection() as conn:
-        return conn.cursor(row_factory=dict_row).execute(
-            f"""
-            SELECT {_MARK_FIELDS}, {_AUTHOR_SQL} AS author, {MARK_AGENTS_SQL} AS agents,
-                   COALESCE(s.title_ru, s.title) AS signal_title, {SHOWCASE_SQL} AS showcase,
-                   {_FEEDBACK_IS_BLOCK_SQL} AS is_block, {_MARK_STATUS_SQL} AS status, pr.status AS proposal_status,
-                   im.id AS im_id, im.status AS im_status, im.details AS im_details
-            FROM signal_feedback_events sfe
-            LEFT JOIN users u ON u.id = sfe.user_id
-            LEFT JOIN signals s ON s.id = sfe.signal_id
-            LEFT JOIN LATERAL (
-              SELECT fa.id, fa.status, fa.details FROM feedback_actions fa
-              WHERE fa.kind = '{IMMEDIATE}' AND fa.event_ids @> ARRAY[sfe.id]
-              ORDER BY fa.id DESC LIMIT 1
-            ) im ON TRUE
-            LEFT JOIN LATERAL (
-              SELECT fa.status FROM feedback_actions fa
-              WHERE fa.kind = '{PROPOSAL}' AND fa.event_ids @> ARRAY[sfe.id]
-              ORDER BY fa.id DESC LIMIT 1
-            ) pr ON TRUE
-            WHERE {' AND '.join(clauses)}
-            ORDER BY sfe.created_at DESC, sfe.id DESC
-            LIMIT %(limit)s
-            """, params).fetchall()
-
-
-def journal_actions(*, status: str | None, showcase: str | None, agent: str | None, author: str | None,
-                    signal_id: int | None, kinds: Sequence[str], limit: int) -> list[dict[str, Any]]:
-    """Предложения, задачи выборки и явные действия без отметки журнала ОС, новые сверху. Автор у предложения: автор
-    любой отметки основания, у явного действия: администратор."""
-    clauses, params = [f"fa.kind = ANY(%s) AND (fa.kind <> '{IMMEDIATE}' OR cardinality(fa.event_ids) = 0)"], [list(kinds)]
-    if status:
-        clauses.append("fa.status = %s")
-        params.append(status)
-    if showcase:
-        clauses.append(f"{SHOWCASE_SQL} = %s")
-        params.append(showcase)
-    if agent:
-        clauses.append("%s = ANY(fa.agents)")
-        params.append(agent)
-    if author:
-        clauses.append("(fa.author = %s OR EXISTS (SELECT 1 FROM signal_feedback_events sfe LEFT JOIN users u"
-                       f" ON u.id = sfe.user_id WHERE sfe.id = ANY(fa.event_ids) AND {_AUTHOR_SQL} = %s))")
-        params += [author, author]
-    if signal_id is not None:
-        clauses.append("fa.signal_id = %s")
-        params.append(int(signal_id))
-    with connection.get_connection() as conn:
-        return conn.cursor(row_factory=dict_row).execute(
-            f"""
-            SELECT fa.*, COALESCE(s.title_ru, s.title) AS signal_title, {SHOWCASE_SQL} AS showcase
-            FROM feedback_actions fa
-            LEFT JOIN signals s ON s.id = fa.signal_id
-            WHERE {' AND '.join(clauses)}
-            ORDER BY fa.created_at DESC, fa.id DESC
-            LIMIT %s
-            """, (*params, int(limit))).fetchall()
-
-
-def mark_authors() -> list[str]:
-    """Авторы отметок журнала: варианты фильтра «по автору»."""
-    with connection.get_connection() as conn:
-        rows = conn.execute(
-            f"SELECT DISTINCT {_AUTHOR_SQL} FROM signal_feedback_events sfe LEFT JOIN users u ON u.id = sfe.user_id"
-            f" WHERE {JOURNAL_MARK_SQL} AND {_AUTHOR_SQL} IS NOT NULL ORDER BY 1").fetchall()
-    return [str(row[0]) for row in rows]
-
-
 # --- Пары «одно ли событие» ----------------------------------------------------------------------
 
 
@@ -446,9 +330,9 @@ def review_cards(signal_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
         rows = conn.cursor(row_factory=dict_row).execute(
             f"""
             SELECT s.id, s.origin, s.title, s.title_ru, s.summary, s.signal_category, s.theme, s.event_type,
-                   s.technology_maturity, s.event_date, s.event_date_precision, s.event_countries, s.region,
-                   s.technology_class, s.participants_json, s.merged_into_signal_id, s.otbor_decision,
-                   corr.corrected_title, corr.corrected_thesis
+                   s.technology_maturity, s.event_date, s.event_date_precision, s.event_date_source, s.event_countries,
+                   s.region, s.technology_class, s.participants_json, s.oilfield_relevance, s.card_set_by,
+                   s.merged_into_signal_id, s.otbor_decision, corr.corrected_title, corr.corrected_thesis
             FROM signals s
             {_signal_corrections_lateral("s")}
             WHERE s.id = ANY(%s)

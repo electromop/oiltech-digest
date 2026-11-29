@@ -89,6 +89,8 @@ export type SignalDictionaries = {
   collected_via: SignalChoice[];
   // Что можно вписать, возвращая отклонённое (#132): коды и подписи справочника «Отбора».
   otbor_return?: SignalReturnChoices;
+  // Темы радара (13 тематик заказчика): значения поля «Атрибуты сигнала» формы ОС.
+  themes?: string[];
 };
 
 export type SignalChoice = { code: string; label: string };
@@ -189,9 +191,17 @@ export type SignalFeedbackResult = {
   // «Дубль»: склеена ли карточка с главной; не склеена: почему (выбрана «в дайджест», главной нет).
   merged?: boolean;
   merge_refused?: string;
-  // «Не релевантно»: убрана ли карточка в «Убрано людьми»; не убрана: почему.
+  // «Не релевантно» и «Шум»: убрана ли карточка в «Убрано людьми»; не убрана: почему.
   removed?: boolean;
   remove_refused?: string;
+  // ОС v2: склейка с раньше поступившей: главная и та, что стала дублем (бывает, что это не карточка отметки).
+  merged_into?: number;
+  merged_signal?: number;
+  // Сколько атрибутов из поля «Атрибуты сигнала» легло; что ждёт модели (подгонка текста, пересчёт баллов, агент ОС);
+  // что не применено и почему.
+  attributes?: number;
+  pending?: Array<"fit" | "scores" | "agent">;
+  refused?: Array<{ field: string; label: string; reason: string }>;
 };
 
 export function createSignalFeedback(payload: SignalFeedbackPayload) {

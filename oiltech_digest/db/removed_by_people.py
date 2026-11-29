@@ -29,8 +29,13 @@ _FIELDS = ("otbor_decision", "reject_reason", "verdict_reason", "otbor_disputed"
            "otbor_failure_reason", "maturity")
 
 
-def remove(signal_id: int, *, author: str | None, reason: str) -> str | None:
-    """Убрать карточку в «Убрано людьми». None: убрана; иначе почему нет, словами для ответа администратору."""
+# Почему убрано, видом: оценка администратора «Не релевантно» или «Низкая ценность / шум» (ОС v2).
+CAUSE_LABELS = {"not_relevant": "Не релевантно", "noise": "Шум"}
+
+
+def remove(signal_id: int, *, author: str | None, reason: str, cause: str | None = None) -> str | None:
+    """Убрать карточку в «Убрано людьми». None: убрана; иначе почему нет, словами для ответа администратору. cause:
+    вид причины (CAUSE_LABELS), он и обоснование ложатся в запись уборки."""
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
@@ -48,9 +53,11 @@ def remove(signal_id: int, *, author: str | None, reason: str) -> str | None:
             return "карточка выбрана «в дайджест»: выбранную не убирает ничто; сначала уберите её из дайджеста"
         set_by = dict(row["card_set_by"] or {})
         previous = {**{field: row[field] for field in _FIELDS}, "set_by": set_by.get("otbor_decision")}
-        removal = {"previous": previous, "author": author, "reason": reason or None,
+        label = CAUSE_LABELS.get(cause or "not_relevant", CAUSE_LABELS["not_relevant"])
+        shown = f"{label.lower()}: {reason}" if reason and cause else (reason or None)
+        removal = {"previous": previous, "author": author, "reason": shown, "cause": cause,
                    "at": datetime.now(timezone.utc).isoformat()}
-        step = {"stage": "Человек", "text": f"«Не релевантно» ({author or 'без имени'}): убрано людьми"
+        step = {"stage": "Человек", "text": f"«{label}» ({author or 'без имени'}): убрано людьми"
                                             + (f": {reason}" if reason else "")}
         cur.execute(
             f"""
@@ -60,7 +67,7 @@ def remove(signal_id: int, *, author: str | None, reason: str) -> str | None:
                 decision_log = COALESCE(decision_log, '[]'::jsonb) || %s::jsonb, updated_at = now()
             WHERE id = %s
             """,
-            (f"Убрано людьми: {reason}" if reason else "Убрано людьми: не релевантно",
+            (f"Убрано людьми: {shown}" if shown else f"Убрано людьми: {label.lower()}",
              Json({**set_by, "otbor_decision": CARD_SET_BY_HUMAN}), Json(removal), Json([step]), row["id"]),
         )
         refresh_platform_decisions([row["id"]], conn=conn)

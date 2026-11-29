@@ -97,8 +97,10 @@ function asParticipant(entry: JournalEntry): JournalEntry {
   return { ...entry, can_decide: false, can_rollback: false, can_recheck: false };
 }
 
-function renderJournal(isAdmin: boolean) {
+// Предложения правил, проверки наборов и наборы правил агентов живут во вкладке «Изменение правил агентов» (ОС v2).
+async function renderJournal(isAdmin: boolean) {
   render(<FeedbackJournalPage onUnauthorized={() => undefined} showToast={() => undefined} isAdmin={isAdmin} />);
+  fireEvent.click(await screen.findByRole("tab", { name: /Изменение правил агентов/ }));
 }
 
 function posted(url: string) {
@@ -119,11 +121,14 @@ afterEach(() => {
 describe("правила эксперта на вкладке «Обратная связь»", () => {
   it("показывает предложение правила, его основание и итог автопроверки; участнику без кнопок", async () => {
     serve([asParticipant(rule)], { can_rollback: false });
-    renderJournal(false);
+    await renderJournal(false);
 
     const row = await screen.findByRole("article", { name: "Предложение правила №120" });
     expect(within(row).getByLabelText("Правило")).toHaveTextContent("Новое правило для агента «Карточка»: стадия");
     expect(within(row).getByText("«PoC» не промышленное внедрение.")).toBeInTheDocument();
+    // Основание (отметки людей) свёрнуто под «Обоснование и рекомендации» (ОС v2, разбор строки журнала).
+    expect(within(row).queryByLabelText("Основание")).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Обоснование и рекомендации" }));
     expect(within(row).getByLabelText("Основание")).toHaveTextContent("expert@example.test");
     const checked = within(row).getByLabelText("Автопроверка");
     expect(checked).toHaveTextContent("согласовать");
@@ -131,7 +136,7 @@ describe("правила эксперта на вкладке «Обратная
     expect(checked).toHaveTextContent("из принятых решений 40, посчитан заново 2");
     const moved = within(row).getByRole("table", { name: "Решения, которые сдвинулись" });
     expect(within(moved).getByText("к эталону")).toBeInTheDocument();
-    for (const name of ["Согласовать", "Изменить", "Убрать", "Проверить снова"]) {
+    for (const name of ["Согласовать", "Изменить", "Отклонить", "Проверить снова"]) {
       expect(within(row).queryByRole("button", { name })).toBeNull();
     }
     expect(screen.queryByRole("button", { name: /Откатить/ })).toBeNull();
@@ -139,7 +144,7 @@ describe("правила эксперта на вкладке «Обратная
 
   it("согласование с «мало данных» идёт через отдельное подтверждение", async () => {
     serve([littleData]);
-    renderJournal(true);
+    await renderJournal(true);
     const row = await screen.findByRole("article", { name: "Предложение правила №121" });
 
     fireEvent.click(within(row).getByRole("button", { name: "Согласовать" }));
@@ -153,7 +158,7 @@ describe("правила эксперта на вкладке «Обратная
 
   it("администратор согласует, меняет формулировку, проверяет заново и откатывает версию", async () => {
     serve([rule, applied]);
-    renderJournal(true);
+    await renderJournal(true);
     const pending = await screen.findByRole("article", { name: "Предложение правила №120" });
 
     fireEvent.click(within(pending).getByRole("button", { name: "Согласовать" }));
@@ -174,13 +179,15 @@ describe("правила эксперта на вкладке «Обратная
     await waitFor(() => expect(posted("/api/feedback-journal/proposals/120/check")).toHaveLength(1));
 
     const done = screen.getByRole("article", { name: "Предложение правила №122" });
-    fireEvent.click(within(done).getByRole("button", { name: "Откатить версию 3" }));
-    await waitFor(() => expect(posted("/api/feedback-journal/proposals/122/rollback")).toHaveLength(1));
+    fireEvent.click(within(done).getByRole("button", { name: "Откатить к версии 2" }));
+    expect(posted("/api/feedback-journal/proposals/122/rollback")).toHaveLength(0);
+    fireEvent.click(within(within(done).getByRole("alertdialog")).getByRole("button", { name: "Откатить к версии 2" }));
+    await waitFor(() => expect(posted("/api/feedback-journal/proposals/122/rollback")).toEqual([{ confirm: true }]));
   });
 
   it("у «Сути и перевода» «было / стало» рядом с текстом эксперта, проверка набора: итог строкой", async () => {
     serve([summary, setCheck]);
-    renderJournal(false);
+    await renderJournal(false);
 
     const text = await screen.findByRole("article", { name: "Предложение правила №123" });
     const table = within(text).getByRole("table", { name: "Было и стало" });
@@ -196,7 +203,7 @@ describe("правила эксперта на вкладке «Обратная
 
   it("набор правил агентов виден всем, откатить его к прежней версии может администратор", async () => {
     serve([]);
-    renderJournal(true);
+    await renderJournal(true);
 
     const panel = await screen.findByRole("region", { name: "Правила эксперта" });
     const card = within(panel).getByRole("region", { name: "Правила: «Карточка»" });
@@ -204,6 +211,9 @@ describe("правила эксперта на вкладке «Обратная
     expect(card).toHaveTextContent("стадия: «PoC» не промышленное внедрение.");
     expect(panel).toHaveTextContent("Правил нет: «Дедуп».");
     fireEvent.click(within(card).getByRole("button", { name: "Откатить к версии 2" }));
-    await waitFor(() => expect(posted("/api/feedback-journal/proposals/122/rollback")).toHaveLength(1));
+    const dialog = within(card).getByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Откатить «Карточка» к версии 2?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Откатить к версии 2" }));
+    await waitFor(() => expect(posted("/api/feedback-journal/proposals/122/rollback")).toEqual([{ confirm: true }]));
   });
 });

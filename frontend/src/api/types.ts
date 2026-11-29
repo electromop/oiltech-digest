@@ -220,6 +220,8 @@ export type SignalFeedbackBlock = {
   proposed_title?: string | null;
   proposed_thesis?: string | null;
   duplicate_of_signal_id?: number | null;
+  // ОС v2: атрибуты, которые предложил участник в поле «Атрибуты сигнала»; на карточку они не легли.
+  proposed_attributes?: Record<string, string> | null;
   applied?: boolean;
 };
 
@@ -267,6 +269,8 @@ export type SignalFeedbackPayload = {
   corrected_title?: string | null;
   corrected_thesis?: string | null;
   duplicate_of_signal_id?: number | null;
+  // ОС v2: поле «Атрибуты сигнала»: {поле: значение строкой}; пустое не шлётся.
+  attributes?: Record<string, string>;
 };
 export type SourceDiagnostics = {
   verdict?: string;

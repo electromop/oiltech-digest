@@ -1,23 +1,46 @@
 import { apiFetch } from "./client";
 
-// Журнал ОС (#189, спека #187): вкладка «Обратная связь». Отметки обеих витрин, предложения разбора ОС и задачи
-// выборки одним журналом; решения, отмена и настройки только у администратора (сервер отвечает остальным 403).
+// Журнал ОС (#189, спека #187; ОС v2): вкладка «Обратная связь» из вкладок: «Применено автоматически», «Изменение
+// правил агентов», «История». Решения, отмена и настройки только у администратора (сервер отвечает остальным 403).
 
-export type JournalStatus = "done" | "pending" | "approved" | "modified" | "dismissed" | "applied" | "undone" | "stale";
+// refused: у строки «Применено автоматически» ничего не легло, только отказы с причиной.
+export type JournalStatus = "done" | "pending" | "approved" | "modified" | "dismissed" | "applied" | "undone" | "stale"
+  | "refused";
+export type JournalTab = "applied" | "rules" | "history";
 // immediate: явное действие администратора без отметки (кнопка «Вернуть» в «Отклонённых»). rule_proposal: предложение
 // правила эксперта агенту, set_check: ежемесячная проверка всего набора правил агента (#190).
 export type JournalKind = "mark" | "signal_proposal" | "sample_task" | "immediate" | "rule_proposal" | "set_check";
 
 export type JournalStep = { label: string; at: string | null; author: string | null };
 
+// Изменение в строке журнала. У предложения разбора ОС: поле, что было и что станет, цитата, отметки основания. У
+// строки «Применено автоматически» (ОС v2): номер изменения в строке (по нему отмена), текст «поле: было → стало»,
+// отменено ли, подпись кнопки отмены, откуда значение (поле формы или рекомендации), три слоя подогнанного текста.
 export type JournalChange = {
   field: string;
-  label: string;
-  value: unknown;
-  shown: string;
-  previous: string | null;
-  quote: string | null;
-  event_ids: number[];
+  label?: string;
+  value?: unknown;
+  shown?: string;
+  previous?: string | null;
+  quote?: string | null;
+  event_ids?: number[];
+  change?: number;
+  text?: string;
+  undone?: boolean;
+  undo_label?: string;
+  source?: "form" | "agent" | string;
+  layers?: Record<string, { human: string; fitted: string; before: string }>;
+};
+
+// Что не применено и почему; что ждёт модели.
+export type JournalRefusal = { field: string; label: string; reason: string };
+export type JournalPending = { part: string; label: string };
+// Откат действующей версии набора правил: к какой версии и какие правила перестанут действовать.
+export type RollbackPreview = {
+  agent_label: string;
+  from_version: number;
+  to_version: number;
+  stops: Array<{ id: number; text: string }>;
 };
 
 // Отклик потребителя выпуска в основании предложения (#200): без автора, роль, подпись кнопки, день.
@@ -105,7 +128,27 @@ export type JournalEntry = {
   showcase: string | null;
   agents: string[];
   status: JournalStatus;
+  // Путь действия: только где шагов больше двух (иначе его заменяет строка итога).
   path: JournalStep[];
+  // ОС v2: вкладка строки, роль словами, статус словами по тому, что произошло, одна строка итога.
+  tab?: JournalTab;
+  role_label?: string;
+  status_label?: string;
+  result?: string;
+  // «Применено автоматически»: отметка, что не применено, что ждёт модели, кнопки отмены, тексты отметки.
+  event_id?: number | null;
+  refused?: JournalRefusal[];
+  pending?: JournalPending[];
+  undo?: Array<{ change: number; label: string }>;
+  details?: {
+    reason?: string | null;
+    comment?: string | null;
+    corrected_title?: string | null;
+    corrected_thesis?: string | null;
+    duplicate_of_signal_id?: number | null;
+    attributes_json?: Record<string, string> | null;
+  };
+  rollback?: RollbackPreview | null;
   // Отметка.
   verdict?: string | null;
   reason?: string | null;
@@ -149,16 +192,30 @@ export type JournalEntry = {
 };
 
 export type JournalFilters = {
+  tab?: JournalTab;
   status?: string;
   showcase?: string;
   agent?: string;
   author?: string;
   signal_id?: number;
   kind?: string;
+  // Неделя: любой её день ГГГГ-ММ-ДД или all; пусто: текущая (по Москве).
+  week?: string;
+  // Карточка номером или словами заголовка.
+  q?: string;
+  // Вид правки и «показать отменённые» у вкладки «Применено автоматически».
+  edit?: string;
+  undone?: boolean;
   limit?: number;
 };
 
-export type JournalPage = { entries: JournalEntry[]; authors: string[] };
+export type JournalPage = {
+  entries: JournalEntry[];
+  authors: string[];
+  // Число ждущих решения на вкладках.
+  counts?: Partial<Record<JournalTab, number>>;
+  week?: { start: string; end: string } | null;
+};
 
 export type JournalSlice = {
   id: number;
@@ -181,6 +238,8 @@ export type JournalOverview = {
   month_spend_usd: number;
   ceiling_usd: number;
   warning: string | null;
+  // Предохранитель задач по отметкам за сутки (ОС v2): части отметок ждут.
+  marks_warning?: string | null;
   can_collect: boolean;
   can_configure: boolean;
 };
@@ -199,11 +258,12 @@ export type ContourSettings = { values: Record<string, unknown>; fields: Contour
 
 export function listJournal(filters: JournalFilters = {}) {
   const params = new URLSearchParams();
-  for (const key of ["status", "showcase", "agent", "author", "kind"] as const) {
+  for (const key of ["tab", "status", "showcase", "agent", "author", "kind", "week", "q", "edit"] as const) {
     const value = filters[key];
     if (value) params.set(key, value);
   }
   if (filters.signal_id) params.set("signal_id", String(filters.signal_id));
+  if (filters.undone) params.set("undone", "true");
   params.set("limit", String(filters.limit ?? 100));
   return apiFetch<JournalPage>(`/api/feedback-journal?${params.toString()}`);
 }
@@ -231,9 +291,10 @@ export function decideProposal(proposalId: number, decision: ProposalDecision,
   );
 }
 
+// Откат только с подтверждением: экран сначала называет версию и правила, которые перестанут действовать.
 export function rollbackRule(proposalId: number) {
   return apiFetch<{ status: JournalStatus; from_version: number; to_version: number }>(
-    `/api/feedback-journal/proposals/${proposalId}/rollback`, { method: "POST" });
+    `/api/feedback-journal/proposals/${proposalId}/rollback`, { method: "POST", body: JSON.stringify({ confirm: true }) });
 }
 
 export function recheckRule(proposalId: number) {
@@ -260,6 +321,7 @@ export type ExpertRulesAgent = {
   action_id: number | null;
   rules: ExpertRuleView[];
   history: ExpertRuleSetVersion[];
+  rollback?: RollbackPreview | null;
 };
 export type ExpertRulesOverview = { agents: ExpertRulesAgent[]; limit: number; can_rollback: boolean };
 
@@ -267,9 +329,11 @@ export function listExpertRules() {
   return apiFetch<ExpertRulesOverview>("/api/feedback-journal/rules");
 }
 
-export function undoAction(actionId: number) {
-  return apiFetch<{ status: JournalStatus; failed: string | null }>(
-    `/api/feedback-journal/actions/${actionId}/undo`, { method: "POST" });
+// Отмена строки целиком или одного изменения (change: его номер в строке); итог называет последствие.
+export function undoAction(actionId: number, change?: number) {
+  return apiFetch<{ status: JournalStatus; failed: string | null; consequence?: string }>(
+    `/api/feedback-journal/actions/${actionId}/undo`,
+    { method: "POST", ...(change === undefined ? {} : { body: JSON.stringify({ change }) }) });
 }
 
 export function closeTask(actionId: number) {

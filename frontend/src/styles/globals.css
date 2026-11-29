@@ -2425,6 +2425,130 @@
   margin: 0 0 var(--ot-space-02);
 }
 
+/* ОС v2: вкладки журнала, первым заголовок карточки, под ним мета, одна строка итога,
+   подробности свёрнуты с превью в две строки, изменения блоками «поле: было → стало». */
+.journalTabs {
+  margin-bottom: var(--ot-space-03);
+}
+
+.journalTabCount {
+  font-weight: var(--ot-weight-bold);
+}
+
+.journalUndoneToggle {
+  align-self: end;
+}
+
+.journalEntryTitle {
+  margin: 0;
+  font-size: var(--ot-size-body-lg);
+  font-weight: var(--ot-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.journalEntryMeta {
+  margin: var(--ot-space-01) 0 0;
+}
+
+/* Строка, открытая со значка карточки: не только рамка, но и слова (цветом одним смысл не передаётся). */
+.journalOpened {
+  margin: var(--ot-space-02) 0 0;
+  font-weight: var(--ot-weight-bold);
+  color: var(--ot-text-primary);
+}
+
+.journalEntryResult {
+  margin: var(--ot-space-03) 0 0;
+  overflow-wrap: anywhere;
+}
+
+.journalChangeList {
+  display: grid;
+  gap: var(--ot-space-02);
+  margin: var(--ot-space-03) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.journalChangeList li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ot-space-01) var(--ot-space-03);
+  overflow-wrap: anywhere;
+}
+
+.journalChangeBasis {
+  flex-basis: 100%;
+}
+
+.journalChangeUndone > span:first-child {
+  color: var(--ot-text-secondary);
+  text-decoration: line-through;
+}
+
+.journalDetails {
+  margin-top: var(--ot-space-03);
+}
+
+.journalPreview {
+  display: -webkit-box;
+  margin: var(--ot-space-02) 0 0;
+  overflow: hidden;
+  color: var(--ot-text-secondary);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.journalDetailsBody {
+  display: grid;
+  gap: var(--ot-space-03);
+  margin-top: var(--ot-space-03);
+}
+
+.journalTexts {
+  display: grid;
+  gap: var(--ot-space-03);
+  margin: 0;
+}
+
+.journalTexts dt {
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+}
+
+.journalTexts dd,
+.journalLayers p {
+  margin: 0;
+  font-size: var(--ot-size-body-lg);
+  overflow-wrap: anywhere;
+}
+
+.journalLayers {
+  display: grid;
+  gap: var(--ot-space-02);
+}
+
+.journalConfirm p {
+  margin: 0 0 var(--ot-space-02);
+}
+
+/* Поле формы ОС «Атрибуты сигнала»: строка на атрибут, текущее значение карточки под выбором. */
+.signalFeedbackAttributes {
+  margin-top: var(--ot-space-03);
+}
+
+.signalAttributeRows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--ot-space-03) var(--ot-space-04);
+  margin-top: var(--ot-space-03);
+}
+
+.signalAttributeRows > .metaText {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 /* Правила эксперта (#190): правило предложения, итог автопроверки и набор правил агента на вкладке. */
 .ruleSummary p,
 .ruleCheck p {
