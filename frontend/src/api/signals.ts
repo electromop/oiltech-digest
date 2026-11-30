@@ -202,6 +202,8 @@ export type SignalFeedbackResult = {
   attributes?: number;
   pending?: Array<"fit" | "scores" | "agent">;
   refused?: Array<{ field: string; label: string; reason: string }>;
+  // Отметка участника, которая что-то поменяла бы: правка ждёт решения администратора (ОС v2).
+  participant_edit?: { id: number; status: string; fields: string[] };
 };
 
 export function createSignalFeedback(payload: SignalFeedbackPayload) {

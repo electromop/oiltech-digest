@@ -2457,6 +2457,14 @@
   color: var(--ot-text-primary);
 }
 
+/* Правка участника: поля, которые администратор уже менял после отметки участника (словами, не только цветом). */
+.journalTouched {
+  margin: var(--ot-space-02) 0 0;
+  padding: var(--ot-space-02) var(--ot-space-03);
+  background: var(--sem-warn-bg);
+  color: var(--sem-warn-fg);
+}
+
 .journalEntryResult {
   margin: var(--ot-space-03) 0 0;
   overflow-wrap: anywhere;

@@ -76,6 +76,32 @@ const oldProposal: JournalEntry = {
   basis: [], can_decide: true, can_undo: false, path: [],
 };
 
+const participantEdit: JournalEntry = {
+  key: "action:41", kind: "participant_edit", tab: "proposed", id: 41, at: "2026-11-25T09:00:00+00:00",
+  author: "colleague@example.test", role: "user", role_label: "участник", signal_id: 501,
+  signal_title: "Контракт на бурение 40 скважин", showcase: "business", agents: ["otbor", "card", "summary"],
+  event_id: 21, verdict: "reject", status: "pending", status_label: "ждёт администратора",
+  result: "Убрать (шум); Регион: Россия → Европа и ещё 1",
+  changes: [
+    { field: "removed", label: "Убрать в «Убрано людьми»", text: "Убрать (шум)", admin_changed: false },
+    { field: "region", label: "Регион", previous: "Россия", shown: "Европа", text: "Регион: Россия → Европа",
+      admin_changed: true },
+    { field: "summary", label: "Суть", previous: "Суть модели.", shown: "Суть в словах участника.",
+      text: "Суть: Суть в словах участника.", admin_changed: false },
+  ],
+  refused: [], details: { reason: "Рядовой контракт", comment: "Таких много" }, path: [], can_decide: true,
+};
+
+const consumerRow: JournalEntry = {
+  key: "reactions:502", kind: "consumer_reactions", tab: "consumer", id: 502, at: "2026-11-26T09:00:00+00:00",
+  author: null, role: null, role_label: "сотрудник потребителя", signal_id: 502,
+  signal_title: "Пилот роботизированной буровой", showcase: "technology", agents: [], status: "info",
+  status_label: "к сведению", result: "Не про нефтесервис: 1 · Мало фактов: 1",
+  reactions: [{ id: 7, role: "сотрудник потребителя", reaction: "Мало фактов", day: "2026-11-26", signal_id: 502 },
+    { id: 8, role: "сотрудник потребителя", reaction: "Не про нефтесервис", day: "2026-11-26", signal_id: 502 }],
+  path: [], can_decide: false,
+};
+
 const overview: JournalOverview = {
   slices: [], running: false, next_slice_at: "2026-11-30T09:00:00+03:00", month_spend_usd: 0.42, ceiling_usd: 50,
   warning: null, marks_warning: null, can_collect: false, can_configure: true,
@@ -84,9 +110,9 @@ const overview: JournalOverview = {
 const fetchMock = vi.fn();
 const toast = vi.fn();
 
-type Tabs = Partial<Record<"applied" | "rules" | "history", JournalEntry[]>>;
+type Tabs = Partial<Record<"applied" | "proposed" | "consumer" | "rules" | "history", JournalEntry[]>>;
 
-function serveJournal(tabs: Tabs, extra: Partial<JournalOverview> = {}, rules = 0) {
+function serveJournal(tabs: Tabs, extra: Partial<JournalOverview> = {}, rules = 0, proposed = 0) {
   fetchMock.mockImplementation((url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (url.startsWith("/api/feedback-journal/overview")) return Promise.resolve(json({ ...overview, ...extra }));
@@ -101,7 +127,7 @@ function serveJournal(tabs: Tabs, extra: Partial<JournalOverview> = {}, rules = 
     if (method === "POST") return Promise.resolve(json({ status: "applied" }));
     const params = new URLSearchParams(url.split("?")[1]);
     const tab = (params.get("tab") ?? "applied") as keyof Tabs;
-    return Promise.resolve(json({ entries: tabs[tab] ?? [], authors: ["expert@example.test"], counts: { rules },
+    return Promise.resolve(json({ entries: tabs[tab] ?? [], authors: ["expert@example.test"], counts: { rules, proposed },
       week: params.get("week") === "all" ? null : WEEK }));
   });
 }
@@ -135,7 +161,8 @@ describe("журнал ОС из вкладок (ОС v2)", () => {
 
       const tabs = screen.getByRole("tablist", { name: "Вкладки журнала ОС" });
       expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-        "Применено автоматически", "Изменение правил агентов", "История"]);
+        "Применено автоматически", "Предложено пользователями", "Предложено потребителями (RAG)",
+        "Изменение правил агентов", "История"]);
       expect(within(tabs).getByRole("tab", { name: "Применено автоматически" })).toHaveAttribute("aria-selected", "true");
       const row = await screen.findByRole("article", { name: "Контракт на бурение 40 скважин" });
       expect(within(row).getByRole("heading", { level: 3 })).toHaveTextContent("Контракт на бурение 40 скважин");
@@ -237,27 +264,112 @@ describe("журнал ОС из вкладок (ОС v2)", () => {
     expect(journalCalls().slice(-1)[0]).toMatchObject({ tab: "rules" });
   });
 
-  it("строка, открытая с карточки, отмечена словами и уходит во вкладку «История», где лежат прежние предложения",
+  it("строка, открытая со значка карточки, отмечена словами и лежит во вкладке «Предложено пользователями»",
     async () => {
-      window.history.replaceState(null, "", "/?screen=feedback-journal&signal=602&action=78");
-      serveJournal({ history: [oldProposal] });
+      window.history.replaceState(null, "", "/?screen=feedback-journal&tab=proposed&signal=501&action=41");
+      serveJournal({ proposed: [participantEdit] }, {}, 0, 1);
       renderJournal(true);
 
-      const row = await screen.findByRole("article", { name: "Пилот на месторождении" });
-      expect(screen.getByRole("tab", { name: "История" })).toHaveAttribute("aria-selected", "true");
+      const row = await screen.findByRole("article", { name: "Контракт на бурение 40 скважин" });
+      expect(screen.getByRole("tab", { name: "Предложено пользователями 1" })).toHaveAttribute("aria-selected", "true");
       expect(row).toHaveAttribute("aria-current", "true");
-      expect(within(row).getByText("Открыто с карточки №602")).toBeInTheDocument();
-      // Предложение прошлых недель (живёт 30 дней) видно: строку с карточки ищем по всем неделям.
-      expect(journalCalls()[0]).toMatchObject({ tab: "history", q: "602", week: "all" });
-      fireEvent.click(within(row).getByRole("button", { name: "Согласовать" }));
-      await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/feedback-journal/proposals/78/decision",
-        expect.objectContaining({ method: "POST" })));
+      expect(within(row).getByText("Открыто с карточки №501")).toBeInTheDocument();
+      // Правка прошлых недель (ждёт 30 дней) видна: строку с карточки ищем по всем неделям.
+      expect(journalCalls()[0]).toMatchObject({ tab: "proposed", q: "501", week: "all" });
     });
+
+  it("прежнее предложение разбора ОС решается в «Истории», как раньше", async () => {
+    serveJournal({ history: [oldProposal] });
+    renderJournal(true);
+    fireEvent.click(screen.getByRole("tab", { name: "История" }));
+
+    const row = await screen.findByRole("article", { name: "Пилот на месторождении" });
+    fireEvent.click(within(row).getByRole("button", { name: "Согласовать" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/feedback-journal/proposals/78/decision",
+      expect.objectContaining({ method: "POST" })));
+  });
 
   it("предупреждение предохранителя задач по отметкам видит администратор", async () => {
     serveJournal({ applied: [] }, { marks_warning: "Предохранитель задач по отметкам: за сутки 500 из 500." });
     renderJournal(true);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Предохранитель задач по отметкам");
+  });
+});
+
+describe("правки участников и отклики потребителя (ОС v2)", () => {
+  it("«Предложено пользователями»: кто и что предлагает рядом с картой, пометка «поле уже менял администратор», "
+    + "«Принять» и «Отклонить» у администратора", async () => {
+    serveJournal({ proposed: [participantEdit] }, {}, 0, 1);
+    renderJournal(true);
+    fireEvent.click(await screen.findByRole("tab", { name: "Предложено пользователями 1" }));
+
+    const row = await screen.findByRole("article", { name: "Контракт на бурение 40 скважин" });
+    expect(within(row).getByRole("link", { name: "Контракт на бурение 40 скважин" }))
+      .toHaveAttribute("href", "?screen=business-feed&q=%23501");
+    expect(within(row).getByText(/участник colleague@example\.test · Бизнес-лента · отметка №21/)).toBeInTheDocument();
+    expect(within(row).getByText("ждёт администратора")).toBeInTheDocument();
+    expect(within(row).getByLabelText("Итог")).toHaveTextContent("Убрать (шум); Регион: Россия → Европа и ещё 1");
+    expect(within(row).getByText("Поле уже менял администратор: Регион")).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Обоснование и рекомендации" }));
+    const summary = within(row).getByLabelText("Суть: сейчас и предлагает");
+    expect(summary).toHaveTextContent("Сейчас: Суть модели.Предлагает: Суть в словах участника.");
+    expect(within(row).getByText("Рядовой контракт")).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Изменить" })).toBeNull();
+
+    fireEvent.click(within(row).getByRole("button", { name: "Принять" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/feedback-journal/proposals/41/decision",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ decision: "approve", changes: [] }) })));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      "Принято: правка применена, изменения в «Применено автоматически»", "default"));
+    expect(journalCalls().slice(-1)[0]).toMatchObject({ tab: "proposed" });
+  });
+
+  it("фильтры статуса и автора у правок участников; у участника кнопок решения нет", async () => {
+    serveJournal({ proposed: [{ ...participantEdit, can_decide: false }] });
+    renderJournal(false);
+    fireEvent.click(await screen.findByRole("tab", { name: "Предложено пользователями" }));
+    const row = await screen.findByRole("article", { name: "Контракт на бурение 40 скважин" });
+    expect(within(row).queryByRole("button", { name: /Принять|Отклонить/ })).toBeNull();
+    // Отклики потребителя участнику не показываются: вкладки нет.
+    expect(screen.queryByRole("tab", { name: "Предложено потребителями (RAG)" })).toBeNull();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Статус" }), { target: { value: "dismissed" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Автор" }), { target: { value: "expert@example.test" } });
+
+    await waitFor(() => expect(journalCalls().slice(-1)[0]).toMatchObject({
+      tab: "proposed", status: "dismissed", author: "expert@example.test" }));
+    const statuses = within(screen.getByRole("combobox", { name: "Статус" })).getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(statuses).toEqual(["Все", "ждёт администратора", "принято", "отклонено", "устарело"]);
+  });
+
+  it("«Предложено потребителями (RAG)»: строка на карточку «к сведению» без кнопок, фильтр вида отклика", async () => {
+    serveJournal({ consumer: [consumerRow] });
+    renderJournal(true);
+    fireEvent.click(await screen.findByRole("tab", { name: "Предложено потребителями (RAG)" }));
+
+    const row = await screen.findByRole("article", { name: "Пилот роботизированной буровой" });
+    expect(within(row).getByText("к сведению")).toBeInTheDocument();
+    expect(within(row).getByLabelText("Итог")).toHaveTextContent("Не про нефтесервис: 1 · Мало фактов: 1");
+    expect(within(row).queryAllByRole("button", { name: /Принять|Отклонить|Согласовать/ })).toEqual([]);
+    expect(screen.getByText(/Отклики карточку не меняют/)).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Агент" })).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Обоснование и рекомендации" }));
+    expect(within(row).getByLabelText("Отклики потребителя")).toHaveTextContent("Мало фактов");
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Вид отклика" }), { target: { value: "not_oilfield" } });
+
+    await waitFor(() => expect(journalCalls().slice(-1)[0]).toMatchObject({ tab: "consumer", reaction: "not_oilfield" }));
+  });
+
+  it("принятая правка участника в «Применено автоматически» называет, чья она", async () => {
+    serveJournal({ applied: [{ ...removal, accepted_from: { edit_id: 41, author: "colleague@example.test",
+      role_label: "участник" } }] });
+    renderJournal(true);
+
+    const row = await screen.findByRole("article", { name: "Контракт на бурение 40 скважин" });
+    expect(within(row).getByText("Принята правка участника colleague@example.test")).toBeInTheDocument();
   });
 });
