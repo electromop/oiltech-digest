@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import json
+
 from oiltech_digest import cli, feed_window
 from oiltech_digest.db import connection
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
@@ -249,3 +251,37 @@ def test_accepted_participant_edits_enter_the_os_reference_of_their_agent_and_ot
     assert [row["pair"] for row in rule_check_rows.dedup_rows(100)] == [sorted([early, late])]
     summary = {row["signal_id"]: row["expected"] for row in rule_check_rows.summary_rows(["title"], None, 100)}
     assert summary == {regional: "Сервисная компания взяла контракт на ремонт скважин"}
+
+
+def _past_mark(person, signal_id: int, **fields) -> int:
+    """Отметка участника до правок участников: записана, правки по ней нет."""
+    from oiltech_digest.db import repository
+
+    return repository.record_signal_feedback_event(None, "comment_added", signal_id=signal_id, user_id=person.id,
+                                                   applied=False, comment="", **fields)
+
+
+def test_one_off_backfill_turns_past_participant_marks_into_edits_only_by_the_listed_names(
+        issue, marks_contour, tmp_path):
+    from oiltech_digest.db import feedback_store
+
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    first, second, slice_card = business(a["hi"], region="Россия"), business(a["mid"]), business(a["low"])
+    past = [_past_mark(colleague, first, attributes={"region": "Европа"}),
+            _past_mark(colleague, second, verdict="reject", reason="Рядовой контракт")]
+    # Отметку, которую уже предложил недельный срез, команда не берёт; одну оценку без правки тоже.
+    proposed = _past_mark(colleague, slice_card, corrected_thesis="Суть в словах участника.")
+    feedback_store.create_action("signal_proposal", "pending", signal_id=slice_card, event_ids=[proposed])
+    _past_mark(colleague, slice_card, verdict="strong_signal", reason="Сильный сигнал")
+    listing = tmp_path / "participant_edits.json"
+
+    cli.main(["participant-edits-backfill", "--since", "2026-11-23", "--json", str(listing)])
+
+    assert [one["event_id"] for one in json.loads(listing.read_text(encoding="utf-8"))] == past
+    assert _proposed(admin) == []
+    # Отметка после сухого прогона в список не вошла: --apply её не берёт.
+    _past_mark(colleague, second, attributes={"region": "Европа"})
+    cli.main(["participant-edits-backfill", "--since", "2026-11-23", "--json", str(listing), "--apply"])
+
+    assert sorted(row["event_id"] for row in _proposed(admin)) == past
+    assert cards(admin)[first]["region"] == "Россия"
