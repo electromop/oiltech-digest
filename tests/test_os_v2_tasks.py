@@ -97,9 +97,37 @@ def test_fit_refuses_numbers_and_names_from_nowhere_and_a_text_not_about_the_pub
     row = applied_entry(admin, signal_id)
     assert row["status"] == "refused"
     assert [(one["label"], one["reason"]) for one in row["refused"]] == [
-        ("Заголовок", "числа 55 нет ни в публикации, ни в тексте эксперта"),
+        ("Заголовок", "числа 55 нет ни в публикации, ни в карточке, ни в тексте эксперта"),
         ("Суть", "текст не о публикации: служебная пометка")]
     assert cards(admin)[signal_id]["summary"] == "Суть материала hi."
+
+
+def _english_publication(article_id: int, title: str, text: str) -> None:
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE articles SET title = %s, raw_text = %s WHERE id = %s", (title, text, article_id))
+        conn.commit()
+
+
+def test_fit_takes_names_the_card_already_has_in_russian_for_an_english_publication(issue, marks_contour, monkeypatch):
+    """Публикация на английском, карточка уже по-русски: имя, которое перевела «Суть и перевод» («Мексиканский залив»
+    из «US Gulf»), подгонка может взять, хотя в публикации оно латиницей, а эксперт его не написал. Имя, которого нет
+    ни в публикации, ни в карточке, ни у эксперта, по-прежнему отклоняется."""
+    admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
+    signal_id = business(a["hi"], summary="Subsea7 ведёт работы на проекте Monument в Мексиканском заливе.")
+    other = business(a["mid"], summary="Subsea7 ведёт работы на проекте Buckskin.")
+    for article in (a["hi"], a["mid"]):
+        _english_publication(article, "Subsea 7 vessels at work on US Gulf Monument project",
+                             "Subsea 7 vessels installed risers on the Monument and Buckskin projects in the US Gulf.")
+    human = "Subsea7 установила райзеры на проекте Monument судном Seven Vega."
+    fitted_text = "Subsea7 установила райзеры на проекте Monument в Мексиканском заливе судном Seven Vega."
+    for card_id in (signal_id, other):
+        mark(admin, card_id, corrected_thesis=human)
+
+    run_marks(monkeypatch, Models(fit={"summary": fitted(fitted_text)}))
+
+    assert cards(analyst)[signal_id]["summary"] == fitted_text
+    assert applied_entry(admin, other)["refused"][0]["reason"] == (
+        "имён Мексиканском нет ни в публикации, ни в карточке, ни в тексте эксперта")
 
 
 def test_one_task_per_card_until_the_previous_is_done_and_it_takes_every_waiting_mark(

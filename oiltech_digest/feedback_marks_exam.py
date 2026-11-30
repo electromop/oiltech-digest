@@ -65,6 +65,8 @@ def _fit_rows(since: datetime) -> list[dict[str, Any]]:
                 found.append({"id": f"{row['id']}:{field}", "field": field, "human": row[column].strip(),
                               "current": (row["title_ru"] or row["title"] or "") if field == "title"
                               else row["summary"] or "",
+                              # Карточка целиком: из неё проверка берёт имена, как на ядре.
+                              "card": {"title": row["title_ru"] or row["title"] or "", "summary": row["summary"] or ""},
                               "publication": {"title": publication_text(publication.get("title"))[:500],
                                               "text": publication_text(publication.get("text"))[:6000],
                                               "publisher": publication.get("publisher") or ""}})
@@ -172,8 +174,10 @@ def _fit_score(pack: dict[str, Any], model: str, reasoning: str, client: Any) ->
         item = _fit_item(row)
         response = client.complete_json(text_fit.instructions(row["field"], item), text_fit.model_input(row["field"], item),
                                         text_fit.SCHEMA, max_output_tokens=900, model=model, reasoning_effort=reasoning)
+        card = row.get("card") or {}
         text, problem = text_fit.checked(row["field"], response.data, row["human"],
-                                         {**row["publication"], "text": row["publication"]["text"]})
+                                         {**row["publication"], "text": row["publication"]["text"]},
+                                         f"{card.get('title') or ''}\n{card.get('summary') or ''}")
         if problem:
             refused.append({"id": row["id"], "reason": problem})
             continue

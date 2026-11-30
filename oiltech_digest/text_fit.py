@@ -246,6 +246,7 @@ def _settle_values(signal_id: int, row: dict[str, Any], chosen: dict[str, Any],
     closed = feedback_changes.closed_issue_problem(signal_id)
     publication = next(iter(signal_card_store.card_inputs([signal_id])), {})
     card = feedback_store.review_cards([signal_id]).get(signal_id) or {}
+    card_text = f"{card.get('title_ru') or card.get('title') or ''}\n{card.get('summary') or ''}"
     accepted: dict[int, dict[str, str]] = {}
     for field, (human, event_id) in chosen["texts"].items():
         # Более ранние отметки того же поля: в работу идёт текст последней (в этой задаче или в следующей).
@@ -256,7 +257,7 @@ def _settle_values(signal_id: int, row: dict[str, Any], chosen: dict[str, Any],
         if event_id not in taken:
             continue
         answer = (row.get(field) or {}).get("answer")
-        text, problem = (None, closed) if closed else checked(field, answer, human, publication)
+        text, problem = (None, closed) if closed else checked(field, answer, human, publication, card_text)
         if problem:
             refused.setdefault(event_id, []).append(_refused(field, problem))
             continue
@@ -275,8 +276,11 @@ def _settle_values(signal_id: int, row: dict[str, Any], chosen: dict[str, Any],
     return changes, refused
 
 
-def checked(field: str, answer: Any, human: str, publication: dict[str, Any]) -> tuple[str | None, str | None]:
-    """Подогнанный текст, прошедший проверку кодом, или почему не применено."""
+def checked(field: str, answer: Any, human: str, publication: dict[str, Any],
+            card: str = "") -> tuple[str | None, str | None]:
+    """Подогнанный текст, прошедший проверку кодом, или почему не применено. Числа и имена берутся из публикации, текста
+    эксперта и нынешнего текста карточки (card: заголовок и суть): у английской публикации имена по-русски есть только
+    в карточке, их перевела «Суть и перевод» («Мексиканский залив» из «US Gulf»)."""
     from oiltech_digest.processing import pipeline
     from oiltech_digest.processing.external_ai import _core_glossary
     from oiltech_digest.signal_card_pack import publication_text
@@ -287,7 +291,7 @@ def checked(field: str, answer: Any, human: str, publication: dict[str, Any]) ->
         reason = " ".join(str(answer.get("reason") or "").split())[:300]
         return None, "текст не о публикации" + (f": {reason}" if reason else "")
     source = f"{publication_text(publication.get('title'))}\n{publication_text(publication.get('text'))}"
-    seen = f"{source}\n{human}"
+    seen = f"{source}\n{card}\n{human}"
     text = " ".join(answer["text"].split()) if field == "title" else answer["text"].strip()
     text = _core_glossary(text, {"title": publication.get("title") or "", "raw_text": source})
     if not text:
@@ -298,10 +302,10 @@ def checked(field: str, answer: Any, human: str, publication: dict[str, Any]) ->
         return None, f"суть длиннее {_SUMMARY_CHARS} знаков"
     extra_numbers = sorted(pipeline._numbers(text) - pipeline._numbers(seen))
     if extra_numbers:
-        return None, f"числа {', '.join(extra_numbers)} нет ни в публикации, ни в тексте эксперта"
+        return None, f"числа {', '.join(extra_numbers)} нет ни в публикации, ни в карточке, ни в тексте эксперта"
     names = new_names(text, seen)
     if names:
-        return None, f"имён {', '.join(names)} нет ни в публикации, ни в тексте эксперта"
+        return None, f"имён {', '.join(names)} нет ни в публикации, ни в карточке, ни в тексте эксперта"
     return text, None
 
 
