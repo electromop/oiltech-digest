@@ -55,6 +55,8 @@ SETTINGS: tuple[Setting, ...] = (
             True),
     Setting("card_threshold_marks", "Порог улучшения карточки: отметок", "int", 1, 1, 20),
     Setting("proposal_lifetime_days", "Срок жизни предложения без решения, дней", "int", 30, 1, 365),
+    # ОС v2: правка участника без решения администратора дольше срока: «устарело», карточку не меняет.
+    Setting("participant_edit_days", "Срок правки участника без решения, дней", "int", 30, 1, 365),
     Setting("autocheck_rows", "Объём автопроверки: строк эталона ОС", "int", 150, 10, 1000),
     Setting("autocheck_advice", "Когда система советует «согласовать»", "choice", "more_toward",
             choices=(("more_toward", "к эталону сдвинулось больше, чем от него"),

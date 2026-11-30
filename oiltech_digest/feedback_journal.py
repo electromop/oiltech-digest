@@ -453,6 +453,10 @@ def close_task(action_id: int, *, author: str | None, user_id: int | None) -> di
 
 
 def expire_stale() -> int:
-    """Предложения без решения дольше срока жизни из настроек: «устарело», остаются в журнале."""
-    days = int(feedback_settings.current()["proposal_lifetime_days"])
-    return feedback_store.expire_pending(kinds=(PROPOSAL, RULE_PROPOSAL), older_than_days=days)
+    """Предложения и правки участников без решения дольше своего срока из настроек: «устарело», остаются в журнале и
+    карточку не меняют."""
+    settings = feedback_settings.current()
+    expired = feedback_store.expire_pending(kinds=(PROPOSAL, RULE_PROPOSAL),
+                                            older_than_days=int(settings["proposal_lifetime_days"]))
+    return expired + feedback_store.expire_pending(kinds=(PARTICIPANT_EDIT,),
+                                                   older_than_days=int(settings["participant_edit_days"]))

@@ -1981,8 +1981,9 @@ def list_signals(*, maturity: str | None = None, theme: str | None = None, limit
                    sm.updated_at AS user_status_updated_at,
                    (SELECT COUNT(*) FROM signals m WHERE m.merged_into_signal_id = s.id) AS merged_count,
                    {_FEEDBACK_BLOCKS_SQL} AS feedback_blocks,
-                   -- Предложение разбора ОС, которое ждёт решения в журнале ОС (#189): значок на карточке.
-                   (SELECT fa.id FROM feedback_actions fa WHERE fa.signal_id = s.id AND fa.kind = 'signal_proposal'
+                   -- Правка участника, которая ждёт решения администратора в журнале ОС (ОС v2): значок на
+                   -- карточке, только администратору (api.list_signals).
+                   (SELECT fa.id FROM feedback_actions fa WHERE fa.signal_id = s.id AND fa.kind = 'participant_edit'
                       AND fa.status = 'pending' ORDER BY fa.id DESC LIMIT 1) AS feedback_pending
             FROM signals s
             {marks.signal_mark_join()}

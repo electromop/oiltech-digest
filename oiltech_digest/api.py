@@ -1488,13 +1488,11 @@ def list_signals(
 ) -> list[dict[str, Any]]:
     _guard_hidden_radar(filters, user)
     cards = repository.list_signals(**filters, sort=sort, limit=limit, offset=offset)
-    # Значок «ждёт решения в журнале» (#189) включает и выключает настройка контура ОС; ведёт он на вкладку «Обратная
-    # связь», поэтому участнику, которому она закрыта, значка нет (16.11). Без ждущих предложений на странице настройку
-    # не читаем.
+    # Значок «ждёт решения» (ОС v2): ждущая правка участника по карточке, только администратору (решает её только он);
+    # включает и выключает его настройка контура ОС. Без ждущих правок на странице настройку не читаем.
     badge = False
-    if any(row.get("feedback_pending") for row in cards):
-        values = feedback_settings.current()
-        badge = bool(values["card_badge"]) and feedback_journal_api.tab_open_to(user, values)
+    if (user.get("role") or "user") == "admin" and any(row.get("feedback_pending") for row in cards):
+        badge = bool(feedback_settings.current()["card_badge"])
     # Ссылки всей страницы: одним запросом (не подключением к базе на карточку).
     evidence = repository.list_radar_evidence([int(row["id"]) for row in cards], limit=evidence_limit)
     # Отклики потребителя выпуска (#200): счёт по корню склейки, строка на карточке только администратору.
