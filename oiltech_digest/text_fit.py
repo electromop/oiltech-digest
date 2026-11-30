@@ -9,7 +9,8 @@
 Задача: вид signal_summary с режимом fit (полоса пересчётов NL, одна на карточку, пока прежняя не выполнена), модель и
 уровень рассуждения из настроек контура ОС. Ядро собирает пакет при выдаче (публикация карточки, текст человека,
 нынешний текст), воркер без базы зовёт модель, ядро проверяет ответ кодом: правила заголовка (как у правки заголовка),
-числа и имена только из публикации или текста человека. Итог ложится записью правки (вид text_fit) с автором отметки и
+числа только из публикации или текста человека, имена ещё и из текста карточки (у английской публикации имена по-русски
+есть только в переводе «Сути и перевода»). Итог ложится записью правки (вид text_fit) с автором отметки и
 отменяется из журнала ОС; в журнале три слоя: текст человека, итог подгонки, текст до подгонки. Расход: стадия
 text_fit.
 """
@@ -256,7 +257,7 @@ def _settle_values(signal_id: int, row: dict[str, Any], chosen: dict[str, Any],
         if event_id not in taken:
             continue
         answer = (row.get(field) or {}).get("answer")
-        text, problem = (None, closed) if closed else checked(field, answer, human, publication)
+        text, problem = (None, closed) if closed else checked(field, answer, human, publication, card=card)
         if problem:
             refused.setdefault(event_id, []).append(_refused(field, problem))
             continue
@@ -275,8 +276,11 @@ def _settle_values(signal_id: int, row: dict[str, Any], chosen: dict[str, Any],
     return changes, refused
 
 
-def checked(field: str, answer: Any, human: str, publication: dict[str, Any]) -> tuple[str | None, str | None]:
-    """Подогнанный текст, прошедший проверку кодом, или почему не применено."""
+def checked(field: str, answer: Any, human: str, publication: dict[str, Any], *,
+            card: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Подогнанный текст, прошедший проверку кодом, или почему не применено. Числа только из публикации и текста
+    эксперта; имена ещё и из карточки (card_text): у английской публикации имена по-русски есть только в переводе
+    «Сути и перевода» («Мексиканский залив» из «US Gulf»)."""
     from oiltech_digest.processing import pipeline
     from oiltech_digest.processing.external_ai import _core_glossary
     from oiltech_digest.signal_card_pack import publication_text
@@ -299,10 +303,18 @@ def checked(field: str, answer: Any, human: str, publication: dict[str, Any]) ->
     extra_numbers = sorted(pipeline._numbers(text) - pipeline._numbers(seen))
     if extra_numbers:
         return None, f"числа {', '.join(extra_numbers)} нет ни в публикации, ни в тексте эксперта"
-    names = new_names(text, seen)
+    names = new_names(text, f"{seen}\n{card_text(card)}")
     if names:
-        return None, f"имён {', '.join(names)} нет ни в публикации, ни в тексте эксперта"
+        return None, f"имён {', '.join(names)} нет ни в публикации, ни в карточке, ни в тексте эксперта"
     return text, None
+
+
+def card_text(card: dict[str, Any]) -> str:
+    """Текст карточки, из которого подгонка может брать имена: заголовок и суть, как их видят люди (с правками), и текст
+    «Сути и перевода», если его правили (original_*: перевод публикации остаётся законным источником имён)."""
+    parts = [card.get("title_ru") or card.get("title"), card.get("summary"), card.get("original_title_ru"),
+             card.get("original_summary")]
+    return "\n".join(dict.fromkeys(str(part) for part in parts if part))
 
 
 def new_names(text: str, seen: str) -> list[str]:

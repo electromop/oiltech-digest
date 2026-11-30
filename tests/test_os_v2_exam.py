@@ -19,6 +19,8 @@ from tests.os_v2_support import Models, attribute, fitted, mark, marks_contour  
 from tests.otbor_support import contour  # noqa: F401: фикстура
 
 TITLE = "Сервисная компания взяла контракт на ремонт 40 скважин в Западной Сибири"
+# Подогнанный заголовок берёт «Ямале» только из сути карточки: ни в публикации, ни у эксперта его нет.
+FITTED_TITLE = "Сервисная компания взяла контракт на ремонт 40 скважин на Ямале в Западной Сибири"
 SINCE = datetime(2026, 11, 13, tzinfo=MSK)
 
 
@@ -42,7 +44,9 @@ def _agreed_region(admin, signal_id: int) -> int:
 def test_exam_pack_has_admin_texts_and_agreed_attributes_without_names_and_the_dry_run_names_the_price(
         issue, marks_contour, monkeypatch):
     admin, a = issue["admin"], issue["a"]
-    text_card, region_card = business(a["hi"]), business(a["mid"], region="Россия")
+    # Суть «Сути и перевода» называет Ямал: имя есть только в карточке, проверка эталона берёт его, как ядро.
+    text_card = business(a["hi"], summary="Сервисная компания ремонтирует скважины на Ямале.")
+    region_card = business(a["mid"], region="Россия")
     mark(admin, text_card, corrected_title=TITLE)
     event_id = _agreed_region(admin, region_card)
 
@@ -63,7 +67,7 @@ def test_exam_pack_has_admin_texts_and_agreed_attributes_without_names_and_the_d
     else:
         raise AssertionError("модель не из линейки gpt-6 прошла")
 
-    models = Models(fit={"title": fitted("Контракт на ремонт 40 скважин в Западной Сибири")},
+    models = Models(fit={"title": fitted(FITTED_TITLE)},
                     agent={region_card: [attribute("region", "Ближний Восток", event_id, "Регион: Ближний Восток")]})
     report = feedback_marks_exam.run(pack, fit_models=("gpt-6-luna",), agent_models=("gpt-6-sol",), reasoning="low",
                                      client=models)
