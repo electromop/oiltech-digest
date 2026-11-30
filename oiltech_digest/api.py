@@ -1719,7 +1719,8 @@ def create_signal_feedback(payload: SignalFeedbackCreate, user: dict[str, Any] =
                                  applies=applies)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"ok": True, **result, "block": _feedback_block(result["event_id"], payload, user, applied=applies)}
+    return {"ok": True, **result, "block": _feedback_block(result["event_id"], payload, user, applied=applies,
+                                                           edit=result.get("participant_edit"))}
 
 
 def _guard_material_month(signal_id: int) -> None:
@@ -1783,12 +1784,13 @@ def edit_issue_material(signal_id: int, patch: IssueMaterialPatch,
 
 
 def _feedback_block(event_id: Any, payload: SignalFeedbackCreate, user: dict[str, Any], *,
-                    applied: bool) -> dict[str, Any] | None:
+                    applied: bool, edit: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Сохранённый блок ОС (#130), как его показывает список на карточке (repository._FEEDBACK_BLOCKS_SQL): экран
     добавляет его, не перечитывая витрину. Оценка: тем же словарём, каким её сохранила запись. Отметка участника без
     прав администратора (#188) блок и с одной правкой заголовка или сути либо «Дублем»: на карточку они не легли, видно
     их только в блоке. Применённая правка без оценки, причины и комментария не блок: она уже на карточке, а список и
-    счётчик «Обратная связь: N» её не берут (решение владельца 03.11), поэтому None."""
+    счётчик «Обратная связь: N» её не берут (решение владельца 03.11), поэтому None. edit: правка участника по этой
+    отметке (ОС v2): её статус под отметкой."""
     from oiltech_digest.signal_feedback import _normalize_verdict
 
     verdict = _normalize_verdict(payload.verdict)
@@ -1802,7 +1804,7 @@ def _feedback_block(event_id: Any, payload: SignalFeedbackCreate, user: dict[str
         return None
     return {"id": event_id, "author": user.get("email"), "verdict": verdict, "reason": reason, "comment": comment,
             "proposed_title": title, "proposed_thesis": thesis, "duplicate_of_signal_id": duplicate_of,
-            "proposed_attributes": attributes, "applied": applied,
+            "proposed_attributes": attributes, "applied": applied, "edit_status": (edit or {}).get("status"),
             "created_at": datetime.now(timezone.utc).isoformat()}
 
 

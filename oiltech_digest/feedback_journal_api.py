@@ -51,7 +51,7 @@ def feedback_journal_entries(
     author: str | None = Query(None, max_length=200),
     signal_id: int | None = Query(None, ge=1),
     kind: str | None = Query(None, max_length=30),
-    tab: str | None = Query(None, pattern="^(applied|rules|history)$"),
+    tab: str | None = Query(None, pattern="^(applied|proposed|rules|history)$"),
     week: str | None = Query(None, max_length=10),
     q: str | None = Query(None, max_length=200),
     edit: str | None = Query(None, max_length=20),
@@ -60,9 +60,10 @@ def feedback_journal_entries(
     offset: int = Query(0, ge=0, le=100_000),
     user: dict[str, Any] = Depends(_reader),
 ) -> dict[str, Any]:
-    """Строки журнала ОС обеих витрин, новые сверху. tab (ОС v2): «Применено автоматически», «Изменение правил
-    агентов», «История»; общие фильтры: неделя (любой её день, «all»: без недели; по умолчанию текущая), витрина,
-    агент, карточка номером или словами заголовка (q); у первой вкладки вид правки (edit) и «показать отменённые»."""
+    """Строки журнала ОС обеих витрин, новые сверху. tab (ОС v2): «Применено автоматически», «Предложено
+    пользователями» (правки участников), «Изменение правил агентов», «История»; общие фильтры: неделя (любой её день,
+    «all»: без недели; по умолчанию текущая), витрина, агент, карточка номером или словами заголовка (q); у первой
+    вкладки вид правки (edit) и «показать отменённые», у правок участников статус и автор."""
     if status and status not in feedback_store.STATUSES:
         raise HTTPException(status_code=422, detail=f"Неизвестный статус журнала: {status}")
     if agent and agent not in feedback_store.AGENTS:

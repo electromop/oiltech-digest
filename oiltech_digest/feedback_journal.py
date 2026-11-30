@@ -17,12 +17,13 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from oiltech_digest import (feedback_changes, feedback_describe, feedback_journal_applied, feedback_review_reactions,
-                            feedback_rules, feedback_settings, feedback_undo)
-from oiltech_digest.db import connection, feedback_journal_store, feedback_store, rule_check_store
+                            feedback_rules, feedback_settings, feedback_undo, participant_edits_journal)
+from oiltech_digest.db import (connection, feedback_journal_store, feedback_store, participant_edits_store,
+                               rule_check_store)
 from oiltech_digest.db.feedback_marks_store import PART_LABELS
 from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DECISION, DISMISSED, DONE, IMMEDIATE,
-                                              MODIFIED, PENDING, PROPOSAL, RULE_PROPOSAL, SAMPLE_TASK, SET_CHECK, STALE,
-                                              UNDONE)
+                                              MODIFIED, PARTICIPANT_EDIT, PENDING, PROPOSAL, RULE_PROPOSAL, SAMPLE_TASK,
+                                              SET_CHECK, STALE, UNDONE)
 from oiltech_digest.feed_window import MSK
 from oiltech_digest.feedback_review import REVIEW_AUTHOR
 
@@ -78,7 +79,7 @@ def _agent_of(field: str) -> str | None:
 # --- Строки журнала ------------------------------------------------------------------------------
 
 
-TABS = ("applied", "rules", "history")
+TABS = ("applied", "proposed", "rules", "history")
 # Вкладка → виды строк прежнего журнала: правила эксперта и проверки наборов; отметки без действия, предложения по
 # карточке и задачи выборки.
 _TAB_KINDS = {"rules": (RULE_PROPOSAL, SET_CHECK), "history": (PROPOSAL, SAMPLE_TASK)}
@@ -103,12 +104,17 @@ def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None
     её не назвали)."""
     since, until, monday = week_bounds(week) if (tab or week) else (None, None, None)
     found = {"authors": feedback_journal_store.mark_authors(),
-             "counts": {"rules": feedback_journal_store.pending_rule_proposals()},
+             "counts": {"rules": feedback_journal_store.pending_rule_proposals(),
+                        "proposed": participant_edits_store.pending_count()},
              "week": {"start": monday.isoformat(), "end": (monday + timedelta(days=6)).isoformat()} if monday else None}
     if tab == "applied":
         return {**found, "entries": feedback_journal_applied.entries(
             is_admin=is_admin, since=since, until=until, showcase=showcase, agent=agent, signal_id=signal_id, q=q,
             edit=edit, undone=undone, limit=limit, offset=offset)}
+    if tab == "proposed":
+        return {**found, "authors": participant_edits_store.authors(), "entries": participant_edits_journal.entries(
+            is_admin=is_admin, since=since, until=until, showcase=showcase, agent=agent, signal_id=signal_id, q=q,
+            status=status, author=author, limit=limit, offset=offset)}
     take = int(limit) + int(offset)
     history_end, slice_end = feedback_journal_store.slice_bounds()
     common = {"showcase": showcase, "agent": agent, "author": author, "signal_id": signal_id, "since": since,
@@ -365,7 +371,8 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
            confirm: bool = False) -> dict[str, Any]:
     """«Согласовать», «изменить» (новая формулировка тех же полей) или «убрать». Согласованное и изменённое система
     применяет к карточке сразу записью журнала с именем администратора; убранное остаётся в журнале. Предложение
-    правила (#190): text: новая формулировка правила, confirm: отдельное подтверждение (feedback_rules.decide)."""
+    правила (#190): text: новая формулировка правила, confirm: отдельное подтверждение (feedback_rules.decide). Правка
+    участника (ОС v2): только «Принять» или «Отклонить» (participant_edits.decide)."""
     from oiltech_digest import feedback_review
 
     status = DECISIONS.get(decision)
@@ -375,6 +382,10 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
     if found is not None and found["kind"] == RULE_PROPOSAL:
         return feedback_rules.decide(proposal_id, decision, author=author, user_id=user_id, text=text,
                                      confirm=confirm)
+    if found is not None and found["kind"] == PARTICIPANT_EDIT:
+        from oiltech_digest import participant_edits
+
+        return participant_edits.decide(proposal_id, decision, author=author, user_id=user_id)
     with connection.get_connection() as conn:
         proposal = feedback_store.get_action(proposal_id, for_update=True, conn=conn)
         if proposal is None or proposal["kind"] != PROPOSAL:

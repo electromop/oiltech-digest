@@ -61,10 +61,19 @@ def entry(row: dict[str, Any], *, is_admin: bool) -> dict[str, Any]:
         "event_id": row.get("mark_id"), "verdict": row.get("verdict"), "status": status,
         "status_label": STATUS_LABELS[status], "result": result_line(shown, refused, pending),
         "changes": shown, "refused": refused, "pending": pending, "undo": undo,
-        "details": _details(row), "action_id": int(row["id"]),
+        "details": _details(row), "action_id": int(row["id"]), "accepted_from": _accepted_from(details),
         # Путь у этой строки не нужен: его заменяет строка итога (разбор интерфейса строки журнала).
         "path": [], "can_undo": bool(undo),
     }
+
+
+def _accepted_from(details: dict[str, Any]) -> dict[str, Any] | None:
+    """Строка «сразу» принятой правки участника: чья правка (номер, автор, роль словами)."""
+    origin = details.get("origin") or {}
+    if not origin.get("edit_id"):
+        return None
+    return {"edit_id": int(origin["edit_id"]), "author": origin.get("author"),
+            "role_label": feedback_describe.role_label(origin.get("role") or "user")}
 
 
 def status_of(action_status: str, changes: list[dict[str, Any]], refused: list[dict[str, Any]],
@@ -94,6 +103,15 @@ def result_line(shown: list[dict[str, Any]], refused: list[dict[str, Any]], pend
     if refused:
         return f"Не применено: {refused[0]['label']}: {refused[0]['reason']}"
     return "Записано"
+
+
+def applied_line(action: dict[str, Any]) -> str:
+    """Строка итога строки «сразу» по её записи: что легло на карточку, что ждёт модели или почему не применено."""
+    details = action.get("details") or {}
+    shown = [_change(index, change) for index, change in enumerate(details.get("changes") or [])]
+    pending = [{"part": one.get("part"), "label": PART_LABELS.get(one.get("part"), one.get("part"))}
+               for one in details.get("pending") or []]
+    return result_line(shown, list(details.get("refused") or []), pending)
 
 
 def _change(index: int, change: dict[str, Any]) -> dict[str, Any]:

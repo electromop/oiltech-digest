@@ -6,8 +6,9 @@
 релевантно» и «Низкая ценность / шум» убирают в «Убрано людьми», «Не тот блок» меняет категорию, «Дубль» с номером
 склеивает с раньше поступившей карточкой, поле «Атрибуты сигнала» меняет атрибут; заголовок и суть подгоняет «Суть и
 перевод», «Оценка завышена» пересчитывает баллы, атрибуты из рекомендаций переносит агент ОС. Отметка остальных
-участников только записывается: её видно блоком на карточке, а карточку она не меняет. Положительная оценка карточку не
-двигает: место и «Решение платформы» по баллу платформы.
+участников карточку не меняет: её видно блоком на карточке, а то, что она поменяла бы, ждёт решения администратора
+правкой участника (participant_edits). Положительная оценка карточку не двигает: место и «Решение платформы» по баллу
+платформы.
 
 Старая память агента (signal_agent_memory) отметкой не пишется и агентами не читается (#188): её читатель, судья прежней
 цепочки радара, снят 08.11, а словарь замен, который разбор «Рекомендаций AI-агенту» заводил из каждой стрелки «А → Б»,
@@ -49,13 +50,15 @@ NOT_RECATEGORIZED = ("«Не тот блок» сразу меняет кате�
 def record_feedback(fields: dict[str, Any], *, user_id: int | None, author: str | None,
                     applies: bool) -> dict[str, Any]:
     """Записать отметку ОС одним путём для любой карточки. applies: у отметки есть право на действия (отметка
-    администратора); без него отметка только записывается, её правки и атрибуты лежат в её блоке.
+    администратора); без него отметка карточку не меняет: её правки и атрибуты лежат в её блоке, а то, что она
+    поменяла бы, ждёт решения администратора правкой участника.
 
     У администратора (ОС v2) поле формы задаёт действие сразу (feedback_marks): уборка, категория, склейка,
     атрибуты кодом; подгонка текста, пересчёт по «Оценка завышена» и перенос атрибутов из рекомендаций задачами моделей.
     Возвращает номер записи журнала, applied и итог действий: recategorized или recategorize_refused, merged и
     merge_refused, removed и remove_refused, attributes (сколько атрибутов легло), pending (что ждёт модели), refused
-    (что не применено и почему). ValueError: пустая отметка, поле атрибутов не по форме или нет карточки."""
+    (что не применено и почему); у отметки участника: participant_edit (номер, статус и поля правки), если она что-то
+    поменяла бы. ValueError: пустая отметка, поле атрибутов не по форме или нет карточки."""
     from oiltech_digest import feedback_attributes
 
     comment = str(fields.get("comment") or "").strip()
@@ -94,13 +97,19 @@ def record_feedback(fields: dict[str, Any], *, user_id: int | None, author: str 
     )
     repository.attach_feedback_to_signal_training_examples(event_id, signal_id=signal_id)
     result: dict[str, Any] = {"event_id": event_id, "applied": applies}
+    mark = {"verdict": verdict, "reason": reason, "comment": comment, "corrected_title": corrected_title,
+            "corrected_thesis": corrected_thesis, "duplicate_of": duplicate_of, "attributes": attributes}
     if acts:
         from oiltech_digest import feedback_marks
 
-        result.update(feedback_marks.apply(event_id, int(signal_id), {
-            "verdict": verdict, "reason": reason, "comment": comment, "corrected_title": corrected_title,
-            "corrected_thesis": corrected_thesis, "duplicate_of": duplicate_of, "attributes": attributes,
-        }, author=author, user_id=user_id))
+        result.update(feedback_marks.apply(event_id, int(signal_id), mark, author=author, user_id=user_id))
+    elif signal_id is not None:
+        # Отметка участника: что она поменяла бы, ждёт решения администратора правкой участника.
+        from oiltech_digest import participant_edits
+
+        edit = participant_edits.record(event_id, int(signal_id), mark, author=author, user_id=user_id)
+        if edit is not None:
+            result["participant_edit"] = edit
     return result
 
 

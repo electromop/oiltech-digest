@@ -1764,7 +1764,8 @@ _FEEDBACK_IS_BLOCK_SQL = (
 # комментарий), чужие не перезаписываются; показываются списком, на отбор и показ не влияют. Автор: почта
 # учётки (другого имени у неё нет); у оценки автора материала коллеги (#131) учётки нет: его имя в Telegram. У
 # отметки участника без прав администратора (#188) её неприменённые правки и «Дубль»: proposed_title,
-# proposed_thesis, duplicate_of_signal_id; applied: применены ли явные действия отметки.
+# proposed_thesis, duplicate_of_signal_id; applied: применены ли явные действия отметки; edit_status (ОС v2): что
+# стало с правкой участника по этой отметке (ждёт администратора, принято, отклонено, устарело).
 _FEEDBACK_BLOCKS_SQL = f"""(
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
            'id', sfe.id, 'author', COALESCE(u.email, sfe.author), 'verdict', NULLIF(sfe.verdict, ''),
@@ -1773,6 +1774,8 @@ _FEEDBACK_BLOCKS_SQL = f"""(
            'proposed_thesis', CASE WHEN NOT sfe.applied THEN NULLIF(btrim(sfe.corrected_thesis), '') END,
            'duplicate_of_signal_id', CASE WHEN NOT sfe.applied THEN sfe.duplicate_of_signal_id END,
            'proposed_attributes', CASE WHEN NOT sfe.applied THEN sfe.attributes_json END,
+           'edit_status', (SELECT pe.status FROM feedback_actions pe WHERE pe.kind = 'participant_edit'
+                             AND pe.event_ids @> ARRAY[sfe.id] ORDER BY pe.id DESC LIMIT 1),
            'applied', sfe.applied, 'created_at', sfe.created_at) ORDER BY sfe.created_at, sfe.id),
          '[]'::jsonb)
   FROM signal_feedback_events sfe

@@ -41,10 +41,11 @@ MAX_ATTEMPTS = 2
 
 
 def apply(event_id: int, signal_id: int, mark: dict[str, Any], *, author: str | None,
-          user_id: int | None) -> dict[str, Any]:
+          user_id: int | None, parent_id: int | None = None, origin: dict[str, Any] | None = None) -> dict[str, Any]:
     """Отметка администратора: действия кодом сразу и задачи моделям; строка «сразу» журнала ОС с тем, что применено,
     что нет и почему, что ждёт модели. Итог для ответа формы: прежние ключи явных действий (recategorized, merged,
-    removed и их отказы), attributes (сколько атрибутов легло), pending (что ждёт модели), refused."""
+    removed и их отказы), attributes (сколько атрибутов легло), pending (что ждёт модели), refused. Принятая
+    администратором правка участника идёт этим же путём: parent_id: правка, origin: чья она (в строке «сразу»)."""
     outcome: dict[str, Any] = {}
     changes: list[dict[str, Any]] = []
     refused: list[dict[str, Any]] = []
@@ -101,10 +102,11 @@ def apply(event_id: int, signal_id: int, mark: dict[str, Any], *, author: str | 
     if not (changes or refused or pending):
         return outcome
     agents = {_agent_of(one.get("field")) for one in [*changes, *refused]} | {PART_AGENTS[one["part"]] for one in pending}
-    details = {"changes": changes, "refused": refused, **({"pending": pending} if pending else {})}
+    details = {"changes": changes, "refused": refused, **({"pending": pending} if pending else {}),
+               **({"origin": origin} if origin else {})}
     outcome["action_id"] = feedback_store.create_action(
-        IMMEDIATE, DONE, signal_id=signal_id, event_ids=[event_id], agents=[one for one in agents if one],
-        details=details, author=author, user_id=user_id)
+        IMMEDIATE, DONE, signal_id=signal_id, parent_id=parent_id, event_ids=[event_id],
+        agents=[one for one in agents if one], details=details, author=author, user_id=user_id)
     if pending:
         try:
             queue(signal_id)
