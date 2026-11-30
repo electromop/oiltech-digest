@@ -16,7 +16,7 @@ from oiltech_digest import cli, feed_window
 from oiltech_digest.db import connection
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk
-from tests.os_journal_support import business, cards, settings
+from tests.os_journal_support import business, card, cards, settings
 from tests.os_v2_support import applied_entry, mark, marks_contour  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 
@@ -215,3 +215,37 @@ def test_participant_marks_with_an_edit_live_in_their_tab_and_not_in_the_history
     keys = [row["key"] for row in _page(admin, tab="history")["entries"]]
 
     assert (f"mark:{rating['event_id']}" in keys, f"mark:{with_edit['event_id']}" in keys) == (True, False)
+
+
+def test_accepted_participant_edits_enter_the_os_reference_of_their_agent_and_others_do_not(issue, marks_contour):
+    """Эталон ОС автопроверки: принятая правка участника по правилам своего агента, как согласованное улучшение;
+    отклонённая и ждущая в эталон не входят."""
+    from oiltech_digest.db import rule_check_rows
+
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    removed, regional, early, late = business(a["hi"]), business(a["mid"], region="Россия"), business(
+        a["low"]), business(a["unscored"])
+    scored = business(a["nodate"], score=81, score_band="strong", score_profile="business",
+                      scores_recipe={"agent": "signal_scores"})
+    dismissed, waiting = business(a["aug"]), card(issue["s"]["sep"], category="technology", region="Россия")
+    mark(colleague, removed, verdict="wrong_domain", reason="Не про нефтесервис")
+    mark(colleague, regional, attributes={"region": "Европа"},
+         corrected_title="Сервисная компания взяла контракт на ремонт скважин")
+    mark(colleague, late, verdict="merge_duplicate", duplicate_of_signal_id=early)
+    mark(colleague, scored, verdict="overrated", reason="Масштаб скромный")
+    mark(colleague, dismissed, verdict="wrong_domain", reason="Не про нефтесервис")
+    mark(colleague, waiting, attributes={"region": "Европа"})
+    edits = {row["signal_id"]: row["id"] for row in _proposed(admin)}
+    for signal_id in (removed, regional, late, scored):
+        assert _decide(admin, edits[signal_id], "approve").status_code == 200
+    assert _decide(admin, edits[dismissed], "dismiss").status_code == 200
+
+    otbor = {row["signal_id"]: row["expected"] for row in rule_check_rows.otbor_rows(["decision"], None, 100,
+                                                                                    reasons={})}
+    assert otbor == {removed: "reject"}
+    assert {row["signal_id"]: row["expected"] for row in rule_check_rows.scores_rows(None, 100)} == {scored: "useful"}
+    fields = {row["signal_id"]: row["expected"] for row in rule_check_rows.card_rows(["region"], None, 100)}
+    assert fields == {regional: {"region": "Европа"}}
+    assert [row["pair"] for row in rule_check_rows.dedup_rows(100)] == [sorted([early, late])]
+    summary = {row["signal_id"]: row["expected"] for row in rule_check_rows.summary_rows(["title"], None, 100)}
+    assert summary == {regional: "Сервисная компания взяла контракт на ремонт скважин"}
