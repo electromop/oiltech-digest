@@ -61,7 +61,8 @@ def record_feedback(fields: dict[str, Any], *, user_id: int | None, author: str 
     Возвращает номер записи журнала, applied и итог действий: recategorized или recategorize_refused, merged и
     merge_refused, removed и remove_refused, attributes (сколько атрибутов легло), pending (что ждёт модели), refused
     (что не применено и почему); у отметки участника: participant_edit (номер, статус и поля правки), если она что-то
-    поменяла бы. ValueError: пустая отметка, поле атрибутов не по форме или нет карточки."""
+    поменяла бы, или edit_refused: почему правки нет (карточка в выпуске закрытого месяца). ValueError: пустая отметка,
+    поле атрибутов не по форме или нет карточки."""
     from oiltech_digest import feedback_attributes
 
     comment = str(fields.get("comment") or "").strip()
@@ -116,7 +117,9 @@ def record_feedback(fields: dict[str, Any], *, user_id: int | None, author: str 
         except Exception:  # noqa: BLE001 - отметка сохранена, правка заводится отдельно
             logger.exception("participant_edit_record_failed event=%s signal=%s", event_id, signal_id)
             edit = None
-        if edit is not None:
+        if edit is not None and edit.get("refused"):
+            result["edit_refused"] = edit["refused"]
+        elif edit is not None:
             result["participant_edit"] = edit
     return result
 

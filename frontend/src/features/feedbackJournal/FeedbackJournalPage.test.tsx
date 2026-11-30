@@ -365,8 +365,7 @@ describe("правки участников и отклики потребите
   });
 
   it("принятая правка участника в «Применено автоматически» называет, чья она", async () => {
-    serveJournal({ applied: [{ ...removal, accepted_from: { edit_id: 41, author: "colleague@example.test",
-      role_label: "участник" } }] });
+    serveJournal({ applied: [{ ...removal, accepted_from: { edit_id: 41, author: "colleague@example.test" } }] });
     renderJournal(true);
 
     const row = await screen.findByRole("article", { name: "Контракт на бурение 40 скважин" });

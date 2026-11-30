@@ -63,6 +63,14 @@ def _accepted_edit_sql(*fields: str) -> str:
             f" WHERE item->>'field' IN ({listed})))")
 
 
+# Подогнанный по отметке текст отменили из журнала: отметка в эталон «Сути» не идёт (отмена гасит запись подгонки,
+# а не саму отметку).
+_FIT_UNDONE_SQL = (f"EXISTS (SELECT 1 FROM feedback_actions fit CROSS JOIN LATERAL"
+                   f" jsonb_array_elements(COALESCE(fit.details->'changes', '[]'::jsonb)) change"
+                   f" WHERE fit.kind = '{IMMEDIATE}' AND fit.event_ids @> ARRAY[sfe.id]"
+                   f" AND change->>'field' = 'correction' AND change ? 'undone_at')")
+
+
 def _reference_mark_sql(*fields: str) -> str:
     """Отметка в эталоне ОС: администратора или участника с принятой правкой этих полей."""
     return f"({_ADMIN_SQL} OR {_accepted_edit_sql(*fields)})"
@@ -236,7 +244,8 @@ def scores_rows(category: str | None, limit: int) -> list[dict[str, Any]]:
 
 
 def card_rows(steps: list[str], category: str | None, limit: int) -> list[dict[str, Any]]:
-    """Поля «Карточки» против согласованных улучшений карточки и принятых правок участников (неотменённых)."""
+    """Поля «Карточки» против согласованных улучшений карточки, значений администратора (поле «Атрибуты сигнала» и
+    перенос из рекомендаций) и принятых правок участников, неотменённых; по полю карточки последнее."""
     from oiltech_digest import signal_card
     from oiltech_digest.signal_card_pack import load_dictionaries
 
@@ -248,12 +257,12 @@ def card_rows(steps: list[str], category: str | None, limit: int) -> list[dict[s
         f"""
         SELECT fa.id AS action_id, fa.signal_id, fa.created_at AS at, change, s.card_recipe, s.signal_category,
                COALESCE(s.title_ru, s.title) AS label
-        FROM feedback_actions fa JOIN feedback_actions p ON p.id = fa.parent_id
+        FROM feedback_actions fa LEFT JOIN feedback_actions p ON p.id = fa.parent_id
         JOIN signals s ON s.id = fa.signal_id
         CROSS JOIN LATERAL jsonb_array_elements(fa.details->'changes') change
         WHERE ((fa.kind = '{APPLIED}' AND fa.status = '{APPLIED_STATUS}' AND p.kind = '{PROPOSAL}')
-               OR (fa.kind = '{IMMEDIATE}' AND fa.status = '{DONE}' AND p.kind = '{PARTICIPANT_EDIT}'
-                   AND p.status = '{APPROVED}'))
+               OR (fa.kind = '{IMMEDIATE}' AND fa.status = '{DONE}'
+                   AND (p.id IS NULL OR (p.kind = '{PARTICIPANT_EDIT}' AND p.status = '{APPROVED}'))))
           AND change->>'field' = ANY(%s) AND NOT change ? 'undone_at' AND s.merged_into_signal_id IS NULL
         ORDER BY fa.created_at DESC, fa.id DESC
         """, (fields,))
@@ -332,7 +341,7 @@ def summary_rows(steps: list[str], category: str | None, limit: int) -> list[dic
         JOIN signals s ON s.id = sfe.signal_id
         WHERE ((sfe.applied AND {_ADMIN_SQL}) OR {_accepted_edit_sql("title", "summary")})
           AND sfe.correction_undone_at IS NULL AND s.merged_into_signal_id IS NULL
-          AND sfe.event_type <> 'text_fit'
+          AND sfe.event_type <> 'text_fit' AND NOT {_FIT_UNDONE_SQL}
           AND (btrim(COALESCE(sfe.corrected_title, '')) <> '' OR btrim(COALESCE(sfe.corrected_thesis, '')) <> '')
         ORDER BY sfe.created_at DESC, sfe.id DESC
         LIMIT %s

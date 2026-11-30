@@ -45,35 +45,39 @@ def entries(*, is_admin: bool, since: Any, until: Any, showcase: str | None, age
 
 def entry(row: dict[str, Any], *, is_admin: bool) -> dict[str, Any]:
     details = row["details"] or {}
-    changes = list(details.get("changes") or [])
-    refused = [dict(one) for one in details.get("refused") or []]
-    pending = [{"part": one.get("part"), "label": PART_LABELS.get(one.get("part"), one.get("part"))}
-               for one in details.get("pending") or []]
-    status = status_of(row["status"], changes, refused, pending)
-    shown = [_change(index, change) for index, change in enumerate(changes)]
+    shown, refused, pending = _parts(details)
+    status = status_of(row["status"], details.get("changes") or [], refused, pending)
     undo = ([{"change": one["change"], "label": one["undo_label"]} for one in shown if not one["undone"]]
             if is_admin and row["status"] == DONE else [])
     return {
         "key": f"action:{row['id']}", "kind": "immediate", "tab": "applied", "id": int(row["id"]),
-        "at": _iso(row["created_at"]), "author": row["author"], "role": row.get("author_role"),
+        "at": iso(row["created_at"]), "author": row["author"], "role": row.get("author_role"),
         "role_label": feedback_describe.role_label(row.get("author_role")), "signal_id": row["signal_id"],
         "signal_title": row["signal_title"], "showcase": row["showcase"], "agents": list(row["agents"] or []),
         "event_id": row.get("mark_id"), "verdict": row.get("verdict"), "status": status,
         "status_label": STATUS_LABELS[status], "result": result_line(shown, refused, pending),
         "changes": shown, "refused": refused, "pending": pending, "undo": undo,
-        "details": _details(row), "action_id": int(row["id"]), "accepted_from": _accepted_from(details),
+        "details": mark_texts(row), "action_id": int(row["id"]), "accepted_from": _accepted_from(details),
         # Путь у этой строки не нужен: его заменяет строка итога (разбор интерфейса строки журнала).
         "path": [], "can_undo": bool(undo),
     }
 
 
+def _parts(details: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Изменения строки «сразу» словами, отказы и части, ждущие модели."""
+    shown = [_change(index, change) for index, change in enumerate(details.get("changes") or [])]
+    refused = [dict(one) for one in details.get("refused") or []]
+    pending = [{"part": one.get("part"), "label": PART_LABELS.get(one.get("part"), one.get("part"))}
+               for one in details.get("pending") or []]
+    return shown, refused, pending
+
+
 def _accepted_from(details: dict[str, Any]) -> dict[str, Any] | None:
-    """Строка «сразу» принятой правки участника: чья правка (номер, автор, роль словами)."""
+    """Строка «сразу» принятой правки участника: чья правка (номер и автор)."""
     origin = details.get("origin") or {}
     if not origin.get("edit_id"):
         return None
-    return {"edit_id": int(origin["edit_id"]), "author": origin.get("author"),
-            "role_label": feedback_describe.role_label(origin.get("role") or "user")}
+    return {"edit_id": int(origin["edit_id"]), "author": origin.get("author")}
 
 
 def status_of(action_status: str, changes: list[dict[str, Any]], refused: list[dict[str, Any]],
@@ -105,13 +109,35 @@ def result_line(shown: list[dict[str, Any]], refused: list[dict[str, Any]], pend
     return "Записано"
 
 
-def applied_line(action: dict[str, Any]) -> str:
-    """Строка итога строки «сразу» по её записи: что легло на карточку, что ждёт модели или почему не применено."""
+def outcome(action: dict[str, Any]) -> tuple[str, str]:
+    """Что вышло у строки «сразу» по её записи: статус (применено, ждёт агента, не применено, отменено, записано) и
+    строка итога."""
     details = action.get("details") or {}
-    shown = [_change(index, change) for index, change in enumerate(details.get("changes") or [])]
-    pending = [{"part": one.get("part"), "label": PART_LABELS.get(one.get("part"), one.get("part"))}
-               for one in details.get("pending") or []]
-    return result_line(shown, list(details.get("refused") or []), pending)
+    shown, refused, pending = _parts(details)
+    return (status_of(action["status"], details.get("changes") or [], refused, pending),
+            result_line(shown, refused, pending))
+
+
+def touched_fields(details: dict[str, Any]) -> set[str]:
+    """Поля карточки, которые задела строка журнала: изменения и отмены по полю (правка текста: заголовок и суть,
+    «Вернуть»: уборка и категория), части, ждущие модели; смена категории задевает и баллы."""
+    fields: set[str] = set()
+    for change in [*(details.get("changes") or []), *(details.get("undone") or [])]:
+        field = change.get("field")
+        if field == "correction":
+            fields |= {name for name in ("title", "summary") if change.get(name)}
+        elif field == "returned":
+            fields |= {"removed", "signal_category"}
+        elif field:
+            fields.add(str(field))
+    for part in details.get("pending") or []:
+        if part.get("part") == "fit":
+            fields |= set(part.get("fields") or [])
+        elif part.get("part") == "scores":
+            fields.add("scores")
+    if "signal_category" in fields:
+        fields.add("scores")
+    return fields
 
 
 def _change(index: int, change: dict[str, Any]) -> dict[str, Any]:
@@ -125,11 +151,11 @@ def _change(index: int, change: dict[str, Any]) -> dict[str, Any]:
     return shown
 
 
-def _details(row: dict[str, Any]) -> dict[str, Any]:
+def mark_texts(row: dict[str, Any]) -> dict[str, Any]:
     """Тексты отметки (на экране свёрнуты под «Обоснование и рекомендации»)."""
     return {key: row.get(key) for key in ("reason", "comment", "corrected_title", "corrected_thesis",
                                           "duplicate_of_signal_id", "attributes_json") if row.get(key)}
 
 
-def _iso(value: Any) -> str | None:
+def iso(value: Any) -> str | None:
     return value.isoformat() if hasattr(value, "isoformat") else value

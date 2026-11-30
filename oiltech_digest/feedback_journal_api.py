@@ -32,12 +32,12 @@ def _reader(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
     return user
 
 
-def tab_open_to(user: dict[str, Any], values: dict[str, Any] | None = None) -> bool:
+def tab_open_to(user: dict[str, Any]) -> bool:
     """Открыта ли учётке вкладка «Обратная связь»: администратору всегда, участнику, пока её не закрыла настройка
-    контура «Кто видит вкладку». values: уже прочитанные настройки контура."""
+    контура «Кто видит вкладку»."""
     if _is_admin(user):
         return True
-    return (values if values is not None else feedback_settings.current())["tab_visible_to"] != "admin"
+    return feedback_settings.current()["tab_visible_to"] != "admin"
 
 
 def _is_admin(user: dict[str, Any]) -> bool:
@@ -52,7 +52,7 @@ def feedback_journal_entries(
     author: str | None = Query(None, max_length=200),
     signal_id: int | None = Query(None, ge=1),
     kind: str | None = Query(None, max_length=30),
-    tab: str | None = Query(None, pattern="^(applied|proposed|consumer|rules|history)$"),
+    tab: str | None = Query(None, pattern=f"^({'|'.join(feedback_journal.TABS)})$"),
     reaction: str | None = Query(None, pattern=f"^({'|'.join(NEGATIVE)})$"),
     week: str | None = Query(None, max_length=10),
     q: str | None = Query(None, max_length=200),

@@ -21,18 +21,18 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
 from oiltech_digest.db import connection, feedback_store
-from oiltech_digest.db.feedback_journal_store import SHOWCASE_SQL, _card_clauses
+from oiltech_digest.db.feedback_journal_store import _TITLE_SQL, SHOWCASE_SQL, _card_clauses
 from oiltech_digest.db.feedback_store import (APPLIED, DECISION, IMMEDIATE, PARTICIPANT_EDIT, PENDING, PROPOSAL,
                                               UNDO)
 
-_TITLE_SQL = "COALESCE(s.title_ru, s.title)"
 # Автор правки: почта учётки участника (другого имени у неё нет), как у отметок в журнале.
 _AUTHOR_SQL = "COALESCE(u.email, fa.author)"
 _MARK_COLUMNS = ("sfe.verdict, sfe.reason, sfe.comment, sfe.corrected_title, sfe.corrected_thesis,"
                  " sfe.duplicate_of_signal_id, sfe.attributes_json, sfe.created_at AS mark_at")
 
 
-def claim(edit_id: int, status: str, *, author: str | None, user_id: int | None) -> dict[str, Any] | None:
+def record_decision(edit_id: int, status: str, *, author: str | None,
+                    user_id: int | None) -> dict[str, Any] | None:
     """Решение администратора: правка из «ждёт» в новый статус и строка решения под ней, одной транзакцией. None:
     правки нет или она уже не ждёт (второе нажатие не решает дважды)."""
     with connection.get_connection() as conn:
@@ -48,7 +48,7 @@ def claim(edit_id: int, status: str, *, author: str | None, user_id: int | None)
     return row
 
 
-def release(edit_id: int) -> None:
+def reopen(edit_id: int) -> None:
     """Применить принятую правку не вышло (сбой): правка снова ждёт решения, строка решения снята."""
     with connection.get_connection() as conn:
         conn.execute(f"DELETE FROM feedback_actions WHERE parent_id = %s AND kind = '{DECISION}'", (int(edit_id),))
@@ -84,11 +84,15 @@ def authors() -> list[str]:
 def rows(*, since: datetime | None, until: datetime | None, showcase: str | None, agent: str | None,
          signal_id: int | None, q: str | None, status: str | None, author: str | None, limit: int,
          offset: int = 0) -> list[dict[str, Any]]:
-    """Правки участников по фильтрам вкладки, новые сверху: с полями отметки и ролью автора."""
+    """Правки участников по фильтрам вкладки, новые сверху: с полями отметки и ролью автора. Ждущая решения правка видна
+    при любой неделе (её число стоит на вкладке, без решения она устареет), неделя отбирает решённые."""
     params: dict[str, Any] = {"limit": int(limit), "offset": int(offset)}
     clauses = [f"fa.kind = '{PARTICIPANT_EDIT}'",
-               *_card_clauses("fa.created_at", since=since, until=until, showcase=showcase, signal_id=signal_id, q=q,
+               *_card_clauses("fa.created_at", since=None, until=None, showcase=showcase, signal_id=signal_id, q=q,
                               params=params, signal_column="fa.signal_id")]
+    if since is not None and until is not None:
+        clauses.append(f"(fa.status = '{PENDING}' OR (fa.created_at >= %(since)s AND fa.created_at < %(until)s))")
+        params.update(since=since, until=until)
     if agent:
         clauses.append("%(agent)s = ANY(fa.agents)")
         params["agent"] = agent

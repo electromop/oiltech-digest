@@ -2,11 +2,12 @@
 решённые.
 
 Строка: заголовок карточки, кто (роль и имя участника) и когда, витрина; одна строка итога: что правка предлагает рядом
-с тем, что на карточке сейчас («Регион: Россия → Европа», «Убрать (шум)»), у решённой: что вышло («Принято: Убрано
-(шум)»); у поля пометка «поле уже менял администратор», если после отметки участника администратор менял это поле (своей
-отметкой, принятой правкой, согласованным улучшением, отменой, «Вернуть»). Обоснование и рекомендации свёрнуты. Статус:
-ждёт администратора, принято, отклонено, устарело. Кнопки «Принять» и «Отклонить» только у ждущей и только
-администратору. Путь (предложено, решение, применено) только где шагов больше двух.
+с тем, что на карточке сейчас («Регион: Россия → Европа», «Пересчитать баллы: оценка завышена (сейчас 81, сильный)»),
+у решённой: что вышло («Принято: Убрано (шум)»); у поля пометка «поле уже менял администратор», если после отметки
+участника администратор менял это поле (своей отметкой, принятой правкой, согласованным улучшением, отменой,
+«Вернуть»). Обоснование и рекомендации свёрнуты. Статус: ждёт администратора, принято, отклонено, устарело. Кнопки
+«Принять» и «Отклонить» только у ждущей и только администратору. Путь (предложено, решение, итог) только где шагов
+больше двух.
 """
 
 from __future__ import annotations
@@ -16,8 +17,11 @@ from typing import Any
 
 from oiltech_digest import feedback_attributes, feedback_describe, feedback_journal_applied
 from oiltech_digest.db import feedback_store, participant_edits_store
-from oiltech_digest.db.feedback_store import APPROVED, DECISION, DISMISSED, IMMEDIATE, PENDING, STALE
-from oiltech_digest.participant_edits import KIND, STATUS_LABELS
+from oiltech_digest.db.feedback_store import APPROVED, DECISION, DISMISSED, IMMEDIATE, PARTICIPANT_EDIT, PENDING, STALE
+from oiltech_digest.feedback_attributes import ATTRIBUTES
+from oiltech_digest.feedback_changes import FIELDS
+from oiltech_digest.participant_edits import STATUS_LABELS
+from oiltech_digest.signal_scoring import BAND_LABELS
 
 _TEXT_PREVIEW = 120
 _RESULT_ITEMS = 2
@@ -45,13 +49,14 @@ def entry(row: dict[str, Any], *, card: dict[str, Any] | None, touched: set[str]
     applied = next((step for step in steps if step["kind"] == IMMEDIATE), None)
     decision = next((step for step in steps if step["kind"] == DECISION), None)
     return {
-        "key": f"action:{row['id']}", "kind": KIND, "tab": "proposed", "id": int(row["id"]),
-        "at": _iso(row["created_at"]), "author": row["author_name"], "role": row.get("author_role"),
-        "role_label": feedback_describe.role_label(row.get("author_role") or "user"), "signal_id": row["signal_id"],
-        "signal_title": row["signal_title"], "showcase": row["showcase"], "agents": list(row["agents"] or []),
-        "event_id": row.get("mark_id"), "verdict": row.get("verdict"), "status": status,
-        "status_label": STATUS_LABELS.get(status, status), "result": _result(status, items, applied, details),
-        "changes": items, "refused": list(details.get("refused") or []), "details": _details(row),
+        "key": f"action:{row['id']}", "kind": PARTICIPANT_EDIT, "tab": "proposed", "id": int(row["id"]),
+        "at": feedback_journal_applied.iso(row["created_at"]), "author": row["author_name"],
+        "role": row.get("author_role"), "role_label": feedback_describe.role_label(row.get("author_role") or "user"),
+        "signal_id": row["signal_id"], "signal_title": row["signal_title"], "showcase": row["showcase"],
+        "agents": list(row["agents"] or []), "event_id": row.get("mark_id"), "verdict": row.get("verdict"),
+        "status": status, "status_label": STATUS_LABELS.get(status, status),
+        "result": _result(status, items, applied, details), "changes": items,
+        "refused": list(details.get("refused") or []), "details": feedback_journal_applied.mark_texts(row),
         "path": _path(row, decision, applied), "action_id": int(applied["id"]) if applied else None,
         "can_decide": is_admin and status == PENDING,
     }
@@ -61,38 +66,50 @@ def _item(item: dict[str, Any], card: dict[str, Any] | None, ctx: dict[str, Any]
           touched: set[str]) -> dict[str, Any]:
     """Поле правки словами: что предлагает и, у ждущей, что на карточке сейчас; пометка «поле уже менял
     администратор»."""
-    from oiltech_digest.feedback_changes import FIELDS
-
     field = str(item["field"])
     spec = FIELDS[field]
     shown = {"field": field, "label": spec.label, "admin_changed": field in touched}
-    if field == "removed":
-        cause = feedback_describe.REMOVAL_CAUSE_RU.get(item.get("cause") or "")
-        return {**shown, "text": f"Убрать ({cause})" if cause else "Убрать в «Убрано людьми»"}
-    if field == "signal_category":
-        current = (card or {}).get("signal_category")
-        other = {"business": "technology", "technology": "business"}.get(current or "")
-        if card is None or other is None:
-            return {**shown, "text": "Не тот блок: сменить категорию"}
-        before, after = feedback_describe.CATEGORY_RU[current], feedback_describe.CATEGORY_RU[other]
-        return {**shown, "previous": before, "shown": after, "text": f"Категория: {before} → {after}"}
-    if field == "duplicate_of":
-        return {**shown, "text": f"Склеить с №{int(item['named'])}"}
-    if field == "scores":
-        return {**shown, "text": "Пересчитать баллы: оценка завышена"}
     if field in ("title", "summary"):
         text = str(item.get("text") or "")
         current = None if card is None else ((card.get("title_ru") or card.get("title")) if field == "title"
                                              else card.get("summary"))
         return {**shown, "shown": text, "previous": current, "text": f"{spec.label}: {_cut(text)}"}
-    return {**shown, **_attribute(field, str(item.get("raw") or ""), card, ctx)}
+    if field in ATTRIBUTES:
+        return {**shown, **_attribute(field, str(item.get("raw") or ""), card, ctx)}
+    return {**shown, **_action(field, item, card or {})}
+
+
+def _action(field: str, item: dict[str, Any], card: dict[str, Any]) -> dict[str, Any]:
+    """Уборка, категория, склейка, пересчёт: что правка предлагает и, у ждущей (card не пуст), что сейчас."""
+    if field == "removed":
+        cause = feedback_describe.REMOVAL_CAUSE_RU.get(item.get("cause") or "")
+        text = f"Убрать ({cause})" if cause else "Убрать в «Убрано людьми»"
+        gone = bool(card.get("human_removal"))
+        return {"previous": "в «Убрано людьми»" if gone else ("в витрине" if card else None),
+                "text": text + (" (уже в «Убрано людьми»)" if gone else "")}
+    if field == "signal_category":
+        target, current = item.get("to"), card.get("signal_category")
+        if not target:
+            return {"text": "Не тот блок: сменить категорию"}
+        after = feedback_describe.CATEGORY_RU.get(target, target)
+        if current == target:
+            return {"previous": after, "shown": after, "text": f"Категория: {after} (на карточке уже так)"}
+        if not card:
+            return {"shown": after, "text": f"Категория: {after}"}
+        before = feedback_describe.CATEGORY_RU.get(current or "", current or "без категории")
+        return {"previous": before, "shown": after, "text": f"Категория: {before} → {after}"}
+    if field == "duplicate_of":
+        root = card.get("merged_into_signal_id")
+        return {"previous": f"склеена с №{root}" if root else ("своя карточка" if card else None),
+                "text": f"Склеить с №{int(item['named'])}" + (f" (карточка уже склеена с №{root})" if root else "")}
+    band = BAND_LABELS.get(card.get("score_band") or "")
+    now = f"{feedback_describe.score_text(card.get('score'))}, {band}" if band else None
+    return {"previous": now, "text": "Пересчитать баллы: оценка завышена" + (f" (сейчас {now})" if now else "")}
 
 
 def _attribute(field: str, raw: str, card: dict[str, Any] | None, ctx: dict[str, Any]) -> dict[str, Any]:
     """Атрибут правки: «Регион: Россия → Европа» у ждущей (значение по справочнику против нынешнего на карточке),
     иначе значение, как его записал участник."""
-    from oiltech_digest.feedback_changes import FIELDS
-
     label = FIELDS[field].label
     if card is None:
         return {"shown": raw, "text": f"{label}: {raw}"}
@@ -114,7 +131,12 @@ def _result(status: str, items: list[dict[str, Any]], applied: dict[str, Any] | 
     proposed = "; ".join(texts[:_RESULT_ITEMS]) + (f" и ещё {len(texts) - _RESULT_ITEMS}"
                                                     if len(texts) > _RESULT_ITEMS else "")
     if status == APPROVED:
-        return "Принято" + _outcome(applied)
+        if applied is None:
+            return "Принято: на карточке уже так, менять нечего"
+        state, line = feedback_journal_applied.outcome(applied)
+        if state in ("pending", "refused"):
+            return "Принято, " + line[:1].lower() + line[1:]
+        return ("Принято, затем отменено: " if state == "undone" else "Принято: ") + line
     if status == DISMISSED:
         return f"Отклонено, карточка без изменений: {proposed}"
     if status == STALE:
@@ -122,29 +144,14 @@ def _result(status: str, items: list[dict[str, Any]], applied: dict[str, Any] | 
     return proposed
 
 
-def _outcome(applied: dict[str, Any] | None) -> str:
-    """Что вышло у принятой правки, по её строке «сразу»: легло, ждёт модели, не применено или отменено потом."""
-    if applied is None:
-        return ": на карточке уже так, менять нечего"
-    details = applied["details"] or {}
-    line = feedback_journal_applied.applied_line(applied)
-    state = feedback_journal_applied.status_of(applied["status"], details.get("changes") or [],
-                                               details.get("refused") or [], details.get("pending") or [])
-    if state in ("pending", "refused"):
-        return ", " + line[:1].lower() + line[1:]
-    if state == "undone":
-        return ", затем отменено: " + line
-    return ": " + line
-
-
 def _path(row: dict[str, Any], decision: dict[str, Any] | None, applied: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """Путь правки: предложено, решение администратора, что применено; показывается, где шагов больше двух."""
+    """Путь правки: предложено, решение администратора, итог; показывается, где шагов больше двух."""
     path = [_step(f"Предложено отметкой участника №{row.get('mark_id')}", row["created_at"], row["author_name"])]
     if decision is not None:
         path.append(_step(STATUS_LABELS.get(decision["status"], decision["status"]).capitalize() + " администратором",
                           decision["created_at"], decision["author"]))
     if applied is not None:
-        path.append(_step("Итог: " + feedback_journal_applied.applied_line(applied), applied["created_at"], None))
+        path.append(_step("Итог: " + feedback_journal_applied.outcome(applied)[1], applied["created_at"], None))
     return path if len(path) > 2 else []
 
 
@@ -160,41 +167,12 @@ def admin_touched(rows: list[dict[str, Any]]) -> dict[int, set[str]]:
         moment = row["mark_at"] or row["created_at"]
         for action in actions:
             if action["signal_id"] == row["signal_id"] and action["created_at"] > moment:
-                found[int(row["id"])] |= touched_fields(action["details"] or {})
+                found[int(row["id"])] |= feedback_journal_applied.touched_fields(action["details"] or {})
     return found
 
 
-def touched_fields(details: dict[str, Any]) -> set[str]:
-    """Поля правки, которые задело действие журнала: изменения и отмены по полю, части, ждущие модели."""
-    fields: set[str] = set()
-    for change in [*(details.get("changes") or []), *(details.get("undone") or [])]:
-        field = change.get("field")
-        if field == "correction":
-            fields |= {name for name in ("title", "summary") if change.get(name)}
-        elif field == "returned":
-            fields |= {"removed", "signal_category"}
-        elif field:
-            fields.add(str(field))
-    for part in details.get("pending") or []:
-        if part.get("part") == "fit":
-            fields |= set(part.get("fields") or [])
-        elif part.get("part") == "scores":
-            fields.add("scores")
-    if "signal_category" in fields:
-        fields.add("scores")
-    return fields
-
-
 def _has_attributes(row: dict[str, Any]) -> bool:
-    from oiltech_digest.feedback_attributes import ATTRIBUTES
-
     return any(item.get("field") in ATTRIBUTES for item in (row["details"] or {}).get("items") or [])
-
-
-def _details(row: dict[str, Any]) -> dict[str, Any]:
-    """Тексты отметки участника (на экране свёрнуты под «Обоснование и рекомендации»)."""
-    return {key: row.get(key) for key in ("reason", "comment", "corrected_title", "corrected_thesis",
-                                          "duplicate_of_signal_id", "attributes_json") if row.get(key)}
 
 
 def _cut(text: str) -> str:
@@ -203,8 +181,4 @@ def _cut(text: str) -> str:
 
 
 def _step(label: str, at: Any, author: str | None) -> dict[str, Any]:
-    return {"label": label, "at": _iso(at), "author": author}
-
-
-def _iso(value: Any) -> str | None:
-    return value.isoformat() if hasattr(value, "isoformat") else value
+    return {"label": label, "at": feedback_journal_applied.iso(at), "author": author}

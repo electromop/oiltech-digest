@@ -77,3 +77,20 @@ def test_accepted_overrated_rescores_with_the_participant_reason_and_never_write
     assert "Обоснование эксперта: Масштаб скромный" in call["input"]
     assert cards(analyst)[signal_id]["score"] < 81
     assert applied_entry(admin, signal_id)["result"].startswith("Баллы: 81 → ")
+
+
+def test_undone_fitted_text_of_an_accepted_edit_leaves_the_os_reference(issue, marks_contour, monkeypatch):
+    from oiltech_digest.db import rule_check_rows
+
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    signal_id = business(a["hi"])
+    mark(colleague, signal_id, corrected_title=HUMAN_TITLE)
+    _accept(admin, _edit(admin)["id"])
+    run_marks(monkeypatch, Models(fit={"title": fitted("Контракт на ремонт 40 скважин в Западной Сибири")}))
+    assert [row["expected"] for row in rule_check_rows.summary_rows(["title"], None, 100)] == [HUMAN_TITLE]
+
+    row = applied_entry(admin, signal_id)
+    undone = admin.post(f"/api/feedback-journal/actions/{row['action_id']}/undo", json={"change": 0})
+
+    assert undone.status_code == 200, undone.text
+    assert rule_check_rows.summary_rows(["title"], None, 100) == []

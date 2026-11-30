@@ -38,13 +38,21 @@ type Props = {
   isAdmin?: boolean;
 };
 
-const TABS: Array<{ key: JournalTab; label: string; adminOnly?: boolean }> = [
-  { key: "applied", label: "Применено автоматически" },
-  { key: "proposed", label: "Предложено пользователями" },
-  { key: "consumer", label: "Предложено потребителями (RAG)", adminOnly: true },
-  { key: "rules", label: "Изменение правил агентов" },
-  { key: "history", label: "История" },
+// Фильтры вкладки сверх общих (неделя, витрина, карточка): агент, вид правки и «показать отменённые», статус, автор,
+// вид отклика.
+type TabFilter = "agent" | "edit" | "status" | "author" | "reaction";
+
+const TABS: Array<{ key: JournalTab; label: string; filters: TabFilter[]; adminOnly?: boolean }> = [
+  { key: "applied", label: "Применено автоматически", filters: ["agent", "edit"] },
+  { key: "proposed", label: "Предложено пользователями", filters: ["agent", "status", "author"] },
+  { key: "consumer", label: "Предложено потребителями (RAG)", filters: ["reaction"], adminOnly: true },
+  { key: "rules", label: "Изменение правил агентов", filters: ["agent", "status"] },
+  { key: "history", label: "История", filters: ["agent", "status", "author"] },
 ];
+
+function has(tab: JournalTab, filter: TabFilter): boolean {
+  return TABS.some((one) => one.key === tab && one.filters.includes(filter));
+}
 
 // Статусы правки участника (сервер: participant_edits.STATUS_LABELS).
 const EDIT_STATUS_LABELS: Record<string, string> = {
@@ -76,8 +84,6 @@ type Filters = {
 
 const EMPTY_FILTERS: Filters = { week: "", showcase: "", agent: "", q: "", edit: "", undone: false, status: "",
   author: "", reaction: "" };
-const WITH_STATUS: JournalTab[] = ["proposed", "rules", "history"];
-const WITH_AUTHOR: JournalTab[] = ["proposed", "history"];
 
 function filtersFromUrl(): Filters {
   const params = new URLSearchParams(window.location.search);
@@ -131,12 +137,12 @@ function dayMonth(value: string): string {
 function emptyText(page: JournalPage | null, filters: Filters, tab: JournalTab): string {
   const names = [
     filters.showcase ? SHOWCASE_LABELS[filters.showcase] : null,
-    tab !== "consumer" && filters.agent ? AGENT_LABELS[filters.agent] : null,
+    has(tab, "agent") && filters.agent ? AGENT_LABELS[filters.agent] : null,
     filters.q ? filters.q : null,
-    tab === "applied" && filters.edit ? EDIT_LABELS[filters.edit] : null,
-    WITH_STATUS.includes(tab) && filters.status ? statusLabels(tab)[filters.status] : null,
-    WITH_AUTHOR.includes(tab) && filters.author ? filters.author : null,
-    tab === "consumer" && filters.reaction ? REACTION_LABELS[filters.reaction] : null,
+    has(tab, "edit") && filters.edit ? EDIT_LABELS[filters.edit] : null,
+    has(tab, "status") && filters.status ? statusLabels(tab)[filters.status] : null,
+    has(tab, "author") && filters.author ? filters.author : null,
+    has(tab, "reaction") && filters.reaction ? REACTION_LABELS[filters.reaction] : null,
   ].filter(Boolean).map((name) => `«${String(name).replace(/^[«"]|[»"]$/g, "")}»`);
   const week = page?.week ? `За неделю с ${dayMonth(page.week.start)} по ${dayMonth(page.week.end)}` : "За все недели";
   return `${week}${names.length ? ` по фильтрам ${names.join(", ")}` : ""} ничего нет.`;
@@ -188,12 +194,12 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
       const [loaded, state, agents] = await Promise.all([
         listJournal({
           tab, week: filters.week || undefined, showcase: filters.showcase || undefined,
-          agent: tab !== "consumer" ? filters.agent || undefined : undefined, q: filters.q.trim() || undefined,
-          edit: tab === "applied" ? filters.edit || undefined : undefined,
-          undone: tab === "applied" && filters.undone,
-          status: WITH_STATUS.includes(tab) ? filters.status || undefined : undefined,
-          author: WITH_AUTHOR.includes(tab) ? filters.author || undefined : undefined,
-          reaction: tab === "consumer" ? filters.reaction || undefined : undefined, limit: 200,
+          agent: has(tab, "agent") ? filters.agent || undefined : undefined, q: filters.q.trim() || undefined,
+          edit: has(tab, "edit") ? filters.edit || undefined : undefined,
+          undone: has(tab, "edit") && filters.undone,
+          status: has(tab, "status") ? filters.status || undefined : undefined,
+          author: has(tab, "author") ? filters.author || undefined : undefined,
+          reaction: has(tab, "reaction") ? filters.reaction || undefined : undefined, limit: 200,
         }),
         journalOverview(),
         listExpertRules(),
@@ -320,7 +326,7 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
               <option value="technology">{SHOWCASE_LABELS.technology}</option>
             </select>
           </label>
-          {tab !== "consumer" ? (
+          {has(tab, "agent") ? (
             <label className="field">
               <span>Агент</span>
               <select value={filters.agent} onChange={(event) => patch({ agent: event.target.value })}>
@@ -333,7 +339,7 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
             <span>Карточка</span>
             <input value={query} placeholder="номер или слова заголовка" onChange={(event) => setQuery(event.target.value)} />
           </label>
-          {tab === "applied" ? (
+          {has(tab, "edit") ? (
             <>
               <label className="field">
                 <span>Вид правки</span>
@@ -348,7 +354,7 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
               </label>
             </>
           ) : null}
-          {WITH_STATUS.includes(tab) ? (
+          {has(tab, "status") ? (
             <label className="field">
               <span>Статус</span>
               <select value={filters.status} onChange={(event) => patch({ status: event.target.value })}>
@@ -357,7 +363,7 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
               </select>
             </label>
           ) : null}
-          {tab === "consumer" ? (
+          {has(tab, "reaction") ? (
             <label className="field">
               <span>Вид отклика</span>
               <select value={filters.reaction} onChange={(event) => patch({ reaction: event.target.value })}>
@@ -366,7 +372,7 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
               </select>
             </label>
           ) : null}
-          {WITH_AUTHOR.includes(tab) ? (
+          {has(tab, "author") ? (
             <label className="field">
               <span>Автор</span>
               <select value={filters.author} onChange={(event) => patch({ author: event.target.value })}>

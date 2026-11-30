@@ -2,8 +2,7 @@
 
 Правки участников заводятся по отметке с выката; до него правки из отметок участников (текст, атрибуты, «Дубль»,
 уборка) предлагал недельный срез, а со среза, который больше правок карточки не предлагает, они никуда не шли. Прошлые
-отметки сами правками не становятся: по ним правки заводятся один раз по поимённому списку, по отдельному «да»
-владельца.
+отметки сами правками не становятся: по ним правки заводятся один раз по поимённому списку.
 
 Список: отметки участников (учётка без прав администратора) с карточкой с момента since, по которым правки ещё нет и
 которые не вошли ни в одно предложение разбора ОС, если отметка что-то поменяла бы, будь она отметкой администратора
@@ -22,10 +21,11 @@ from typing import Any
 
 from oiltech_digest import feedback_changes, participant_edits
 from oiltech_digest.db import feedback_store, participant_edits_store
+from oiltech_digest.feed_window import MSK
 
 
 def candidates(since: datetime) -> list[dict[str, Any]]:
-    """Отметки участников, по которым завелась бы правка: номер, карточка, автор, время, поля правки."""
+    """Отметки участников, по которым завелась бы правка: номер, карточка, автор, время по Москве, поля правки."""
     found = []
     for row in participant_edits_store.marks_without_edit(since):
         signal_id = int(row["signal_id"])
@@ -38,7 +38,7 @@ def candidates(since: datetime) -> list[dict[str, Any]]:
         items, _refused = participant_edits.items_of(mark, card)
         if items:
             found.append({"event_id": int(row["id"]), "signal_id": signal_id, "author": row["author"],
-                          "user_id": row["user_id"], "marked_at": row["created_at"].isoformat(),
+                          "user_id": row["user_id"], "marked_at": row["created_at"].astimezone(MSK).isoformat(),
                           "fields": [item["field"] for item in items], "mark": mark})
     return found
 
@@ -61,7 +61,7 @@ def run(*, since: datetime, apply: bool, json_path: Path | None = None) -> dict[
         one = by_event.get(event_id)
         edit = None if one is None else participant_edits.record(event_id, one["signal_id"], one["mark"],
                                                                  author=one["author"], user_id=one["user_id"])
-        if edit is None:
+        if edit is None or edit.get("refused"):
             result["skipped"].append(event_id)
         else:
             result["created"].append({"event_id": event_id, "edit_id": edit["id"]})

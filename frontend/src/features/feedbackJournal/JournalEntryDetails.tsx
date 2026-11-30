@@ -111,7 +111,7 @@ export function Details({ entry }: { entry: JournalEntry }) {
           ))}
         </ul>
       ) : null}
-      {/* Отклики потребителя выпуска (#200): отдельным списком рядом с отметками. */}
+      {/* Отклики потребителя выпуска: отдельным списком рядом с отметками. */}
       {entry.reactions?.length ? (
         <ul className="journalLines" aria-label="Отклики потребителя">
           {entry.reactions.map((one) => (

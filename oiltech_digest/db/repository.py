@@ -1982,9 +1982,11 @@ def list_signals(*, maturity: str | None = None, theme: str | None = None, limit
                    (SELECT COUNT(*) FROM signals m WHERE m.merged_into_signal_id = s.id) AS merged_count,
                    {_FEEDBACK_BLOCKS_SQL} AS feedback_blocks,
                    -- Правка участника, которая ждёт решения администратора в журнале ОС (ОС v2): значок на
-                   -- карточке, только администратору (api.list_signals).
-                   (SELECT fa.id FROM feedback_actions fa WHERE fa.signal_id = s.id AND fa.kind = 'participant_edit'
-                      AND fa.status = 'pending' ORDER BY fa.id DESC LIMIT 1) AS feedback_pending
+                   -- карточке, только администратору (api.list_signals); у главной карточки и по её дублям.
+                   (SELECT fa.id FROM feedback_actions fa WHERE fa.kind = 'participant_edit' AND fa.status = 'pending'
+                      AND (fa.signal_id = s.id OR fa.signal_id IN (SELECT m.id FROM signals m
+                                                                  WHERE m.merged_into_signal_id = s.id))
+                    ORDER BY fa.id DESC LIMIT 1) AS feedback_pending
             FROM signals s
             {marks.signal_mark_join()}
             {_signal_corrections_lateral("s")}

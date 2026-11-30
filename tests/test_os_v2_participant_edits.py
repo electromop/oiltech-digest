@@ -75,8 +75,7 @@ def test_accepting_an_edit_applies_it_the_admin_way_and_the_change_shows_in_appl
     assert row["result"] == "Принято: Категория: технология; Регион: Россия → Европа"
     assert _page(admin, tab="proposed")["counts"]["proposed"] == 0
     applied = applied_entry(admin, signal_id)
-    assert applied["accepted_from"] == {"edit_id": edit["id"], "author": "colleague@example.test",
-                                        "role_label": "участник"}
+    assert applied["accepted_from"] == {"edit_id": edit["id"], "author": "colleague@example.test"}
     assert [one["label"] for one in applied["undo"]] == ["Вернуть категорию", "Вернуть: регион"]
 
     undone = admin.post(f"/api/feedback-journal/actions/{applied['action_id']}/undo", json={"change": 1})
@@ -285,3 +284,84 @@ def test_one_off_backfill_turns_past_participant_marks_into_edits_only_by_the_li
 
     assert sorted(row["event_id"] for row in _proposed(admin)) == past
     assert cards(admin)[first]["region"] == "Россия"
+
+
+def test_wrong_block_edit_keeps_its_target_category_and_a_second_accept_does_not_flip_the_card_back(
+        issue, marks_contour):
+    admin, colleague, analyst, a = issue["admin"], issue["colleague"], issue["analyst"], issue["a"]
+    signal_id = business(a["hi"])
+    mark(colleague, signal_id, verdict="wrong_block", reason="Это технология")
+    mark(analyst, signal_id, verdict="wrong_block", reason="Технология, а не сделка")
+    first, second = sorted(_proposed(admin), key=lambda row: row["id"])
+    assert first["result"] == second["result"] == "Категория: бизнес → технология"
+
+    assert _decide(admin, first["id"], "approve").status_code == 200
+    [waiting] = _proposed(admin, status="pending")
+    assert waiting["result"] == "Категория: технология (на карточке уже так)"
+    assert _decide(admin, second["id"], "approve").status_code == 200
+
+    assert signal_id in cards(admin, "technology")
+    assert _proposed(admin, status="approved")[0]["result"] == "Принято: на карточке уже так, менять нечего"
+
+
+def test_waiting_edit_of_a_past_week_stays_in_the_tab_and_decided_ones_follow_the_week(issue, marks_contour):
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    signal_id = business(a["hi"], region="Россия")
+    mark(colleague, signal_id, attributes={"region": "Европа"})
+    [edit] = _proposed(admin)
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE feedback_actions SET created_at = now() - interval '10 days' WHERE id = %s", (edit["id"],))
+        conn.commit()
+
+    def this_week() -> list[int]:
+        response = admin.get("/api/feedback-journal", params={"tab": "proposed", "limit": 200})
+        assert response.status_code == 200, response.text
+        return [row["id"] for row in response.json()["entries"]]
+
+    assert this_week() == [edit["id"]]
+    assert _decide(admin, edit["id"], "dismiss").status_code == 200
+    assert this_week() == []
+
+
+def test_edit_rows_show_the_current_scores_merge_and_removal_next_to_what_they_propose(issue, marks_contour):
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    scored = business(a["hi"], score=81, score_band="strong", score_profile="business",
+                      scores_recipe={"agent": "signal_scores"})
+    early, late = business(a["mid"]), business(a["low"])
+    mark(colleague, scored, verdict="overrated", reason="Масштаб скромный")
+    mark(colleague, late, verdict="merge_duplicate", duplicate_of_signal_id=early)
+    mark(admin, late, verdict="merge_duplicate", duplicate_of_signal_id=early)
+
+    rows = {row["signal_id"]: row for row in _proposed(admin)}
+
+    assert rows[scored]["result"] == "Пересчитать баллы: оценка завышена (сейчас 81, сильный)"
+    assert rows[late]["result"] == f"Склеить с №{early} (карточка уже склеена с №{early})"
+    # Карточку склеили: её ждущую правку видно значком на главной карточке.
+    assert cards(admin)[early]["feedback_pending"] == rows[late]["id"]
+
+
+def test_participant_mark_on_a_card_of_a_closed_issue_tells_why_no_edit(issue, marks_contour, monkeypatch):
+    colleague, analyst, a = issue["colleague"], issue["analyst"], issue["a"]
+    signal_id = business(a["hi"], region="Россия")
+    analyst.mark(a["hi"])
+    monkeypatch.setattr(feed_window, "_now", lambda: msk(2026, 10, 12, 12, 0))
+
+    saved = mark(colleague, signal_id, attributes={"region": "Европа"})
+
+    assert "participant_edit" not in saved
+    assert saved["edit_refused"] == "карточка в выпуске закрытого месяца: закрытый выпуск только на просмотр"
+
+
+def test_admin_value_set_after_an_accepted_participant_edit_is_the_card_reference(issue, marks_contour):
+    from oiltech_digest.db import rule_check_rows
+
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    signal_id = business(a["hi"], region="Россия")
+    mark(colleague, signal_id, attributes={"region": "Европа"})
+    [edit] = _proposed(admin)
+    assert _decide(admin, edit["id"], "approve").status_code == 200
+    mark(admin, signal_id, attributes={"region": "Ближний Восток"})
+
+    rows = {row["signal_id"]: row["expected"] for row in rule_check_rows.card_rows(["region"], None, 100)}
+
+    assert rows == {signal_id: {"region": "Ближний Восток"}}

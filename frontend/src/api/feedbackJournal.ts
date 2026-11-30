@@ -1,6 +1,6 @@
 import { apiFetch } from "./client";
 
-// Журнал ОС (#189, спека #187; ОС v2): вкладка «Обратная связь» из вкладок: «Применено автоматически», «Предложено
+// Журнал ОС: вкладка «Обратная связь» из вкладок: «Применено автоматически», «Предложено
 // пользователями» (правки участников), «Предложено потребителями (RAG)» (отрицательные отклики потребителя выпуска,
 // только администратору), «Изменение правил агентов», «История». Решения, отмена и настройки только у администратора
 // (сервер отвечает остальным 403).
@@ -148,7 +148,7 @@ export type JournalEntry = {
   pending?: JournalPending[];
   undo?: Array<{ change: number; label: string }>;
   // Строка «сразу» принятой правки участника: чья правка.
-  accepted_from?: { edit_id: number; author: string | null; role_label: string } | null;
+  accepted_from?: { edit_id: number; author: string | null } | null;
   details?: {
     reason?: string | null;
     comment?: string | null;

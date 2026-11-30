@@ -322,8 +322,8 @@ def write_pair(signal_id: int, other_signal_id: int, *, same_event: bool, source
 
 
 def review_cards(signal_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
-    """Поля карточки так, как их видят люди (с применёнными правками заголовка и сути): вход разбора ОС и «было» в
-    предложении."""
+    """Поля карточки так, как их видят люди (с применёнными правками заголовка и сути): вход разбора ОС, «было» в
+    предложении и «сейчас» рядом с правкой участника (баллы, ступень, уборка, склейка)."""
     from oiltech_digest.db.repository import _signal_corrections_lateral, apply_signal_corrections
 
     ids = sorted({int(one) for one in signal_ids})
@@ -335,7 +335,8 @@ def review_cards(signal_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
             SELECT s.id, s.origin, s.title, s.title_ru, s.summary, s.signal_category, s.theme, s.event_type,
                    s.technology_maturity, s.event_date, s.event_date_precision, s.event_date_source, s.event_countries,
                    s.region, s.technology_class, s.participants_json, s.oilfield_relevance, s.card_set_by,
-                   s.merged_into_signal_id, s.otbor_decision, corr.corrected_title, corr.corrected_thesis
+                   s.merged_into_signal_id, s.otbor_decision, s.score, s.score_band, s.human_removal,
+                   corr.corrected_title, corr.corrected_thesis
             FROM signals s
             {_signal_corrections_lateral("s")}
             WHERE s.id = ANY(%s)

@@ -3,11 +3,12 @@
 Отметка участника (учётки без прав администратора) карточку не меняет. По ней заводится правка участника: строка
 журнала ОС вида participant_edit, одна на отметку, со списком того, что отметка администратора применила бы сразу
 (feedback_marks.apply): уборка в «Убрано людьми» («Не релевантно», «Низкая ценность / шум»), категория («Не тот
-блок»), склейка («Дубль» с номером), пересчёт баллов («Оценка завышена»), заголовок и суть (подгонка «Сутью и
-переводом»), атрибуты из поля «Атрибуты сигнала». Значение атрибута не из справочника правкой не становится (видно с
-причиной), такое же, как на карточке, тоже; отметка без единого такого поля правки не заводит. Атрибуты, написанные
-словами в «Рекомендациях AI-агенту», правкой участника не становятся: агент ОС переносит их только из отметок
-администратора. Карточку выпуска закрытого месяца не меняет ни один путь: такая отметка правки не заводит.
+блок», с категорией, куда перенести), склейка («Дубль» с номером), пересчёт баллов («Оценка завышена»), заголовок и
+суть (подгонка «Сутью и переводом»), атрибуты из поля «Атрибуты сигнала». Значение атрибута не из справочника правкой
+не становится (видно с причиной), такое же, как на карточке, тоже; отметка без единого такого поля правки не заводит.
+Атрибуты, написанные словами в «Рекомендациях AI-агенту», правкой участника не становятся: агент ОС переносит их только
+из отметок администратора. Карточку выпуска закрытого месяца не меняет ни один путь: правка по ней не заводится, а
+участник получает причину.
 
 Правка ждёт решения администратора во вкладке «Предложено пользователями» (participant_edits_journal). «Принять»
 применяет её тем же путём, что отметку администратора: атрибут кодом, текст подгонкой «Сути и перевода» (текст участника
@@ -22,19 +23,20 @@ import logging
 from typing import Any
 
 from oiltech_digest import feedback_attributes, feedback_changes, feedback_marks
-from oiltech_digest.db import feedback_store, participant_edits_store
+from oiltech_digest.db import feedback_marks_store, feedback_store, participant_edits_store
 from oiltech_digest.db.feedback_store import APPROVED, DISMISSED, PARTICIPANT_EDIT, PENDING, STALE
 from oiltech_digest.signal_feedback import DUPLICATE, OVERRATED, WRONG_BLOCK
 
 logger = logging.getLogger(__name__)
 
-KIND = PARTICIPANT_EDIT
 DECISIONS = {"approve": APPROVED, "dismiss": DISMISSED}
 STATUS_LABELS = {PENDING: "ждёт администратора", APPROVED: "принято", DISMISSED: "отклонено", STALE: "устарело"}
 # Поля правки, которые задаёт оценка отметки (уборка, категория, склейка, пересчёт): при «Принять» оценка едет в
 # действие, иначе нет (оценка без такого поля карточку не меняет и у администратора).
 VERDICT_FIELDS = frozenset({"removed", "signal_category", "duplicate_of", "scores"})
 TEXT_COLUMNS = (("title", "corrected_title"), ("summary", "corrected_thesis"))
+# «Не тот блок» переносит карточку из одной витрины в другую: куда, считается по категории на момент отметки.
+OTHER_CATEGORY = {"business": "technology", "technology": "business"}
 
 
 def items_of(mark: dict[str, Any], card: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -45,7 +47,7 @@ def items_of(mark: dict[str, Any], card: dict[str, Any]) -> tuple[list[dict[str,
     if verdict in feedback_marks.REMOVAL_CAUSES:
         items.append({"field": "removed", "cause": feedback_marks.REMOVAL_CAUSES[verdict]})
     elif verdict == WRONG_BLOCK:
-        items.append({"field": "signal_category"})
+        items.append({"field": "signal_category", "to": OTHER_CATEGORY.get(card.get("signal_category") or "")})
     elif verdict == DUPLICATE and mark.get("duplicate_of") is not None:
         items.append({"field": "duplicate_of", "named": int(mark["duplicate_of"])})
     elif verdict == OVERRATED:
@@ -70,21 +72,24 @@ def items_of(mark: dict[str, Any], card: dict[str, Any]) -> tuple[list[dict[str,
 
 def record(event_id: int, signal_id: int, mark: dict[str, Any], *, author: str | None,
            user_id: int | None) -> dict[str, Any] | None:
-    """Правка участника по его отметке: строка журнала «ждёт администратора». None: отметка ничего бы не поменяла,
-    карточки нет или она в выпуске закрытого месяца."""
-    if feedback_changes.closed_issue_problem(signal_id):
-        return None
+    """Правка участника по его отметке: строка журнала «ждёт администратора» (номер, статус, поля). Карточка в выпуске
+    закрытого месяца: правки нет, причина (refused) и поля, которые она поменяла бы. None: отметка ничего бы не
+    поменяла или карточки нет."""
     card = feedback_store.review_cards([signal_id]).get(int(signal_id))
     if card is None:
         return None
     items, refused = items_of(mark, card)
     if not items:
         return None
+    fields = [item["field"] for item in items]
+    closed = feedback_changes.closed_issue_problem(signal_id)
+    if closed:
+        return {"refused": closed, "fields": fields}
     agents = {feedback_changes.FIELDS[item["field"]].agent for item in items}
-    edit_id = feedback_store.create_action(KIND, PENDING, signal_id=signal_id, event_ids=[event_id], agents=agents,
-                                           details={"items": items, "refused": refused}, author=author,
-                                           user_id=user_id)
-    return {"id": edit_id, "status": PENDING, "fields": [item["field"] for item in items]}
+    edit_id = feedback_store.create_action(PARTICIPANT_EDIT, PENDING, signal_id=signal_id, event_ids=[event_id],
+                                           agents=agents, details={"items": items, "refused": refused},
+                                           author=author, user_id=user_id)
+    return {"id": edit_id, "status": PENDING, "fields": fields}
 
 
 def decide(edit_id: int, decision: str, *, author: str | None, user_id: int | None) -> dict[str, Any]:
@@ -96,10 +101,10 @@ def decide(edit_id: int, decision: str, *, author: str | None, user_id: int | No
     status = DECISIONS.get(decision)
     if status is None:
         raise JournalRefused("правку участника можно принять или отклонить")
-    edit = participant_edits_store.claim(edit_id, status, author=author, user_id=user_id)
+    edit = participant_edits_store.record_decision(edit_id, status, author=author, user_id=user_id)
     if edit is None:
         found = feedback_store.get_action(edit_id)
-        if found is None or found["kind"] != KIND:
+        if found is None or found["kind"] != PARTICIPANT_EDIT:
             raise JournalNotFound(f"правки участника №{int(edit_id)} нет")
         raise JournalRefused(f"правка уже не ждёт решения: {STATUS_LABELS.get(found['status'], found['status'])}")
     if status == DISMISSED:
@@ -108,19 +113,23 @@ def decide(edit_id: int, decision: str, *, author: str | None, user_id: int | No
         outcome = _apply(edit, author=author, user_id=user_id)
     except Exception as exc:  # noqa: BLE001 - правка не теряется: снова ждёт решения
         logger.exception("participant_edit_apply_failed edit=%s", edit_id)
-        participant_edits_store.release(edit_id)
+        participant_edits_store.reopen(edit_id)
         raise JournalRefused(f"применить правку не вышло, она снова ждёт решения: {str(exc)[:200]}") from exc
     return {"status": APPROVED, **outcome}
 
 
 def _apply(edit: dict[str, Any], *, author: str | None, user_id: int | None) -> dict[str, Any]:
     """Правка как отметка администратора: оценка (если правка от неё), тексты, «Дубль» и атрибуты правки. Рекомендации
-    участника в действие не идут: агент ОС переносит атрибуты только из отметок администратора."""
-    from oiltech_digest.db import feedback_marks_store
-
+    участника в действие не идут: агент ОС переносит атрибуты только из отметок администратора. «Не тот блок», когда
+    карточка уже в той витрине, куда правка её переносит, не переключает её обратно."""
     event_id = int(edit["event_ids"][0])
     mark_row = feedback_marks_store.mark_rows([event_id]).get(event_id) or {}
     by_field = {item["field"]: item for item in (edit["details"] or {}).get("items") or []}
+    target = (by_field.get("signal_category") or {}).get("to")
+    if target is not None:
+        card = feedback_store.review_cards([int(edit["signal_id"])]).get(int(edit["signal_id"])) or {}
+        if card.get("signal_category") == target:
+            by_field.pop("signal_category")
     mark = {
         "verdict": mark_row.get("verdict") if VERDICT_FIELDS & set(by_field) else None,
         "reason": str(mark_row.get("reason") or "").strip(), "comment": "",
@@ -130,7 +139,7 @@ def _apply(edit: dict[str, Any], *, author: str | None, user_id: int | None) -> 
         "attributes": {field: str(item.get("raw") or "") for field, item in by_field.items()
                        if field in feedback_attributes.ATTRIBUTES},
     }
-    origin = {"edit_id": int(edit["id"]), "author": mark_row.get("author_name"), "role": mark_row.get("role")}
+    origin = {"edit_id": int(edit["id"]), "author": mark_row.get("author_name")}
     outcome = feedback_marks.apply(event_id, int(edit["signal_id"]), mark, author=author, user_id=user_id,
                                    parent_id=int(edit["id"]), origin=origin)
     if outcome.get("action_id"):
