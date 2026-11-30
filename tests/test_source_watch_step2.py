@@ -422,6 +422,9 @@ def test_lost_control_is_replaced_after_two_failures_and_dead_pages_alarm():
     dead = _measured(candidates[:3], {n: {"status": "redirected_home"} for n in (1, 2, 3)})
     findings, _, _ = _judge(current, dead, candidates)
     assert [finding.reason for finding in findings] == ["ни одна из 3 статей не извлеклась: увод на главную сайта"]
+    # Только сетевые отказы (t.me с ядра рвёт соединения): не тревога, закрытый путь видят первый шаг и молчание.
+    offline = _measured(candidates[:3], {n: {"status": "fetch_failed"} for n in (1, 2, 3)})
+    assert _judge(current, offline, candidates)[0] == []
 
 
 def test_shared_head_in_the_database_is_one_text_at_different_addresses():

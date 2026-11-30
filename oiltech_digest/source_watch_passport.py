@@ -242,6 +242,8 @@ def _same_article(etalon: dict[str, Any], fresh: dict[str, Any]) -> bool:
                for first, second in (titles, heads))
 
 
+# Страница открылась, а статьи на ней нет.
+_CONTENT_FAILURES = frozenset({"too_short", "redirected_home", "not_found"})
 _STATUS_TEXT = {"fetch_failed": "страница не открылась", "redirected_home": "увод на главную сайта",
                 "too_short": "текст не извлёкся", "not_found": "поста нет в канале",
                 "playwright_unavailable": "браузер недоступен", "unsupported": "адрес не разобрать"}
@@ -304,7 +306,10 @@ def judge_controls(passport: dict[str, Any], articles: dict[str, dict[str, Any]]
                 persisting.remove(control["url"])
                 _keep_failing(kept, control)
     measured = list(articles.values())
-    if len(measured) >= 2 and not any(item.get("status") == "ok" for item in measured):
+    # Ни одна не извлеклась, и хоть одна страница открылась, а статьи на ней нет: тревога. Одни сетевые отказы
+    # (t.me с ядра рвёт соединения через раз) тревогой не считаются: закрытый путь видят первый шаг и молчание.
+    if (len(measured) >= 2 and not any(item.get("status") == "ok" for item in measured)
+            and any(str(item.get("status")) in _CONTENT_FAILURES for item in measured)):
         statuses = sorted({_status_text(item.get("status")) for item in measured})
         findings.append(Finding(ARTICLE_DRIFT, f"ни одна из {len(measured)} статей не извлеклась: "
                                                f"{', '.join(statuses)}"))

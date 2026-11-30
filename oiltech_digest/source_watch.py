@@ -65,9 +65,11 @@ LABELS = {OK: "работает", SILENT: "молчит дольше обычн�
           FEED_MISSES: "лента пропускает статьи", LAYOUT_CHANGED: "сменилась вёрстка"}
 # Путь сломан или проверка упала: второй шаг не нужен, вердикт уже есть.
 _NO_SECOND_STEP = (FEED_FAILED, FEED_EMPTY, UNKNOWN)
-# Страницы второго шага у источников без браузера замеряются в столько потоков, пока браузер рисует свои по одной
-# (как сбор, parse_all): сухой прогон 30.11 шёл 16 минут подряд, из них 8 без браузера.
+# Страницы второго шага у листинга и RSS замеряются в столько потоков, пока браузер рисует свои по одной (как сбор,
+# parse_all): сухой прогон 30.11 шёл 16 минут подряд, из них 8 без браузера. Telegram по одному: t.me с ядра рвёт
+# соединения, а после трёх отказов сбор ставит сайту паузу, и разом в потоках не открылся бы ни один пост.
 MEASURE_WORKERS = 4
+_ONE_BY_ONE = ("playwright", "telegram")
 
 # Порог молчания не короче недели (как «Требует внимания» на экране) и не короче двух 90-х процентилей промежутка
 # между выходами источника за год. Меньше пяти промежутков: истории мало, берутся две недели (сухой прогон 27.11:
@@ -275,10 +277,10 @@ def second_step_measure(source: dict[str, Any], path: str, feed: FeedCheck,
 
 def measure_all(feeds: list[tuple[dict[str, Any], str, FeedCheck]],
                 inputs: dict[str, Any]) -> dict[int, dict[str, Any] | None]:
-    """Замеры второго шага по всем источникам: без браузера в MEASURE_WORKERS потоков, браузерные по одной в этом
-    потоке (Chromium по одному на сервере с 2 ГБ памяти)."""
-    browser = [item for item in feeds if (item[0].get("parse_strategy") or "") == "playwright"]
-    others = [item for item in feeds if (item[0].get("parse_strategy") or "") != "playwright"]
+    """Замеры второго шага по всем источникам: листинг и RSS в MEASURE_WORKERS потоков, браузерные (Chromium по
+    одному на сервере с 2 ГБ памяти) и Telegram по одному в этом потоке."""
+    browser = [item for item in feeds if (item[0].get("parse_strategy") or "") in _ONE_BY_ONE]
+    others = [item for item in feeds if (item[0].get("parse_strategy") or "") not in _ONE_BY_ONE]
     measured: dict[int, dict[str, Any] | None] = {}
     with ThreadPoolExecutor(max_workers=MEASURE_WORKERS) as pool:
         futures = {int(source["id"]): pool.submit(second_step_measure, source, path, feed, inputs)
