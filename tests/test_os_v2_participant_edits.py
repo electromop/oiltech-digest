@@ -12,9 +12,10 @@
 
 from __future__ import annotations
 
-from oiltech_digest import cli
+from oiltech_digest import cli, feed_window
 from oiltech_digest.db import connection
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
+from tests.digest_user_path_support import msk
 from tests.os_journal_support import business, cards, settings
 from tests.os_v2_support import applied_entry, mark, marks_contour  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
@@ -166,3 +167,51 @@ def test_waiting_badge_on_the_card_is_for_the_admin_only_and_only_while_a_partic
     settings(admin, card_badge=True)
     assert _decide(admin, edit["id"], "dismiss").status_code == 200
     assert badge(admin, signal_id) is None
+
+
+def test_accepted_noise_removes_the_card_and_an_accepted_duplicate_glues_it_into_the_earlier_one(issue, marks_contour):
+    admin, colleague, analyst, a = issue["admin"], issue["colleague"], issue["analyst"], issue["a"]
+    noisy, early, late = business(a["hi"]), business(a["mid"]), business(a["low"])
+    mark(colleague, noisy, verdict="reject", reason="Рядовой контракт")
+    mark(colleague, late, verdict="merge_duplicate", duplicate_of_signal_id=early, reason="То же событие")
+    edits = {row["signal_id"]: row for row in _proposed(admin)}
+    assert (edits[noisy]["result"], edits[late]["result"]) == ("Убрать (шум)", f"Склеить с №{early}")
+
+    for row in edits.values():
+        assert _decide(admin, row["id"], "approve").status_code == 200
+
+    shown = cards(analyst)
+    assert (noisy in shown, early in shown, late in shown, shown[early]["merged_count"]) == (False, True, False, 1)
+    removed = {row["id"]: row for row in admin.get("/api/signals", params={"limit": 200, "section": "all"}).json()}
+    assert removed[noisy]["section_reason"].endswith(": шум: Рядовой контракт")
+
+
+def test_no_edit_for_a_card_of_a_closed_issue_and_an_edit_accepted_after_the_month_closed_is_refused(
+        issue, marks_contour, monkeypatch):
+    admin, colleague, analyst, a = issue["admin"], issue["colleague"], issue["analyst"], issue["a"]
+    waiting, late = business(a["hi"], region="Россия"), business(a["mid"], region="Россия")
+    analyst.mark(a["hi"])
+    analyst.mark(a["mid"])
+    mark(colleague, waiting, attributes={"region": "Европа"})
+    # Сентябрь закрыт: выпуск сентября только на просмотр.
+    monkeypatch.setattr(feed_window, "_now", lambda: msk(2026, 10, 12, 12, 0))
+
+    assert "participant_edit" not in mark(colleague, late, attributes={"region": "Европа"})
+    [edit] = _proposed(admin)
+    assert _decide(admin, edit["id"], "approve").status_code == 200
+
+    [row] = _proposed(admin)
+    assert row["result"] == ("Принято, не применено: Регион: карточка в выпуске закрытого месяца: закрытый выпуск "
+                             "только на просмотр")
+    assert cards(analyst)[waiting]["region"] == "Россия"
+
+
+def test_participant_marks_with_an_edit_live_in_their_tab_and_not_in_the_history(issue, marks_contour):
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    signal_id = business(a["hi"], region="Россия")
+    with_edit = mark(colleague, signal_id, attributes={"region": "Европа"})
+    rating = mark(colleague, signal_id, verdict="strong_signal", reason="Сильный сигнал")
+
+    keys = [row["key"] for row in _page(admin, tab="history")["entries"]]
+
+    assert (f"mark:{rating['event_id']}" in keys, f"mark:{with_edit['event_id']}" in keys) == (True, False)

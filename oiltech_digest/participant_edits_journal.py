@@ -114,14 +114,27 @@ def _result(status: str, items: list[dict[str, Any]], applied: dict[str, Any] | 
     proposed = "; ".join(texts[:_RESULT_ITEMS]) + (f" и ещё {len(texts) - _RESULT_ITEMS}"
                                                     if len(texts) > _RESULT_ITEMS else "")
     if status == APPROVED:
-        if applied is None:
-            return "Принято: на карточке уже так, менять нечего"
-        return "Принято: " + feedback_journal_applied.applied_line(applied)
+        return "Принято" + _outcome(applied)
     if status == DISMISSED:
         return f"Отклонено, карточка без изменений: {proposed}"
     if status == STALE:
         return f"Устарело: {details.get('stale_reason') or 'без решения'}"
     return proposed
+
+
+def _outcome(applied: dict[str, Any] | None) -> str:
+    """Что вышло у принятой правки, по её строке «сразу»: легло, ждёт модели, не применено или отменено потом."""
+    if applied is None:
+        return ": на карточке уже так, менять нечего"
+    details = applied["details"] or {}
+    line = feedback_journal_applied.applied_line(applied)
+    state = feedback_journal_applied.status_of(applied["status"], details.get("changes") or [],
+                                               details.get("refused") or [], details.get("pending") or [])
+    if state in ("pending", "refused"):
+        return ", " + line[:1].lower() + line[1:]
+    if state == "undone":
+        return ", затем отменено: " + line
+    return ": " + line
 
 
 def _path(row: dict[str, Any], decision: dict[str, Any] | None, applied: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -131,7 +144,7 @@ def _path(row: dict[str, Any], decision: dict[str, Any] | None, applied: dict[st
         path.append(_step(STATUS_LABELS.get(decision["status"], decision["status"]).capitalize() + " администратором",
                           decision["created_at"], decision["author"]))
     if applied is not None:
-        path.append(_step("Применено: " + feedback_journal_applied.applied_line(applied), applied["created_at"], None))
+        path.append(_step("Итог: " + feedback_journal_applied.applied_line(applied), applied["created_at"], None))
     return path if len(path) > 2 else []
 
 
