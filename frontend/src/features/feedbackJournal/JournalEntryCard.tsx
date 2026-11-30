@@ -110,7 +110,9 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
   const reasons = entry.confirm_reasons ?? [];
   const meta = [formatMoment(entry.at), [entry.role_label, entry.author].filter(Boolean).join(" "),
     entry.showcase ? SHOWCASE_LABELS[entry.showcase] ?? entry.showcase : null,
-    entry.signal_id ? (entry.event_id ? `отметка №${entry.event_id}` : `${KIND_LABELS[entry.kind].toLowerCase()} №${entry.id}`)
+    // У откликов потребителя номер строки: номер карточки, он уже в ссылке заголовка.
+    entry.signal_id && entry.kind !== "consumer_reactions"
+      ? (entry.event_id ? `отметка №${entry.event_id}` : `${KIND_LABELS[entry.kind].toLowerCase()} №${entry.id}`)
       : null]
     .filter(Boolean).join(" · ");
   const preview = DETAIL_LABELS.map(([key]) => entry.details?.[key]).find(Boolean) as string | undefined;

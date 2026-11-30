@@ -55,6 +55,7 @@ function TextProposals({ entry }: { entry: JournalEntry }) {
     <>
       {texts.map((change) => (
         <div className="journalLayers" key={change.field} aria-label={`${change.label ?? change.field}: сейчас и предлагает`}>
+          <p className="metaText">{change.label ?? change.field}</p>
           {change.previous !== undefined ? <p>Сейчас: {change.previous || "нет"}</p> : null}
           <p>Предлагает: {change.shown}</p>
         </div>

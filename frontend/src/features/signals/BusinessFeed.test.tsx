@@ -294,7 +294,7 @@ describe("технологический радар", () => {
     const card = await cardOf("SLB получила контракт Saudi Aramco на бурение");
     fireEvent.click(within(card).getByRole("button", { name: "Раскрыть сигнал" }));
     const blocks = await within(card).findByRole("list", { name: "Оценки людей" });
-    expect(within(blocks).getAllByLabelText("Статус правки").map((one) => one.textContent)).toEqual([
+    expect(within(blocks).getAllByText(/^Правка /).map((one) => one.textContent)).toEqual([
       "Правка принята администратором", "Правка отклонена администратором", "Правка устарела: без решения 30 дней"]);
   });
 

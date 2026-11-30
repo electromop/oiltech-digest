@@ -1273,9 +1273,7 @@ export function SignalRadarPage({
                               ) : null}
                               {/* Что стало с правкой участника по этой отметке (ОС v2). */}
                               {block.edit_status ? (
-                                <span className="metaText" aria-label="Статус правки">
-                                  {EDIT_STATUS_TEXT[block.edit_status] ?? block.edit_status}
-                                </span>
+                                <span className="metaText">{EDIT_STATUS_TEXT[block.edit_status] ?? block.edit_status}</span>
                               ) : null}
                             </li>
                           ))}
