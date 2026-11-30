@@ -70,8 +70,9 @@ class Site:
 @pytest.fixture
 def site(monkeypatch):
     fake = Site()
-    monkeypatch.setattr(source_diagnostics, "diagnose_source", lambda source, limit=5: {
-        "verdict": "ok", "candidates": [{"url": _url(12), "published_at": datetime(2026, 11, 12, tzinfo=timezone.utc)}]})
+    newest = {"url": _url(12), "published_at": datetime(2026, 11, 12, tzinfo=timezone.utc)}
+    monkeypatch.setattr(source_diagnostics, "diagnose_source",
+                        lambda source, limit=5: {"verdict": "ok", "candidates": [newest]})
     monkeypatch.setattr(http_client, "fetch", lambda url, timeout=0: fake.listing() if url.endswith("/news") else None)
     monkeypatch.setattr(request_parser, "fetch", lambda url, timeout=0: fake.article(url))
     monkeypatch.setattr(request_parser, "final_url_of", lambda url: url)
@@ -111,8 +112,7 @@ def test_passport_controls_and_an_alarm_after_two_checks(isolated_db, site, caps
     second = source_watch.run(force=True, now=now + timedelta(days=2))
     assert [(c.before, c.after) for c in second.changes] == [("ok", passport.ARTICLE_DRIFT)]
     assert "ТРЕВОГА source-watch" in capsys.readouterr().out
-    assert second.checks[0]["reason"].startswith("один заголовок «Press Releases» у 3 разных контрольных статей") or \
-        second.checks[0]["reason"].startswith("контрольные статьи извлекаются иначе (3 из 3)")
+    assert second.checks[0]["reason"].startswith("у 3 из 3 контрольных статей: заголовок «Press Releases»")
 
     # Ручной сброс паспорта: сайт сменился нарочно, а разбор верен.
     site.titles.clear()
@@ -223,10 +223,10 @@ def test_scrape_job_carries_the_plan_and_returns_the_measurement(monkeypatch):
 
 
 def test_combined_verdict_keeps_the_heaviest_and_names_the_rest():
-    findings = [passport.Finding(passport.LAYOUT_CHANGED, "сменилась вёрстка ленты 30.11"),
-                passport.Finding(passport.FEED_MISSES, "на странице ленты 3 свежих статей выше собранных")]
+    findings = [passport.Finding(passport.LAYOUT_CHANGED, "ленты 30.11"),
+                passport.Finding(passport.FEED_MISSES, "свежих статей на странице, которых способ сбора не берёт: 3")]
     assert source_watch.combine("silent", "нет новых статей 20 дн.", findings) == (
-        passport.FEED_MISSES, "на странице ленты 3 свежих статей выше собранных; ещё: молчит дольше обычного, "
-                              "сменилась вёрстка")
-    assert source_watch.combine("ok", "", findings[:1]) == (passport.LAYOUT_CHANGED, "сменилась вёрстка ленты 30.11")
+        passport.FEED_MISSES, "свежих статей на странице, которых способ сбора не берёт: 3; ещё: молчит дольше "
+                              "обычного, сменилась вёрстка")
+    assert source_watch.combine("ok", "", findings[:1]) == (passport.LAYOUT_CHANGED, "ленты 30.11")
     assert source_watch.combine("ok", "сайт молчит сам", []) == ("ok", "сайт молчит сам")

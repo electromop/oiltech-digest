@@ -157,7 +157,7 @@ def test_reference_finds_fresh_articles_the_selector_misses(monkeypatch):
     findings, details = passport.judge_listing(listing, history, known, NOW)
     assert (details["fresh"], details["missed"]) == (2, 2)
     assert [finding.verdict for finding in findings] == [passport.FEED_MISSES]
-    assert findings[0].reason.startswith("на странице ленты 2 свежих статей выше собранных")
+    assert findings[0].reason.startswith("свежих статей на странице, которых способ сбора не берёт: 2, например")
 
     working = {**LISTING, "article_link_selector": "div.news-list a"}
     findings, details = passport.judge_listing(_measure_listing(monkeypatch, working, html), history, known, NOW)
@@ -296,7 +296,7 @@ def test_one_drifted_control_is_a_publisher_edit_two_are_an_alarm():
     broken = _measured(candidates, {1: {"title": "Press Releases"}, 2: {"title": "Press Releases 2"}})
     findings, new, _ = _judge(current, broken, candidates)
     assert [finding.verdict for finding in findings] == [passport.ARTICLE_DRIFT]
-    assert findings[0].reason.startswith("контрольные статьи извлекаются иначе (2 из 3): заголовок «Press Releases»")
+    assert findings[0].reason.startswith("у 2 из 3 контрольных статей: заголовок «Press Releases»")
     assert new["controls"][0]["title"] == "Story 1 about the field"  # эталон держит тревогу до починки
 
 
@@ -310,7 +310,8 @@ def test_cross_signs_alarm_even_when_each_control_could_be_an_edit():
 
 
 def test_code_update_rebaselines_controls_without_alarm():
-    """Выкат, который меняет извлечение (29.11 заголовки без имени сайта у 23 источников): расхождение не тревожит, эталоны переснимаются."""
+    """Выкат, который меняет извлечение (29.11 заголовки без имени сайта у 23 источников): расхождение не тревожит,
+    эталоны переснимаются."""
     candidates = [_candidate(n) for n in range(1, 4)]
     current = _controls(candidates)
     changed = _measured(candidates, {n: {"title": f"Story {n}"} for n in (1, 2, 3)})
@@ -334,7 +335,7 @@ def test_lost_control_is_replaced_after_two_failures_and_dead_pages_alarm():
 
     dead = _measured(candidates[:3], {n: {"status": "redirected_home"} for n in (1, 2, 3)})
     findings, _, _ = _judge(current, dead, candidates)
-    assert [finding.reason for finding in findings] == ["статьи источника не извлекаются: redirected_home у 3 из 3"]
+    assert [finding.reason for finding in findings] == ["ни одна из 3 статей не извлеклась: увод на главную сайта"]
 
 
 def test_shared_head_in_the_database_is_one_text_at_different_addresses():
@@ -355,7 +356,7 @@ def test_layout_change_needs_confirmation_and_is_shown_for_about_a_day():
     assert passport.judge_layout(layout, "listing", old, NOW) is None  # первый каркас: эталон
     assert passport.judge_layout(layout, "listing", new, NOW + timedelta(days=1)) is None  # одна страница: ждём
     finding = passport.judge_layout(layout, "listing", new, NOW + timedelta(days=2))
-    assert finding.verdict == passport.LAYOUT_CHANGED and finding.reason.startswith("сменилась вёрстка ленты 02.12")
+    assert finding.verdict == passport.LAYOUT_CHANGED and finding.reason.startswith("ленты 02.12 (сходство с прежней 0")
     assert passport.judge_layout(layout, "listing", new, NOW + timedelta(days=3)).verdict == passport.LAYOUT_CHANGED
     assert passport.judge_layout(layout, "listing", new, NOW + timedelta(days=4)) is None  # новый каркас: эталон
     # Случайная страница (заглушка, ошибка) и возврат: не смена.

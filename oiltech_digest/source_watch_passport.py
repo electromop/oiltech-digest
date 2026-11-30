@@ -8,11 +8,12 @@
 
 - Контрольные: расхождение у одной из нескольких считается правкой издателя (эталон переснимается без тревоги), у двух
   и больше или у единственной: тревога. После выката, который меняет код извлечения, эталоны переснимаются без
-  тревоги (иначе каждый такой выкат, как правка заголовков 29.11 у 23 источников, давал бы ложные тревоги); признаки поломки без эталона
-  (один заголовок, одно начало текста, одна дата у разных статей) действуют всегда.
+  тревоги (иначе каждый такой выкат, как правка заголовков 29.11 у 23 источников, давал бы ложные тревоги);
+  признаки поломки без эталона (один заголовок, одно начало текста, одна дата у разных статей) действуют всегда.
 - Опора без селекторов: шаблон адреса статей из истории источника; свежая статья: ссылка по шаблону, которой нет в
-  базе, выше самой свежей собранной статьи на странице или с датой карточки за последние трое суток. Тревога: две свежие мимо способа сбора, или ни один кандидат
-  сбора не похож на статью источника, или селектор блока ленты не находит узлов.
+  базе, выше самой свежей собранной статьи на странице или с датой карточки за последние трое суток. Тревога: две
+  свежие мимо способа сбора, или ни один кандидат сбора не похож на статью источника, или селектор блока ленты не
+  находит узлов.
 - Каркас: смена подтверждается следующей проверкой; подтверждённая смена видна сутки с лишним (две проверки подряд:
   одно сообщение), потом новый каркас становится эталоном.
 - Один текст у разных статей: по базе, у трёх из шести последних статей одно начало текста.
@@ -70,7 +71,8 @@ def empty(source_id: int) -> dict[str, Any]:
 
 
 def plan(source: dict[str, Any], passport: dict[str, Any] | None, candidates: list[dict[str, Any]]) -> dict:
-    """Что замерить: ленту (у листинга и браузера) и статьи: контрольные и, если их меньше трёх, кандидатов с запасом."""
+    """Что замерить: ленту (у листинга и браузера) и статьи: контрольные и, если их меньше трёх, кандидатов
+    с запасом."""
     controls = list((passport or {}).get("controls") or [])
     articles = [_plan_item(item) for item in controls]
     missing = CONTROLS - len(controls)
@@ -199,23 +201,33 @@ def judge_controls(passport: dict[str, Any], articles: dict[str, dict[str, Any]]
     findings: list[Finding] = []
     if drifted and (len(drifted) >= 2 or len(pairs) == 1):
         _, control, differences = drifted[0]
-        findings.append(Finding(ARTICLE_DRIFT, f"контрольные статьи извлекаются иначе ({len(drifted)} из {len(pairs)}): "
-                                               f"{differences[0]}; статья «{rules.quote(control.get('title'), 60)}»"))
+        findings.append(Finding(ARTICLE_DRIFT, f"у {len(drifted)} из {len(pairs)} контрольных статей: "
+                                               f"{differences[0]} (статья «{rules.quote(control.get('title'), 60)}»)"))
     else:
         # Одна из нескольких разошлась, остальные сходятся: правка издателя, эталон переснимается.
         for position, control, _ in drifted:
             kept[position] = {**kept[position], **_etalon(articles[control["url"]], control)}
     measured = [item for item in articles.values()]
     if len(measured) >= 2 and not any(item.get("status") == "ok" for item in measured):
-        statuses = sorted({str(item.get("status") or "?") for item in measured})
-        findings.append(Finding(ARTICLE_DRIFT, f"статьи источника не извлекаются: {', '.join(statuses)} у "
-                                               f"{len(measured)} из {len(measured)}"))
+        statuses = sorted({_status_text(item.get("status")) for item in measured})
+        findings.append(Finding(ARTICLE_DRIFT, f"ни одна из {len(measured)} статей не извлеклась: "
+                                               f"{', '.join(statuses)}"))
     for kind, text in rules.cross_signs(pairs):
         findings.append(Finding(SAME_TEXT if kind == "text" else ARTICLE_DRIFT, text))
     added = _promote(kept, articles, candidates, stamp)
     details = {"checked": len(pairs), "differ": len(drifted), "failed": len(failed), "added": added,
                "controls": len(kept), **({"rebaselined": True} if version_changed else {})}
     return findings, kept, persisting, details
+
+
+_STATUS_TEXT = {"fetch_failed": "страница не открылась", "redirected_home": "увод на главную сайта",
+                "too_short": "текст не извлёкся", "not_found": "поста нет в канале",
+                "playwright_unavailable": "браузер недоступен", "unsupported": "адрес не разобрать"}
+
+
+def _status_text(status: Any) -> str:
+    value = str(status or "")
+    return _STATUS_TEXT.get(value) or ("сбой разбора" if value.startswith("error:") else value or "неизвестно")
 
 
 def _promote(kept: list[dict[str, Any]], articles: dict[str, dict[str, Any]], candidates: list[dict[str, Any]],
@@ -248,7 +260,8 @@ def judge_listing(listing: dict[str, Any], history: list[str], known_keys: set[s
     candidates = [item[0] for item in listing.get("candidates") or [] if item and item[0]]
     details: dict[str, Any] = {"candidates": len(candidates)}
     if (listing.get("selector") or {}).get("listing") == 0:
-        findings.append(Finding(FEED_MISSES, "селектор блока ленты не находит узлов: сбор берёт ссылки со всей страницы"))
+        findings.append(Finding(FEED_MISSES, "селектор блока ленты не находит узлов: "
+                                             "сбор берёт ссылки со всей страницы"))
     templates = rules.derive_templates(history)
     share = rules.coverage(templates, history)
     if len(history) < TEMPLATE_MIN_ARTICLES or not templates or share < TEMPLATE_COVERAGE:
@@ -257,7 +270,8 @@ def judge_listing(listing: dict[str, Any], history: list[str], known_keys: set[s
     like = sum(1 for url in candidates if rules.matches(templates, url))
     if len(candidates) >= MENU_MIN_CANDIDATES and like == 0:
         findings.append(Finding(FEED_MISSES, f"из {len(candidates)} кандидатов ленты ни один не похож на статьи "
-                                             f"источника ({rules.describe_template(templates[0])}): лента отдаёт не статьи"))
+                                             f"источника ({rules.describe_template(templates[0])}): "
+                                             "лента отдаёт не статьи"))
     candidate_keys = {normalize.url_key(url) for url in candidates}
     page = [(normalize.url_key(item[0]), item) for item in listing.get("links") or []
             if item and item[0] and rules.matches(templates, item[0])]
@@ -269,8 +283,8 @@ def judge_listing(listing: dict[str, Any], history: list[str], known_keys: set[s
                     "like_articles": like, "fresh": len(fresh), "missed": len(missed)})
     if len(missed) >= MISSED_MIN:
         details["missed_urls"] = [item[0] for item in missed[:5]]
-        findings.append(Finding(FEED_MISSES, f"на странице ленты {len(missed)} свежих статей выше собранных, способ "
-                                             f"сбора их не берёт: «{rules.quote(missed[0][1], 60)}»"))
+        findings.append(Finding(FEED_MISSES, f"свежих статей на странице, которых способ сбора не берёт: "
+                                             f"{len(missed)}, например «{rules.quote(missed[0][1], 60)}»"))
     return findings, details
 
 
@@ -300,8 +314,9 @@ def judge_layout(layout: dict[str, Any], kind: str, skeleton: list[str] | None, 
     if changed is None or now - changed >= LAYOUT_NOTICE:
         return None
     what = "ленты" if kind == "listing" else "страниц статей"
-    return Finding(LAYOUT_CHANGED, f"сменилась вёрстка {what} {changed.astimezone(MSK):%d.%m} (сходство с прежней "
-                                   f"{str(state.get('similarity', 0)).replace('.', ',')}), сбор проверки не тревожат")
+    similar = str(state.get("similarity", 0)).replace(".", ",")
+    return Finding(LAYOUT_CHANGED, f"{what} {changed.astimezone(MSK):%d.%m} (сходство с прежней {similar}); "
+                                   "контрольные статьи и опора без селекторов поломки не видят")
 
 
 def nl_plan_due(planned_at: datetime | None, now: datetime) -> bool:

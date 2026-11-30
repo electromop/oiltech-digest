@@ -149,7 +149,8 @@ _STATE_CLASSES = frozenset({"active", "current", "selected", "open", "opened", "
                             "disabled", "loaded", "lazyloaded", "lazyload", "lazy", "in", "fade"})
 # Классы, которые сборщики вёрстки порождают сами (css-1x2y3z, Header__nav__3xYz1, jsx-123): у одного сайта меняются
 # от выката к выкату и сходство ломали бы зря.
-_GENERATED_CLASS_RE = re.compile(r"\d{3,}|^(css|sc|jsx|svelte|astro|emotion|tw)-|__[a-z0-9_-]{5,}$|^[a-z]{0,2}\d+[a-z\d]*$")
+_GENERATED_CLASS_RE = re.compile(r"\d{3,}|^(css|sc|jsx|svelte|astro|emotion|tw)-|__[a-z0-9_-]{5,}$"
+                                 r"|^[a-z]{0,2}\d+[a-z\d]*$")
 _PATH_DEPTH = 3
 _SKELETON_LIMIT = 4000
 # Ниже этого сходства каркас считается другим: живые ленты за месяц 0,93-0,98, LNG Industry за 5 дней 0,89.
@@ -248,7 +249,8 @@ def control_differences(etalon: dict[str, Any], fresh: dict[str, Any]) -> list[s
     if "title" in checks and title_key(etalon.get("title")) != title_key(fresh.get("title")):
         differences.append(f"заголовок «{quote(fresh.get('title'))}» вместо «{quote(etalon.get('title'))}»")
     if "date" in checks and _day(etalon.get("published_at")) != _day(fresh.get("published_at")):
-        differences.append(f"дата {_day_text(fresh.get('published_at'))} вместо {_day_text(etalon.get('published_at'))}")
+        differences.append(f"дата {_day_text(fresh.get('published_at'))} "
+                           f"вместо {_day_text(etalon.get('published_at'))}")
     if not _same_head(etalon.get("head") or "", fresh.get("head") or ""):
         differences.append(f"текст начинается иначе: «{quote(fresh.get('head'))}»")
     before, after = int(etalon.get("chars") or 0), int(fresh.get("chars") or 0)

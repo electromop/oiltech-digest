@@ -20,7 +20,8 @@ def cmd_source_watch(args: argparse.Namespace) -> None:
     ids = [int(part) for part in str(args.source_id or "").replace(" ", "").split(",") if part]
     if args.rebaseline:
         if not ids or args.dry_run:
-            raise SystemExit("source-watch --rebaseline: нужны номера источников (--source-id) и запись (без --dry-run)")
+            raise SystemExit("source-watch --rebaseline: нужны номера источников (--source-id) "
+                             "и запись (без --dry-run)")
         from oiltech_digest.db import connection, source_watch_store
 
         with connection.get_connection() as conn:
