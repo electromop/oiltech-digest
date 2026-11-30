@@ -230,3 +230,22 @@ def test_combined_verdict_keeps_the_heaviest_and_names_the_rest():
                               "обычного, сменилась вёрстка")
     assert source_watch.combine("ok", "", findings[:1]) == (passport.LAYOUT_CHANGED, "ленты 30.11")
     assert source_watch.combine("ok", "сайт молчит сам", []) == ("ok", "сайт молчит сам")
+
+
+def test_a_crashing_second_step_keeps_the_first_step_verdict(isolated_db, site, monkeypatch):
+    """Сбой второго шага у источника не роняет суточный проход: вердикт по первому шагу, паспорт прежний."""
+    now = datetime.now(timezone.utc)
+    with connection.get_connection() as conn:
+        source_id = _source(conn, "crash")
+        _articles(conn, source_id, now)
+        conn.commit()
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("разбор")
+
+    monkeypatch.setattr(passport, "judge", boom)
+    check = source_watch.run(force=True, now=now).checks[0]
+    assert (check["verdict"], check["details"]["second"]) == ("ok", {"error": "RuntimeError"})
+    assert _passport(source_id) is None
+    monkeypatch.setattr(source_watch_pages, "measure", boom)
+    assert source_watch.run(force=True, now=now, dry_run=True).checks[0]["verdict"] == "ok"

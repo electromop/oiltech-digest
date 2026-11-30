@@ -258,8 +258,12 @@ def second_step_measure(source: dict[str, Any], path: str, feed: FeedCheck,
     source_id = int(source["id"])
     if path == "NL":
         return inputs["nl"].get(source_id)
-    plan = passport.plan(source, inputs["passports"].get(source_id), inputs["candidates"].get(source_id, []))
-    return source_watch_pages.measure(source, plan)
+    try:
+        plan = passport.plan(source, inputs["passports"].get(source_id), inputs["candidates"].get(source_id, []))
+        return source_watch_pages.measure(source, plan)
+    except Exception as exc:  # второй шаг одного источника не роняет проход: вердикт остаётся по первому
+        logger.warning("source-watch: замер второго шага у источника %s упал: %s", source_id, type(exc).__name__)
+        return None
 
 
 def _measured_keys(measurement: dict[str, Any] | None) -> list[str]:
@@ -274,10 +278,14 @@ def second_step(source: dict[str, Any], feed: FeedCheck, measurement: dict[str, 
     if not passport.applies(source) or feed.verdict in _NO_SECOND_STEP:
         return [], None, None
     source_id = int(source["id"])
-    findings, new, details = passport.judge(
-        source, inputs["passports"].get(source_id), measurement, now=now,
-        history=inputs["history"].get(source_id, []), known_keys=known_keys,
-        texts=inputs["texts"].get(source_id, []), candidates=inputs["candidates"].get(source_id, []))
+    try:
+        findings, new, details = passport.judge(
+            source, inputs["passports"].get(source_id), measurement, now=now,
+            history=inputs["history"].get(source_id, []), known_keys=known_keys,
+            texts=inputs["texts"].get(source_id, []), candidates=inputs["candidates"].get(source_id, []))
+    except Exception as exc:  # суд второго шага упал: вердикт по первому шагу, паспорт прежний
+        logger.warning("source-watch: второй шаг у источника %s упал: %s", source_id, type(exc).__name__)
+        return [], {"error": type(exc).__name__}, None
     return findings, details or None, (new if measurement else None)
 
 
