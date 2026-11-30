@@ -7,6 +7,9 @@
 
 from __future__ import annotations
 
+from collections import deque
+from datetime import datetime, timedelta, timezone
+import json
 import re
 from urllib.parse import urljoin, urlsplit
 
@@ -170,3 +173,80 @@ def fallback_title(node, card) -> str:
     except (AttributeError, ValueError, UnicodeDecodeError):
         return ""
     return ""
+
+
+# Данные страницы для скрипта у ленты с селектором ссылок: JSON в атрибутах data-* (у Welltec data-content: записи с
+# полями Link и Date). Только строгая дата ГГГГ-ММ-ДД с 2000 года и не из будущего: «September» и «2026» библиотека
+# дат достроила бы сегодняшним числом, а пустая дата .NET это 0001-01-01.
+_PAGE_DATA_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$")
+_PAGE_DATA_MAX_CHARS = 2_000_000
+
+
+def page_data_key(url: str) -> tuple[str, str, str]:
+    """Ключ адреса для дат из данных страницы: хост без www, путь без конечного слэша и query (у части сайтов номер
+    статьи в нём), без схемы и якоря."""
+    parts = urlsplit(url)
+    return (parts.netloc or "").lower().removeprefix("www."), (parts.path or "").rstrip("/"), parts.query
+
+
+def dates_from_page_data(doc, home_url: str) -> dict[tuple[str, str, str], datetime]:
+    """Даты записей из данных страницы для скрипта, по ключу адреса (page_data_key); у адреса первая запись по
+    порядку страницы.
+
+    У Welltec карточки ленты рисует скрипт, дат в них нет, а список новостей с полями Link и Date лежит в атрибуте
+    data-content той же страницы. Без даты карточки рубеж старых статей узнаёт дату только со страницы статьи, и сбор
+    открывал бы каждую старую новость ленты в каждом цикле. Кривой JSON и битый адрес в данных пропускаются."""
+    found: dict[tuple[str, str, str], datetime] = {}
+    try:
+        blobs = [str(value) for value in doc.xpath(
+            "//@*[starts-with(name(), 'data-') and "
+            "(starts-with(normalize-space(.), '{') or starts-with(normalize-space(.), '['))]")]
+    except (AttributeError, ValueError, UnicodeDecodeError):
+        return found
+    for blob in blobs:
+        if len(blob) > _PAGE_DATA_MAX_CHARS:
+            continue
+        try:
+            pairs = list(_links_with_dates(json.loads(blob)))
+        except (ValueError, RecursionError):
+            continue
+        for link, raw_date in pairs:
+            published = _strict_date(raw_date)
+            if published is None:
+                continue
+            try:
+                key = page_data_key(urljoin(home_url, link))
+            except ValueError:
+                continue
+            found.setdefault(key, published)
+    return found
+
+
+def _links_with_dates(data):
+    """Пары (адрес, дата) записей JSON с полями link и date (без учёта регистра), по порядку записей."""
+    queue = deque([data])
+    while queue:
+        item = queue.popleft()
+        if isinstance(item, list):
+            queue.extend(item)
+        elif isinstance(item, dict):
+            fields = {str(key).lower(): value for key, value in item.items()}
+            link, raw_date = fields.get("link"), fields.get("date")
+            if isinstance(link, str) and link.startswith(("/", "http")) and isinstance(raw_date, str):
+                yield link, raw_date
+            queue.extend(value for value in item.values() if isinstance(value, (list, dict)))
+
+
+def _strict_date(raw: str) -> datetime | None:
+    value = raw.strip()
+    if not _PAGE_DATA_DATE_RE.match(value):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    if parsed.year < 2000 or parsed > datetime.now(timezone.utc) + timedelta(days=1):
+        return None
+    return parsed

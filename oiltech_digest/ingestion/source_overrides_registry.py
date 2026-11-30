@@ -413,4 +413,8 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # Лентой стояла главная журнала InTech, а журнал переехал на automation.com (он у нас есть отдельным
     # источником). Лента пресс-релизов ISA: 12 релизов с датой, текст 3-4 тыс. знаков.
     "ISA / InTech": {"parse_strategy": "request", "listing_url": "https://www.isa.org/news-press-releases"},
+    # Новости сайта Welltec: карточки ленты рисует скрипт, браузером 12 новостей; дат в карточках нет, они в данных
+    # страницы (атрибут data-content, поля Link и Date). Без дат сбор открывал бы старые новости в каждом цикле.
+    "Welltec": {"parse_strategy": "playwright", "listing_url": "https://www.welltec.com/discover/news",
+                "article_link_selector": 'a[href*="/discover/news/"]'},
 }
