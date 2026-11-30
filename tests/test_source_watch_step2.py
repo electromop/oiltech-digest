@@ -111,11 +111,15 @@ def test_control_differences_name_what_drifted():
 
 
 def test_cross_signs_without_etalon():
-    pairs = [(_fresh(title=f"Title {n}", day=f"2026-11-{10 + n}"), _fresh(title="Press Releases", day="2025-10-01",
-                                                                          text=f"Article {n} " + PARAGRAPH))
-             for n in range(3)]
-    kinds = [kind for kind, _ in rules.cross_signs(pairs)]
-    assert kinds == ["title", "date"]
+    """Дата сверяется с датами статей в базе: эталон, снятый со сломанной даты, признак бы погасил."""
+    pairs = [({**_fresh(title=f"Title {n}"), "stored_published_at": f"2026-11-{10 + n}T08:00:00+00:00"},
+              _fresh(title="Press Releases", day="2025-10-01", text=f"Article {n} " + PARAGRAPH)) for n in range(3)]
+    signs = rules.cross_signs(pairs)
+    assert [kind for kind, _ in signs] == ["title", "date"]
+    assert signs[1][1] == "одна дата 01.10.2025 у 3 разных статей"
+    same_day_in_base = [({**stored, "stored_published_at": "2026-11-10T08:00:00+00:00"}, fresh)
+                        for stored, fresh in pairs]
+    assert [kind for kind, _ in rules.cross_signs(same_day_in_base)] == ["title"]
     widget = [(_fresh(title=f"Title {n}"), _fresh(title=f"Title {n}", text="Chat with our assistant " * 30))
               for n in range(2)]
     assert [kind for kind, _ in rules.cross_signs(widget)] == ["text"]
@@ -149,25 +153,22 @@ def test_reference_finds_fresh_articles_the_selector_misses(monkeypatch):
     history = _history()
     known = {normalize.url_key(url) for url in history}
     fresh = [f"{SITE}/news/2026/11/29/drilling-contract-awarded", f"{SITE}/news/2026/11/28/second-train-started"]
-    menu = [f"{SITE}/news/2026/11/29/pinned-menu-story", f"{SITE}/about/company-profile"]
-    html = _listing_html(featured=history[:3], news=fresh + history[3:9], menu=menu)
-    source = {**LISTING, "article_link_selector": "div.featured a"}
-    listing = _measure_listing(monkeypatch, source, html)
-    # Свежие стоят под блоком уже собранных: их видно по дате карточки (здесь дата в адресе).
-    findings, details = passport.judge_listing(listing, history, known, NOW)
+    menu = [f"{SITE}/news/2026/11/30/pinned-menu-story", f"{SITE}/about/company-profile"]
+    html = _listing_html(featured=[], news=fresh + history[:6], menu=menu)
+    stale = {**LISTING, "article_link_selector": "div.news-list div.item:nth-child(n+3) a"}
+    findings, details = passport.judge_listing(_measure_listing(monkeypatch, stale, html), history, known)
     assert (details["fresh"], details["missed"]) == (2, 2)
     assert [finding.verdict for finding in findings] == [passport.FEED_MISSES]
     assert findings[0].reason.startswith("свежих статей на странице, которых способ сбора не берёт: 2, например")
 
     working = {**LISTING, "article_link_selector": "div.news-list a"}
-    findings, details = passport.judge_listing(_measure_listing(monkeypatch, working, html), history, known, NOW)
+    findings, details = passport.judge_listing(_measure_listing(monkeypatch, working, html), history, known)
     assert (findings, details["missed"]) == ([], 0)
-    # Без даты свежая статья видна по месту: выше самой свежей собранной (здесь суд без «сейчас», даты не в счёт).
-    top = [f"{SITE}/news/2026/11/{day}/story-above-the-known-ones" for day in (29, 30)]
-    html = _listing_html(featured=[], news=top + history[:6])
-    stale = {**LISTING, "article_link_selector": "div.news-list div.item:nth-child(n+3) a"}
-    findings, details = passport.judge_listing(_measure_listing(monkeypatch, stale, html), history, known)
-    assert (details["fresh"], details["missed"]) == (2, 2)
+    # Чего опора не видит: свежая статья под блоком уже собранных («главное»). Тревоги нет: лучше пропуск, чем
+    # ложная тревога у частой ленты, где предфильтр отсеивает свежие статьи ниже первых двенадцати.
+    html = _listing_html(featured=history[:3], news=fresh + history[3:9])
+    featured = {**LISTING, "article_link_selector": "div.featured a"}
+    assert passport.judge_listing(_measure_listing(monkeypatch, featured, html), history, known)[1]["fresh"] == 0
 
 
 def test_reference_sees_a_selector_block_that_is_gone_and_a_menu_listing(monkeypatch):
@@ -184,6 +185,37 @@ def test_reference_sees_a_selector_block_that_is_gone_and_a_menu_listing(monkeyp
     findings, _ = passport.judge_listing(_measure_listing(monkeypatch, menu, _listing_html(pages_menu, [])), history,
                                          known)
     assert [finding.reason.split(":")[-1].strip() for finding in findings] == ["лента отдаёт не статьи"]
+
+
+def test_reference_ignores_old_pinned_items_over_a_dated_feed():
+    """China University of Petroleum (сухой прогон 30.11): над двенадцатью свежими датированными стоят закреплённые
+    материалы 2025 года без даты. Лента с датами: свежей считается только статья с датой не старше кандидатов сбора."""
+    history = _history()
+    known = {normalize.url_key(url) for url in history}
+    pinned = [[f"{SITE}/news/2025/06/1{n}/pinned-admission-story-{n}", f"Pinned story {n} about admission tests",
+               None] for n in range(4)]
+    dated = [[url, f"Field update {n}", f"2026-11-{n + 1:02d}T00:00:00+00:00"] for n, url in enumerate(history[:6])]
+    listing = {"status": "ok", "candidates": dated, "links": pinned + dated, "selector": {}}
+    findings, details = passport.judge_listing(listing, history, known)
+    assert (findings, details["fresh"]) == ([], 0)
+    fresh = [f"{SITE}/news/2026/11/29/new-dated-story", "New dated story about the field", "2026-11-29T00:00:00+00:00"]
+    listing = {**listing, "links": [fresh] + pinned + dated}
+    findings, details = passport.judge_listing(listing, history, known)
+    assert details["fresh"] == 1  # одной мало для тревоги
+    undated = {**listing, "candidates": [[url, title, None] for url, title, _ in dated]}
+    assert passport.judge_listing(undated, history, known)[1]["fresh"] == 5  # без дат: по месту
+
+
+def test_reference_ignores_section_index_pages(monkeypatch):
+    """JOGMEC на сухом прогоне 30.11: «свежими статьями» опора сочла индексные страницы разделов."""
+    history = [f"{SITE}/activities/oil/report-{n}.html" for n in range(12)]
+    known = {normalize.url_key(url) for url in history}
+    sections = [f"{SITE}/activities/{name}/index.html" for name in ("oil", "gas", "ccs")]
+    listing = _measure_listing(monkeypatch, {**LISTING, "article_link_selector": "div.featured a"},
+                               _listing_html(featured=history[:3], news=sections + history[3:9]))
+    assert [link[0] for link in listing["links"]] == history[:3] + history[3:9]
+    findings, details = passport.judge_listing(listing, history, known)
+    assert (findings, details["fresh"]) == ([], 0)
 
 
 def test_reference_is_silent_without_a_template_of_the_source(monkeypatch):
@@ -276,7 +308,7 @@ def test_first_pass_picks_three_different_controls():
     findings, new, details = _judge(None, _measured(planned), candidates)
     assert findings == [] and details["controls"]["added"] == 3
     assert [control["article_id"] for control in new["controls"]] == [101, 102, 103]
-    assert new["extraction_version"] == "v1"
+    assert new["extraction_version"] == "v1" and {control["version"] for control in new["controls"]} == {"v1"}
     assert passport.plan(LISTING, new, candidates)["articles"] == [
         passport._plan_item(control) for control in new["controls"]]
 
@@ -317,9 +349,63 @@ def test_code_update_rebaselines_controls_without_alarm():
     changed = _measured(candidates, {n: {"title": f"Story {n}"} for n in (1, 2, 3)})
     changed["version"] = "v2"
     findings, new, details = _judge(current, changed, candidates)
-    assert findings == [] and details["controls"]["rebaselined"]
+    assert findings == [] and details["controls"]["rebaselined"] == 3
     assert [control["title"] for control in new["controls"]] == ["Story 1", "Story 2", "Story 3"]
-    assert new["extraction_version"] == "v2"
+    assert new["extraction_version"] == "v2" and {control["version"] for control in new["controls"]} == {"v2"}
+
+
+def test_control_missed_on_the_update_day_keeps_its_old_version():
+    """Контрольная, что не открылась в день выката, сверяется назавтра со своей версией: эталон переснимется, а не
+    даст ложную тревогу; сходящаяся при новом разборе получает новую версию без пересъёмки."""
+    candidates = [_candidate(n) for n in range(1, 4)]
+    current = _controls(candidates)
+    update_day = _measured(candidates, {1: {"status": "fetch_failed"}})
+    update_day["version"] = "v2"
+    _, new, _ = _judge(current, update_day, candidates)
+    assert [control.get("version") for control in new["controls"]] == ["v1", "v2", "v2"]
+    next_day = _measured(candidates, {1: {"title": "Story 1"}})
+    next_day["version"] = "v2"
+    findings, new, details = _judge(new, next_day, candidates)
+    assert findings == [] and details["controls"]["rebaselined"] == 1 and new["controls"][0]["title"] == "Story 1"
+
+
+def test_page_not_found_is_a_lost_control_not_a_publisher_edit():
+    """Страница «не найдено» с кодом 200 у одной из трёх: не новый эталон, а потеря; через две проверки замена."""
+    candidates = [_candidate(n) for n in range(1, 5)]
+    current = _controls(candidates[:3])
+    gone = {1: {"title": "Page not found", "text": "Sorry, the page you are looking for does not exist. " * 12}}
+    findings, new, details = _judge(current, _measured(candidates[:3], gone), candidates)
+    assert findings == [] and details["controls"]["failed"] == 1
+    assert [(control["article_id"], control["failures"]) for control in new["controls"]] == [
+        (102, 0), (103, 0), (101, 1)]
+    findings, new, _ = _judge(new, _measured(candidates[:4], gone), candidates)
+    assert findings == [] and [control["article_id"] for control in new["controls"]] == [102, 103, 104]
+
+
+def test_broken_extraction_at_selection_alarms_and_takes_no_etalons():
+    """Разбор сломан до того, как сняты эталоны (первый проход после выката или сброса паспорта): признаки считаются
+    по кандидатам, и сломанное эталоном не становится."""
+    candidates = [_candidate(n) for n in range(1, 6)]
+    broken = _measured(candidates, {n: {"title": "Press Releases", "published_at": "2025-10-01T00:00:00+00:00"}
+                                    for n in range(1, 6)})
+    findings, new, details = _judge(None, broken, candidates)
+    assert [finding.verdict for finding in findings] == [passport.ARTICLE_DRIFT, passport.ARTICLE_DRIFT]
+    assert findings[0].reason == "один заголовок «Press Releases» у 5 разных статей"
+    assert findings[1].reason == "одна дата 01.10.2025 у 5 разных статей"
+    assert new["controls"] == [] and details["controls"]["added"] == 0
+
+
+def test_nl_measurement_is_judged_once():
+    """Ручная проверка в те же сутки берёт прежние находки замера NL: неудача не считается дважды, ждущий каркас не
+    подтверждается той же страницей."""
+    candidates = [_candidate(n) for n in range(1, 4)]
+    current = _controls(candidates)
+    measurement = {**_measured(candidates, {1: {"status": "fetch_failed"}, 2: {"title": "Press Releases"},
+                                            3: {"title": "Press Releases 3"}}), "job": 77}
+    findings, new, _ = _judge(current, measurement, candidates)
+    assert [finding.verdict for finding in findings] == [passport.ARTICLE_DRIFT]
+    again, same, details = _judge(new, measurement, candidates)
+    assert (again, same["controls"], details) == (findings, new["controls"], {"reused_job": 77})
 
 
 def test_lost_control_is_replaced_after_two_failures_and_dead_pages_alarm():
@@ -348,7 +434,7 @@ def test_shared_head_in_the_database_is_one_text_at_different_addresses():
 
 # --- паспорт: каркас -----------------------------------------------------------------------------------------------
 
-def test_layout_change_needs_confirmation_and_is_shown_for_about_a_day():
+def test_layout_change_needs_confirmation_and_is_shown_for_two_checks():
     old = rules.skeleton(_listing_html([], _history(6)))
     new = rules.skeleton(b'<html><body><div class="shell"><section class="feed-grid"><article class="card">'
                          b'<a href="/x">Title of the news item</a></article></section></div></body></html>')
@@ -357,9 +443,10 @@ def test_layout_change_needs_confirmation_and_is_shown_for_about_a_day():
     assert passport.judge_layout(layout, "listing", new, NOW + timedelta(days=1)) is None  # одна страница: ждём
     finding = passport.judge_layout(layout, "listing", new, NOW + timedelta(days=2))
     assert finding.verdict == passport.LAYOUT_CHANGED and finding.reason.startswith("ленты 02.12 (сходство с прежней 0")
-    assert passport.judge_layout(layout, "listing", new, NOW + timedelta(days=3)).verdict == passport.LAYOUT_CHANGED
-    assert passport.judge_layout(layout, "listing", new, NOW + timedelta(days=4)) is None  # новый каркас: эталон
+    # Следующая проверка через трое суток (сторож стоял): смена всё равно видна вторую проверку подряд.
+    assert passport.judge_layout(layout, "listing", new, NOW + timedelta(days=5)).verdict == passport.LAYOUT_CHANGED
+    assert passport.judge_layout(layout, "listing", new, NOW + timedelta(days=6)) is None  # новый каркас: эталон
     # Случайная страница (заглушка, ошибка) и возврат: не смена.
-    assert passport.judge_layout(layout, "listing", old, NOW + timedelta(days=5)) is None
-    assert passport.judge_layout(layout, "listing", new, NOW + timedelta(days=6)) is None
+    assert passport.judge_layout(layout, "listing", old, NOW + timedelta(days=7)) is None
+    assert passport.judge_layout(layout, "listing", new, NOW + timedelta(days=8)) is None
     assert layout["listing"]["pending"] is None

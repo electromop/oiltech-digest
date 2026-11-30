@@ -615,8 +615,11 @@ CREATE INDEX IF NOT EXISTS idx_source_quality_score ON source_quality_snapshots(
 -- Сторож вёрстки источников (source_watch.py): проверка раз в сутки по каждому включённому источнику, строка на
 -- источник и проверку. verdict: ok, silent (молчит дольше обычного для себя), feed_failed (лента не открывается),
 -- feed_empty (лента открылась, но статей в ней нет: HTML вместо RSS, ошибка в теле, 0 ссылок), feed_frozen (свежайшая
--- запись ленты старше порога), unknown (сама проверка упала). details.partial: ручная проверка части источников.
--- notified: строка, по которой ушло сообщение админам.
+-- запись ленты старше порога), unknown (сама проверка упала); второй шаг (source_watch_passport.py): article_drift
+-- (контрольные статьи извлекаются иначе), same_text (одно начало текста у разных статей), feed_misses (лента
+-- пропускает свежие статьи или отдаёт не статьи), layout_changed (сменилась вёрстка). details.partial: ручная
+-- проверка части источников; details.second_step: подробности второго шага. notified: строка, по которой ушло
+-- сообщение админам.
 CREATE TABLE IF NOT EXISTS source_watch_checks (
   id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   source_id   BIGINT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
@@ -631,14 +634,15 @@ CREATE INDEX IF NOT EXISTS idx_source_watch_checks_source ON source_watch_checks
 CREATE INDEX IF NOT EXISTS idx_source_watch_checks_checked ON source_watch_checks(checked_at DESC);
 
 -- Паспорт источника для второго шага сторожа вёрстки (source_watch_passport.py): контрольные статьи с эталоном,
--- снятым свежим извлечением; каркас ленты и общая часть каркаса контрольных статей (layout: эталон, новый каркас,
--- ждущий подтверждения, время подтверждённой смены); версия кода извлечения, при которой сняты эталоны; когда
--- источнику NL ушёл план проверки в задаче сбора.
+-- снятым свежим извлечением, и версией кода разбора при нём; каркас ленты и общая часть каркаса контрольных статей
+-- (layout: эталон, новый каркас, ждущий подтверждения, подтверждённая смена); judged: какой замер NL уже судили и его
+-- находки; когда источнику NL ушёл план проверки в задаче сбора.
 CREATE TABLE IF NOT EXISTS source_watch_passports (
   source_id          BIGINT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
   controls           JSONB NOT NULL DEFAULT '[]'::jsonb,
   layout             JSONB NOT NULL DEFAULT '{}'::jsonb,
   extraction_version TEXT NOT NULL DEFAULT '',
+  judged             JSONB NOT NULL DEFAULT '{}'::jsonb,
   nl_planned_at      TIMESTAMPTZ,
   updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );

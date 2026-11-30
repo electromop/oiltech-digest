@@ -207,13 +207,19 @@ def common_frame(skeletons: Iterable[Iterable[str] | None]) -> list[str]:
 HEAD_CHARS = 300
 # Начало текста, одно у разных статей источника: меню, баннер cookie или виджет вместо статьи.
 SHARED_HEAD_CHARS = 200
-_INVISIBLE_RE = re.compile("[­​‌‍⁠﻿]")
+_INVISIBLE_RE = re.compile("[\u00ad\u200b\u200c\u200d\u2060\ufeff]")
 
 
 def head(text: str | None, chars: int = HEAD_CHARS) -> str:
     """Начало текста для сверки: строчными, без мягких переносов, пробелы схлопнуты."""
     cleaned = _INVISIBLE_RE.sub("", normalize.clean_html(text or "")).lower()
     return re.sub(r"\s+", " ", cleaned).strip()[:chars]
+
+
+def head_key(text: str | None) -> str:
+    """Ключ начала текста для сравнения статей между собой: первые SHARED_HEAD_CHARS знаков уже нормализованного
+    начала (head)."""
+    return (text or "")[:SHARED_HEAD_CHARS]
 
 
 def title_key(title: str | None) -> str:
@@ -262,28 +268,28 @@ def control_differences(etalon: dict[str, Any], fresh: dict[str, Any]) -> list[s
 
 
 def cross_signs(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> list[tuple[str, str]]:
-    """Признаки поломки без эталона по свежему извлечению контрольных статей (пары эталон, свежее). Контрольные
-    выбраны с разными заголовками и разным началом текста, поэтому одинаковое у свежих означает поломку разбора:
-    один заголовок (OPEC 29.11: «Press Releases» у всех), одно начало текста (виджет Eni 25.09, меню SWPU), одна дата
-    у трёх статей с разными датами эталона (Pipeline & Gas Journal: «2025-10-01» у всех). Вид признака: 'title',
-    'text' или 'date'."""
+    """Признаки поломки без эталона по свежему извлечению статей одного источника: пары (сохранённое, свежее), где
+    сохранённое это статья в базе (у кандидата) или эталон контрольной с датой из базы. Статьи выбраны с разными
+    заголовками и разным началом текста, поэтому одинаковое у свежих означает поломку разбора: один заголовок (OPEC
+    29.11: «Press Releases» у всех), одно начало текста (виджет Eni 25.09, меню SWPU), одна дата у трёх статей с
+    разными датами в базе (Pipeline & Gas Journal: «2025-10-01» у всех). Вид признака: 'title', 'text' или 'date'."""
     signs = []
     titled = [fresh for _, fresh in pairs if "title" in set(fresh.get("checks") or ("title",))]
     titles = Counter(title_key(fresh.get("title")) for fresh in titled if title_key(fresh.get("title")))
     if titles and titles.most_common(1)[0][1] >= 2:
         key, count = titles.most_common(1)[0]
         sample = next(fresh.get("title") for fresh in titled if title_key(fresh.get("title")) == key)
-        signs.append(("title", f"один заголовок «{quote(sample)}» у {count} разных контрольных статей"))
-    heads = Counter((fresh.get("head") or "")[:SHARED_HEAD_CHARS] for _, fresh in pairs if fresh.get("head"))
+        signs.append(("title", f"один заголовок «{quote(sample)}» у {count} разных статей"))
+    heads = Counter(head_key(fresh.get("head")) for _, fresh in pairs if fresh.get("head"))
     if heads and heads.most_common(1)[0][1] >= 2:
         sample, count = heads.most_common(1)[0]
-        signs.append(("text", f"одно начало текста «{quote(sample)}» у {count} разных контрольных статей"))
-    dated = [(etalon, fresh) for etalon, fresh in pairs if "date" in set(fresh.get("checks") or ("date",))]
+        signs.append(("text", f"одно начало текста «{quote(sample)}» у {count} разных статей"))
+    dated = [(stored, fresh) for stored, fresh in pairs if "date" in set(fresh.get("checks") or ("date",))]
     days = Counter(_day(fresh.get("published_at")) for _, fresh in dated if _day(fresh.get("published_at")))
-    if days and len({_day(etalon.get("published_at")) for etalon, _ in dated}) >= 3:
+    if days and len({_day(stored.get("stored_published_at")) for stored, _ in dated} - {None}) >= 3:
         day, count = days.most_common(1)[0]
         if count >= 3:
-            signs.append(("date", f"одна дата {_day_text(day)} у {count} разных контрольных статей"))
+            signs.append(("date", f"одна дата {_day_text(day)} у {count} разных статей"))
     return signs
 
 
@@ -291,21 +297,27 @@ def shared_head(texts: list[str], *, need: int = 3) -> tuple[int, str] | None:
     """Одно начало текста у `need` и больше статей из последних: сколько и какое. Разные статьи одного источника
     одним началом не совпадают: это меню, баннер cookie или виджет страницы вместо статьи (замер 30.11: у
     Automation.com и Sinopec все 96 статей начинаются с меню сайта)."""
-    heads = Counter(head(text, SHARED_HEAD_CHARS) for text in texts
-                    if len(head(text, SHARED_HEAD_CHARS)) >= SHARED_HEAD_CHARS)
+    heads = Counter(head_key(head(text)) for text in texts if len(head_key(head(text))) >= SHARED_HEAD_CHARS)
     if not heads:
         return None
     sample, count = heads.most_common(1)[0]
     return (count, sample) if count >= need else None
 
 
+# Модули, от которых зависит, какой заголовок, дату и текст извлечёт сбор со страницы статьи. Только они: выкат проб,
+# диагностики, предфильтра или реестра источников извлечение не меняет и сверку с эталоном выключать не должен.
+EXTRACTION_MODULES = ("article_page.py", "article_fetcher.py", "article_tails.py", "dates.py", "listing_cards.py",
+                      "normalize.py", "request_parser.py", "playwright_parser.py", "telegram_parser.py")
+
+
 @lru_cache(maxsize=1)
 def extraction_version() -> str:
-    """Отпечаток кода сбора и разбора страниц (файлы ingestion): после выката, который его меняет, расхождение
+    """Отпечаток кода разбора страницы статьи (EXTRACTION_MODULES): после выката, который его меняет, расхождение
     контрольной статьи с эталоном значит новое извлечение, а не поломку сайта."""
     folder = Path(__file__).resolve().parent / "ingestion"
     digest = hashlib.sha256()
-    for path in sorted(folder.glob("*.py")):
-        digest.update(path.name.encode("utf-8"))
-        digest.update(path.read_bytes())
+    for name in EXTRACTION_MODULES:
+        path = folder / name
+        digest.update(name.encode("utf-8"))
+        digest.update(path.read_bytes() if path.exists() else b"")
     return digest.hexdigest()[:12]

@@ -1,4 +1,6 @@
-"""Таблица source_watch_checks и выборки сторожа вёрстки источников (source_watch.py).
+"""Таблицы сторожа вёрстки источников и его выборки: проверки (source_watch_checks), паспорта второго шага
+(source_watch_passports), а также чтение статей и задач NL, по которым он судит (source_watch.py,
+source_watch_passport.py).
 
 Все функции принимают соединение: сторож читает базу до проверок сети и пишет итог одной транзакцией после них, чтобы
 не держать транзакцию открытой на время запросов к сайтам.
@@ -141,7 +143,7 @@ def passports(conn, source_ids: list[int]) -> dict[int, dict[str, Any]]:
     if not source_ids:
         return {}
     cur = conn.cursor(row_factory=dict_row)
-    cur.execute("SELECT source_id, controls, layout, extraction_version, nl_planned_at, updated_at "
+    cur.execute("SELECT source_id, controls, layout, extraction_version, judged, nl_planned_at, updated_at "
                 "FROM source_watch_passports WHERE source_id = ANY(%s)", (list(source_ids),))
     return {int(row["source_id"]): row for row in cur.fetchall()}
 
@@ -151,13 +153,13 @@ def save_passports(conn, rows: list[dict[str, Any]]) -> None:
     for row in rows:
         conn.execute(
             """
-            INSERT INTO source_watch_passports (source_id, controls, layout, extraction_version, updated_at)
-            VALUES (%s, %s, %s, %s, now())
+            INSERT INTO source_watch_passports (source_id, controls, layout, extraction_version, judged, updated_at)
+            VALUES (%s, %s, %s, %s, %s, now())
             ON CONFLICT (source_id) DO UPDATE SET controls = EXCLUDED.controls, layout = EXCLUDED.layout,
-              extraction_version = EXCLUDED.extraction_version, updated_at = now()
+              extraction_version = EXCLUDED.extraction_version, judged = EXCLUDED.judged, updated_at = now()
             """,
             (int(row["source_id"]), Jsonb(row.get("controls") or []), Jsonb(row.get("layout") or {}),
-             row.get("extraction_version") or ""),
+             row.get("extraction_version") or "", Jsonb(row.get("judged") or {})),
         )
 
 
@@ -201,7 +203,8 @@ def control_candidates(conn, source_ids: list[int], *, min_age_days: int, max_ag
     cur = conn.cursor(row_factory=dict_row)
     cur.execute(
         """
-        SELECT source_id, id, url, title, published_at, collected_at, left(raw_text, 600) AS head FROM (
+        SELECT source_id, id, url, title, published_at, collected_at, full_text_status, left(raw_text, 600) AS head
+        FROM (
           SELECT a.*, row_number() OVER (PARTITION BY source_id ORDER BY collected_at DESC) AS position
           FROM articles a
           WHERE source_id = ANY(%s) AND NOT pending_deletion AND coalesce(title, '') <> '' AND url <> ''
@@ -240,11 +243,12 @@ def latest_texts(conn, source_ids: list[int], *, per_source: int = 6, days: int 
 
 
 def nl_measurements(conn, since: datetime) -> dict[int, dict[str, Any]]:
-    """Последний замер сторожа, который воркер NL вернул в итоге задачи сбора (поле watch) с момента since."""
+    """Последний замер сторожа, который воркер NL вернул в итоге задачи сбора (поле watch) с момента since, с номером
+    задачи (job): один замер судится один раз."""
     rows = conn.execute(
         """
         SELECT DISTINCT ON ((payload_json->>'source_id')::bigint) (payload_json->>'source_id')::bigint,
-               result_json->'watch'
+               result_json->'watch', id
         FROM background_jobs
         WHERE kind = 'scrape_source' AND status = 'ok' AND finished_at >= %s AND payload_json ? 'source_id'
           AND result_json ? 'watch'
@@ -252,7 +256,8 @@ def nl_measurements(conn, since: datetime) -> dict[int, dict[str, Any]]:
         """,
         (since,),
     ).fetchall()
-    return {int(source_id): watch for source_id, watch in rows if isinstance(watch, dict)}
+    return {int(source_id): {**watch, "job": int(job_id)}
+            for source_id, watch, job_id in rows if isinstance(watch, dict)}
 
 
 def reset_passports(conn, source_ids: list[int]) -> int:

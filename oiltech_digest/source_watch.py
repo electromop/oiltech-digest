@@ -28,6 +28,7 @@ SOURCE_WATCH_NOTIFY_ENABLED и сообщением админам через п
 from __future__ import annotations
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 import logging
@@ -64,6 +65,9 @@ LABELS = {OK: "работает", SILENT: "молчит дольше обычн�
           FEED_MISSES: "лента пропускает статьи", LAYOUT_CHANGED: "сменилась вёрстка"}
 # Путь сломан или проверка упала: второй шаг не нужен, вердикт уже есть.
 _NO_SECOND_STEP = (FEED_FAILED, FEED_EMPTY, UNKNOWN)
+# Страницы второго шага у источников без браузера замеряются в столько потоков, пока браузер рисует свои по одной
+# (как сбор, parse_all): сухой прогон 30.11 шёл 16 минут подряд, из них 8 без браузера.
+MEASURE_WORKERS = 4
 
 # Порог молчания не короче недели (как «Требует внимания» на экране) и не короче двух 90-х процентилей промежутка
 # между выходами источника за год. Меньше пяти промежутков: истории мало, берутся две недели (сухой прогон 27.11:
@@ -227,12 +231,12 @@ def check_feed(source: dict[str, Any], nl_jobs: list[dict[str, Any]]) -> tuple[s
 
 def verdict_row(source: dict[str, Any], path: str, feed: FeedCheck, baseline: dict[str, Any] | None, now: datetime,
                 known_keys: set[str], findings: list[Finding] | None = None,
-                second: dict[str, Any] | None = None) -> dict[str, Any]:
+                second_step: dict[str, Any] | None = None) -> dict[str, Any]:
     top_known = bool(feed.top_url) and normalize.url_key(feed.top_url) in known_keys
     verdict, reason = combine(*judge(feed, baseline, source, now, top_known=top_known), findings or [])
     return {"source_id": int(source["id"]), "name": source.get("name") or "", "verdict": verdict, "reason": reason,
             "path": path, "details": {**feed.details, **({"top_url": feed.top_url} if feed.top_url else {}),
-                                      **({"second": second} if second else {})}}
+                                      **({"second_step": second_step} if second_step else {})}}
 
 
 def second_step_inputs(conn, sources: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
@@ -242,18 +246,21 @@ def second_step_inputs(conn, sources: list[dict[str, Any]], now: datetime) -> di
     return {
         "passports": source_watch_store.passports(conn, ids),
         "history": source_watch_store.article_history(conn, ids),
-        "candidates": source_watch_store.control_candidates(
-            conn, ids, min_age_days=passport.CONTROL_MIN_AGE_DAYS, max_age_days=passport.CONTROL_MAX_AGE_DAYS,
-            min_chars=passport.CONTROL_MIN_CHARS),
+        "candidates": passport.load_candidates(conn, sources),
         "texts": source_watch_store.latest_texts(conn, ids, per_source=passport.LATEST_TEXTS),
         "nl": source_watch_store.nl_measurements(conn, since=now - NL_WINDOW),
     }
 
 
+def second_step_applies(source: dict[str, Any], feed: FeedCheck) -> bool:
+    """Второй шаг нужен, когда путь сбора живой (или его здесь не проверить) и у источника есть страницы статей."""
+    return passport.applies(source) and feed.verdict not in _NO_SECOND_STEP
+
+
 def second_step_measure(source: dict[str, Any], path: str, feed: FeedCheck,
                         inputs: dict[str, Any]) -> dict[str, Any] | None:
     """Замер страниц второго шага: на ядре сейчас, у источника NL: что прислал воркер в задаче сбора за сутки."""
-    if not passport.applies(source) or feed.verdict in _NO_SECOND_STEP:
+    if not second_step_applies(source, feed):
         return None
     source_id = int(source["id"])
     if path == "NL":
@@ -266,27 +273,37 @@ def second_step_measure(source: dict[str, Any], path: str, feed: FeedCheck,
         return None
 
 
-def _measured_keys(measurement: dict[str, Any] | None) -> list[str]:
-    listing = (measurement or {}).get("listing") or {}
-    items = (listing.get("links") or []) + (listing.get("candidates") or [])
-    return [normalize.url_key(item[0]) for item in items if item and item[0]]
+def measure_all(feeds: list[tuple[dict[str, Any], str, FeedCheck]],
+                inputs: dict[str, Any]) -> dict[int, dict[str, Any] | None]:
+    """Замеры второго шага по всем источникам: без браузера в MEASURE_WORKERS потоков, браузерные по одной в этом
+    потоке (Chromium по одному на сервере с 2 ГБ памяти)."""
+    browser = [item for item in feeds if (item[0].get("parse_strategy") or "") == "playwright"]
+    others = [item for item in feeds if (item[0].get("parse_strategy") or "") != "playwright"]
+    measured: dict[int, dict[str, Any] | None] = {}
+    with ThreadPoolExecutor(max_workers=MEASURE_WORKERS) as pool:
+        futures = {int(source["id"]): pool.submit(second_step_measure, source, path, feed, inputs)
+                   for source, path, feed in others}
+        for source, path, feed in browser:
+            measured[int(source["id"])] = second_step_measure(source, path, feed, inputs)
+        measured.update({source_id: future.result() for source_id, future in futures.items()})
+    return measured
 
 
 def second_step(source: dict[str, Any], feed: FeedCheck, measurement: dict[str, Any] | None, inputs: dict[str, Any],
-                known_keys: set[str], now: datetime):
-    """Находки второго шага, подробности для строки проверки и новый паспорт (None: паспорт не меняется)."""
-    if not passport.applies(source) or feed.verdict in _NO_SECOND_STEP:
-        return [], None, None
+                known_keys: set[str], now: datetime) -> passport.Judgement:
+    """Суд второго шага: находки, новый паспорт (None: паспорт не меняется) и подробности для строки проверки."""
+    if not second_step_applies(source, feed):
+        return passport.Judgement([], None, {})
     source_id = int(source["id"])
     try:
-        findings, new, details = passport.judge(
+        judgement = passport.judge(
             source, inputs["passports"].get(source_id), measurement, now=now,
             history=inputs["history"].get(source_id, []), known_keys=known_keys,
             texts=inputs["texts"].get(source_id, []), candidates=inputs["candidates"].get(source_id, []))
     except Exception as exc:  # суд второго шага упал: вердикт по первому шагу, паспорт прежний
         logger.warning("source-watch: второй шаг у источника %s упал: %s", source_id, type(exc).__name__)
-        return [], {"error": type(exc).__name__}, None
-    return findings, details or None, (new if measurement else None)
+        return passport.Judgement([], None, {"error": type(exc).__name__})
+    return judgement._replace(passport=judgement.passport if measurement else None)
 
 
 def due(last_check: datetime | None, now: datetime) -> bool:
@@ -379,18 +396,19 @@ def run(*, now: datetime | None = None, force: bool = False, source_ids: list[in
         inputs = second_step_inputs(conn, sources, now)
     # Сеть: вне транзакции базы. Сперва путь сбора (первый шаг), затем страницы второго шага там, где путь живой.
     feeds = [(source, *check_feed(source, nl_jobs.get(int(source["id"]), []))) for source in sources]
-    measured = {int(source["id"]): second_step_measure(source, path, feed, inputs) for source, path, feed in feeds}
+    measured = measure_all(feeds, inputs)
     with connection.get_connection() as conn:
         known_keys = source_watch_store.collected_url_keys(
             conn, [normalize.url_key(feed.top_url) for _, _, feed in feeds if feed.top_url]
-            + [key for measurement in measured.values() for key in _measured_keys(measurement)])
+            + [key for measurement in measured.values() for key in passport.measured_keys(measurement)])
     checks, passports = [], []
     for source, path, feed in feeds:
         source_id = int(source["id"])
-        findings, second, new = second_step(source, feed, measured.get(source_id), inputs, known_keys, now)
-        checks.append(verdict_row(source, path, feed, baseline.get(source_id), now, known_keys, findings, second))
-        if new is not None:
-            passports.append(new)
+        judgement = second_step(source, feed, measured.get(source_id), inputs, known_keys, now)
+        checks.append(verdict_row(source, path, feed, baseline.get(source_id), now, known_keys, judgement.findings,
+                                  judgement.details or None))
+        if judgement.passport is not None:
+            passports.append(judgement.passport)
     if dry_run:
         return RunResult(checks, [])
     with connection.get_connection() as conn:

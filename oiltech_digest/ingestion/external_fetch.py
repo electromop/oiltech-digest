@@ -62,11 +62,15 @@ def process_payload(payload: dict[str, Any], heartbeat=None) -> dict[str, Any]:
 
 def _watch_measure(source: dict[str, Any], plan: dict[str, Any], heartbeat=None) -> dict[str, Any]:
     """Замер сторожа вёрстки отсюда, из сети NL, после сбора (source_watch_pages): судит по нему ядро. Сбой замера
-    сбор не трогает: статьи уже в итоге."""
+    сбор не трогает: статьи уже в итоге. Отозванную аренду и остановку воркера (LeaseLost, StopRequested из биения)
+    замер не глотает: задачу обрывают, как и сам сбор."""
     from oiltech_digest import source_watch_pages
+    from oiltech_digest.processing.external_ai import LeaseLost
 
     try:
         return source_watch_pages.measure(source, plan, heartbeat=heartbeat)
+    except LeaseLost:
+        raise
     except Exception as exc:  # noqa: BLE001
         logger.warning("external_fetch: замер сторожа для источника %s упал: %s", source.get("id"),
                        type(exc).__name__)

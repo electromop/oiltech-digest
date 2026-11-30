@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS source_watch_passports (
   controls           JSONB NOT NULL DEFAULT '[]'::jsonb,
   layout             JSONB NOT NULL DEFAULT '{}'::jsonb,
   extraction_version TEXT NOT NULL DEFAULT '',
+  judged             JSONB NOT NULL DEFAULT '{}'::jsonb,
   nl_planned_at      TIMESTAMPTZ,
   updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );

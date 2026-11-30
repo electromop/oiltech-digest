@@ -97,11 +97,11 @@ def test_passport_controls_and_an_alarm_after_two_checks(isolated_db, site, caps
 
     first = source_watch.run(force=True, now=now)
     check = first.checks[0]
-    assert (check["verdict"], check["details"]["second"]["controls"]["added"]) == ("ok", 3)
+    assert (check["verdict"], check["details"]["second_step"]["controls"]["added"]) == ("ok", 3)
     stored = _passport(source_id)
     assert len(stored["controls"]) == 3 and stored["layout"]["listing"]["skeleton"]
     assert stored["extraction_version"]
-    assert check["details"]["second"]["listing"]["missed"] == 0
+    assert check["details"]["second_step"]["listing"]["missed"] == 0
 
     # OPEC: разбор берёт название раздела вместо заголовка у всех статей.
     for control in stored["controls"]:
@@ -221,6 +221,17 @@ def test_scrape_job_carries_the_plan_and_returns_the_measurement(monkeypatch):
     result = external_fetch.process_payload({**payload, "watch": {"articles": []}})
     assert (result["stats"], result["watch"]) == ({"listing": "ok"}, {"error": "RuntimeError"})
 
+    # Аренду отозвали или воркер останавливается (биение в замере): задачу обрывают, как и сам сбор.
+    from oiltech_digest.processing.external_ai import LeaseLost, StopRequested
+
+    for signal in (LeaseLost, StopRequested):
+        def lost(source, plan, heartbeat=None, signal=signal):
+            raise signal("lease")
+
+        monkeypatch.setattr(source_watch_pages, "measure", lost)
+        with pytest.raises(signal):
+            external_fetch.process_payload({**payload, "watch": {"articles": []}})
+
 
 def test_combined_verdict_keeps_the_heaviest_and_names_the_rest():
     findings = [passport.Finding(passport.LAYOUT_CHANGED, "ленты 30.11"),
@@ -245,7 +256,23 @@ def test_a_crashing_second_step_keeps_the_first_step_verdict(isolated_db, site, 
 
     monkeypatch.setattr(passport, "judge", boom)
     check = source_watch.run(force=True, now=now).checks[0]
-    assert (check["verdict"], check["details"]["second"]) == ("ok", {"error": "RuntimeError"})
+    assert (check["verdict"], check["details"]["second_step"]) == ("ok", {"error": "RuntimeError"})
     assert _passport(source_id) is None
     monkeypatch.setattr(source_watch_pages, "measure", boom)
     assert source_watch.run(force=True, now=now, dry_run=True).checks[0]["verdict"] == "ok"
+
+
+def test_rss_controls_only_where_collection_reads_the_page(isolated_db):
+    """У ленты с полным текстом сбор страницу не открывает (Минэнерго, МФТИ на сухом прогоне 30.11): контрольных нет."""
+    now = datetime.now(timezone.utc)
+    with connection.get_connection() as conn:
+        feed_text = _source(conn, "rss-full", parse_strategy="rss", rss_url=f"{SITE}/rss")
+        page_text = _source(conn, "rss-page", parse_strategy="rss", rss_url=f"{SITE}/rss2")
+        listing = _source(conn, "listing")
+        for source_id, days in ((feed_text, range(1, 4)), (page_text, range(4, 7)), (listing, range(7, 10))):
+            _articles(conn, source_id, now, days=days)
+        conn.execute("UPDATE articles SET full_text_status = 'ok' WHERE source_id = %s", (page_text,))
+        conn.commit()
+        sources = source_watch_store.watched_sources(conn, [feed_text, page_text, listing])
+        candidates = passport.load_candidates(conn, sources)
+    assert (len(candidates.get(feed_text, [])), len(candidates[page_text]), len(candidates[listing])) == (0, 3, 3)

@@ -33,6 +33,9 @@ LINKS_LIMIT = 150
 _CHROME_TAGS = frozenset({"nav", "header", "footer", "aside"})
 _CHROME_RE = re.compile(r"(^|[\s_-])(nav|navbar|navigation|menu|header|footer|breadcrumbs?|sidebar|banner|"
                         r"contentinfo)([\s_-]|$)")
+# Индексная страница раздела («/activities/oil/index.html»): раздел сайта, а не статья, хотя по шаблону адреса её не
+# отличить (JOGMEC, сухой прогон 30.11).
+_INDEX_PAGE_RE = re.compile(r"/(index|default|home|main)\.(html?|php|aspx?|jsp)$", re.IGNORECASE)
 _TELEGRAM_POST_RE = re.compile(r"^https?://t\.me/([A-Za-z0-9_]{3,64})/(\d+)/?$", re.IGNORECASE)
 _SELECTORS = (("listing", "listing_selector"), ("link", "article_link_selector"), ("date", "article_date_selector"))
 
@@ -71,11 +74,11 @@ def listing(source: dict[str, Any]) -> dict[str, Any]:
             return {"status": "playwright_unavailable"}
         candidates, content = playwright_parser.render_listing(source, url)
         if not content:
-            return {"status": playwright_parser.last_fetch_status() or "fetch_failed"}
+            return {"status": playwright_parser.last_fetch_status() or verdicts.FETCH_FAILED}
     else:
         content = http_client.fetch(url)
         if content is None:
-            return {"status": "fetch_failed"}
+            return {"status": verdicts.FETCH_FAILED}
         candidates = request_parser.extract_candidate_links(source, url, content, limit=REQUEST_ARTICLE_LIMIT)
     doc = normalize.parse_html(content)
     return {"status": "ok", "candidates": [_link(item) for item in candidates],
@@ -97,9 +100,11 @@ def page_links(source: dict[str, Any], url: str, content: bytes | str, doc) -> l
         href = (anchor.get("href") or "").strip()
         if not href or href.startswith(("#", "javascript:", "mailto:")):
             continue
-        key = normalize.url_key(urljoin(base, href))
+        full = urljoin(base, href)
+        key = normalize.url_key(full)
         # Ссылка в меню не занимает свой адрес: та же статья ниже, в самой ленте, считается.
-        if not key or key in seen or key not in generic or _in_chrome(anchor):
+        if not key or key in seen or key not in generic or _in_chrome(anchor) or _INDEX_PAGE_RE.search(
+                full.split("?", 1)[0]):
             continue
         seen.add(key)
         links.append(_link(generic[key]))

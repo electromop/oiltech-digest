@@ -346,17 +346,17 @@ ARTICLE_SETTLE_MS = (3500, 9000)
 
 
 def render_listing_candidates(source: dict, listing_url: str, limit: int = REQUEST_ARTICLE_LIMIT) -> list:
-    """Отрисовать листинг и извлечь кандидатов; пусто: ещё раз с ожиданием дольше.
+    """Отрисовать листинг и извлечь кандидатов; пусто: ещё раз с ожиданием дольше (render_listing).
 
-    Единственное место этой логики: ядро, NL-воркер и диагностика зовут её, а не свою
-    копию, иначе одна из копий снова останется без повтора.
+    Ядро, NL-воркер и диагностика зовут её или render_listing, а не свою копию повтора, иначе
+    одна из копий снова останется без него.
     """
     return render_listing(source, listing_url, limit=limit)[0]
 
 
 def render_listing(source: dict, listing_url: str, limit: int = REQUEST_ARTICLE_LIMIT) -> tuple[list, bytes | None]:
     """Кандидаты отрисованного листинга и сама страница последней попытки: её каркас и ссылки без селекторов сверяет
-    сторож вёрстки (source_watch_pages). Повтор тот же, что у render_listing_candidates."""
+    сторож вёрстки (source_watch_pages). Единственное место повтора отрисовки листинга."""
     from oiltech_digest.ingestion.request_parser import extract_candidate_links
 
     content = None
