@@ -185,7 +185,9 @@ def test_no_path_changes_a_card_of_a_closed_issue_and_the_journal_says_why(issue
         "signal_category": closed, "region": closed, "fit": closed, "agent": closed}
     assert "pending" not in saved
     assert merged["merge_refused"] == closed
-    assert jobs("signal_summary") == jobs("feedback_mark") == []
+    # Карточку не меняет ни один путь; разметка сигнала для правил агентам идёт (карточку она не трогает).
+    assert jobs("signal_summary") == []
+    assert [job["payload"]["signal_ids"] for job in jobs("feedback_mark")] == [[signal_id], [other]]
     set_card(signal_id, region="Россия")
     assert cards(analyst)[signal_id]["region"] == "Россия"
 

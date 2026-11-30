@@ -46,9 +46,12 @@ class Models:
         if name == "text_fit":
             field = "title" if "Заголовок эксперта:" in user_input else "summary"
             reply = self.fit[field]
-        elif name == "feedback_mark_attributes":
+        elif name == "feedback_mark":
+            # Агент ОС: атрибуты из рекомендаций и разметка сигнала; заготовка списком: только атрибуты.
             number = int(user_input.splitlines()[0].split("№", 1)[1])
-            reply = {"attributes": self.agent.get(number, [])}
+            found = self.agent.get(number, [])
+            reply = ({"attributes": found, "errors": []} if isinstance(found, list) else found if callable(found)
+                     or isinstance(found, Exception) else {"attributes": [], "errors": [], **found})
         else:
             title = next(line.split(":", 1)[1].strip() for line in user_input.splitlines()
                          if line.startswith("Заголовок:"))
@@ -80,6 +83,13 @@ def fitted(text: str) -> dict:
 
 def attribute(field: str, value: str, mark_id: int, quote: str) -> dict:
     return {"field": field, "value": value, "mark": mark_id, "quote": quote}
+
+
+def error(agent: str, step: str, what: str, how: str, marks: list[int], quote: str, *, category: str = "",
+          only: bool = False, reactions: list[int] | None = None) -> dict:
+    """Ошибка агента в разметке сигнала, как её отвечает агент ОС."""
+    return {"agent": agent, "step": step, "category": category, "what": what, "how": how, "only_this_card": only,
+            "marks": marks, "reactions": list(reactions or []), "quote": quote}
 
 
 def jobs(kind: str) -> list[dict]:

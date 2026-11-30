@@ -73,6 +73,10 @@
    feedback_mark не знает, пакет подгонки исполнила бы обычной сутью (полей нужных стадий в нём нет: пустой итог), а
    оценку человека молча пропустила бы, и пересчёт по «Оценка завышена» шёл бы без неё: такие задачи ядро ей не
    выдаёт. Задачи прежней формы годятся прежним сборкам.
+   17 (ОС v2, недельный список правил агентов): разметка сигнала агентом ОС (поле markup_to у карточки пакета
+   feedback_mark, ошибки агентов в схеме ответа) и вид задачи feedback_weekly (недельное сведение разметок в список
+   правил). Сборка контракта 16 разметку молча пропустила бы (ответ без ошибок агентов), а вид feedback_weekly не знает:
+   такие задачи ядро ей не выдаёт. Перенос атрибутов без разметки годится сборке 16.
    Совместимые добавки номер не меняют, старая сторона их молча пропускает: 28.09: поле
    result у fail (снимок сделанного у зависшего пакета) и only в payload process_articles;
    29.09 (сессия G, ADR 0002): profile у критериев в payload и profile + criteria_snapshot в
@@ -99,7 +103,7 @@ from __future__ import annotations
 
 from typing import Any
 
-CONTRACT = 16
+CONTRACT = 17
 HEADER_BUILD = "X-Worker-Build"
 HEADER_CONTRACT = "X-Worker-Contract"
 # Фраза отказа задаче, которую старая сборка NL исполнила бы неверно: по ней очередь отметок ОС узнаёт такой отказ.
@@ -135,6 +139,9 @@ def required_contract(kind: str | None, worker_payload: dict[str, Any]) -> int:
 
 
 def _required(kind: str | None, worker_payload: dict[str, Any]) -> int:
+    if kind == "feedback_weekly" or (kind == "feedback_mark" and any(
+            isinstance(item, dict) and "markup_to" in item for item in worker_payload.get("items") or [])):
+        return 17
     if kind == "feedback_mark" or (kind == "signal_summary" and worker_payload.get("mode") == "fit") or (
             kind == "signal_scores" and any(isinstance(item, dict) and item.get("human")
                                             for item in worker_payload.get("items") or [])):

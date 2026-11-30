@@ -25,7 +25,7 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from oiltech_digest import contract, feedback_attributes, feedback_changes, feedback_settings
-from oiltech_digest.db import connection, feedback_marks_store, feedback_store, repository
+from oiltech_digest.db import connection, feedback_markup_store, feedback_marks_store, feedback_store, repository
 from oiltech_digest.db.feedback_marks_store import AGENT, FIT, PART_LABELS, PARTS, SCORES
 from oiltech_digest.db.feedback_store import DONE, IMMEDIATE
 from oiltech_digest.signal_feedback import (DUPLICATE, NOISE, NOT_RECATEGORIZED, NOT_RELEVANT, OVERRATED,
@@ -245,12 +245,17 @@ def queue(signal_id: int) -> dict[str, Any]:
     closed = feedback_changes.closed_issue_problem(signal_id)
     for part in PARTS:
         actions = feedback_marks_store.pending_actions(signal_id, part)
-        if not actions:
+        # Разметку сигнала для правил агентам делает агент ОС той же задачей: карточку она не меняет, поэтому идёт и у
+        # карточки закрытого выпуска.
+        markup = part == AGENT and feedback_markup_store.due(signal_id)
+        if not actions and not markup:
             continue
-        if closed:
+        if closed and actions:
             # Месяц выпуска карточки закрылся, пока часть ждала: модель не зовём, часть закрыта отказом с причиной.
             _refuse_parts(actions, part, closed)
-            continue
+            actions = []
+            if not markup:
+                continue
         kind, mode = kinds[part]
         if feedback_marks_store.unfinished_job(kind, signal_id, mode=mode):
             continue
@@ -262,7 +267,10 @@ def queue(signal_id: int) -> dict[str, Any]:
                 continue
             with connection.get_connection() as conn:
                 feedback_marks_store.count_attempt([one["id"] for one in actions], part, conn=conn, reset=True)
+                if part == AGENT:
+                    feedback_markup_store.count_attempt(signal_id, conn=conn, reset=True)
                 conn.commit()
+            markup = part == AGENT and feedback_markup_store.due(signal_id)
             actions = feedback_marks_store.pending_actions(signal_id, part)
             error = None
         spent = [one for one in actions if int((feedback_marks_store.part_of(one, part) or {}).get("attempts") or 0)
@@ -270,7 +278,7 @@ def queue(signal_id: int) -> dict[str, Any]:
         if spent:
             _give_up(spent, part, error)
         live = [one for one in actions if one not in spent]
-        if not live:
+        if not live and not markup:
             continue
         if capped():
             result["capped"].append(part)
@@ -280,6 +288,8 @@ def queue(signal_id: int) -> dict[str, Any]:
             continue
         with connection.get_connection() as conn:
             feedback_marks_store.count_attempt([one["id"] for one in live], part, conn=conn)
+            if markup:
+                feedback_markup_store.count_attempt(signal_id, conn=conn)
             conn.commit()
         result["jobs"].append(int(job["id"]))
     return result
@@ -318,7 +328,7 @@ def scheduler_step() -> dict[str, Any]:
     """Шаг планировщика каждого цикла: ждущие части отметок без идущей задачи ставятся снова (упала, вернулась,
     пришла после выдачи, ждала предохранителя). Итог: сколько задач, сколько ждёт предохранителя."""
     jobs, capped_signals, held = 0, 0, 0
-    for signal_id in feedback_marks_store.signals_with_pending():
+    for signal_id in sorted(set(feedback_marks_store.signals_with_pending()) | set(feedback_markup_store.due_signals())):
         try:
             found = queue(signal_id)
         except Exception:  # noqa: BLE001 - одна карточка не держит остальные

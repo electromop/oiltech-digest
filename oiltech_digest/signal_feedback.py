@@ -100,6 +100,11 @@ def record_feedback(fields: dict[str, Any], *, user_id: int | None, author: str 
         text_fit=acts and bool(corrected_title or corrected_thesis),
     )
     repository.attach_feedback_to_signal_training_examples(event_id, signal_id=signal_id)
+    if signal_id is not None:
+        # Разметка сигнала для правил агентам (ОС v2): по каждой отметке агент ОС размечает карточку заново.
+        from oiltech_digest.db import feedback_markup_store
+
+        feedback_markup_store.want(int(signal_id), event_id)
     result: dict[str, Any] = {"event_id": event_id, "applied": applies}
     mark = {"verdict": verdict, "reason": reason, "comment": comment, "corrected_title": corrected_title,
             "corrected_thesis": corrected_thesis, "duplicate_of": duplicate_of, "attributes": attributes}
@@ -121,7 +126,19 @@ def record_feedback(fields: dict[str, Any], *, user_id: int | None, author: str 
             result["edit_refused"] = edit["refused"]
         elif edit is not None:
             result["participant_edit"] = edit
+    if signal_id is not None:
+        _queue_markup(int(signal_id))
     return result
+
+
+def _queue_markup(signal_id: int) -> None:
+    """Задача агента ОС за разметкой карточки (у отметки администратора с задачами моделей она уже поставлена)."""
+    from oiltech_digest import feedback_marks
+
+    try:
+        feedback_marks.queue(signal_id)
+    except Exception:  # noqa: BLE001 - отметка сохранена, задачу поставит шаг планировщика
+        logger.exception("feedback_markup_queue_failed signal=%s", signal_id)
 
 
 def import_signal_feedback_csv(path: str | Path, *, user_id: int | None = None, dry_run: bool = False) -> dict[str, Any]:

@@ -191,9 +191,12 @@ def test_overrated_rescores_with_the_human_rating_in_the_input_and_never_writes_
 
     run_marks(monkeypatch, models)
 
-    assert all("Оценка эксперта: «Оценка завышена»" in call["input"] for call in models.calls)
-    assert all("Обоснование эксперта: Рядовой контракт, масштаб скромный" in call["input"] for call in models.calls)
-    assert all("Повышать баллы из-за этой оценки нельзя" in call["instructions"] for call in models.calls)
+    # Агент ОС той же отметкой размечает карточку для правил: его вызовы здесь не в счёт.
+    rescores = [call for call in models.calls if call["name"] != "feedback_mark"]
+    assert len(rescores) == 2
+    assert all("Оценка эксперта: «Оценка завышена»" in call["input"] for call in rescores)
+    assert all("Обоснование эксперта: Рядовой контракт, масштаб скромный" in call["input"] for call in rescores)
+    assert all("Повышать баллы из-за этой оценки нельзя" in call["instructions"] for call in rescores)
     shown = cards(analyst)
     assert shown[lowered]["score"] < 81
     assert (shown[kept]["score"], shown[kept]["score_band"]) == (70, "useful")
@@ -201,7 +204,7 @@ def test_overrated_rescores_with_the_human_rating_in_the_input_and_never_writes_
     refused = applied_entry(admin, kept)
     assert refused["refused"][0]["reason"] == (
         "агент не согласился: новая ступень «сильный» выше прежней «полезный», баллы прежние")
-    enum = models.calls[0]["schema"]["schema"]["properties"]["scores"]["items"]["properties"]["criterion"]["enum"]
+    enum = rescores[0]["schema"]["schema"]["properties"]["scores"]["items"]["properties"]["criterion"]["enum"]
     assert set(enum) == set(profile_names("business")) - {"Свежесть"}
 
 
@@ -234,33 +237,35 @@ def test_os_agent_moves_attributes_named_in_the_recommendations_and_the_form_fie
         ("event_date", "поле уже задано в «Атрибутах сигнала» этой отметки: оно главнее"),
         ("event_type", "номер отметки не из этой карточки"),
         ("technology_class", "цитаты нет в тексте отметки")]
-    [call] = [one for one in models.calls if one["name"] == "feedback_mark_attributes"]
+    [call] = [one for one in models.calls if one["name"] == "feedback_mark"]
     assert "@example.test" not in call["input"] and f"Отметка №{event_id} (администратор" in call["input"]
     assert "перенести" in call["input"] and call["model"] == "gpt-6-sol"
     assert _stages()["feedback_mark"] == 1
 
 
 def test_tasks_by_mark_are_not_given_to_an_older_worker_build(issue, marks_contour):
+    """Подгонке текста нужна сборка NL контракта 16, задаче агента ОС с разметкой сигнала: 17."""
     admin, a = issue["admin"], issue["a"]
-    for article, fields in ((a["hi"], {"corrected_title": HUMAN_TITLE}), (a["mid"], {"comment": "Регион: Европа"})):
-        mark(admin, business(article), **fields)
-    old = worker(BULK, contract_number=contract.CONTRACT - 1)
+    mark(admin, business(a["hi"]), corrected_title=HUMAN_TITLE)
+    mark(admin, business(a["mid"]), comment="Регион: Европа")
+    old = worker(BULK, contract_number=15)
 
-    assert old.claim() is None and old.claim() is None
+    for _ in range(4):
+        assert old.claim() is None
 
     with connection.get_connection() as conn:
         failed = conn.execute("SELECT kind, error_message FROM background_jobs WHERE status = 'failed' ORDER BY id"
                               ).fetchall()
-    assert [(kind, "нужен контракт 16" in error) for kind, error in failed] == [
-        ("signal_summary", True), ("feedback_mark", True)]
+    assert [(kind, error.split("нужен контракт ")[1][:2]) for kind, error in failed] == [
+        ("signal_summary", "16"), ("feedback_mark", "17"), ("feedback_mark", "17")]
     # Пока NL не пересобрана, части ждут и попыток не тратят; новая сборка: задачи встают снова.
     for _ in range(3):
         cli.main(["feedback-marks"])
-    assert [job["status"] for job in jobs("signal_summary") + jobs("feedback_mark")] == ["failed", "failed"]
+    assert [job["status"] for job in jobs("signal_summary") + jobs("feedback_mark")] == ["failed"] * 3
     assert worker(BULK).claim() is None
     cli.main(["feedback-marks"])
     assert [job["status"] for job in jobs("signal_summary")] == ["failed", "queued"]
-    assert [job["status"] for job in jobs("feedback_mark")] == ["failed", "queued"]
+    assert [job["status"] for job in jobs("feedback_mark")] == ["failed", "failed", "queued", "queued"]
 
 
 def test_safety_cap_holds_tasks_by_mark_above_the_daily_limit_and_the_admin_sees_a_warning(
@@ -334,7 +339,8 @@ def test_parts_waiting_on_a_card_whose_month_closed_are_refused_without_a_task(i
 
     cli.main(["feedback-marks"])
 
-    assert [job["payload"]["signal_ids"] for job in jobs("feedback_mark")] == [[first]]
+    # Перенос атрибутов закрыт отказом без модели; разметка сигнала для правил карточку не меняет и идёт.
+    assert [job["payload"]["signal_ids"] for job in jobs("feedback_mark")] == [[first], [waiting]]
     row = applied_entry(admin, waiting)
     assert (row["status"], row["refused"][0]["reason"]) == (
         "refused", "карточка в выпуске закрытого месяца: закрытый выпуск только на просмотр")

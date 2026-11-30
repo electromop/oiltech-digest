@@ -47,7 +47,7 @@ def test_participant_title_goes_to_the_summary_agent_only_after_the_admin_accept
     run_marks(monkeypatch, models)
 
     assert cards(analyst)[signal_id]["title_ru"] == "Контракт на ремонт 40 скважин в Западной Сибири"
-    [call] = models.calls
+    [call] = [one for one in models.calls if one["name"] != "feedback_mark"]
     assert f"Заголовок эксперта: {HUMAN_TITLE}" in call["input"]
     row = applied_entry(admin, signal_id)
     assert (row["result"], row["accepted_from"]["author"]) == ("Заголовок подогнан", "colleague@example.test")
@@ -72,7 +72,7 @@ def test_accepted_overrated_rescores_with_the_participant_reason_and_never_write
 
     run_marks(monkeypatch, models)
 
-    [call] = models.calls
+    [call] = [one for one in models.calls if one["name"] != "feedback_mark"]
     assert "Оценка эксперта: «Оценка завышена»" in call["input"]
     assert "Обоснование эксперта: Масштаб скромный" in call["input"]
     assert cards(analyst)[signal_id]["score"] < 81
