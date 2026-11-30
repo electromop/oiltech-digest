@@ -10,6 +10,7 @@ import {
   recheckRule,
   rollbackRule,
   undoAction,
+  type DecisionResult,
   type ExpertRulesOverview,
   type JournalEntry,
   type JournalOverview,
@@ -24,10 +25,12 @@ import { ExpertRulesPanel } from "./ExpertRulesPanel";
 import { AGENT_LABELS, formatMoment, JournalEntryCard, SHOWCASE_LABELS, STATUS_LABELS } from "./JournalEntryCard";
 
 // Вкладка «Обратная связь» (#189; ОС v2): журнал ОС из вкладок. «Применено автоматически»: что отметки
-// администратора сделали с карточкой сразу, с отменой; «Изменение правил агентов»: предложения правил эксперта,
+// администратора и принятые правки участников сделали с карточкой сразу, с отменой; «Предложено пользователями»:
+// правки участников, «Принять» и «Отклонить» у администратора; «Предложено потребителями (RAG)»: отрицательные отклики
+// потребителя выпуска к сведению, только администратору; «Изменение правил агентов»: предложения правил эксперта,
 // проверки наборов, недельный срез и наборы правил; «История»: отметки без действия, прежние предложения по карточке,
 // задачи выборки, настройки контура. Общие фильтры над вкладками: неделя (по умолчанию текущая), витрина, агент,
-// карточка. Ссылка со значка карточки: ?screen=feedback-journal&signal=<номер карточки>&action=<строка журнала>.
+// карточка. Ссылка со значка карточки: ?screen=feedback-journal&tab=proposed&signal=<номер карточки>&action=<правка>.
 
 type Props = {
   onUnauthorized: () => void;
@@ -35,11 +38,30 @@ type Props = {
   isAdmin?: boolean;
 };
 
-const TABS: Array<{ key: JournalTab; label: string }> = [
-  { key: "applied", label: "Применено автоматически" },
-  { key: "rules", label: "Изменение правил агентов" },
-  { key: "history", label: "История" },
+// Фильтры вкладки сверх общих (неделя, витрина, карточка): агент, вид правки и «показать отменённые», статус, автор,
+// вид отклика.
+type TabFilter = "agent" | "edit" | "status" | "author" | "reaction";
+
+const TABS: Array<{ key: JournalTab; label: string; filters: TabFilter[]; adminOnly?: boolean }> = [
+  { key: "applied", label: "Применено автоматически", filters: ["agent", "edit"] },
+  { key: "proposed", label: "Предложено пользователями", filters: ["agent", "status", "author"] },
+  { key: "consumer", label: "Предложено потребителями (RAG)", filters: ["reaction"], adminOnly: true },
+  { key: "rules", label: "Изменение правил агентов", filters: ["agent", "status"] },
+  { key: "history", label: "История", filters: ["agent", "status", "author"] },
 ];
+
+function has(tab: JournalTab, filter: TabFilter): boolean {
+  return TABS.some((one) => one.key === tab && one.filters.includes(filter));
+}
+
+// Статусы правки участника (сервер: participant_edits.STATUS_LABELS).
+const EDIT_STATUS_LABELS: Record<string, string> = {
+  pending: "ждёт администратора", approved: "принято", dismissed: "отклонено", stale: "устарело",
+};
+// Отрицательные отклики потребителя выпуска (сервер: exchange_reactions.NEGATIVE).
+const REACTION_LABELS: Record<string, string> = {
+  not_oilfield: "Не про нефтесервис", card_error: "Ошибка в карточке", not_new: "Не новое", few_facts: "Мало фактов",
+};
 
 // Вид правки у вкладки «Применено автоматически» (сервер: feedback_journal_applied.EDIT_KINDS).
 const EDIT_LABELS: Record<string, string> = {
@@ -57,10 +79,11 @@ type Filters = {
   undone: boolean;
   status: string;
   author: string;
+  reaction: string;
 };
 
 const EMPTY_FILTERS: Filters = { week: "", showcase: "", agent: "", q: "", edit: "", undone: false, status: "",
-  author: "" };
+  author: "", reaction: "" };
 
 function filtersFromUrl(): Filters {
   const params = new URLSearchParams(window.location.search);
@@ -72,9 +95,13 @@ function filtersFromUrl(): Filters {
 function tabFromUrl(): JournalTab {
   const params = new URLSearchParams(window.location.search);
   const tab = params.get("tab");
-  if (tab === "applied" || tab === "rules" || tab === "history") return tab;
-  // Значок карточки ведёт к прежнему предложению по карточке: оно лежит в «Истории».
-  return params.get("action") ? "history" : "applied";
+  if (TABS.some((one) => one.key === tab)) return tab as JournalTab;
+  // Значок карточки ведёт к ждущей правке участника: она лежит в «Предложено пользователями».
+  return params.get("action") ? "proposed" : "applied";
+}
+
+function statusLabels(tab: JournalTab): Record<string, string> {
+  return tab === "proposed" ? EDIT_STATUS_LABELS : STATUS_LABELS;
 }
 
 function actionFromUrl(): string | null {
@@ -110,14 +137,27 @@ function dayMonth(value: string): string {
 function emptyText(page: JournalPage | null, filters: Filters, tab: JournalTab): string {
   const names = [
     filters.showcase ? SHOWCASE_LABELS[filters.showcase] : null,
-    filters.agent ? AGENT_LABELS[filters.agent] : null,
+    has(tab, "agent") && filters.agent ? AGENT_LABELS[filters.agent] : null,
     filters.q ? filters.q : null,
-    tab === "applied" && filters.edit ? EDIT_LABELS[filters.edit] : null,
-    tab !== "applied" && filters.status ? STATUS_LABELS[filters.status] : null,
-    tab === "history" && filters.author ? filters.author : null,
+    has(tab, "edit") && filters.edit ? EDIT_LABELS[filters.edit] : null,
+    has(tab, "status") && filters.status ? statusLabels(tab)[filters.status] : null,
+    has(tab, "author") && filters.author ? filters.author : null,
+    has(tab, "reaction") && filters.reaction ? REACTION_LABELS[filters.reaction] : null,
   ].filter(Boolean).map((name) => `«${String(name).replace(/^[«"]|[»"]$/g, "")}»`);
   const week = page?.week ? `За неделю с ${dayMonth(page.week.start)} по ${dayMonth(page.week.end)}` : "За все недели";
   return `${week}${names.length ? ` по фильтрам ${names.join(", ")}` : ""} ничего нет.`;
+}
+
+// Итог решения по правке участника: что стало с карточкой (сервер отвечает тем же, что отметка администратора).
+function editToast(decision: ProposalDecision, result: DecisionResult): string {
+  if (decision === "dismiss") return "Отклонено: правка остаётся в журнале, карточка без изменений";
+  if (result.pending?.length) return "Принято: правка ушла агентам, итог появится в «Применено автоматически»";
+  const landed = result.removed === true || Boolean(result.recategorized) || result.merged === true
+    || Boolean(result.attributes);
+  if (result.refused?.length && !landed) {
+    return `Принято, не применено: ${result.refused[0].label}: ${result.refused[0].reason}`;
+  }
+  return "Принято: правка применена, изменения в «Применено автоматически»";
 }
 
 export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false }: Props) {
@@ -154,11 +194,12 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
       const [loaded, state, agents] = await Promise.all([
         listJournal({
           tab, week: filters.week || undefined, showcase: filters.showcase || undefined,
-          agent: filters.agent || undefined, q: filters.q.trim() || undefined,
-          edit: tab === "applied" ? filters.edit || undefined : undefined,
-          undone: tab === "applied" && filters.undone,
-          status: tab !== "applied" ? filters.status || undefined : undefined,
-          author: tab === "history" ? filters.author || undefined : undefined, limit: 200,
+          agent: has(tab, "agent") ? filters.agent || undefined : undefined, q: filters.q.trim() || undefined,
+          edit: has(tab, "edit") ? filters.edit || undefined : undefined,
+          undone: has(tab, "edit") && filters.undone,
+          status: has(tab, "status") ? filters.status || undefined : undefined,
+          author: has(tab, "author") ? filters.author || undefined : undefined,
+          reaction: has(tab, "reaction") ? filters.reaction || undefined : undefined, limit: 200,
         }),
         journalOverview(),
         listExpertRules(),
@@ -200,6 +241,10 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
 
   function decide(entry: JournalEntry, decision: ProposalDecision, changes: Array<{ field: string; value: string }> = [],
                   extra: RuleDecisionExtra = {}) {
+    if (entry.kind === "participant_edit") {
+      void act(() => decideProposal(entry.id, decision), (result) => editToast(decision, result));
+      return;
+    }
     const rule = entry.kind === "rule_proposal";
     const done = {
       approve: rule ? "Согласовано: система выпустила новую версию набора правил агента"
@@ -232,6 +277,7 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
   const authors = page?.authors ?? [];
   const entries = page?.entries ?? [];
   const lastSlice = overview?.slices[0];
+  const tabs = TABS.filter((one) => !one.adminOnly || isAdmin);
 
   if (closed) {
     return (
@@ -247,12 +293,13 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
       <header className="screenHeader">
         <div>
           <h1>Обратная связь</h1>
-          <p>Журнал ОС обеих витрин: что отметки сделали с карточкой сразу, что предлагают агентам и что было раньше.</p>
+          <p>Журнал ОС обеих витрин: что отметки сделали с карточкой сразу, что предлагают участники и потребитель
+            выпуска, что предлагают агентам и что было раньше.</p>
         </div>
       </header>
 
       <div className="viewTabs journalTabs" role="tablist" aria-label="Вкладки журнала ОС">
-        {TABS.map((one) => {
+        {tabs.map((one) => {
           const count = page?.counts?.[one.key] ?? 0;
           return (
             <button key={one.key} type="button" role="tab" aria-selected={tab === one.key}
@@ -279,18 +326,20 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
               <option value="technology">{SHOWCASE_LABELS.technology}</option>
             </select>
           </label>
-          <label className="field">
-            <span>Агент</span>
-            <select value={filters.agent} onChange={(event) => patch({ agent: event.target.value })}>
-              <option value="">Все</option>
-              {Object.entries(AGENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </label>
+          {has(tab, "agent") ? (
+            <label className="field">
+              <span>Агент</span>
+              <select value={filters.agent} onChange={(event) => patch({ agent: event.target.value })}>
+                <option value="">Все</option>
+                {Object.entries(AGENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          ) : null}
           <label className="field">
             <span>Карточка</span>
             <input value={query} placeholder="номер или слова заголовка" onChange={(event) => setQuery(event.target.value)} />
           </label>
-          {tab === "applied" ? (
+          {has(tab, "edit") ? (
             <>
               <label className="field">
                 <span>Вид правки</span>
@@ -304,16 +353,26 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
                 <span>Показать отменённые</span>
               </label>
             </>
-          ) : (
+          ) : null}
+          {has(tab, "status") ? (
             <label className="field">
               <span>Статус</span>
               <select value={filters.status} onChange={(event) => patch({ status: event.target.value })}>
                 <option value="">Все</option>
-                {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                {Object.entries(statusLabels(tab)).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
-          )}
-          {tab === "history" ? (
+          ) : null}
+          {has(tab, "reaction") ? (
+            <label className="field">
+              <span>Вид отклика</span>
+              <select value={filters.reaction} onChange={(event) => patch({ reaction: event.target.value })}>
+                <option value="">Все</option>
+                {Object.entries(REACTION_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          ) : null}
+          {has(tab, "author") ? (
             <label className="field">
               <span>Автор</span>
               <select value={filters.author} onChange={(event) => patch({ author: event.target.value })}>
@@ -325,6 +384,9 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
         </div>
         {tab === "applied" && overview?.marks_warning ? (
           <div className="documentAlert warn" role="alert">{overview.marks_warning}</div>
+        ) : null}
+        {tab === "consumer" ? (
+          <p className="metaText">Отклики карточку не меняют: решите по ним своей отметкой на карточке.</p>
         ) : null}
         {page === null ? <SkeletonList rows={4} label="Загружаем журнал ОС" /> : null}
         {page !== null && entries.length === 0 ? (

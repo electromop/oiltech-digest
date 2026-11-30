@@ -19,7 +19,8 @@ from psycopg.rows import dict_row
 
 from oiltech_digest.db import connection
 from oiltech_digest.db.feedback_store import (_AUTHOR_SQL, _MARK_FIELDS, DONE, IMMEDIATE, JOURNAL_MARK_SQL,
-                                              MARK_AGENTS_SQL, PENDING, PROPOSAL, RULE_PROPOSAL, UNDONE)
+                                              MARK_AGENTS_SQL, PARTICIPANT_EDIT, PENDING, PROPOSAL, RULE_PROPOSAL,
+                                              UNDONE)
 from oiltech_digest.db.repository import _FEEDBACK_IS_BLOCK_SQL, _like_contains
 
 # Витрина карточки так, как её видят экраны: находка поиска без категории живёт на радаре (_radar_quality_sql).
@@ -87,13 +88,16 @@ def journal_marks(*, status: str | None, showcase: str | None, agent: str | None
                   q: str | None = None, without_action: bool = False) -> list[dict[str, Any]]:
     """Отметки журнала ОС, новые сверху: с явным действием администратора по отметке (im_*), если оно было, и
     статусом последнего предложения, в которое отметка вошла (proposal_status). without_action: только отметки, у
-    которых строки «сразу» нет или она пустая (вкладка «История»: остальные живут в «Применено автоматически»)."""
+    которых строки «сразу» нет или она пустая и нет правки участника (вкладка «История»: остальные живут в «Применено
+    автоматически» и «Предложено пользователями»)."""
     params: dict[str, Any] = {"history_end": history_end, "slice_end": slice_end, "limit": int(limit)}
     clauses = [JOURNAL_MARK_SQL, *_card_clauses("sfe.created_at", since=since, until=until, showcase=showcase,
                                                 signal_id=signal_id, q=q, params=params,
                                                 signal_column="sfe.signal_id")]
     if without_action:
-        clauses.append(f"(im.id IS NULL OR NOT {_has_action_sql('im')})")
+        # Отметка участника с правкой живёт во вкладке «Предложено пользователями».
+        clauses.append(f"(im.id IS NULL OR NOT {_has_action_sql('im')}) AND NOT EXISTS (SELECT 1 FROM feedback_actions"
+                       f" pe WHERE pe.kind = '{PARTICIPANT_EDIT}' AND pe.event_ids @> ARRAY[sfe.id])")
     if status:
         clauses.append(f"({_MARK_STATUS_SQL}) = %(status)s")
         params["status"] = status

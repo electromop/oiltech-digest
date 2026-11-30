@@ -180,7 +180,9 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
 - Обратная связь и выгрузки: `signal-feedback`, `import-signal-feedback`, `article-signal-feedback`,
   `export-signal-training-jsonl`, `export-signal-context`, `import-signal-context`; отметки администратора:
   `feedback-marks` (шаг планировщика), `noise-cleanup` (разовая уборка прошлого «Шума», сухой прогон по умолчанию),
-  `feedback-marks-exam-pack` и `feedback-marks-exam` (проверка моделей подгонки текста и агента ОС на эталоне).
+  `feedback-marks-exam-pack` и `feedback-marks-exam` (проверка моделей подгонки текста и агента ОС на эталоне);
+  правки участников: `participant-edits-backfill` (разовая правка по прошлым отметкам участников, сухой прогон по
+  умолчанию, `--apply` только по файлу списка `--json`).
 - Выпуск: `digest-content`, `digest-save`.
 - Терминология: `validate-terminology`, `audit-terminology`, `repair-terminology`, `eval-terminology`.
 - Ремонт данных: `repair-article-bodies`, `repair-article-dates`, `repair-url-keys`, `repair-telegram-titles`,
@@ -206,9 +208,12 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
   `GET /api/signals/dictionaries`, `PATCH /api/signals/{id}` (отметки), `POST /api/signals/feedback`,
   `POST /api/signals/{id}/return` (вернуть карточку из любого раздела «Отклонённых», админ), `POST /api/signals/{id}/restore` (вернуть убранное
   людьми, админ), `/api/feedback`.
-- Журнал ОС (вкладка «Обратная связь»): `GET /api/feedback-journal` (вкладка `tab`: applied, rules, history; неделя
-  `week`, по умолчанию текущая, `all` без недели; витрина, агент, карточка `q`: номер или слова; у «Применено
-  автоматически» вид правки `edit` и `undone`: показывать отменённое; без вкладки прежние фильтры статус, автор),
+- Журнал ОС (вкладка «Обратная связь»): `GET /api/feedback-journal` (вкладка `tab`: applied, proposed, consumer,
+  rules, history; неделя `week`, по умолчанию текущая, `all` без недели; витрина, агент, карточка `q`: номер или
+  слова; у «Применено автоматически» вид правки `edit` и `undone`: показывать отменённое; у правок участников
+  (`proposed`) статус и автор; у откликов потребителя (`consumer`, только админ) вид отклика `reaction`; без вкладки
+  прежние фильтры статус, автор), решение по правке участника тем же `POST
+  /api/feedback-journal/proposals/{id}/decision` (`approve` или `dismiss`, админ),
   `GET /api/feedback-journal/overview` (срезы, расход, потолок, предупреждение предохранителя отметок), `POST
   /api/feedback-journal/slices` («собрать сейчас», админ), `POST /api/feedback-journal/proposals/{id}/decision`, `POST
   /api/feedback-journal/actions/{id}/undo` (`change`: номер одного изменения строки), `POST

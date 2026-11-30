@@ -16,13 +16,15 @@ import logging
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from oiltech_digest import (feedback_changes, feedback_describe, feedback_journal_applied, feedback_review_reactions,
-                            feedback_rules, feedback_settings, feedback_undo)
-from oiltech_digest.db import connection, feedback_journal_store, feedback_store, rule_check_store
+from oiltech_digest import (consumer_reactions_journal, feedback_changes, feedback_describe, feedback_journal_applied,
+                            feedback_review_reactions, feedback_rules, feedback_settings, feedback_undo,
+                            participant_edits_journal)
+from oiltech_digest.db import (connection, feedback_journal_store, feedback_store, participant_edits_store,
+                               rule_check_store)
 from oiltech_digest.db.feedback_marks_store import PART_LABELS
 from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DECISION, DISMISSED, DONE, IMMEDIATE,
-                                              MODIFIED, PENDING, PROPOSAL, RULE_PROPOSAL, SAMPLE_TASK, SET_CHECK, STALE,
-                                              UNDONE)
+                                              MODIFIED, PARTICIPANT_EDIT, PENDING, PROPOSAL, RULE_PROPOSAL, SAMPLE_TASK,
+                                              SET_CHECK, STALE, UNDONE)
 from oiltech_digest.feed_window import MSK
 from oiltech_digest.feedback_review import REVIEW_AUTHOR
 
@@ -78,7 +80,7 @@ def _agent_of(field: str) -> str | None:
 # --- Строки журнала ------------------------------------------------------------------------------
 
 
-TABS = ("applied", "rules", "history")
+TABS = ("applied", "proposed", "consumer", "rules", "history")
 # Вкладка → виды строк прежнего журнала: правила эксперта и проверки наборов; отметки без действия, предложения по
 # карточке и задачи выборки.
 _TAB_KINDS = {"rules": (RULE_PROPOSAL, SET_CHECK), "history": (PROPOSAL, SAMPLE_TASK)}
@@ -98,17 +100,28 @@ def week_bounds(week: str | None, *, today: date | None = None) -> tuple[datetim
 def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None, showcase: str | None = None,
             agent: str | None = None, author: str | None = None, signal_id: int | None = None, q: str | None = None,
             kind: str | None = None, week: str | None = None, edit: str | None = None, undone: bool = False,
-            limit: int = 100, offset: int = 0) -> dict[str, Any]:
+            reaction: str | None = None, limit: int = 100, offset: int = 0) -> dict[str, Any]:
     """Строки журнала по вкладке и фильтрам, новые сверху. Без вкладки: весь журнал прежнего вида (и без недели, если
     её не назвали)."""
     since, until, monday = week_bounds(week) if (tab or week) else (None, None, None)
-    found = {"authors": feedback_journal_store.mark_authors(),
-             "counts": {"rules": feedback_journal_store.pending_rule_proposals()},
+    # Варианты фильтра «Автор»: у правок участников их авторы, у остальных вкладок авторы отметок.
+    authors = participant_edits_store.authors() if tab == "proposed" else feedback_journal_store.mark_authors()
+    found = {"authors": authors,
+             "counts": {"rules": feedback_journal_store.pending_rule_proposals(),
+                        "proposed": participant_edits_store.pending_count()},
              "week": {"start": monday.isoformat(), "end": (monday + timedelta(days=6)).isoformat()} if monday else None}
     if tab == "applied":
         return {**found, "entries": feedback_journal_applied.entries(
             is_admin=is_admin, since=since, until=until, showcase=showcase, agent=agent, signal_id=signal_id, q=q,
             edit=edit, undone=undone, limit=limit, offset=offset)}
+    if tab == "consumer":
+        return {**found, "entries": consumer_reactions_journal.entries(
+            since=since, until=until, showcase=showcase, agent=agent, signal_id=signal_id, q=q, reaction=reaction,
+            limit=limit, offset=offset)}
+    if tab == "proposed":
+        return {**found, "entries": participant_edits_journal.entries(
+            is_admin=is_admin, since=since, until=until, showcase=showcase, agent=agent, signal_id=signal_id, q=q,
+            status=status, author=author, limit=limit, offset=offset)}
     take = int(limit) + int(offset)
     history_end, slice_end = feedback_journal_store.slice_bounds()
     common = {"showcase": showcase, "agent": agent, "author": author, "signal_id": signal_id, "since": since,
@@ -365,7 +378,8 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
            confirm: bool = False) -> dict[str, Any]:
     """«Согласовать», «изменить» (новая формулировка тех же полей) или «убрать». Согласованное и изменённое система
     применяет к карточке сразу записью журнала с именем администратора; убранное остаётся в журнале. Предложение
-    правила (#190): text: новая формулировка правила, confirm: отдельное подтверждение (feedback_rules.decide)."""
+    правила (#190): text: новая формулировка правила, confirm: отдельное подтверждение (feedback_rules.decide). Правка
+    участника (ОС v2): только «Принять» или «Отклонить» (participant_edits.decide)."""
     from oiltech_digest import feedback_review
 
     status = DECISIONS.get(decision)
@@ -375,6 +389,10 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
     if found is not None and found["kind"] == RULE_PROPOSAL:
         return feedback_rules.decide(proposal_id, decision, author=author, user_id=user_id, text=text,
                                      confirm=confirm)
+    if found is not None and found["kind"] == PARTICIPANT_EDIT:
+        from oiltech_digest import participant_edits
+
+        return participant_edits.decide(proposal_id, decision, author=author, user_id=user_id)
     with connection.get_connection() as conn:
         proposal = feedback_store.get_action(proposal_id, for_update=True, conn=conn)
         if proposal is None or proposal["kind"] != PROPOSAL:
@@ -442,6 +460,10 @@ def close_task(action_id: int, *, author: str | None, user_id: int | None) -> di
 
 
 def expire_stale() -> int:
-    """Предложения без решения дольше срока жизни из настроек: «устарело», остаются в журнале."""
-    days = int(feedback_settings.current()["proposal_lifetime_days"])
-    return feedback_store.expire_pending(kinds=(PROPOSAL, RULE_PROPOSAL), older_than_days=days)
+    """Предложения и правки участников без решения дольше своего срока из настроек: «устарело», остаются в журнале и
+    карточку не меняют."""
+    settings = feedback_settings.current()
+    expired = feedback_store.expire_pending(kinds=(PROPOSAL, RULE_PROPOSAL),
+                                            older_than_days=int(settings["proposal_lifetime_days"]))
+    return expired + feedback_store.expire_pending(kinds=(PARTICIPANT_EDIT,),
+                                                   older_than_days=int(settings["participant_edit_days"]))

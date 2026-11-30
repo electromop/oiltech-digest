@@ -175,13 +175,22 @@ RSS часто отдаёт только анонс: статья ложится
   пересчёт баллов по «Оценка завышена» ([`feedback_rescore.py`](../oiltech_digest/feedback_rescore.py)), перенос
   атрибутов из рекомендаций агентом ОС ([`feedback_agent.py`](../oiltech_digest/feedback_agent.py)); шаг
   `feedback-marks` ставит то, что не встало сразу. Всё отменяется из журнала по одному изменению
-  ([`feedback_undo.py`](../oiltech_digest/feedback_undo.py)); отметка участника карточку не меняет.
+  ([`feedback_undo.py`](../oiltech_digest/feedback_undo.py)).
+- Отметка участника карточку не меняет: что она поменяла бы, будь она отметкой администратора, становится правкой
+  участника ([`participant_edits.py`](../oiltech_digest/participant_edits.py)) и ждёт решения администратора во вкладке
+  «Предложено пользователями» ([`participant_edits_journal.py`](../oiltech_digest/participant_edits_journal.py)).
+  «Принять» применяет правку тем же путём, что отметку администратора (строка «сразу» с отменой, в эталоне ОС),
+  «Отклонить» ничего не меняет, без решения дольше срока из настроек контура правка «устарело». Прошлые отметки
+  участников правками становятся разовой командой `participant-edits-backfill` по поимённому списку.
+- Отрицательные отклики потребителя выпуска карточку не меняют: администратор видит их на карточке и во вкладке
+  «Предложено потребителями (RAG)» ([`consumer_reactions_journal.py`](../oiltech_digest/consumer_reactions_journal.py))
+  и решает своей отметкой.
 - «Разбор ОС» ([`feedback_review.py`](../oiltech_digest/feedback_review.py); недельный срез `feedback-slice`,
   [`feedback_slice.py`](../oiltech_digest/feedback_slice.py)). Раз в неделю по настройке контура (понедельник, 09:00
   МСК) предлагает правила эксперта агентам по отметкам окна; правок карточки срез больше не предлагает (их сразу делает
   отметка администратора), прежние ждущие предложения решаются в журнале ОС
-  ([`feedback_journal.py`](../oiltech_digest/feedback_journal.py), вкладки «Применено автоматически», «Изменение правил
-  агентов», «История»). Настройки контура в базе ([`feedback_settings.py`](../oiltech_digest/feedback_settings.py)).
+  ([`feedback_journal.py`](../oiltech_digest/feedback_journal.py), вкладки «Применено автоматически», «Предложено
+  пользователями», «Предложено потребителями (RAG)», «Изменение правил агентов», «История»). Настройки контура в базе ([`feedback_settings.py`](../oiltech_digest/feedback_settings.py)).
   Правила эксперта агентам и их автопроверка (#190): [`expert_rules.py`](../oiltech_digest/expert_rules.py), [`rule_check.py`](../oiltech_digest/rule_check.py).
 
 Отклонённую публикацию обработка дальше не берёт, ждущую решения «Отбора» тоже. Статья, которую до 08.11 решил гейт

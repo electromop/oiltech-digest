@@ -104,28 +104,24 @@ def test_slice_reads_marks_of_all_participants_without_names_but_proposes_no_car
         assert entry(admin, f"mark:{one['event_id']}")["status_label"] == "учтено срезом"
 
 
-def test_tab_closed_to_participants_takes_away_their_menu_item_and_card_badge_but_not_the_admins(
-        issue, contour, monkeypatch):
-    """Решение владельца 16.11: вкладку «Обратная связь» видит только администратор. С ней у участника уходят пункт
-    меню (флаг сессии feedback_tab) и значок «ждёт решения в журнале» на карточке: он вёл бы на закрытую вкладку."""
+def test_tab_closed_to_participants_takes_away_their_menu_item_but_not_the_admins(issue, contour, monkeypatch):
+    """Решение владельца 16.11: вкладку «Обратная связь» видит только администратор: у участника уходит пункт меню
+    (флаг сессии feedback_tab). Значок «ждёт решения» на карточке с ОС v2 только у администратора и только при ждущей
+    правке участника (test_os_v2_participant_edits.py): прежнее предложение разбора ОС его не даёт."""
     admin, colleague = issue["admin"], issue["colleague"]
     signal_id = business(issue["a"]["hi"], technology_maturity="прототип")
     ids = [mark(colleague, signal_id, comment="Это уже пилот у оператора, не прототип")["event_id"]]
     _old_proposal(signal_id, "technology_maturity", {"technology_maturity": "пилот/ОПИ"}, ids, "уже пилот у оператора")
-    [proposal] = journal(admin, kind="signal_proposal")
+    assert [row["status"] for row in journal(admin, kind="signal_proposal")] == ["pending"]
 
     def seen(person) -> tuple:
         response = person.get("/api/auth/me")
         assert response.status_code == 200, response.text
         return response.json()["user"]["feedback_tab"], cards(person)[signal_id]["feedback_pending"]
 
-    assert seen(colleague) == (True, proposal["id"])
+    assert seen(colleague) == (True, None)
     settings(admin, tab_visible_to="admin")
-    assert seen(colleague) == (False, None)
-    assert seen(admin) == (True, proposal["id"])
-    # Вкладка снова всем, а значок выключен своей настройкой: пункт меню вернулся, значка нет ни у кого.
-    settings(admin, tab_visible_to="all", card_badge=False)
-    assert (seen(colleague), seen(admin)) == ((True, None), (True, None))
+    assert (seen(colleague), seen(admin)) == ((False, None), (True, None))
 
 
 def _decide(person, proposal_id: int, decision: str, **body) -> dict:

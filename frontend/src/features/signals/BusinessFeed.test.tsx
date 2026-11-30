@@ -272,14 +272,31 @@ describe("технологический радар", () => {
     expect([lastListQuery().technologyMaturity, lastListQuery().showcase]).toEqual([undefined, undefined]);
   });
 
-  it("карточка с предложением разбора ОС, ждущим решения, показывает значок со ссылкой на строку журнала (#189)", async () => {
+  it("карточка с ждущей правкой участника показывает значок со ссылкой на её строку во вкладке журнала (ОС v2)",
+    async () => {
     serve([{ ...contract, feedback_pending: 77 }, fresh]);
+    renderFeed(true);
+
+    const card = await cardOf("SLB получила контракт Saudi Aramco на бурение");
+    const badge = within(card).getByRole("link", { name: "Правка участника ждёт решения" });
+    expect(badge).toHaveAttribute("href", `?screen=feedback-journal&tab=proposed&signal=${contract.id}&action=77`);
+    expect(within(await cardOf("Новость без карточки")).queryByRole("link", { name: "Правка участника ждёт решения" }))
+      .toBeNull();
+  });
+
+  it("под отметкой участника статус его правки: принята, отклонена, устарела (ОС v2)", async () => {
+    const block = { id: 9, author: "colleague@example.test", verdict: "wrong_domain", reason: "Не про нефтесервис",
+      comment: null, created_at: "2026-11-12T09:00:00Z", applied: false };
+    serve([{ ...contract, feedback_count: 3, feedback_blocks: [{ ...block, edit_status: "approved" },
+      { ...block, id: 10, edit_status: "dismissed" }, { ...block, id: 11, edit_status: "stale" }] }]);
     renderFeed();
 
     const card = await cardOf("SLB получила контракт Saudi Aramco на бурение");
-    const badge = within(card).getByRole("link", { name: "Ждёт решения в журнале" });
-    expect(badge).toHaveAttribute("href", `?screen=feedback-journal&signal=${contract.id}&action=77`);
-    expect(within(await cardOf("Новость без карточки")).queryByRole("link", { name: "Ждёт решения в журнале" })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Раскрыть сигнал" }));
+    const blocks = await within(card).findByRole("list", { name: "Оценки людей" });
+    expect(within(blocks).getAllByText(/^Правка /).map((one) => one.textContent)).toEqual([
+      "Правка принята администратором", "Правка отклонена администратором",
+      "Правка устарела: администратор не решил в срок"]);
   });
 
   it("отклики потребителя выпуска на карточке видит только администратор: в работе у N групп и остальные кнопки (#200)",

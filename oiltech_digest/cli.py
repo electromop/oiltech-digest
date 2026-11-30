@@ -2145,6 +2145,33 @@ def cmd_noise_cleanup(args: argparse.Namespace) -> None:
             print(f"  №{one['signal_id']}: {one['reason']}")
 
 
+def cmd_participant_edits_backfill(args: argparse.Namespace) -> None:
+    """Разовая правка участника по прошлым отметкам (ОС v2): отметки участников с --since, по которым правки нет и
+    которые не предлагал недельный срез. По умолчанию сухой прогон: поимённый список (и в --json); --apply: правки по
+    файлу списка. Модели не зовутся."""
+    from datetime import datetime
+    from pathlib import Path
+
+    from oiltech_digest import participant_edits_backfill
+    from oiltech_digest.feed_window import MSK
+
+    if args.apply and not args.json:
+        raise SystemExit("participant-edits-backfill: --apply только с --json <файл списка сухого прогона>")
+    since = datetime.fromisoformat(args.since)
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=MSK)
+    result = participant_edits_backfill.run(since=since, apply=args.apply,
+                                            json_path=Path(args.json) if args.json else None)
+    mode = "правки по списку" if args.apply else "сухой прогон, ничего не изменено"
+    print(f"participant-edits-backfill ({mode}): отметок {result['count']}")
+    for one in result["marks"]:
+        print(f"  отметка №{one['event_id']} {one['marked_at'][:16]} МСК · карточка №{one['signal_id']} · "
+              f"{one['author']} · {', '.join(one['fields'])}")
+    if args.apply:
+        print(f"  правок заведено {len(result['created'])}, пропущено {len(result['skipped'])}"
+              + (f": {', '.join(f'№{one}' for one in result['skipped'])}" if result["skipped"] else ""))
+
+
 def cmd_feedback_marks_exam_pack(args: argparse.Namespace) -> None:
     """Эталон проверки моделей задач по отметке (ОС v2) с ядра, только чтение: JSON в stdout, без имён авторов."""
     from datetime import datetime, time
@@ -3248,6 +3275,17 @@ def build_parser() -> argparse.ArgumentParser:
                                  help="файл поимённого списка; при --apply рядом снимки полей до и после")
     p_noise_cleanup.add_argument("--apply", action="store_true", help="убрать карточки списка (по «да» владельца)")
     p_noise_cleanup.set_defaults(func=cmd_noise_cleanup)
+
+    p_edits_backfill = sub.add_parser(
+        "participant-edits-backfill",
+        help="разовая правка участника по прошлым отметкам (ОС v2); по умолчанию сухой прогон",
+    )
+    p_edits_backfill.add_argument("--since", required=True,
+                                  help="с какого момента брать отметки: ГГГГ-ММ-ДД или ISO с временем (МСК без пояса)")
+    p_edits_backfill.add_argument("--json", default=None,
+                                  help="файл поимённого списка: сухой прогон пишет его, --apply заводит правки по нему")
+    p_edits_backfill.add_argument("--apply", action="store_true", help="завести правки по файлу списка")
+    p_edits_backfill.set_defaults(func=cmd_participant_edits_backfill)
 
     p_marks_pack = sub.add_parser(
         "feedback-marks-exam-pack",

@@ -223,13 +223,15 @@ describe("«Дубль»: главная номером или выбором п
 });
 
 describe("кто меняет карточку (#188)", () => {
-  it("отметка участника видна блоком с предложенным заголовком и сутью, текст карточки прежний", async () => {
+  it("отметка участника видна блоком с предложенным заголовком и сутью и статусом правки, текст карточки прежний",
+    async () => {
     serve({ business: [contract] });
     vi.mocked(createSignalFeedback).mockResolvedValue({
       ok: true, event_id: 4, applied: false,
+      participant_edit: { id: 41, status: "pending", fields: ["signal_category", "title", "summary"] },
       block: { id: 4, author: "colleague@example.test", verdict: "wrong_block", reason: null, comment: null,
                proposed_title: "Заголовок коллеги", proposed_thesis: "Суть коллеги.", duplicate_of_signal_id: null,
-               applied: false, created_at: "2026-11-12T09:00:00Z" },
+               applied: false, edit_status: "pending", created_at: "2026-11-12T09:00:00Z" },
     });
     renderShowcase("business");
     const card = await cardOf(contract.title_ru as string);
@@ -243,9 +245,10 @@ describe("кто меняет карточку (#188)", () => {
     const blocks = await within(card).findByRole("list", { name: "Оценки людей" });
     expect(within(blocks).getByText("Предлагает заголовок: Заголовок коллеги")).toBeInTheDocument();
     expect(within(blocks).getByText("Предлагает суть: Суть коллеги.")).toBeInTheDocument();
+    expect(within(blocks).getByText("Правка ждёт решения администратора")).toBeInTheDocument();
     expect(within(card).getByText(contract.title_ru as string)).toBeInTheDocument();
     expect(toast).toHaveBeenCalledWith(
-      "Отметка сохранена и видна на карточке; заголовок, суть, категорию и склейку меняет администратор");
+      "Отметка сохранена и видна на карточке; карточку она не меняет: правка ждёт решения администратора");
   });
 
   it("текст администратора уходит «Сути и переводу» на подгонку: карточка до неё прежняя (ОС v2)", async () => {

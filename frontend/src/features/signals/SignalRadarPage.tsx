@@ -237,6 +237,14 @@ function searchHealthNotice(health: SignalSearchHealth | null): string {
   );
 }
 
+// Статус правки участника под его отметкой (ОС v2): решает её администратор; срок без решения задаёт настройка контура.
+const EDIT_STATUS_TEXT: Record<string, string> = {
+  pending: "Правка ждёт решения администратора",
+  approved: "Правка принята администратором",
+  dismissed: "Правка отклонена администратором",
+  stale: "Правка устарела: администратор не решил в срок",
+};
+
 // Что ждёт модели после отметки администратора (ОС v2): словами для сообщения.
 const PENDING_TEXT: Record<string, string> = {
   fit: "текст ушёл «Сути и переводу» на подгонку, на карточке появится после неё",
@@ -270,7 +278,10 @@ export function feedbackToast(result: SignalFeedbackResult, signalId: number): s
   if (refusal) return parts.length ? `Отметка сохранена: ${parts.join("; ")}; ${refusal}` : `Отметка сохранена, ${refusal}`;
   if (parts.length) return `Отметка сохранена: ${parts.join("; ")}`;
   if (!result.applied) {
-    return "Отметка сохранена и видна на карточке; заголовок, суть, категорию и склейку меняет администратор";
+    if (result.edit_refused) return `Отметка сохранена и видна на карточке; правка не заведена: ${result.edit_refused}`;
+    return result.participant_edit
+      ? "Отметка сохранена и видна на карточке; карточку она не меняет: правка ждёт решения администратора"
+      : "Отметка сохранена и видна на карточке; карточку она не меняет";
   }
   return "Отметка сохранена";
 }
@@ -1047,11 +1058,12 @@ export function SignalRadarPage({
                     {signal.otbor_disputed ? (
                       <div className="signalCardStatus signalDisputed">Спорный сигнал: {disputedWhy(signal.otbor_disputed)}</div>
                     ) : null}
-                    {/* Предложение разбора ОС ждёт решения администратора (#189): значок ведёт на его строку журнала. */}
+                    {/* Правка участника ждёт решения администратора (ОС v2): значок только у него, ведёт на её
+                        строку во вкладке «Предложено пользователями». */}
                     {signal.feedback_pending ? (
                       <a className="signalCardStatus journalBadge"
-                        href={`?screen=feedback-journal&signal=${signal.id}&action=${signal.feedback_pending}`}>
-                        Ждёт решения в журнале
+                        href={`?screen=feedback-journal&tab=proposed&signal=${signal.id}&action=${signal.feedback_pending}`}>
+                        Правка участника ждёт решения
                       </a>
                     ) : null}
                     {/* Отклики потребителя выпуска (#200): только администратору, счёт по корню склейки. */}
@@ -1259,6 +1271,10 @@ export function SignalRadarPage({
                               ) : null}
                               {block.duplicate_of_signal_id ? (
                                 <span>Предлагает главную: №{block.duplicate_of_signal_id}</span>
+                              ) : null}
+                              {/* Что стало с правкой участника по этой отметке (ОС v2). */}
+                              {block.edit_status ? (
+                                <span className="metaText">{EDIT_STATUS_TEXT[block.edit_status] ?? block.edit_status}</span>
                               ) : null}
                             </li>
                           ))}

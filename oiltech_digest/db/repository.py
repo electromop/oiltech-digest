@@ -1764,7 +1764,8 @@ _FEEDBACK_IS_BLOCK_SQL = (
 # комментарий), чужие не перезаписываются; показываются списком, на отбор и показ не влияют. Автор: почта
 # учётки (другого имени у неё нет); у оценки автора материала коллеги (#131) учётки нет: его имя в Telegram. У
 # отметки участника без прав администратора (#188) её неприменённые правки и «Дубль»: proposed_title,
-# proposed_thesis, duplicate_of_signal_id; applied: применены ли явные действия отметки.
+# proposed_thesis, duplicate_of_signal_id; applied: применены ли явные действия отметки; edit_status (ОС v2): что
+# стало с правкой участника по этой отметке (ждёт администратора, принято, отклонено, устарело).
 _FEEDBACK_BLOCKS_SQL = f"""(
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
            'id', sfe.id, 'author', COALESCE(u.email, sfe.author), 'verdict', NULLIF(sfe.verdict, ''),
@@ -1773,6 +1774,8 @@ _FEEDBACK_BLOCKS_SQL = f"""(
            'proposed_thesis', CASE WHEN NOT sfe.applied THEN NULLIF(btrim(sfe.corrected_thesis), '') END,
            'duplicate_of_signal_id', CASE WHEN NOT sfe.applied THEN sfe.duplicate_of_signal_id END,
            'proposed_attributes', CASE WHEN NOT sfe.applied THEN sfe.attributes_json END,
+           'edit_status', (SELECT pe.status FROM feedback_actions pe WHERE pe.kind = 'participant_edit'
+                             AND pe.event_ids @> ARRAY[sfe.id] ORDER BY pe.id DESC LIMIT 1),
            'applied', sfe.applied, 'created_at', sfe.created_at) ORDER BY sfe.created_at, sfe.id),
          '[]'::jsonb)
   FROM signal_feedback_events sfe
@@ -1978,9 +1981,12 @@ def list_signals(*, maturity: str | None = None, theme: str | None = None, limit
                    sm.updated_at AS user_status_updated_at,
                    (SELECT COUNT(*) FROM signals m WHERE m.merged_into_signal_id = s.id) AS merged_count,
                    {_FEEDBACK_BLOCKS_SQL} AS feedback_blocks,
-                   -- Предложение разбора ОС, которое ждёт решения в журнале ОС (#189): значок на карточке.
-                   (SELECT fa.id FROM feedback_actions fa WHERE fa.signal_id = s.id AND fa.kind = 'signal_proposal'
-                      AND fa.status = 'pending' ORDER BY fa.id DESC LIMIT 1) AS feedback_pending
+                   -- Правка участника, которая ждёт решения администратора в журнале ОС (ОС v2): значок на
+                   -- карточке, только администратору (api.list_signals); у главной карточки и по её дублям.
+                   (SELECT fa.id FROM feedback_actions fa WHERE fa.kind = 'participant_edit' AND fa.status = 'pending'
+                      AND (fa.signal_id = s.id OR fa.signal_id IN (SELECT m.id FROM signals m
+                                                                  WHERE m.merged_into_signal_id = s.id))
+                    ORDER BY fa.id DESC LIMIT 1) AS feedback_pending
             FROM signals s
             {marks.signal_mark_join()}
             {_signal_corrections_lateral("s")}

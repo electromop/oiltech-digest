@@ -14,7 +14,8 @@
 (contract.required_contract).
 
 С ОС v2 недельный срез правок карточки не предлагает и откликов не берёт; здесь остались чтение откликов по карточкам
-для разбора сигнала и основание прежних предложений в журнале ОС.
+для разбора сигнала, основание прежних предложений в журнале ОС и стоящие отклики для вкладки «Предложено потребителями
+(RAG)» (consumer_reactions_journal).
 """
 
 from __future__ import annotations
@@ -43,15 +44,16 @@ def _standing(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted((row for stack in stacks.values() for row in stack), key=lambda row: int(row["id"]))
 
 
-def _window(since: datetime, until: datetime) -> list[dict[str, Any]]:
+def standing(since: datetime, until: datetime, kinds: Sequence[str] = NEGATIVE) -> list[dict[str, Any]]:
+    """Отклики видов kinds, принятые в окне (since, until], которые стоят, с корнем склейки их сигнала."""
     with connection.get_connection() as conn:
-        return _standing(exchange_reactions_store.accepted_between(conn, NEGATIVE, since, until))
+        return _standing(exchange_reactions_store.accepted_between(conn, kinds, since, until))
 
 
 def for_signals(signal_ids: Sequence[int], since: datetime, until: datetime) -> dict[int, list[dict[str, Any]]]:
     """Отрицательные отклики окна по карточкам (корням склейки): номер, вид, день."""
     found: dict[int, list[dict[str, Any]]] = {int(one): [] for one in signal_ids}
-    for row in _window(since, until):
+    for row in standing(since, until):
         if int(row["root"]) in found:
             found[int(row["root"])].append(row)
     return found

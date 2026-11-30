@@ -51,7 +51,7 @@ def describe(change: dict[str, Any]) -> str:
         return f"Вернул из «Отклонённых»{section}: {CATEGORY_RU.get(category, category or 'без категории')}"
     if field == "scores":
         before, after = change.get("before") or {}, change.get("after") or {}
-        return f"Баллы: {_score(before.get('score'))} → {_score(after.get('score'))}"
+        return f"Баллы: {score_text(before.get('score'))} → {score_text(after.get('score'))}"
     spec = FIELDS.get(str(field))
     label = spec.label if spec else str(field)
     if field in ("title", "summary"):
@@ -104,7 +104,8 @@ def relevance_label(code: Any) -> str:
     return code_label(load_dictionaries(), "oilfield_relevance", code) or str(code)
 
 
-def _score(value: Any) -> str:
+def score_text(value: Any) -> str:
+    """Балл для человека: целое без дробной части, «нет» без балла."""
     if value is None:
         return "нет"
     number = float(value)

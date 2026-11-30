@@ -18,6 +18,7 @@ from oiltech_digest import (feedback_journal, feedback_journal_applied, feedback
                             feedback_slice, rule_check)
 from oiltech_digest.api_access import require_admin, require_user
 from oiltech_digest.db import feedback_store
+from oiltech_digest.exchange_reactions import NEGATIVE
 
 _KINDS = ("mark", *feedback_store.TOP_KINDS)
 router = APIRouter()
@@ -31,12 +32,12 @@ def _reader(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
     return user
 
 
-def tab_open_to(user: dict[str, Any], values: dict[str, Any] | None = None) -> bool:
+def tab_open_to(user: dict[str, Any]) -> bool:
     """Открыта ли учётке вкладка «Обратная связь»: администратору всегда, участнику, пока её не закрыла настройка
-    контура «Кто видит вкладку». values: уже прочитанные настройки контура."""
+    контура «Кто видит вкладку»."""
     if _is_admin(user):
         return True
-    return (values if values is not None else feedback_settings.current())["tab_visible_to"] != "admin"
+    return feedback_settings.current()["tab_visible_to"] != "admin"
 
 
 def _is_admin(user: dict[str, Any]) -> bool:
@@ -51,7 +52,8 @@ def feedback_journal_entries(
     author: str | None = Query(None, max_length=200),
     signal_id: int | None = Query(None, ge=1),
     kind: str | None = Query(None, max_length=30),
-    tab: str | None = Query(None, pattern="^(applied|rules|history)$"),
+    tab: str | None = Query(None, pattern=f"^({'|'.join(feedback_journal.TABS)})$"),
+    reaction: str | None = Query(None, pattern=f"^({'|'.join(NEGATIVE)})$"),
     week: str | None = Query(None, max_length=10),
     q: str | None = Query(None, max_length=200),
     edit: str | None = Query(None, max_length=20),
@@ -60,9 +62,11 @@ def feedback_journal_entries(
     offset: int = Query(0, ge=0, le=100_000),
     user: dict[str, Any] = Depends(_reader),
 ) -> dict[str, Any]:
-    """Строки журнала ОС обеих витрин, новые сверху. tab (ОС v2): «Применено автоматически», «Изменение правил
-    агентов», «История»; общие фильтры: неделя (любой её день, «all»: без недели; по умолчанию текущая), витрина,
-    агент, карточка номером или словами заголовка (q); у первой вкладки вид правки (edit) и «показать отменённые»."""
+    """Строки журнала ОС обеих витрин, новые сверху. tab (ОС v2): «Применено автоматически», «Предложено
+    пользователями» (правки участников), «Предложено потребителями (RAG)» (отрицательные отклики потребителя выпуска,
+    только администратору), «Изменение правил агентов», «История»; общие фильтры: неделя (любой её день, «all»: без
+    недели; по умолчанию текущая), витрина, агент, карточка номером или словами заголовка (q); у первой вкладки вид
+    правки (edit) и «показать отменённые», у правок участников статус и автор, у откликов вид отклика (reaction)."""
     if status and status not in feedback_store.STATUSES:
         raise HTTPException(status_code=422, detail=f"Неизвестный статус журнала: {status}")
     if agent and agent not in feedback_store.AGENTS:
@@ -76,12 +80,16 @@ def feedback_journal_entries(
             feedback_journal.week_bounds(week)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="Неделя: день ГГГГ-ММ-ДД или all") from exc
+    if tab == "consumer" and not _is_admin(user):
+        # Отклики потребителя выпуска видит только администратор, как и на карточке.
+        raise HTTPException(status_code=403, detail="Отклики потребителя выпуска видит только администратор")
     words = " ".join((q or "").split())
     if words.lstrip("#№").strip().isdigit():
         signal_id, words = int(words.lstrip("#№").strip()), ""
     return feedback_journal.entries(is_admin=_is_admin(user), tab=tab, status=status, showcase=showcase, agent=agent,
                                     author=(author or "").strip() or None, signal_id=signal_id, q=words or None,
-                                    kind=kind, week=week, edit=edit, undone=undone, limit=limit, offset=offset)
+                                    kind=kind, week=week, edit=edit, undone=undone, reaction=reaction, limit=limit,
+                                    offset=offset)
 
 
 @router.get("/api/feedback-journal/overview")

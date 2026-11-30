@@ -1,15 +1,20 @@
 import { apiFetch } from "./client";
 
-// Журнал ОС (#189, спека #187; ОС v2): вкладка «Обратная связь» из вкладок: «Применено автоматически», «Изменение
-// правил агентов», «История». Решения, отмена и настройки только у администратора (сервер отвечает остальным 403).
+// Журнал ОС: вкладка «Обратная связь» из вкладок: «Применено автоматически», «Предложено
+// пользователями» (правки участников), «Предложено потребителями (RAG)» (отрицательные отклики потребителя выпуска,
+// только администратору), «Изменение правил агентов», «История». Решения, отмена и настройки только у администратора
+// (сервер отвечает остальным 403).
 
-// refused: у строки «Применено автоматически» ничего не легло, только отказы с причиной.
+// refused: у строки «Применено автоматически» ничего не легло, только отказы с причиной; info: отклики потребителя «к
+// сведению».
 export type JournalStatus = "done" | "pending" | "approved" | "modified" | "dismissed" | "applied" | "undone" | "stale"
-  | "refused";
-export type JournalTab = "applied" | "rules" | "history";
+  | "refused" | "info";
+export type JournalTab = "applied" | "proposed" | "consumer" | "rules" | "history";
 // immediate: явное действие администратора без отметки (кнопка «Вернуть» в «Отклонённых»). rule_proposal: предложение
-// правила эксперта агенту, set_check: ежемесячная проверка всего набора правил агента (#190).
-export type JournalKind = "mark" | "signal_proposal" | "sample_task" | "immediate" | "rule_proposal" | "set_check";
+// правила эксперта агенту, set_check: ежемесячная проверка всего набора правил агента (#190). participant_edit: правка
+// участника, ждёт «Принять» или «Отклонить» администратора; consumer_reactions: отклики потребителя по карточке (ОС v2).
+export type JournalKind = "mark" | "signal_proposal" | "sample_task" | "immediate" | "rule_proposal" | "set_check"
+  | "participant_edit" | "consumer_reactions";
 
 export type JournalStep = { label: string; at: string | null; author: string | null };
 
@@ -30,6 +35,8 @@ export type JournalChange = {
   undo_label?: string;
   source?: "form" | "agent" | string;
   layers?: Record<string, { human: string; fitted: string; before: string }>;
+  // Правка участника: поле уже менял администратор после отметки участника.
+  admin_changed?: boolean;
 };
 
 // Что не применено и почему; что ждёт модели.
@@ -140,6 +147,8 @@ export type JournalEntry = {
   refused?: JournalRefusal[];
   pending?: JournalPending[];
   undo?: Array<{ change: number; label: string }>;
+  // Строка «сразу» принятой правки участника: чья правка.
+  accepted_from?: { edit_id: number; author: string | null } | null;
   details?: {
     reason?: string | null;
     comment?: string | null;
@@ -206,6 +215,8 @@ export type JournalFilters = {
   // Вид правки и «показать отменённые» у вкладки «Применено автоматически».
   edit?: string;
   undone?: boolean;
+  // Вид отклика у вкладки «Предложено потребителями (RAG)».
+  reaction?: string;
   limit?: number;
 };
 
@@ -258,7 +269,7 @@ export type ContourSettings = { values: Record<string, unknown>; fields: Contour
 
 export function listJournal(filters: JournalFilters = {}) {
   const params = new URLSearchParams();
-  for (const key of ["tab", "status", "showcase", "agent", "author", "kind", "week", "q", "edit"] as const) {
+  for (const key of ["tab", "status", "showcase", "agent", "author", "kind", "week", "q", "edit", "reaction"] as const) {
     const value = filters[key];
     if (value) params.set(key, value);
   }
@@ -283,9 +294,22 @@ export type ProposalDecision = "approve" | "modify" | "dismiss";
 // подтверждение согласования без готовой проверки, с «мало данных» или с перевесом «от эталона».
 export type RuleDecisionExtra = { text?: string; confirm?: boolean };
 
+// Итог решения. У принятой правки участника (ОС v2) ещё то, что сделала с карточкой отметка администратора: что
+// легло (removed, recategorized, merged, attributes), что ждёт модели и что не применено.
+export type DecisionResult = {
+  status: JournalStatus;
+  version?: number;
+  refused?: Array<{ label: string; reason: string }>;
+  pending?: string[];
+  removed?: boolean;
+  recategorized?: string;
+  merged?: boolean;
+  attributes?: number;
+};
+
 export function decideProposal(proposalId: number, decision: ProposalDecision,
                                changes: Array<{ field: string; value: string }> = [], extra: RuleDecisionExtra = {}) {
-  return apiFetch<{ status: JournalStatus; version?: number; refused?: Array<{ label: string; reason: string }> }>(
+  return apiFetch<DecisionResult>(
     `/api/feedback-journal/proposals/${proposalId}/decision`,
     { method: "POST", body: JSON.stringify({ decision, changes, ...extra }) },
   );

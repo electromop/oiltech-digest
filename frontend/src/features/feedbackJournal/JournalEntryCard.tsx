@@ -1,12 +1,14 @@
 import { useState } from "react";
-import type { JournalChange, JournalEntry, ProposalDecision, RuleDecisionExtra } from "../../api/feedbackJournal";
-import { attributesText, verdictName } from "../signals/SignalFeedbackForm";
+import type { JournalEntry, ProposalDecision, RuleDecisionExtra } from "../../api/feedbackJournal";
+import { verdictName } from "../signals/SignalFeedbackForm";
+import { DETAIL_LABELS, Details, Wording } from "./JournalEntryDetails";
 import { CheckSummary, RuleSummary } from "./RuleProposalView";
 
-// Строка журнала ОС (#189; ОС v2): первым заголовок карточки ссылкой в витрину, под ним
+// Строка журнала ОС: первым заголовок карточки ссылкой в витрину, под ним
 // мета (время, кто, витрина), одна строка итога, статус по тому, что произошло; тексты отметки свёрнуты под
 // «Обоснование и рекомендации» с превью. Кнопки решений, отмены и закрытия задачи сервер разрешает только
-// администратору: экран показывает их по флагам строки (can_decide, undo, can_close, can_rollback).
+// администратору: экран показывает их по флагам строки (can_decide, undo, can_close, can_rollback). У правки участника
+// только «Принять» и «Отклонить» и словами поля, которые администратор уже менял после отметки участника.
 
 export const STATUS_LABELS: Record<string, string> = {
   done: "сделано",
@@ -42,6 +44,8 @@ const KIND_LABELS: Record<string, string> = {
   immediate: "Действие администратора",
   rule_proposal: "Предложение правила",
   set_check: "Проверка набора правил",
+  participant_edit: "Правка участника",
+  consumer_reactions: "Отклики потребителя",
 };
 
 const STATUS_TONE: Record<string, string> = {
@@ -54,16 +58,8 @@ const STATUS_TONE: Record<string, string> = {
   undone: "muted",
   stale: "muted",
   refused: "warn",
+  info: "info",
 };
-
-const DETAIL_LABELS: Array<[keyof NonNullable<JournalEntry["details"]>, string]> = [
-  ["reason", "Обоснование оценки"],
-  ["comment", "Рекомендации AI-агенту"],
-  ["corrected_title", "Рекомендуемый заголовок"],
-  ["corrected_thesis", "Рекомендуемая суть"],
-];
-
-const LAYER_LABELS: Record<string, string> = { title: "Заголовок", summary: "Суть" };
 
 type Props = {
   entry: JournalEntry;
@@ -109,10 +105,14 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
   const [confirming, setConfirming] = useState<null | { decision: ProposalDecision; text?: string }>(null);
   const [askRollback, setAskRollback] = useState(false);
   const isRule = entry.kind === "rule_proposal";
+  const isEdit = entry.kind === "participant_edit";
+  const touched = (entry.changes ?? []).filter((change) => change.admin_changed).map((change) => change.label);
   const reasons = entry.confirm_reasons ?? [];
   const meta = [formatMoment(entry.at), [entry.role_label, entry.author].filter(Boolean).join(" "),
     entry.showcase ? SHOWCASE_LABELS[entry.showcase] ?? entry.showcase : null,
-    entry.signal_id ? (entry.event_id ? `отметка №${entry.event_id}` : `${KIND_LABELS[entry.kind].toLowerCase()} №${entry.id}`)
+    // У откликов потребителя номер строки: номер карточки, он уже в ссылке заголовка.
+    entry.signal_id && entry.kind !== "consumer_reactions"
+      ? (entry.event_id ? `отметка №${entry.event_id}` : `${KIND_LABELS[entry.kind].toLowerCase()} №${entry.id}`)
       : null]
     .filter(Boolean).join(" · ");
   const preview = DETAIL_LABELS.map(([key]) => entry.details?.[key]).find(Boolean) as string | undefined;
@@ -162,12 +162,18 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
       </header>
       <p className="metaText journalEntryMeta">{meta}</p>
       {highlighted && entry.signal_id ? <p className="journalOpened">Открыто с карточки №{entry.signal_id}</p> : null}
+      {entry.accepted_from ? (
+        <p className="metaText">Принята правка участника {entry.accepted_from.author ?? "без имени"}</p>
+      ) : null}
       {entry.result || entry.verdict ? (
         <p className="journalEntryResult" aria-label="Итог">
           {entry.verdict ? <span className="miniPill info">{verdictName(entry.verdict)}</span> : null}
           {entry.verdict && entry.result ? " " : null}
           {entry.result}
         </p>
+      ) : null}
+      {isEdit && touched.length ? (
+        <p className="journalTouched" role="note">Поле уже менял администратор: {touched.join(", ")}</p>
       ) : null}
       <Body entry={entry} editing={editing} wording={wording} onWording={setWording} ruleText={ruleText}
         onRuleText={setRuleText} />
@@ -210,7 +216,15 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
           onConfirm={() => { setAskRollback(false); onRollback?.(entry); }} />
       ) : null}
       <div className="journalActions">
-        {entry.can_decide && !editing && !confirming ? (
+        {entry.can_decide && isEdit ? (
+          <>
+            <button type="button" className="primaryButton compactButton" disabled={busy}
+              onClick={() => onDecide(entry, "approve")}>Принять</button>
+            <button type="button" className="ghostButton compactButton" disabled={busy}
+              onClick={() => onDecide(entry, "dismiss")}>Отклонить</button>
+          </>
+        ) : null}
+        {entry.can_decide && !isEdit && !editing && !confirming ? (
           <>
             <button type="button" className="primaryButton compactButton" disabled={busy}
               onClick={() => (isRule ? decideRule("approve") : onDecide(entry, "approve"))}>Согласовать</button>
@@ -339,113 +353,4 @@ function Body({ entry, editing, wording, onWording, ruleText, onRuleText }: {
     );
   }
   return null;
-}
-
-// Изменения «поле: было → стало» с цитатой и откуда значение; в строке они свёрнуты под подробностями, а строка итога
-// называет первые из них.
-function ChangeList({ entry }: { entry: JournalEntry }) {
-  const changes = entry.changes ?? [];
-  if (!changes.length) return null;
-  return (
-    <ul className="journalChangeList" aria-label="Изменения">
-      {changes.map((change, index) => (
-        <li key={`${change.field}-${change.change ?? index}`} className={change.undone ? "journalChangeUndone" : undefined}>
-          <span>{changeText(change)}</span>
-          {change.undone ? <span className="miniPill muted">отменено</span> : null}
-          {change.quote || change.source === "agent" || change.event_ids?.length ? (
-            <span className="metaText journalChangeBasis">
-              {[change.source === "agent" ? "из рекомендаций, перенёс агент ОС" : null,
-                change.quote ? `«${change.quote}»` : null,
-                change.event_ids?.length ? `отметки №${change.event_ids.join(", №")}` : null].filter(Boolean).join(" · ")}
-            </span>
-          ) : null}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-// Изменение «поле: было → стало»: у строки «Применено автоматически» готовым текстом, у предложения разбора ОС по
-// полям.
-function changeText(change: JournalChange): string {
-  if (change.text) return change.text;
-  return `${change.label ?? change.field}: ${change.previous ?? "не определено"} → ${change.shown ?? ""}`;
-}
-
-function Details({ entry }: { entry: JournalEntry }) {
-  const details = entry.details ?? {};
-  const attributes = Object.entries(details.attributes_json ?? {});
-  const layered = (entry.changes ?? []).filter((change) => change.layers);
-  return (
-    <div className="journalDetailsBody">
-      <ChangeList entry={entry} />
-      <dl className="journalTexts">
-        {DETAIL_LABELS.filter(([key]) => details[key]).map(([key, label]) => (
-          <div key={key}>
-            <dt>{label}</dt>
-            <dd>{String(details[key])}</dd>
-          </div>
-        ))}
-        {attributes.length ? (
-          <div>
-            <dt>Атрибуты сигнала</dt>
-            <dd>{attributesText(attributes)}</dd>
-          </div>
-        ) : null}
-      </dl>
-      {layered.map((change) => Object.entries(change.layers ?? {}).map(([field, layer]) => (
-        <div className="journalLayers" key={`${change.change}-${field}`} aria-label={`${LAYER_LABELS[field] ?? field}: три слоя`}>
-          <p>Текст человека: {layer.human}</p>
-          <p>Итог подгонки: {layer.fitted}</p>
-          <p>Текст до подгонки: {layer.before || "нет"}</p>
-        </div>
-      )))}
-      {entry.refused?.length ? (
-        <ul className="journalLines" aria-label="Не применено">
-          {entry.refused.map((one, index) => <li key={`${one.field}-${index}`}>{one.label}: {one.reason}</li>)}
-        </ul>
-      ) : null}
-      {entry.basis?.length ? (
-        <ul className="journalLines" aria-label="Основание">
-          {entry.basis.map((mark) => (
-            <li key={mark.id}>
-              Отметка №{mark.id} · {mark.author ?? "без имени"}
-              {mark.verdict ? ` · ${verdictName(mark.verdict)}` : ""}
-              {[mark.reason, mark.comment, mark.corrected_title, mark.corrected_thesis].filter(Boolean).map((text) => (
-                <span className="journalQuote" key={String(text)}> «{text}»</span>
-              ))}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {/* Отклики потребителя выпуска (#200): отдельным списком рядом с отметками. */}
-      {entry.reactions?.length ? (
-        <ul className="journalLines" aria-label="Отклики потребителя">
-          {entry.reactions.map((one) => (
-            <li key={one.id}>Отклик №{one.id} · {one.role} · {one.reaction} · {one.day}</li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
-  );
-}
-
-function Wording({ changes, wording, onChange }: { changes: JournalChange[]; wording: Record<string, string>;
-  onChange: (next: Record<string, string>) => void }) {
-  return (
-    <div className="journalWording">
-      {changes.map((change) => (
-        <label className="field" key={change.field}>
-          <span>{change.label ?? change.field}</span>
-          {change.field === "summary" ? (
-            <textarea value={wording[change.field] ?? ""} rows={4}
-              onChange={(event) => onChange({ ...wording, [change.field]: event.target.value })} />
-          ) : (
-            <input value={wording[change.field] ?? ""}
-              onChange={(event) => onChange({ ...wording, [change.field]: event.target.value })} />
-          )}
-        </label>
-      ))}
-    </div>
-  );
 }
