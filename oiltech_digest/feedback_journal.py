@@ -16,8 +16,9 @@ import logging
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from oiltech_digest import (feedback_changes, feedback_describe, feedback_journal_applied, feedback_review_reactions,
-                            feedback_rules, feedback_settings, feedback_undo, participant_edits_journal)
+from oiltech_digest import (consumer_reactions_journal, feedback_changes, feedback_describe, feedback_journal_applied,
+                            feedback_review_reactions, feedback_rules, feedback_settings, feedback_undo,
+                            participant_edits_journal)
 from oiltech_digest.db import (connection, feedback_journal_store, feedback_store, participant_edits_store,
                                rule_check_store)
 from oiltech_digest.db.feedback_marks_store import PART_LABELS
@@ -79,7 +80,7 @@ def _agent_of(field: str) -> str | None:
 # --- Строки журнала ------------------------------------------------------------------------------
 
 
-TABS = ("applied", "proposed", "rules", "history")
+TABS = ("applied", "proposed", "consumer", "rules", "history")
 # Вкладка → виды строк прежнего журнала: правила эксперта и проверки наборов; отметки без действия, предложения по
 # карточке и задачи выборки.
 _TAB_KINDS = {"rules": (RULE_PROPOSAL, SET_CHECK), "history": (PROPOSAL, SAMPLE_TASK)}
@@ -99,7 +100,7 @@ def week_bounds(week: str | None, *, today: date | None = None) -> tuple[datetim
 def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None, showcase: str | None = None,
             agent: str | None = None, author: str | None = None, signal_id: int | None = None, q: str | None = None,
             kind: str | None = None, week: str | None = None, edit: str | None = None, undone: bool = False,
-            limit: int = 100, offset: int = 0) -> dict[str, Any]:
+            reaction: str | None = None, limit: int = 100, offset: int = 0) -> dict[str, Any]:
     """Строки журнала по вкладке и фильтрам, новые сверху. Без вкладки: весь журнал прежнего вида (и без недели, если
     её не назвали)."""
     since, until, monday = week_bounds(week) if (tab or week) else (None, None, None)
@@ -111,6 +112,10 @@ def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None
         return {**found, "entries": feedback_journal_applied.entries(
             is_admin=is_admin, since=since, until=until, showcase=showcase, agent=agent, signal_id=signal_id, q=q,
             edit=edit, undone=undone, limit=limit, offset=offset)}
+    if tab == "consumer":
+        return {**found, "entries": consumer_reactions_journal.entries(
+            since=since, until=until, showcase=showcase, agent=agent, signal_id=signal_id, q=q, reaction=reaction,
+            limit=limit, offset=offset)}
     if tab == "proposed":
         return {**found, "authors": participant_edits_store.authors(), "entries": participant_edits_journal.entries(
             is_admin=is_admin, since=since, until=until, showcase=showcase, agent=agent, signal_id=signal_id, q=q,
