@@ -27,7 +27,8 @@ _EPOCH = datetime(2000, 1, 1, tzinfo=timezone.utc)
 
 
 def entries(*, since: datetime | None, until: datetime | None, showcase: str | None, agent: str | None,
-            signal_id: int | None, q: str | None, reaction: str | None, limit: int, offset: int) -> list[dict[str, Any]]:
+            signal_id: int | None, q: str | None, reaction: str | None, limit: int,
+            offset: int) -> list[dict[str, Any]]:
     if agent:
         return []
     kinds = [reaction] if reaction else list(NEGATIVE)
@@ -52,8 +53,8 @@ def entry(root: int, rows: list[dict[str, Any]], card: dict[str, Any]) -> dict[s
         "signal_title": card["title"], "showcase": card["showcase"], "agents": [], "status": STATUS,
         "status_label": STATUS_LABEL,
         "result": " · ".join(f"{LABELS[kind]}: {counts[kind]}" for kind in NEGATIVE if counts.get(kind)),
-        "reactions": [{"id": int(row["id"]), "role": feedback_review_reactions.ROLE, "reaction": LABELS[row["reaction"]],
-                       "day": str(row["day"]), "signal_id": int(row["signal_id"])}
+        "reactions": [{"id": int(row["id"]), "role": feedback_review_reactions.ROLE,
+                       "reaction": LABELS[row["reaction"]], "day": str(row["day"]), "signal_id": int(row["signal_id"])}
                       for row in sorted(rows, key=lambda one: int(one["id"]))],
         "path": [], "can_decide": False,
     }

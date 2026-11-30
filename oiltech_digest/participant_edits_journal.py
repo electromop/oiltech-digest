@@ -74,8 +74,8 @@ def _item(item: dict[str, Any], card: dict[str, Any] | None, ctx: dict[str, Any]
         other = {"business": "technology", "technology": "business"}.get(current or "")
         if card is None or other is None:
             return {**shown, "text": "Не тот блок: сменить категорию"}
-        return {**shown, "previous": feedback_describe.CATEGORY_RU[current], "shown": feedback_describe.CATEGORY_RU[other],
-                "text": f"Категория: {feedback_describe.CATEGORY_RU[current]} → {feedback_describe.CATEGORY_RU[other]}"}
+        before, after = feedback_describe.CATEGORY_RU[current], feedback_describe.CATEGORY_RU[other]
+        return {**shown, "previous": before, "shown": after, "text": f"Категория: {before} → {after}"}
     if field == "duplicate_of":
         return {**shown, "text": f"Склеить с №{int(item['named'])}"}
     if field == "scores":

@@ -22,7 +22,8 @@ DAY = "2026-10-06"
 
 
 def _send(exchange, number: int, items) -> None:
-    answer = exchange.consumer.send_reactions(point(), HEADERS, number, exchange.consumer.seal(reactions(number, items)))
+    sealed = exchange.consumer.seal(reactions(number, items))
+    answer = exchange.consumer.send_reactions(point(), HEADERS, number, sealed)
     assert answer.status_code == 200, answer.text
 
 

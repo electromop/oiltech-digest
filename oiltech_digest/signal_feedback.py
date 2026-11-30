@@ -18,11 +18,14 @@
 from __future__ import annotations
 
 import csv
+import logging
 import re
 from pathlib import Path
 from typing import Any
 
 from oiltech_digest.db import repository
+
+logger = logging.getLogger(__name__)
 
 # Виды прежней памяти: по ним админ смотрит её историю (/api/signals/memory); новых строк отметка не пишет.
 FEEDBACK_MEMORY_TYPES = {
@@ -104,10 +107,15 @@ def record_feedback(fields: dict[str, Any], *, user_id: int | None, author: str 
 
         result.update(feedback_marks.apply(event_id, int(signal_id), mark, author=author, user_id=user_id))
     elif signal_id is not None:
-        # Отметка участника: что она поменяла бы, ждёт решения администратора правкой участника.
+        # Отметка участника: что она поменяла бы, ждёт решения администратора правкой участника. Сбой правки отметку
+        # не роняет: она уже записана, а правку по ней заведёт разовая команда participant-edits-backfill.
         from oiltech_digest import participant_edits
 
-        edit = participant_edits.record(event_id, int(signal_id), mark, author=author, user_id=user_id)
+        try:
+            edit = participant_edits.record(event_id, int(signal_id), mark, author=author, user_id=user_id)
+        except Exception:  # noqa: BLE001 - отметка сохранена, правка заводится отдельно
+            logger.exception("participant_edit_record_failed event=%s signal=%s", event_id, signal_id)
+            edit = None
         if edit is not None:
             result["participant_edit"] = edit
     return result

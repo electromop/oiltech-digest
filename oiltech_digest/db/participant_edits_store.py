@@ -75,8 +75,9 @@ def pending_count() -> int:
 def authors() -> list[str]:
     """Авторы правок участников: варианты фильтра «Автор» вкладки."""
     with connection.get_connection() as conn:
-        rows = conn.execute(f"SELECT DISTINCT {_AUTHOR_SQL} FROM feedback_actions fa LEFT JOIN users u ON u.id = fa.user_id"
-                            f" WHERE fa.kind = '{PARTICIPANT_EDIT}' AND {_AUTHOR_SQL} IS NOT NULL ORDER BY 1").fetchall()
+        rows = conn.execute(
+            f"SELECT DISTINCT {_AUTHOR_SQL} FROM feedback_actions fa LEFT JOIN users u ON u.id = fa.user_id"
+            f" WHERE fa.kind = '{PARTICIPANT_EDIT}' AND {_AUTHOR_SQL} IS NOT NULL ORDER BY 1").fetchall()
     return [str(row[0]) for row in rows]
 
 

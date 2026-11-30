@@ -104,7 +104,9 @@ def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None
     """Строки журнала по вкладке и фильтрам, новые сверху. Без вкладки: весь журнал прежнего вида (и без недели, если
     её не назвали)."""
     since, until, monday = week_bounds(week) if (tab or week) else (None, None, None)
-    found = {"authors": feedback_journal_store.mark_authors(),
+    # Варианты фильтра «Автор»: у правок участников их авторы, у остальных вкладок авторы отметок.
+    authors = participant_edits_store.authors() if tab == "proposed" else feedback_journal_store.mark_authors()
+    found = {"authors": authors,
              "counts": {"rules": feedback_journal_store.pending_rule_proposals(),
                         "proposed": participant_edits_store.pending_count()},
              "week": {"start": monday.isoformat(), "end": (monday + timedelta(days=6)).isoformat()} if monday else None}
@@ -117,7 +119,7 @@ def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None
             since=since, until=until, showcase=showcase, agent=agent, signal_id=signal_id, q=q, reaction=reaction,
             limit=limit, offset=offset)}
     if tab == "proposed":
-        return {**found, "authors": participant_edits_store.authors(), "entries": participant_edits_journal.entries(
+        return {**found, "entries": participant_edits_journal.entries(
             is_admin=is_admin, since=since, until=until, showcase=showcase, agent=agent, signal_id=signal_id, q=q,
             status=status, author=author, limit=limit, offset=offset)}
     take = int(limit) + int(offset)
