@@ -262,4 +262,21 @@ describe("layout watchdog verdict on the sources screen", () => {
     expect([frozen.tone, frozen.title]).toEqual(["warn", "Лента застыла: свежайшая запись 31.05.2023"]);
     expect([silent.tone, silent.title]).toEqual(["warn", "Молчит дольше обычного"]);
   });
+
+  it("shows the second-step verdicts: broken extraction, shared text, missed articles, new layout", () => {
+    const cases: Array<[SourceHealth["watch_verdict"], string, string]> = [
+      ["article_drift", "bad", "Статьи извлекаются иначе: контрольные статьи извлекаются иначе (2 из 3)"],
+      ["same_text", "bad", "Один текст у разных статей: контрольные статьи извлекаются иначе (2 из 3)"],
+      ["feed_misses", "bad", "Лента пропускает статьи: контрольные статьи извлекаются иначе (2 из 3)"],
+      ["layout_changed", "warn", "Сменилась вёрстка: контрольные статьи извлекаются иначе (2 из 3)"],
+    ];
+    for (const [verdict, tone, title] of cases) {
+      const triage = getSourceTriage(baseSource, {
+        ...healthy,
+        watch_verdict: verdict,
+        watch_reason: "контрольные статьи извлекаются иначе (2 из 3)",
+      });
+      expect([triage.key, triage.tone, triage.title]).toEqual(["watch", tone, title]);
+    }
+  });
 });

@@ -630,6 +630,19 @@ CREATE TABLE IF NOT EXISTS source_watch_checks (
 CREATE INDEX IF NOT EXISTS idx_source_watch_checks_source ON source_watch_checks(source_id, checked_at DESC);
 CREATE INDEX IF NOT EXISTS idx_source_watch_checks_checked ON source_watch_checks(checked_at DESC);
 
+-- Паспорт источника для второго шага сторожа вёрстки (source_watch_passport.py): контрольные статьи с эталоном,
+-- снятым свежим извлечением; каркас ленты и общая часть каркаса контрольных статей (layout: эталон, новый каркас,
+-- ждущий подтверждения, время подтверждённой смены); версия кода извлечения, при которой сняты эталоны; когда
+-- источнику NL ушёл план проверки в задаче сбора.
+CREATE TABLE IF NOT EXISTS source_watch_passports (
+  source_id          BIGINT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+  controls           JSONB NOT NULL DEFAULT '[]'::jsonb,
+  layout             JSONB NOT NULL DEFAULT '{}'::jsonb,
+  extraction_version TEXT NOT NULL DEFAULT '',
+  nl_planned_at      TIMESTAMPTZ,
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS source_candidates (
   id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   url                 TEXT NOT NULL,

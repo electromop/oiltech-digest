@@ -4,7 +4,8 @@ source-watch              шаг планировщика: раз в сутки 
                           источника тем путём, которым он собирается, и порог молчания по его истории; итог в базу,
                           смена вердикта (две проверки подряд): строка ТРЕВОГА и сообщение админам (флаг
                           SOURCE_WATCH_NOTIFY_ENABLED); --now: сейчас; --source-id: только эти источники;
-                          --dry-run: проверка без записи и без сообщений
+                          --dry-run: проверка без записи и без сообщений; --rebaseline с --source-id: паспорт
+                          источника заново (контрольные статьи и каркас), когда сайт сменился нарочно, а разбор верен
 """
 
 from __future__ import annotations
@@ -17,6 +18,15 @@ def cmd_source_watch(args: argparse.Namespace) -> None:
     from oiltech_digest import source_watch
 
     ids = [int(part) for part in str(args.source_id or "").replace(" ", "").split(",") if part]
+    if args.rebaseline:
+        if not ids or args.dry_run:
+            raise SystemExit("source-watch --rebaseline: нужны номера источников (--source-id) и запись (без --dry-run)")
+        from oiltech_digest.db import connection, source_watch_store
+
+        with connection.get_connection() as conn:
+            dropped = source_watch_store.reset_passports(conn, ids)
+            conn.commit()
+        print(f"source-watch: паспортов сброшено {dropped}; контрольные статьи и каркас снимутся этой проверкой")
     result = source_watch.run(force=bool(args.now or ids or args.dry_run), source_ids=ids or None,
                               dry_run=args.dry_run)
     if result is None:
@@ -43,4 +53,7 @@ def add_commands(sub) -> None:
     p_watch.add_argument("--source-id", default="", help="только эти источники: номера через запятую")
     p_watch.add_argument("--dry-run", action="store_true", help="проверить без записи в базу и без сообщений")
     p_watch.add_argument("--all", dest="verbose_all", action="store_true", help="печатать и работающие источники")
+    p_watch.add_argument("--rebaseline", action="store_true",
+                         help="с --source-id: снять паспорт заново (контрольные статьи и каркас), когда сайт сменился "
+                              "нарочно, а разбор верен")
     p_watch.set_defaults(func=cmd_source_watch)
