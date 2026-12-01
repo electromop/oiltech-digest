@@ -2268,20 +2268,24 @@ def cmd_feedback_weekly_exam_pack(args: argparse.Namespace) -> None:
 def cmd_feedback_weekly_exam(args: argparse.Namespace) -> None:
     """Проверка уровня рассуждения агента ОС на эталоне: разметка карточек и недельное сведение по уровням. По
     умолчанию сухой прогон: вызовы и цена; --run: вызовы и счёт по смыслам эталона, отчёт в --out."""
-    from oiltech_digest import feedback_weekly_exam
+    from oiltech_digest import feedback_settings, feedback_weekly_exam
     from oiltech_digest.processing.pipeline import make_client
 
     levels = tuple(one.strip() for one in args.levels.split(",") if one.strip())
+    settings = feedback_settings.current()
+    models = {"markup_model": args.markup_model or str(settings["agent_model"]),
+              "weekly_model": args.weekly_model or str(settings["review_model"])}
     try:
         pack = json.loads(Path(args.pack).read_text(encoding="utf-8"))
         if not args.run:
-            plan = feedback_weekly_exam.plan(pack, model=args.model, levels=levels)
-            print(f"feedback-weekly-exam (сухой прогон, {plan['model']}): карточек {plan['cards']}, эталонных "
-                  f"предложений {plan['reference']}, смыслов {plan['meanings']}; всего около {_usd(plan['cost_usd'])}")
+            plan = feedback_weekly_exam.plan(pack, levels=levels, **models)
+            print(f"feedback-weekly-exam (сухой прогон, разметка {plan['markup_model']}, сведение "
+                  f"{plan['weekly_model']}): карточек {plan['cards']}, эталонных предложений {plan['reference']}, "
+                  f"смыслов {plan['meanings']}; всего около {_usd(plan['cost_usd'])}")
             for one in plan["levels"]:
                 print(f"  {one['level']}: вызовов {one['calls']}, около {_usd(one['cost_usd'])}")
             return
-        report = feedback_weekly_exam.run(pack, model=args.model, levels=levels, client=make_client())
+        report = feedback_weekly_exam.run(pack, levels=levels, client=make_client(), **models)
     except (feedback_weekly_exam.ExamError, OSError, json.JSONDecodeError) as exc:
         raise SystemExit(f"feedback-weekly-exam: {exc}") from exc
     if args.out:
@@ -3405,7 +3409,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="проверка уровня рассуждения агента ОС на эталоне; по умолчанию сухой прогон с ценой",
     )
     p_weekly_exam.add_argument("pack", help="файл эталона из feedback-weekly-exam-pack")
-    p_weekly_exam.add_argument("--model", default="gpt-6-sol", help="модель агента ОС (только gpt-6)")
+    p_weekly_exam.add_argument("--markup-model", default=None,
+                               help="модель разметки (только gpt-6); по умолчанию модель агента ОС из настроек контура")
+    p_weekly_exam.add_argument("--weekly-model", default=None,
+                               help="модель сведения (только gpt-6); по умолчанию модель сведения из настроек контура")
     p_weekly_exam.add_argument("--levels", default="low,medium,high", help="уровни рассуждения через запятую")
     p_weekly_exam.add_argument("--run", action="store_true", help="вызвать модели (платно, по «да» владельца)")
     p_weekly_exam.add_argument("--out", default=None, help="файл отчёта")

@@ -100,10 +100,15 @@ def test_weekly_exam_pack_has_marks_without_names_the_dry_run_names_the_price_by
 
     assert "@example.test" not in json.dumps(pack, ensure_ascii=False, default=str)
     assert (len(pack["items"]), [one["meaning"] for one in pack["reference"]]) == (3, ["рядовые", "рядовые"])
-    plan = feedback_weekly_exam.plan(pack, model="gpt-6-sol", levels=("low", "high"))
+    plan = feedback_weekly_exam.plan(pack, markup_model="gpt-6-sol", weekly_model="gpt-6-sol", levels=("low", "high"))
     low, high = plan["levels"]
     assert (low["calls"], plan["meanings"], low["cost_usd"] < high["cost_usd"]) == (4, 1, True)
-    for wrong in ({"model": "gpt-5-mini", "levels": ("low",)}, {"model": "gpt-6-sol", "levels": ("max",)}):
+    # Как на проде: разметка на модели агента ОС подешевле, сведение на своей модели.
+    split = feedback_weekly_exam.plan(pack, markup_model="gpt-6.1-terra", weekly_model="gpt-6-sol", levels=("low",))
+    assert split["levels"][0]["cost_usd"] < low["cost_usd"]
+    for wrong in ({"markup_model": "gpt-5-mini", "weekly_model": "gpt-6-sol", "levels": ("low",)},
+                  {"markup_model": "gpt-6-sol", "weekly_model": "gpt-5-mini", "levels": ("low",)},
+                  {"markup_model": "gpt-6-sol", "weekly_model": "gpt-6-sol", "levels": ("max",)}):
         try:
             feedback_weekly_exam.plan(pack, **wrong)
         except feedback_weekly_exam.ExamError:
@@ -121,8 +126,12 @@ def test_weekly_exam_pack_has_marks_without_names_the_dry_run_names_the_price_by
     models = Models(agent={one: markup for one in cards}, weekly={"proposals": [
         {**rule, "text": "Рядовые контракты не брать."}, {**rule, "text": "Контракты без новизны не брать."}],
         "rejected": []})
-    report = feedback_weekly_exam.run(pack, model="gpt-6-sol", levels=("low",), client=models)
+    report = feedback_weekly_exam.run(pack, markup_model="gpt-6.1-terra", weekly_model="gpt-6-sol", levels=("low",),
+                                      client=models)
 
     [level] = report["levels"]
     assert (level["meanings_found"], level["meanings_total"], level["retellings"], level["proposals"]) == (1, 1, 1, 2)
     assert report["advice"] == "low" and level["cost_usd"] > 0
+    assert ({one["model"] for one in models.calls if one["name"] == "feedback_mark"},
+            [one["model"] for one in models.calls if one["name"] == "feedback_weekly"]) == ({"gpt-6.1-terra"},
+                                                                                          ["gpt-6-sol"])
