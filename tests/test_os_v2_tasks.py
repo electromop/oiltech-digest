@@ -16,7 +16,7 @@ from oiltech_digest.db import connection, repository
 from tests.card_pipeline_support import even, profile_names, scores
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk
-from tests.os_journal_support import business, cards, journal
+from tests.os_journal_support import business, cards, journal, settings
 from tests.os_v2_support import (BULK, Models, applied_entry, attribute, finish, fitted, jobs, mark,
                                  marks_contour, run_marks)  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
@@ -271,8 +271,7 @@ def test_tasks_by_mark_are_not_given_to_an_older_worker_build(issue, marks_conto
 def test_safety_cap_holds_tasks_by_mark_above_the_daily_limit_and_the_admin_sees_a_warning(
         issue, marks_contour, monkeypatch):
     admin, a = issue["admin"], issue["a"]
-    response = admin.put("/api/feedback-journal/settings", json={"values": {"mark_calls_per_day": 1}})
-    assert response.status_code == 200, response.text
+    settings(admin, mark_calls_per_day=1)
     first, second = business(a["hi"]), business(a["mid"])
 
     mark(admin, first, comment="Регион: Европа")
@@ -282,7 +281,7 @@ def test_safety_cap_holds_tasks_by_mark_above_the_daily_limit_and_the_admin_sees
     warning = admin.get("/api/feedback-journal/overview").json()["marks_warning"]
     assert warning.startswith("Предохранитель задач по отметкам: за сутки 1 из 1")
     assert applied_entry(admin, second)["status"] == "pending"
-    admin.put("/api/feedback-journal/settings", json={"values": {"mark_calls_per_day": 500}})
+    settings(admin, mark_calls_per_day=500)
     cli.main(["feedback-marks"])
     assert [job["payload"]["signal_ids"] for job in jobs("feedback_mark")] == [[first], [second]]
 
@@ -328,13 +327,13 @@ def test_parts_waiting_on_a_card_whose_month_closed_are_refused_without_a_task(i
     """Часть ждала предохранителя, а месяц выпуска карточки тем временем закрылся: шаг планировщика задачи не ставит
     (вызов модели не оплачивается), часть закрыта отказом с причиной."""
     admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
-    admin.put("/api/feedback-journal/settings", json={"values": {"mark_calls_per_day": 1}})
+    settings(admin, mark_calls_per_day=1)
     first, waiting = business(a["hi"]), business(a["mid"])
     analyst.mark(a["mid"])
     mark(admin, first, comment="Регион: Европа")
     mark(admin, waiting, comment="Регион: Европа")
     assert applied_entry(admin, waiting)["status"] == "pending"
-    admin.put("/api/feedback-journal/settings", json={"values": {"mark_calls_per_day": 500}})
+    settings(admin, mark_calls_per_day=500)
     monkeypatch.setattr(feed_window, "_now", lambda: msk(2026, 10, 12, 12, 0))
 
     cli.main(["feedback-marks"])

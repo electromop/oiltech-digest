@@ -31,7 +31,8 @@ const AREA_LABELS: Record<string, string> = {
   otbor: "«Отбор» · ",
   feedback_review: "разбор ОС · ",
   rule_check: "автопроверка правил · ",
-  feedback_mark: "агент ОС по отметке · ",
+  feedback_mark: "агент ОС: разметка и атрибуты · ",
+  feedback_weekly: "недельное сведение правил · ",
   text_fit: "подгонка текста человека · ",
 };
 

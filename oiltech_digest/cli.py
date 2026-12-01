@@ -2083,24 +2083,54 @@ def cmd_enqueue_signal_summary(args: argparse.Namespace) -> None:
 
 
 def cmd_feedback_slice(args: argparse.Namespace) -> None:
-    """Шаг планировщика «недельный срез» контура ОС (#189): в день и час из настроек контура срез этой недели, в первый
-    такой день месяца задача выборки отклонённого; заодно «устарело» у предложений без решения. С --now: срез сейчас,
-    как кнопка «собрать сейчас»."""
+    """Шаг планировщика «недельный срез» контура ОС (#189; ОС v2): в день и час из настроек контура срез этой недели
+    (недельное сведение разметок в список правил), в первый такой день месяца задача выборки отклонённого; заодно
+    «устарело» у предложений по карточке без решения. Вне расписания срез не собирается."""
     from oiltech_digest import feedback_slice
 
-    if args.now:
-        try:
-            result = {"slice": feedback_slice.collect_now(author="cli")}
-        except feedback_slice.SliceRefused as exc:
-            raise SystemExit(f"feedback-slice: {exc}") from exc
-    else:
-        result = feedback_slice.scheduler_step()
+    result = feedback_slice.scheduler_step()
     parts = [f"устарело {result['expired']}"] if "expired" in result else []
     if result.get("slice"):
         parts.append("срез: " + ", ".join(f"{key} {value}" for key, value in result["slice"].items()))
     if result.get("sample"):
         parts.append(f"выборка отклонённого: {result['sample']['publications']} из {result['sample']['pool']}")
     print("feedback-slice: " + ("; ".join(parts) or "не время среза"))
+
+
+def cmd_feedback_settings(args: argparse.Namespace) -> None:
+    """Настройки контура ОС (ОС v2: с экрана сняты): без --set показать действующие с подписями и пределами; --set
+    ключ=значение (несколько раз): сохранить новой строкой поверх действующих, автор из --author."""
+    from oiltech_digest import feedback_settings
+
+    if args.set:
+        changes = {}
+        for pair in args.set:
+            key, sep, raw = pair.partition("=")
+            if not sep:
+                raise SystemExit(f"feedback-settings: нужно ключ=значение, а не «{pair}»")
+            changes[key.strip()] = _setting_value(raw.strip())
+        try:
+            feedback_settings.save(changes, author=args.author)
+        except ValueError as exc:
+            raise SystemExit(f"feedback-settings: {exc}") from exc
+    values = feedback_settings.current()
+    for field in feedback_settings.describe():
+        limits = (f" (от {field['low']:g} до {field['high']:g})" if field["low"] is not None else
+                  f" ({', '.join(one['value'] for one in field['choices'])})" if field["choices"] else "")
+        print(f"{field['key']} = {values[field['key']]!r}  # {field['label']}{limits}")
+
+
+def _setting_value(raw: str):
+    """Значение из командной строки: да или нет, число, иначе строка."""
+    if raw.lower() in ("true", "false", "да", "нет"):
+        return raw.lower() in ("true", "да")
+    try:
+        return int(raw)
+    except ValueError:
+        try:
+            return float(raw)
+        except ValueError:
+            return raw
 
 
 def cmd_feedback_marks(args: argparse.Namespace) -> None:
@@ -3249,12 +3279,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_feedback_slice = sub.add_parser(
         "feedback-slice",
-        help="шаг планировщика «недельный срез» контура ОС: разбор ОС по отметкам с прошлого среза в день и час из "
-             "настроек контура",
+        help="шаг планировщика «недельный срез» контура ОС: недельное сведение разметок сигналов в список правил в "
+             "день и час из настроек контура",
     )
-    p_feedback_slice.add_argument("--now", action="store_true",
-                                  help="срез сейчас, вне расписания (как кнопка «собрать сейчас»)")
     p_feedback_slice.set_defaults(func=cmd_feedback_slice)
+
+    p_feedback_settings = sub.add_parser(
+        "feedback-settings",
+        help="настройки контура ОС: показать; --set ключ=значение сохраняет новой строкой (действует без выката)",
+    )
+    p_feedback_settings.add_argument("--set", action="append", default=[], metavar="КЛЮЧ=ЗНАЧЕНИЕ")
+    p_feedback_settings.add_argument("--author", default=None, help="кто и почему меняет (в историю настроек)")
+    p_feedback_settings.set_defaults(func=cmd_feedback_settings)
 
     p_feedback_marks = sub.add_parser(
         "feedback-marks",

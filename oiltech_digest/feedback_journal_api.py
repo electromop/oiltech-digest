@@ -1,8 +1,9 @@
-"""HTTP API журнала ОС (#189, спека #187): вкладка «Обратная связь».
+"""HTTP API журнала ОС (#189, спека #187; ОС v2): вкладка «Обратная связь».
 
-Чтение журнала, состояния среза и настроек: любая допущенная учётка (если настройка «кто видит вкладку» не закрыла её
-участникам). Решения по предложениям, отмена, закрытие задачи выборки, «собрать сейчас» и правка настроек: только
-администратор (ADR 0004, поправка 12.11), остальным 403. Роутер подключает api.py.
+Чтение журнала и состояния среза: любая допущенная учётка (если настройка «кто видит вкладку» не закрыла её
+участникам). Решения по предложениям, отмена, закрытие задачи выборки и возврат отклонённого смысла: только
+администратор (ADR 0004, поправка 12.11), остальным 403. Настроек контура и «собрать сейчас» в API нет: настройки
+меняет команда на сервере, срез идёт по расписанию. Роутер подключает api.py.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from oiltech_digest import (feedback_journal, feedback_journal_applied, feedback_rules, feedback_settings,
-                            feedback_slice, rule_check)
+                            feedback_slice, feedback_week, rule_check)
 from oiltech_digest.api_access import require_admin, require_user
 from oiltech_digest.db import feedback_store
 from oiltech_digest.exchange_reactions import NEGATIVE
@@ -57,6 +58,7 @@ def feedback_journal_entries(
     week: str | None = Query(None, max_length=10),
     q: str | None = Query(None, max_length=200),
     edit: str | None = Query(None, max_length=20),
+    rule_kind: str | None = Query(None, pattern=f"^({'|'.join(feedback_journal.RULE_KIND_FILTER)})$"),
     undone: bool = False,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0, le=100_000),
@@ -66,7 +68,8 @@ def feedback_journal_entries(
     пользователями» (правки участников), «Предложено потребителями (RAG)» (отрицательные отклики потребителя выпуска,
     только администратору), «Изменение правил агентов», «История»; общие фильтры: неделя (любой её день, «all»: без
     недели; по умолчанию текущая), витрина, агент, карточка номером или словами заголовка (q); у первой вкладки вид
-    правки (edit) и «показать отменённые», у правок участников статус и автор, у откликов вид отклика (reaction)."""
+    правки (edit) и «показать отменённые», у правок участников статус и автор, у откликов вид отклика (reaction), у
+    списка правил вид предложения (rule_kind)."""
     if status and status not in feedback_store.STATUSES:
         raise HTTPException(status_code=422, detail=f"Неизвестный статус журнала: {status}")
     if agent and agent not in feedback_store.AGENTS:
@@ -88,8 +91,8 @@ def feedback_journal_entries(
         signal_id, words = int(words.lstrip("#№").strip()), ""
     return feedback_journal.entries(is_admin=_is_admin(user), tab=tab, status=status, showcase=showcase, agent=agent,
                                     author=(author or "").strip() or None, signal_id=signal_id, q=words or None,
-                                    kind=kind, week=week, edit=edit, undone=undone, reaction=reaction, limit=limit,
-                                    offset=offset)
+                                    kind=kind, week=week, edit=edit, undone=undone, reaction=reaction,
+                                    rule_kind=rule_kind, limit=limit, offset=offset)
 
 
 @router.get("/api/feedback-journal/overview")
@@ -98,13 +101,21 @@ def feedback_journal_overview(user: dict[str, Any] = Depends(_reader)) -> dict[s
     return feedback_slice.overview(is_admin=_is_admin(user))
 
 
-@router.post("/api/feedback-journal/slices")
-def feedback_journal_collect_now(user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    """Кнопка «собрать сейчас»: недельный срез вне расписания."""
+@router.get("/api/feedback-journal/week")
+def feedback_journal_week(week: str | None = Query(None, max_length=10),
+                          user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
+    """«История» по неделе: итог недели (срез, решения по предложениям правил), отклонённые смыслы с возвратом."""
     try:
-        return feedback_slice.collect_now(author=user.get("email"))
-    except feedback_slice.SliceRefused as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return feedback_week.summary(week, is_admin=_is_admin(user))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Неделя: день ГГГГ-ММ-ДД или all") from exc
+
+
+@router.post("/api/feedback-journal/meanings/{meaning_id}/return")
+def feedback_journal_return_meaning(meaning_id: int, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """«Вернуть в предложения»: отклонённый смысл снова предлагается (ждёт решения, автопроверка ставится сразу)."""
+    with _refusals():
+        return feedback_rules.return_meaning(meaning_id, author=user.get("email"), user_id=int(user["id"]))
 
 
 class ProposalChange(BaseModel):
@@ -114,10 +125,11 @@ class ProposalChange(BaseModel):
 
 class ProposalDecision(BaseModel):
     decision: str = Field(pattern="^(approve|modify|dismiss)$")
-    # «Изменить»: новая формулировка полей предложения.
+    # «Изменить» прежнего предложения по карточке: новая формулировка полей.
     changes: list[ProposalChange] = Field(default_factory=list, max_length=20)
-    # Предложение правила (#190): «изменить»: новая формулировка правила; confirm: отдельное подтверждение согласования
-    # без готовой проверки, с «мало данных» или с перевесом «от эталона».
+    # Предложение правила: только «Согласовать» и «Отклонить»; text не принимается (поле для понятного отказа старому
+    # экрану). confirm: отдельное подтверждение согласования без готовой проверки, с «мало данных» или перевесом «от
+    # эталона».
     text: str | None = Field(None, max_length=1000)
     confirm: bool = False
 
@@ -125,8 +137,8 @@ class ProposalDecision(BaseModel):
 @router.post("/api/feedback-journal/proposals/{proposal_id}/decision")
 def feedback_journal_decide(proposal_id: int, payload: ProposalDecision,
                             user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    """«Согласовать», «изменить» или «убрать» предложение: согласованное система сразу применяет к карточке, а правило
-    эксперта: новой версией набора правил агента."""
+    """Решение по предложению: согласованное система сразу применяет к карточке, а правило эксперта: новой версией
+    набора правил агента; отклонённое правило запоминается отклонённым смыслом."""
     with _refusals():
         return feedback_journal.decide(proposal_id, payload.decision, author=user.get("email"),
                                        user_id=int(user["id"]),
@@ -184,28 +196,6 @@ def feedback_journal_close_task(action_id: int, user: dict[str, Any] = Depends(r
     """Задача выборки отклонённого просмотрена."""
     with _refusals():
         return feedback_journal.close_task(action_id, author=user.get("email"), user_id=int(user["id"]))
-
-
-@router.get("/api/feedback-journal/settings")
-def feedback_journal_settings(user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
-    """Настройки контура ОС: действующие значения, состав и умолчания; править может только администратор."""
-    return {"values": feedback_settings.current(), "fields": feedback_settings.describe(),
-            "can_edit": _is_admin(user)}
-
-
-class SettingsPatch(BaseModel):
-    values: dict[str, Any] = Field(default_factory=dict)
-
-
-@router.put("/api/feedback-journal/settings")
-def feedback_journal_save_settings(payload: SettingsPatch,
-                                   user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    """Правка настроек контура администратором: действует сразу, без выката."""
-    try:
-        values = feedback_settings.save(payload.values, author=user.get("email"))
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"values": values, "fields": feedback_settings.describe(), "can_edit": True}
 
 
 @contextmanager

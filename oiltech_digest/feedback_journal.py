@@ -81,9 +81,10 @@ def _agent_of(field: str) -> str | None:
 
 
 TABS = ("applied", "proposed", "consumer", "rules", "history")
-# Вкладка → виды строк прежнего журнала: правила эксперта и проверки наборов; отметки без действия, предложения по
-# карточке и задачи выборки.
-_TAB_KINDS = {"rules": (RULE_PROPOSAL, SET_CHECK), "history": (PROPOSAL, SAMPLE_TASK)}
+# Вкладка → виды строк прежнего журнала: недельный список правил и проверки наборов; решённые предложения правил,
+# отметки без действия, предложения по карточке и задачи выборки.
+_TAB_KINDS = {"rules": (RULE_PROPOSAL, SET_CHECK), "history": (RULE_PROPOSAL, PROPOSAL, SAMPLE_TASK)}
+RULE_KIND_FILTER = ("new", "refine", "merge", "remove")
 
 
 def week_bounds(week: str | None, *, today: date | None = None) -> tuple[datetime | None, datetime | None, date | None]:
@@ -100,7 +101,8 @@ def week_bounds(week: str | None, *, today: date | None = None) -> tuple[datetim
 def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None, showcase: str | None = None,
             agent: str | None = None, author: str | None = None, signal_id: int | None = None, q: str | None = None,
             kind: str | None = None, week: str | None = None, edit: str | None = None, undone: bool = False,
-            reaction: str | None = None, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+            reaction: str | None = None, rule_kind: str | None = None, limit: int = 100,
+            offset: int = 0) -> dict[str, Any]:
     """Строки журнала по вкладке и фильтрам, новые сверху. Без вкладки: весь журнал прежнего вида (и без недели, если
     её не назвали)."""
     since, until, monday = week_bounds(week) if (tab or week) else (None, None, None)
@@ -134,8 +136,9 @@ def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None
                                                  **common) if with_marks else []
     allowed = _TAB_KINDS.get(tab or "", feedback_store.TOP_KINDS)
     kinds = [kind] if kind in allowed else list(allowed)
-    actions = [] if kind == "mark" else feedback_journal_store.journal_actions(status=status, kinds=kinds, limit=take,
-                                                                               **common)
+    rules = {"rules": "list", "history": "history"}.get(tab or "")
+    actions = [] if kind == "mark" else feedback_journal_store.journal_actions(
+        status=status, kinds=kinds, limit=take, rules=rules, rule_kind=rule_kind if tab == "rules" else None, **common)
     rows = sorted([("mark", row) for row in marks] + [("action", row) for row in actions],
                   key=lambda item: (item[1]["created_at"], item[0] == "action", item[1]["id"]), reverse=True)
     rows = rows[int(offset):int(offset) + int(limit)]
@@ -463,7 +466,7 @@ def expire_stale() -> int:
     """Предложения и правки участников без решения дольше своего срока из настроек: «устарело», остаются в журнале и
     карточку не меняют."""
     settings = feedback_settings.current()
-    expired = feedback_store.expire_pending(kinds=(PROPOSAL, RULE_PROPOSAL),
-                                            older_than_days=int(settings["proposal_lifetime_days"]))
+    # Предложение правила без решения не устаревает по сроку: его заменяет следующий недельный список («перенесено»).
+    expired = feedback_store.expire_pending(kinds=(PROPOSAL,), older_than_days=int(settings["proposal_lifetime_days"]))
     return expired + feedback_store.expire_pending(kinds=(PARTICIPANT_EDIT,),
                                                    older_than_days=int(settings["participant_edit_days"]))

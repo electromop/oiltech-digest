@@ -12,7 +12,6 @@ from oiltech_digest.db import connection
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.expert_rules_support import agent_rules, approve, checked, decide, proposal, rollback
 from tests.os_journal_support import business, cards, entry, journal
-from tests.signal_card_support import tag
 
 STAGE_HINTS = ("«expected to contribute» значит ожидаемый, не подтверждённый эффект; «evaluate feasibility» значит "
                "применимость ещё оценивается; «PoC» не промышленное внедрение.")
@@ -120,39 +119,28 @@ def test_approval_without_a_check_with_little_data_or_away_from_reference_needs_
     assert _labels(entry(admin, f"action:{little}"))[1] == "Согласовано с отдельным подтверждением (мало данных: 12)"
 
 
-def test_modify_applies_the_admin_wording_and_a_search_rule_with_free_text_is_refused(issue):
+def test_rule_proposal_has_only_approve_and_dismiss_and_dismiss_remembers_the_meaning(issue):
+    """У предложения правила только «Согласовать» и «Отклонить» (ОС v2): формулировку администратор не меняет;
+    отклонённое запоминается отклонённым смыслом, его видно в «Истории» с «Вернуть в предложения»."""
     admin = issue["admin"]
-    tag("Цифровизация")
-    card_rule = proposal("card", "maturity", "PoC не промышленное внедрение.")
-    search_rule = proposal("search", "topics", "цифровой двойник; предиктивное обслуживание", topic="Цифровизация")
+    card_rule = proposal("card", "maturity", "PoC не промышленное внедрение.", event_ids=(), quote="PoC")
     checked(card_rule)
-    checked(search_rule, "search")
 
-    # Проверка мерила исходную формулировку: новую согласовать можно только с отдельным подтверждением.
-    refused = decide(admin, card_rule, "modify", text="PoC и пилот: не промышленное внедрение.")
-    assert (refused.status_code, refused.json()["detail"]) == (
-        409, "нужно отдельное подтверждение: новая формулировка не проходила автопроверку")
-    response = decide(admin, card_rule, "modify", text="  PoC и пилот:   не промышленное внедрение. ", confirm=True)
-    assert response.status_code == 200, response.text
-    assert agent_rules(admin, "card")["rules"][0]["text"] == "PoC и пилот: не промышленное внедрение."
-    modified = entry(admin, f"action:{card_rule}")
-    assert (modified["rule"]["text"], modified["proposed_rule"]["text"]) == (
-        "PoC и пилот: не промышленное внедрение.", "PoC не промышленное внедрение.")
-    assert _labels(modified)[1] == ("Изменено с отдельным подтверждением (новая формулировка не проходила "
-                                    "автопроверку)")
+    for body in ({"decision": "modify", "text": "PoC и пилот: не промышленное внедрение.", "confirm": True},
+                 {"decision": "approve", "text": "Другой текст", "confirm": True}):
+        refused = admin.post(f"/api/feedback-journal/proposals/{card_rule}/decision", json=body)
+        assert (refused.status_code, refused.json()["detail"]) == (
+            409, "у предложения правила только «Согласовать» и «Отклонить»")
+    assert agent_rules(admin, "card")["rules"] == []
 
-    for text in ("Ищи только на сайте example.com", "не искать слухи; цифровой двойник",
-                 "Всегда начинай поиск с отчётов операторов, а потом переходи к новостям сервисных компаний"):
-        refused = decide(admin, search_rule, "modify", text=text, confirm=True)
-        assert refused.status_code == 409, text
-        assert "свободный текст" in refused.json()["detail"]
-    assert agent_rules(admin, "search")["rules"] == []
-
-    assert decide(admin, search_rule, "dismiss").json() == {"status": "dismissed"}
-    dismissed = entry(admin, f"action:{search_rule}")
-    # Путь из двух шагов заменяет строка статуса: «отклонено».
-    assert (dismissed["status"], dismissed["status_label"], dismissed["path"], dismissed["can_decide"]) == (
-        "dismissed", "отклонено", [], False)
+    dismissed = decide(admin, card_rule, "dismiss")
+    assert dismissed.status_code == 200, dismissed.text
+    assert dismissed.json()["status"] == "dismissed"
+    row = entry(admin, f"action:{card_rule}")
+    assert (row["status"], row["status_label"], row["path"], row["can_decide"]) == ("dismissed", "отклонено", [], False)
+    [meaning] = admin.get("/api/feedback-journal/week", params={"week": "all"}).json()["meanings"]
+    assert (meaning["rule"]["text"], meaning["rule"]["agent_label"], meaning["proposal_id"], meaning["can_return"]) == (
+        "PoC не промышленное внедрение.", "«Карточка»", card_rule, True)
 
 
 def test_rule_decisions_rollback_and_recheck_are_admin_only_and_the_rules_are_visible_to_all(issue):

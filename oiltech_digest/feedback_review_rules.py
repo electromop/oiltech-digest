@@ -65,7 +65,9 @@ def build(since: datetime, until: datetime, window_from: datetime | None) -> dic
     settings = feedback_settings.current()
     return {
         "prompt_version": PROMPT_VERSION, "limit": expert_rules.LIMIT, "topics": feedback_rules.topics(),
-        "threshold": int(settings["rule_threshold_marks"]), "explicit": bool(settings["rule_explicit_request"]),
+        # Задача разбора, выданная до недельного списка правил (ОС v2): порог карточек вместо порога отметок, правила по
+        # одной явной просьбе больше нет.
+        "threshold": int(settings["rule_threshold_cards"]), "explicit": False,
         "agents": [{"agent": agent, "label": spec.label, "steps": spec.steps,
                     "rules": [{"id": int(rule["id"]), "step": rule["step"], "category": rule["category"],
                                "topic": rule["topic"], "text": rule["text"]}

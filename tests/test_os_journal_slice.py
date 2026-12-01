@@ -1,12 +1,9 @@
-"""Журнал ОС (#189, спека #187; ОС v2), шов 2: недельный срез и разбор ОС через настоящий клиент воркера NL с
-подставной моделью (tests/os_journal_support.py).
+"""Журнал ОС (#189, спека #187; ОС v2), шов 2: прежние предложения по карточке и задача выборки недельного среза.
 
-Срез идёт раз в неделю по расписанию из настроек контура и по кнопке «собрать сейчас» и берёт отметки с прошлого среза.
-С ОС v2 срез больше не предлагает правок карточки (их сразу делает отметка администратора): вызовов разбора по сигналам
-нет, остаётся вызов о правилах эксперта. Прежние ждущие предложения по карточке (заведены срезом до выката) решаются как
-раньше: согласованное применяется к карточке сразу, изменённое в новой формулировке, отклонённое остаётся в журнале, без
-решения 30 дней: «устарело». В первый понедельник месяца: задача выборки отклонённого «Отбором». Потолок расходов
-откладывает разбор, расход разбора: своей стадией.
+С ОС v2 срез правок карточки не предлагает (их сразу делает отметка администратора), а правила агентам сводит
+недельное сведение (tests/test_os_v2_weekly.py). Прежние ждущие предложения по карточке (заведены срезом до выката)
+решаются как раньше: согласованное применяется к карточке сразу, изменённое в новой формулировке, отклонённое остаётся в
+журнале, без решения 30 дней: «устарело». В первый понедельник месяца: задача выборки отклонённого «Отбором».
 """
 
 from __future__ import annotations
@@ -18,14 +15,9 @@ from oiltech_digest.db import connection, feedback_store, repository
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk, set_card
-from tests.os_journal_support import business, cards, entry, journal, mark, review, settings, today_settings
+from tests.os_journal_support import business, cards, entry, journal, mark, settings
 from tests.otbor_support import contour  # noqa: F401: фикстура
-from tests.signal_card_support import tag, worker
-
-
-def _reviewed(model) -> tuple[list[int], int]:
-    """Что сделал разбор ОС: вызовы по сигналам (с ОС v2 их нет) и сколько вызовов о правилах."""
-    return [int(call["input"].splitlines()[0].split("№")[1]) for call in model.calls], len(model.rules_calls)
+from tests.signal_card_support import tag
 
 
 def _old_proposal(signal_id: int, field: str, value, event_ids: list[int], quote: str, *, slice_id=None) -> int:
@@ -36,72 +28,6 @@ def _old_proposal(signal_id: int, field: str, value, event_ids: list[int], quote
     with connection.get_connection() as conn:
         return int(conn.execute("SELECT max(id) FROM feedback_actions WHERE signal_id = %s AND kind = 'signal_proposal'",
                                 (signal_id,)).fetchone()[0])
-
-
-def _collect(person) -> dict:
-    response = person.post("/api/feedback-journal/slices")
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-def _slices(person) -> list[dict]:
-    return person.get("/api/feedback-journal/overview").json()["slices"]
-
-
-def test_weekly_slice_runs_on_schedule_once_a_week_and_by_collect_now_and_takes_marks_since_the_last_slice(
-        issue, contour, monkeypatch):
-    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
-    first, second, third = business(a["hi"]), business(a["mid"]), business(a["low"])
-    today_settings(admin)
-    mark(colleague, first, verdict="approved", comment="Годный контракт")
-
-    cli.main(["feedback-slice"])
-    # ОС v2: срез правок карточки не предлагает: вызовов по сигналам нет, только вызов о правилах эксперта.
-    assert _reviewed(review(monkeypatch, {})) == ([], 1)
-    mark(colleague, second, comment="Стадия: пилот")
-    assert _collect(admin)["status"] == "running"
-    assert admin.post("/api/feedback-journal/slices").status_code == 409
-    assert _reviewed(review(monkeypatch, {})) == ([], 1)
-    # Срез по расписанию этой недели уже был: второй раз за неделю не идёт.
-    cli.main(["feedback-slice"])
-    assert _reviewed(review(monkeypatch, {})) == ([], 0)
-
-    mark(colleague, third, verdict="reject")
-    week_later = datetime.now(MSK) + timedelta(days=7)
-    monkeypatch.setattr(feedback_slice, "_now", lambda: week_later)
-    cli.main(["feedback-slice"])
-    assert _reviewed(review(monkeypatch, {})) == ([], 1)
-
-    slices = _slices(admin)
-    assert [(one["trigger"], one["status"], one["signals"]) for one in slices] == [
-        ("schedule", "done", 1), ("manual", "done", 1), ("schedule", "done", 1)]
-    assert slices[0]["window_from"] == slices[1]["window_to"]
-    assert slices[1]["window_from"] == slices[2]["window_to"]
-
-
-def test_slice_reads_marks_of_all_participants_without_names_but_proposes_no_card_changes(
-        issue, contour, monkeypatch):
-    admin, analyst, colleague = issue["admin"], issue["analyst"], issue["colleague"]
-    signal_id = business(issue["a"]["hi"], technology_maturity="прототип")
-    by_colleague = mark(colleague, signal_id, verdict="watch_later", comment="Это уже пилот у оператора, не прототип")
-    by_analyst = mark(analyst, signal_id, comment="Согласен: пилот на месторождении",
-                      corrected_thesis="Оператор начал пилот системы на месторождении.")
-    by_admin = mark(admin, signal_id, verdict="approved", reason="Полезный сигнал")
-
-    _collect(admin)
-    model = review(monkeypatch, {})
-
-    assert _reviewed(model) == ([], 1)
-    [call] = model.rules_calls
-    assert "colleague@example.test" not in call["input"] and "analyst@example.test" not in call["input"]
-    assert f"Отметка №{by_admin['event_id']} (администратор" in call["input"]
-    assert call["model"] == "gpt-6-sol"
-    assert journal(admin, kind="signal_proposal") == []
-    assert (cards(colleague)[signal_id]["technology_maturity"], cards(colleague)[signal_id]["feedback_pending"]) == (
-        "прототип", None)
-    # Отметки участников срез прочёл: «учтено срезом», а не «ждёт среза».
-    for one in (by_colleague, by_analyst):
-        assert entry(admin, f"mark:{one['event_id']}")["status_label"] == "учтено срезом"
 
 
 def test_tab_closed_to_participants_takes_away_their_menu_item_but_not_the_admins(issue, contour, monkeypatch):
@@ -144,7 +70,9 @@ def test_approved_improvement_is_applied_at_once_modified_in_new_wording_dismiss
     quote = "пилот на месторождении"
     # Предложения прежнего среза (до ОС v2), ещё без решения: номер этого среза, а не последнего (в понедельник после
     # времени среза шаг планировщика ниже соберёт ещё один).
-    slice_id = _collect(admin)["slice_id"]
+    now = feedback_store.db_now()
+    slice_id = feedback_store.create_slice(trigger="manual", status="done", window_from=now - timedelta(days=7),
+                                           window_to=now)
     for signal_id, field, value, said in (
             (stage, "technology_maturity", {"technology_maturity": "пилот/ОПИ"}, quote),
             (text, "summary", "Суть по отметкам.", quote),
@@ -250,43 +178,3 @@ def test_first_monday_of_the_month_puts_a_task_with_20_rejected_publications_in_
     assert entry(admin, task["key"])["status"] == "done"
 
 
-def test_cost_ceiling_postpones_the_review_the_admin_sees_a_warning_and_the_cost_is_its_own_stage(
-        issue, contour, monkeypatch):
-    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
-    first, second = business(a["hi"]), business(a["mid"])
-    mark(colleague, first, comment="Стадия: пилот")
-    _collect(admin)
-    review(monkeypatch, {})
-    settings(admin, monthly_ceiling_usd=0)
-
-    mark(colleague, second, comment="Стадия: испытания")
-    postponed = _collect(admin)
-
-    assert postponed["status"] == "postponed"
-    assert _reviewed(review(monkeypatch, {})) == ([], 0)
-    # Расход разбора: вызов о правилах эксперта (#190) своей стадией разбора ОС; вызовов по сигналам с ОС v2 нет.
-    assert "Потолок расходов контура ОС: $0.01 из $0.00" in admin.get("/api/feedback-journal/overview").json()["warning"]
-    assert colleague.get("/api/feedback-journal/overview").json()["warning"] is None
-    costs = admin.get("/api/stats/monthly").json()["ai_cost"]
-    assert [(row["area"], row["runs"]) for row in costs if row["area"] == "feedback_review"] == [("feedback_review", 1)]
-
-    # Отложенный срез окна не закрыл: его отметку берёт следующий.
-    settings(admin, monthly_ceiling_usd=50)
-    _collect(admin)
-    model = review(monkeypatch, {})
-    assert _reviewed(model) == ([], 1)
-    assert "Стадия: испытания" in model.rules_calls[0]["input"]
-
-
-def test_old_nl_build_does_not_get_the_review_job_and_the_slice_shows_it_failed(issue, contour, monkeypatch):
-    admin, colleague = issue["admin"], issue["colleague"]
-    signal_id = business(issue["a"]["hi"])
-    mark(colleague, signal_id, comment="Стадия: пилот")
-    _collect(admin)
-
-    assert worker("external-ai", contract_number=11).claim() is None
-
-    [failed] = _slices(admin)
-    assert failed["status"] == "failed"
-    # С вызовом о правилах эксперта (#190) разбору ОС нужен контракт 13: сборка 12 сделала бы срез без него, молча.
-    assert "нужен контракт 13" in failed["note"]

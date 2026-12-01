@@ -10,6 +10,10 @@
 
 from __future__ import annotations
 
+import pytest
+
+from oiltech_digest import cli
+from oiltech_digest.db import connection
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.os_journal_support import business, cards, entry, journal, mark, settings
 from tests.os_v2_support import Models, fitted, marks_contour, run_marks  # noqa: F401: фикстура
@@ -54,7 +58,7 @@ def test_journal_shows_marks_of_both_showcases_with_status_result_and_filters(is
     assert colleague.get("/api/feedback-journal", params={"status": "maybe"}).status_code == 422
 
 
-def test_participant_gets_a_refusal_for_decisions_undo_settings_and_collect_now(issue):
+def test_participant_gets_a_refusal_for_decisions_undo_and_returning_a_meaning(issue):
     admin, colleague = issue["admin"], issue["colleague"]
     feed = business(issue["a"]["hi"])
     action_id = mark(admin, feed, attributes={"region": "Европа"})["action_id"]
@@ -63,15 +67,16 @@ def test_participant_gets_a_refusal_for_decisions_undo_settings_and_collect_now(
         colleague.post(f"/api/feedback-journal/actions/{action_id}/undo"),
         colleague.post(f"/api/feedback-journal/proposals/{action_id}/decision", json={"decision": "approve"}),
         colleague.post(f"/api/feedback-journal/tasks/{action_id}/close"),
-        colleague.post("/api/feedback-journal/slices"),
-        colleague.put("/api/feedback-journal/settings", json={"values": {"card_badge": False}}),
+        colleague.post("/api/feedback-journal/meanings/1/return"),
     ]
 
-    assert [response.status_code for response in refused] == [403] * 5
+    assert [response.status_code for response in refused] == [403] * 4
     assert cards(colleague)[feed]["region"] == "Европа"
-    overview = colleague.get("/api/feedback-journal/overview").json()
-    assert (overview["can_collect"], overview["can_configure"]) == (False, False)
-    assert colleague.get("/api/feedback-journal/settings").json()["can_edit"] is False
+    # Настроек контура и «собрать сейчас» в API нет ни у кого: настройки меняет команда на сервере.
+    for person in (admin, colleague):
+        assert person.get("/api/feedback-journal/settings").status_code in (404, 405)
+        assert person.put("/api/feedback-journal/settings", json={"values": {}}).status_code in (404, 405)
+        assert person.post("/api/feedback-journal/slices").status_code in (404, 405)
 
 
 def _undo(person, action_id: int) -> dict:
@@ -159,22 +164,27 @@ def test_undo_of_not_relevant_brings_back_the_previous_otbor_decision_and_return
     assert _labels(entry(admin, f"mark:{removed[1]['event_id']}"))[-1] == "Отменено кнопкой «Вернуть»"
 
 
-def test_contour_settings_are_edited_by_the_admin_on_the_tab_and_act_without_a_deploy(issue):
+def test_contour_settings_are_shown_and_changed_by_the_server_command_and_act_without_a_deploy(issue, capsys):
     admin, colleague = issue["admin"], issue["colleague"]
     feed = business(issue["a"]["hi"])
     mark(colleague, feed, verdict="approved")
 
-    values = settings(admin, tab_visible_to="admin", proposal_lifetime_days=14, review_model="gpt-6-luna")
+    cli.main(["feedback-settings", "--set", "tab_visible_to=admin", "--set", "review_model=gpt-6-luna",
+              "--set", "rule_threshold_cards=4", "--author", "владелец: проверка"])
 
-    assert (values["tab_visible_to"], values["proposal_lifetime_days"], values["review_model"]) == (
-        "admin", 14, "gpt-6-luna")
+    shown = capsys.readouterr().out
+    assert "review_model = 'gpt-6-luna'" in shown and "rule_threshold_cards = 4" in shown
+    assert "monthly_ceiling_usd = 80" in shown and "manual_slice" not in shown
     assert colleague.get("/api/feedback-journal").status_code == 403
     assert admin.get("/api/feedback-journal").status_code == 200
-    for wrong in ({"review_model": "gpt-5.4-mini"}, {"slice_time": "25:00"}, {"monthly_ceiling_usd": -1},
-                  {"no_such_setting": 1}):
-        response = admin.put("/api/feedback-journal/settings", json={"values": wrong})
-        assert response.status_code == 422, wrong
-    assert admin.get("/api/feedback-journal/settings").json()["values"]["review_model"] == "gpt-6-luna"
+    for wrong in ("review_model=gpt-5.4-mini", "slice_time=25:00", "monthly_ceiling_usd=-1", "no_such_setting=1",
+                  "без знака равно"):
+        with pytest.raises(SystemExit):
+            cli.main(["feedback-settings", "--set", wrong])
+    with connection.get_connection() as conn:
+        [author, values] = conn.execute("SELECT author, values_json FROM feedback_settings ORDER BY id DESC LIMIT 1"
+                                        ).fetchone()
+    assert (author, values["review_model"]) == ("владелец: проверка", "gpt-6-luna")
     settings(admin, tab_visible_to="all")
     assert colleague.get("/api/feedback-journal").status_code == 200
 

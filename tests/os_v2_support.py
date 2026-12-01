@@ -34,8 +34,8 @@ class Models:
     вызовы запоминает (с схемой ответа). fit: поле → ответ подгонки (или функция от входа); agent: номер карточки →
     атрибуты; scores: заголовок публикации → ответ второго вызова."""
 
-    def __init__(self, *, fit=None, agent=None, scores=None):
-        self.fit, self.agent, self.scores = dict(fit or {}), dict(agent or {}), scores
+    def __init__(self, *, fit=None, agent=None, scores=None, weekly=None):
+        self.fit, self.agent, self.scores, self.weekly = dict(fit or {}), dict(agent or {}), scores, weekly
         self.calls: list[dict] = []
 
     def complete_json(self, instructions, user_input, schema, max_output_tokens=900, model=None,
@@ -46,6 +46,9 @@ class Models:
         if name == "text_fit":
             field = "title" if "Заголовок эксперта:" in user_input else "summary"
             reply = self.fit[field]
+        elif name == "feedback_weekly":
+            # Недельное сведение: заготовка (или функция от входа: номера отметок в нём заранее не известны).
+            reply = self.weekly if self.weekly is not None else {"proposals": [], "rejected": []}
         elif name == "feedback_mark":
             # Агент ОС: атрибуты из рекомендаций и разметка сигнала; заготовка списком: только атрибуты.
             number = int(user_input.splitlines()[0].split("№", 1)[1])

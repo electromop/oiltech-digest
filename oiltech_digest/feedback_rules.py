@@ -1,13 +1,15 @@
-"""Правила эксперта в журнале ОС (#190, спека #187, ADR 0007): предложение правила агенту, решение администратора,
-применение системой новой версией набора и откат.
+"""Правила эксперта в журнале ОС (#190, спека #187, ADR 0007; ОС v2): предложение правила агенту, решение
+администратора, применение системой новой версией набора и откат.
 
-Предложение правила (rule_proposal) приходит от разбора ОС (feedback_review_rules) или засеяно до кода (первое
-предложение: три подсказки толкования для стадии «Карточки»); до решения его меряет автопроверка (rule_check).
-«Согласовать» и «изменить» (новая формулировка администратора) система сразу применяет: новая версия набора правил
-агента (expert_rules_store.apply_rule); «убрать» оставляет предложение в журнале. Согласование без готовой проверки, с
-пометкой «мало данных» или с перевесом «от эталона» требует отдельного подтверждения (confirm). Больше LIMIT действующих
-правил у агента согласовать нельзя. Откат делает действующей прежнюю версию набора. Прошлые решения агентов не
-пересчитываются ни при согласовании, ни при откате (решение владельца 12.11): новая версия действует для новых вызовов.
+Предложение правила (rule_proposal) приходит из недельного списка (feedback_weekly: добавить, уточнить, свести, снять),
+от прежнего разбора ОС или из отклонённых смыслов («Вернуть в предложения»); до решения его меряет автопроверка
+(rule_check). У предложения только «Согласовать» и «Отклонить». Согласованное система сразу применяет: новая версия
+набора правил агента (expert_rules_store.apply_rule, у «снять»: remove_rules). «Отклонить» запоминает смысл навсегда
+(rejected_meanings_store): недельное сведение его больше не предлагает, пока его не вернут из «Истории». Не нажато:
+не применено, через неделю предложение снова идёт в сравнение. Согласование без готовой проверки, с пометкой «мало
+данных» или с перевесом «от эталона» требует отдельного подтверждения (confirm). Больше LIMIT действующих правил у
+агента согласовать нельзя. Откат делает действующей прежнюю версию набора. Прошлые решения агентов не пересчитываются
+ни при согласовании, ни при откате: новая версия действует для новых вызовов.
 """
 
 from __future__ import annotations
@@ -15,13 +17,17 @@ from __future__ import annotations
 from typing import Any
 
 from oiltech_digest import expert_rules
-from oiltech_digest.db import connection, expert_rules_store, feedback_store, rule_check_store
+from oiltech_digest.db import (connection, expert_rules_store, feedback_store, rejected_meanings_store,
+                               rule_check_store)
 from oiltech_digest.db.expert_rules_store import RulesRefused
 from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DECISION, DISMISSED, MODIFIED, PENDING,
                                               RULE_PROPOSAL, STALE, UNDO, UNDONE)
 
-RULE_KINDS = {"new": "новое правило", "refine": "уточнение правила", "merge": "сведение правил"}
-UNCHECKED_WORDING = "новая формулировка не проходила автопроверку"
+RULE_KINDS = {"new": "новое правило", "refine": "уточнение правила", "merge": "сведение правил",
+              "remove": "снятие правила"}
+# У предложения правила только два решения (ОС v2): без «Изменить».
+RULE_DECISIONS = {"approve": APPROVED, "dismiss": DISMISSED}
+WEEKLY_AUTHOR = "Недельное сведение"
 
 
 def topics() -> list[str]:
@@ -88,13 +94,14 @@ def confirmation(check: dict[str, Any] | None) -> list[str]:
 
 def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int | None, text: str | None = None,
            confirm: bool = False) -> dict[str, Any]:
-    """«Согласовать», «изменить» (новая формулировка правила) или «убрать». Согласованное и изменённое система сразу
-    применяет: новая версия набора агента. Отказ (JournalRefused): решение не записано, предложение ждёт."""
-    from oiltech_digest.feedback_journal import DECISIONS, STATUS_RU, JournalNotFound, JournalRefused
+    """«Согласовать» или «Отклонить». Согласованное система сразу применяет: новая версия набора агента; отклонённое
+    запоминается отклонённым смыслом. Отказ (JournalRefused): решение не записано, предложение ждёт. text: не
+    принимается (формулировку правила администратор не меняет)."""
+    from oiltech_digest.feedback_journal import STATUS_RU, JournalNotFound, JournalRefused
 
-    status = DECISIONS.get(decision)
-    if status is None:
-        raise JournalRefused("решение: согласовать, изменить или убрать")
+    status = RULE_DECISIONS.get(decision)
+    if status is None or text:
+        raise JournalRefused("у предложения правила только «Согласовать» и «Отклонить»")
     with connection.get_connection() as conn:
         proposal = feedback_store.get_action(proposal_id, for_update=True, conn=conn)
         if proposal is None or proposal["kind"] != RULE_PROPOSAL:
@@ -102,44 +109,81 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
         if proposal["status"] != PENDING:
             raise JournalRefused(f"предложение уже не ждёт решения: {STATUS_RU.get(proposal['status'])}")
         details = proposal["details"] or {}
+        rule = dict(details.get("rule") or {})
         if status == DISMISSED:
             feedback_store.set_status(proposal["id"], DISMISSED, conn=conn)
+            meaning_id = rejected_meanings_store.add(
+                rule, rule_kind=details.get("rule_kind") or "new", replaces=details.get("replaces") or [],
+                event_ids=proposal["event_ids"] or [], signal_ids=details.get("signals") or [], quote=proposal["quote"],
+                proposal_id=proposal["id"], author=author, user_id=user_id, conn=conn)
             feedback_store.create_action(DECISION, DISMISSED, parent_id=proposal["id"], agents=proposal["agents"],
-                                         author=author, user_id=user_id, conn=conn)
+                                         author=author, user_id=user_id, details={"meaning_id": meaning_id}, conn=conn)
             conn.commit()
-            return {"status": DISMISSED}
-        rule = dict(details.get("rule") or {})
-        if status == MODIFIED:
-            try:
-                rule = expert_rules.checked_rule(rule.get("agent"), rule.get("step"), rule.get("category"),
-                                                 rule.get("topic"), text, topics=topics())
-            except expert_rules.RuleProblem as exc:
-                raise JournalRefused(str(exc)) from exc
-            if rule["text"] == (details.get("rule") or {}).get("text"):
-                raise JournalRefused("новая формулировка та же, что в предложении: согласуйте его")
+            return {"status": DISMISSED, "meaning_id": meaning_id}
         check = rule_check_store.latest([proposal["id"]]).get(int(proposal["id"]))
         reasons = confirmation(check)
-        if status == MODIFIED:
-            # Проверка мерила исходную формулировку: новую согласовать можно, но только явно.
-            reasons.append(UNCHECKED_WORDING)
         if reasons and not confirm:
             raise JournalRefused("нужно отдельное подтверждение: " + "; ".join(reasons))
         try:
-            applied = expert_rules_store.apply_rule(
-                rule, replaces=details.get("replaces") or [], action_id=proposal["id"],
-                event_ids=proposal["event_ids"] or [], quote=proposal["quote"], author=author, user_id=user_id,
-                conn=conn)
+            if details.get("rule_kind") == "remove":
+                applied = expert_rules_store.remove_rules(rule["agent"], details.get("replaces") or [],
+                                                          action_id=proposal["id"], author=author, user_id=user_id,
+                                                          conn=conn)
+            else:
+                applied = expert_rules_store.apply_rule(
+                    rule, replaces=details.get("replaces") or [], action_id=proposal["id"],
+                    event_ids=proposal["event_ids"] or [], quote=proposal["quote"], author=author, user_id=user_id,
+                    conn=conn)
         except RulesRefused as exc:
             raise JournalRefused(str(exc)) from exc
         feedback_store.create_action(
             DECISION, status, parent_id=proposal["id"], agents=proposal["agents"], author=author, user_id=user_id,
-            details={**({"rule": rule} if status == MODIFIED else {}), **({"confirmed": reasons} if reasons else {})},
-            conn=conn)
+            details={"confirmed": reasons} if reasons else {}, conn=conn)
         feedback_store.create_action(APPLIED, APPLIED_STATUS, parent_id=proposal["id"], agents=proposal["agents"],
                                      author=author, user_id=user_id, details=applied, conn=conn)
         feedback_store.set_status(proposal["id"], APPLIED_STATUS, details={"applied_rule": rule}, conn=conn)
         conn.commit()
     return {"status": APPLIED_STATUS, **applied}
+
+
+def return_meaning(meaning_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
+    """«Вернуть в предложения» из «Истории»: смысл больше не «не предлагать», предложение по нему заводится снова (ждёт
+    решения, автопроверка ставится сразу)."""
+    from oiltech_digest import rule_check
+    from oiltech_digest.feedback_journal import JournalNotFound, JournalRefused
+
+    with connection.get_connection() as conn:
+        meaning = rejected_meanings_store.get(meaning_id, for_update=True, conn=conn)
+        if meaning is None:
+            raise JournalNotFound(f"отклонённого смысла №{int(meaning_id)} нет")
+        if meaning["returned_at"] is not None:
+            raise JournalRefused("этот смысл уже возвращён в предложения")
+        rule = {key: meaning[key] for key in ("agent", "step", "category", "topic", "text")}
+        action_id = create_proposal(
+            rule, rule_kind=meaning["rule_kind"] or "new", replaces=meaning["replaces"] or [],
+            event_ids=meaning["event_ids"] or [], quote=meaning["quote"], slice_id=None, author=author,
+            details={"returned_from": int(meaning["id"]), "signals": [int(one) for one in meaning["signal_ids"] or []]},
+            conn=conn)
+        rejected_meanings_store.mark_returned(meaning["id"], proposal_id=action_id, author=author, conn=conn)
+        conn.commit()
+    try:
+        rule_check.check_proposal(action_id)
+    except Exception:  # noqa: BLE001 - проверку возьмёт шаг планировщика
+        import logging
+
+        logging.getLogger(__name__).exception("rule_check_enqueue_failed action=%s", action_id)
+    return {"proposal_id": action_id}
+
+
+def meanings_view(is_admin: bool) -> list[dict[str, Any]]:
+    """Отклонённые смыслы для «Истории»: что отклонено, кем и когда, вернули ли в предложения."""
+    return [{"id": int(row["id"]), "rule": describe(row), "rule_kind": row["rule_kind"] or "new",
+             "author": row["author"], "at": row["created_at"].isoformat(), "proposal_id": row["proposal_id"],
+             "signals": len(row["signal_ids"] or []), "marks": len(row["event_ids"] or []), "quote": row["quote"],
+             "returned_at": row["returned_at"].isoformat() if row["returned_at"] else None,
+             "returned_by": row["returned_by"], "returned_proposal_id": row["returned_proposal_id"],
+             "can_return": is_admin and row["returned_at"] is None}
+            for row in rejected_meanings_store.listing()]
 
 
 def rollback(proposal_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
@@ -181,14 +225,17 @@ def entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: list[dict
     for step in own_steps:
         step_details = step["details"] or {}
         if step["kind"] == DECISION:
-            label = {APPROVED: "Согласовано", MODIFIED: "Изменено", DISMISSED: "Отклонено, остаётся в журнале"}.get(
+            label = {APPROVED: "Согласовано", MODIFIED: "Изменено",
+                     DISMISSED: "Отклонено: смысл запомнен, недельное сведение его больше не предложит"}.get(
                 step["status"], step["status"])
             if step_details.get("confirmed"):
                 label += " с отдельным подтверждением (" + "; ".join(step_details["confirmed"]) + ")"
             path.append(_step(label, step["created_at"], step["author"]))
         elif step["kind"] == APPLIED:
+            removed = " без правила №" + ", №".join(map(str, step_details["removed"])) if step_details.get(
+                "removed") else ""
             path.append(_step(f"Применено системой: версия {step_details.get('version')} набора правил агента "
-                              f"{expert_rules.agent_label(rule.get('agent') or '')}", step["created_at"],
+                              f"{expert_rules.agent_label(rule.get('agent') or '')}{removed}", step["created_at"],
                               step["author"]))
         elif step["kind"] == UNDO:
             back = step_details.get("rollback") or {}
@@ -210,6 +257,15 @@ def entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: list[dict
         "can_recheck": is_admin and row["status"] == PENDING and (check is None or check["status"] in (
             rule_check_store.FAILED, rule_check_store.POSTPONED, rule_check_store.DONE)),
         "seed": details.get("seed"), "at": _iso(row["created_at"]),
+        # Недельный список (ОС v2): на скольких карточках и отметках стоит, цитаты, противоречащие отметки у «снять»,
+        # какое предложение прошлого списка продолжает.
+        "cards": len(details.get("signals") or []), "marks": len(row["event_ids"] or []),
+        "quotes": details.get("quotes") or ([row["quote"]] if row["quote"] else []),
+        "against": details.get("against") or [], "carries": details.get("carries") or [],
+        "list_slice": row["slice_id"],
+        # Не решённое предложение заменил следующий недельный список: статус словами, а не «устарело».
+        **({"status_label": f"перенесено в список среза №{details['carried_to_slice']}"}
+           if row["status"] == STALE and details.get("carried_to_slice") else {}),
     }
 
 
@@ -244,7 +300,10 @@ def _origin(row: dict[str, Any]) -> str:
     details = row["details"] or {}
     if details.get("seed"):
         return f"Предложено: {details['seed']}"
-    return f"Предложено разбором ОС (срез №{row['slice_id']})" if row["slice_id"] else "Предложено разбором ОС"
+    if details.get("returned_from"):
+        return f"Возвращено в предложения из отклонённых смыслов (№{details['returned_from']})"
+    who = "недельным сведением" if row["author"] == WEEKLY_AUTHOR else "разбором ОС"
+    return f"Предложено {who} (срез №{row['slice_id']})" if row["slice_id"] else f"Предложено {who}"
 
 
 # --- Набор правил для вкладки --------------------------------------------------------------------

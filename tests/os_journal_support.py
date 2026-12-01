@@ -88,9 +88,11 @@ def cards(person, showcase: str = "business") -> dict[int, dict]:
 
 
 def settings(person, **values) -> dict:
-    response = person.put("/api/feedback-journal/settings", json={"values": values})
-    assert response.status_code == 200, response.text
-    return response.json()["values"]
+    """Настройки контура ОС: с экрана сняты, меняет их команда на сервере (тот же путь, что cli feedback-settings).
+    person: кто меняет (для истории настроек)."""
+    from oiltech_digest import feedback_settings
+
+    return feedback_settings.save(values, author="test")
 
 
 def today_settings(person) -> dict:
