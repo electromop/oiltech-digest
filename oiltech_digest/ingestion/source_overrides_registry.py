@@ -420,4 +420,8 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # страницы (атрибут data-content, поля Link и Date). Без дат сбор открывал бы старые новости в каждом цикле.
     "Welltec": {"parse_strategy": "playwright", "listing_url": "https://www.welltec.com/discover/news",
                 "article_link_selector": 'a[href*="/discover/news/"]'},
+    # iFactory, 01.12: лентой стояла главная, и сбор брал страницы продуктов. Новостей у сайта нет, статьи вендора в
+    # разделе /article/ (около 6 в день, отраслевые руководства по обслуживанию заводов и ИИ): у каждой карточки дата,
+    # ссылки относительные, без селектора 12 последних статей.
+    "iFactory (промышленный AI)": {"parse_strategy": "request", "listing_url": "https://ifactoryapp.com/article/"},
 }
