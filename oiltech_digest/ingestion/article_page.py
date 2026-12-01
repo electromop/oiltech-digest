@@ -48,13 +48,7 @@ def _title(doc, card_title: str) -> str:
     """Заголовок страницы статьи, первое непустое: вместо og:title, который просто название раздела, заголовок под
     разделом (_instead_of_section); og:title (или twitter:title) без имени сайта и раздела; h1; заголовок карточки
     ленты; <title>."""
-    # НЕ string(//h1[1]): XPath string() склеивает текст всех потомков БЕЗ разделителя.
-    # У Neftegaz.ru лид лежит внутри того же <h1>, и на выходе получалось
-    # «…развивает российские технологии ГРПНа Южно-Приобском месторождении…»:
-    # заказчик присылал это дважды (22.08 «текст сливается», 08.09 «потеряли Ва»).
-    # Склейка ломала и дедуп: content_hash считается по заголовку, поэтому одна
-    # публикация с лидом и без лида давала разные хэши.
-    heading = _text_with_separators(doc, "//h1[1]")
+    heading = _first_heading(doc)
     page_title = doc.xpath("string(//title)")
     meta = normalize.clean_html(first_non_empty(
         doc.xpath("string(//meta[@property='og:title']/@content)"),
@@ -158,20 +152,21 @@ def _published_at(doc, url: str | None, fallback_date: datetime | None) -> datet
     прочтении, что сходится), затем дата карточки ленты. Не сошлась ни одна, пусто: лента
     возьмёт дату поступления, а не дату из противоречащей разметки.
     """
+    stamps = dates.own_times(doc, url)
     published_at = _parse_datetime(
         first_non_empty(
             doc.xpath("string(//meta[@property='article:published_time']/@content)"),
             doc.xpath("string(//meta[@name='pubdate']/@content)"),
-            doc.xpath("string(//time[1]/@datetime)"),
-            _guess_date_from_text(doc.xpath("string(//time[1])")),
+            stamps[0].get("datetime") or "" if stamps else "",
+            _guess_date_from_text(stamps[0].xpath("string()")) if stamps else "",
         )
-    ) or dates.date_from_markup(doc)
+    ) or dates.date_from_markup(doc, url)
     in_url = dates.url_date(url)
     if in_url is None:
         return published_at or fallback_date
     if in_url.agrees(published_at):
         return published_at
-    for value in dates.article_date_values(doc):
+    for value in dates.article_date_values(doc, url):
         for reading in dates.possible_dates(value):
             if in_url.agrees(reading):
                 return reading
@@ -215,16 +210,43 @@ def _visible_text(doc) -> str:
     return normalize.clean_html(" ".join(doc.itertext()))[:_FALLBACK_TEXT_LIMIT]
 
 
-def _text_with_separators(doc, xpath: str) -> str:
+def _first_heading(doc) -> str:
+    """Заголовок h1 страницы: первый годный (usable_title), а без годного первый непустой, если это не подпись раздела.
+
+    Не `//h1[1]`: это первый h1 у КАЖДОГО родителя, и у CNOOC к «Press Releases» над релизом приклеивались два h1
+    подвала: все релизы получали заголовок «Press Releases Quick Links Address». Короткий h1, который повторяет подпись
+    ссылки той же страницы, это пункт меню, раздел, а не заголовок статьи (_is_section_label): тогда заголовком идёт
+    подпись карточки ленты."""
+    try:
+        texts = [normalize.clean_html(_text_with_separators(node)) for node in doc.xpath("//h1")]
+    except Exception:  # noqa: BLE001: битая разметка не должна ронять разбор статьи
+        return ""
+    texts = [text for text in texts if text]
+    if not texts:
+        return ""
+    usable = next((text for text in texts if usable_title(text)), "")
+    if usable:
+        return usable
+    return "" if _is_section_label(doc, texts[0]) else texts[0]
+
+
+def _is_section_label(doc, text: str) -> bool:
+    key = text.casefold()
+    return any(normalize.clean_html(link.text_content()).casefold() == key for link in doc.xpath("//a[@href]"))
+
+
+def _text_with_separators(node) -> str:
     """Текст узла с ПРОБЕЛОМ между вложенными элементами.
 
-    Замена XPath `string(...)`, который склеивает соседние текстовые узлы вплотную.
-    Пустые узлы отбрасываем, остальное соединяем одним пробелом; схлопывание
-    повторов делает `normalize.clean_html` выше по стеку.
+    Замена XPath `string(...)`, который склеивает соседние текстовые узлы вплотную. У Neftegaz.ru лид лежит внутри того
+    же <h1>, и на выходе получалось «…развивает российские технологии ГРПНа Южно-Приобском месторождении…»: заказчик
+    присылал это дважды (22.08 «текст сливается», 08.09 «потеряли Ва»). Склейка ломала и дедуп: content_hash считается
+    по заголовку, поэтому одна публикация с лидом и без лида давала разные хэши. Пустые узлы отбрасываем, остальное
+    соединяем одним пробелом; схлопывание повторов делает `normalize.clean_html` выше по стеку.
     """
     try:
-        parts = [str(part).strip() for part in doc.xpath(f"{xpath}//text()")]
-    except Exception:  # noqa: BLE001: битый XPath не должен ронять разбор статьи
+        parts = [str(part).strip() for part in node.xpath(".//text()")]
+    except Exception:  # noqa: BLE001: битая разметка не должна ронять разбор статьи
         return ""
     return " ".join(part for part in parts if part)
 

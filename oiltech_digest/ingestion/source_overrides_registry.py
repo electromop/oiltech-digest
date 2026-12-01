@@ -112,7 +112,10 @@ SOURCE_OVERRIDES: dict[str, dict] = {
             "article_link_selector": 'a[href*="/media/press-release/20"]'},
     "Petrobras": {"parse_strategy": "request", "listing_url": "https://agencia.petrobras.com.br/en/mais-recentes"},  # +6 на проде
     "IEA": {"parse_strategy": "request", "listing_url": "https://www.iea.org/news"},  # +4 на проде
-    "CNOOC": {"parse_strategy": "request", "listing_url": "https://www.cnoocltd.com/english/presscenter/pressreleases/2026/"},  # +6 (годовой путь: обновить в 2027)
+    # CNOOC, 01.12: без селектора в кандидаты шли и пункты меню («News by Email», отчёты ESG), и они ложились статьями.
+    # Ссылки релизов относительные (`./202611/t20261111_123326.html`), селектор по номеру страницы: 8 релизов с датой.
+    "CNOOC": {"parse_strategy": "request", "listing_url": "https://www.cnoocltd.com/english/presscenter/pressreleases/2026/",
+              "article_link_selector": 'a[href*="/t20"]'},  # годовой путь: обновить в 2027
     # ВАЖНЫЙ УРОК: WebFetch из US-облака видит SSR-версию newsroom, но на NL-проде те же
     # /news часто отдают JS-навигацию (0 статей у request). Поэтому request оставляем
     # ТОЛЬКО для проверенных живым parse на проде. Ниже, playwright-кандидаты: news-URL

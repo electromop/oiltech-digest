@@ -95,9 +95,12 @@ def link_key(url: str) -> tuple[str, str]:
 def card_of(node, home_url: str, url: str):
     """Ближайший предок-карточка этой статьи: ссылки в нём ведут только на неё.
 
-    Выше не поднимаемся: там уже список, и заголовок или дата окажутся чужими.
+    Выше не поднимаемся: там уже список, и заголовок или дата окажутся чужими. Ссылки сравниваются по ключу адреса
+    статьи (normalize.url_key) вместе со значимыми параметрами: у Новатэка номер релиза в параметре
+    (`index.php?id_4=…`), и без него все ссылки ленты считались одной; карточкой становилась вся лента, и каждый
+    релиз получал дату самого свежего.
     """
-    own = link_key(url)
+    own = normalize.url_key(url)
     card, current = None, node
     try:
         for _ in range(4):
@@ -105,7 +108,7 @@ def card_of(node, home_url: str, url: str):
             if parent is None:
                 break
             others = {
-                link_key(urljoin(home_url, href))
+                normalize.url_key(urljoin(home_url, href))
                 for href in parent.xpath(".//a/@href")
                 if href and not href.startswith(("#", "javascript:", "mailto:"))
             }
