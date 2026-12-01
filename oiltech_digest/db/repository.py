@@ -4327,7 +4327,7 @@ def monthly_ai_cost(months: int = 6) -> list[dict]:
                    -- агент ОС по отметке и подгонка текста человека своими строками.
                    CASE WHEN stage LIKE 'radar\\_%%' THEN 'radar'
                         WHEN stage IN ('signal_card', 'otbor', 'signal_scores', 'feedback_review', 'rule_check',
-                                       'linkedin_apify', 'feedback_mark', 'text_fit')
+                                       'linkedin_apify', 'feedback_mark', 'text_fit', 'feedback_weekly')
                         THEN stage
                         ELSE 'feed' END AS area,
                    count(*) AS runs,

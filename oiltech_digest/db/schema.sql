@@ -1496,6 +1496,52 @@ CREATE INDEX IF NOT EXISTS idx_rule_checks_action ON rule_checks(action_id, id D
 -- «Дедуп», поиск радара, автопроверка).
 ALTER TABLE ai_processing_runs ADD COLUMN IF NOT EXISTS recipe JSONB;
 
+-- Недельный список правил агентов (ОС v2). Разметка сигнала: по каждой отметке агент ОС размечает карточку целиком (все
+-- её отметки за 30 дней и отклики потребителя): какой агент ошибся, на каком шаге, в чём и как надо. Строка на карточку,
+-- новая отметка заменяет разметку. wanted_event_id: последняя отметка, по которой разметка нужна; done_event_id: по
+-- какую отметку сделана действующая; attempts: задач за wanted_event_id (две, дальше ждёт следующей отметки).
+CREATE TABLE IF NOT EXISTS signal_markups (
+  signal_id       BIGINT PRIMARY KEY REFERENCES signals(id) ON DELETE CASCADE,
+  wanted_event_id BIGINT NOT NULL,
+  done_event_id   BIGINT,
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  errors          JSONB NOT NULL DEFAULT '[]'::jsonb,
+  refused         JSONB NOT NULL DEFAULT '[]'::jsonb,
+  event_ids       BIGINT[] NOT NULL DEFAULT '{}',
+  reaction_ids    BIGINT[] NOT NULL DEFAULT '{}',
+  model           TEXT,
+  prompt_version  TEXT,
+  job_id          BIGINT,
+  marked_at       TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_signal_markups_marked ON signal_markups(marked_at);
+-- Отклонённый смысл правила: «Отклонить» у предложения правила запоминает его навсегда (агент, шаг, текст, основание);
+-- недельное сведение получает его как «не предлагать». «Вернуть в предложения» снимает его и заводит предложение снова.
+CREATE TABLE IF NOT EXISTS rejected_rule_meanings (
+  id                    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  agent                 TEXT NOT NULL,
+  step                  TEXT NOT NULL,
+  category              TEXT,
+  topic                 TEXT,
+  text                  TEXT NOT NULL,
+  rule_kind             TEXT,
+  replaces              BIGINT[] NOT NULL DEFAULT '{}',
+  event_ids             BIGINT[] NOT NULL DEFAULT '{}',
+  signal_ids            BIGINT[] NOT NULL DEFAULT '{}',
+  quote                 TEXT,
+  proposal_id           BIGINT REFERENCES feedback_actions(id) ON DELETE SET NULL,
+  author                TEXT,
+  user_id               BIGINT REFERENCES users(id) ON DELETE SET NULL,
+  created_at            TIMESTAMPTZ NOT NULL DEFAULT now(),
+  returned_at           TIMESTAMPTZ,
+  returned_by           TEXT,
+  returned_proposal_id  BIGINT REFERENCES feedback_actions(id) ON DELETE SET NULL
+);
+-- Итог недельного сведения у среза: кандидаты, отклонённые агентом ОС и кодом, с причиной; сколько разметок взято.
+ALTER TABLE feedback_slices ADD COLUMN IF NOT EXISTS details JSONB NOT NULL DEFAULT '{}'::jsonb;
+
 -- =========================================================================
 -- Обмен с потребителем выпуска (#198, спека #197; формат: docs/exchange-format.md)
 -- =========================================================================

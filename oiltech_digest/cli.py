@@ -2083,24 +2083,54 @@ def cmd_enqueue_signal_summary(args: argparse.Namespace) -> None:
 
 
 def cmd_feedback_slice(args: argparse.Namespace) -> None:
-    """Шаг планировщика «недельный срез» контура ОС (#189): в день и час из настроек контура срез этой недели, в первый
-    такой день месяца задача выборки отклонённого; заодно «устарело» у предложений без решения. С --now: срез сейчас,
-    как кнопка «собрать сейчас»."""
+    """Шаг планировщика «недельный срез» контура ОС (#189; ОС v2): в день и час из настроек контура срез этой недели
+    (недельное сведение разметок в список правил), в первый такой день месяца задача выборки отклонённого; заодно
+    «устарело» у предложений по карточке без решения. Вне расписания срез не собирается."""
     from oiltech_digest import feedback_slice
 
-    if args.now:
-        try:
-            result = {"slice": feedback_slice.collect_now(author="cli")}
-        except feedback_slice.SliceRefused as exc:
-            raise SystemExit(f"feedback-slice: {exc}") from exc
-    else:
-        result = feedback_slice.scheduler_step()
+    result = feedback_slice.scheduler_step()
     parts = [f"устарело {result['expired']}"] if "expired" in result else []
     if result.get("slice"):
         parts.append("срез: " + ", ".join(f"{key} {value}" for key, value in result["slice"].items()))
     if result.get("sample"):
         parts.append(f"выборка отклонённого: {result['sample']['publications']} из {result['sample']['pool']}")
     print("feedback-slice: " + ("; ".join(parts) or "не время среза"))
+
+
+def cmd_feedback_settings(args: argparse.Namespace) -> None:
+    """Настройки контура ОС (ОС v2: с экрана сняты): без --set показать действующие с подписями и пределами; --set
+    ключ=значение (несколько раз): сохранить новой строкой поверх действующих, автор из --author."""
+    from oiltech_digest import feedback_settings
+
+    if args.set:
+        changes = {}
+        for pair in args.set:
+            key, sep, raw = pair.partition("=")
+            if not sep:
+                raise SystemExit(f"feedback-settings: нужно ключ=значение, а не «{pair}»")
+            changes[key.strip()] = _setting_value(raw.strip())
+        try:
+            feedback_settings.save(changes, author=args.author)
+        except ValueError as exc:
+            raise SystemExit(f"feedback-settings: {exc}") from exc
+    values = feedback_settings.current()
+    for field in feedback_settings.describe():
+        limits = (f" (от {field['low']:g} до {field['high']:g})" if field["low"] is not None else
+                  f" ({', '.join(one['value'] for one in field['choices'])})" if field["choices"] else "")
+        print(f"{field['key']} = {values[field['key']]!r}  # {field['label']}{limits}")
+
+
+def _setting_value(raw: str):
+    """Значение из командной строки: да или нет, число, иначе строка."""
+    if raw.lower() in ("true", "false", "да", "нет"):
+        return raw.lower() in ("true", "да")
+    try:
+        return int(raw)
+    except ValueError:
+        try:
+            return float(raw)
+        except ValueError:
+            return raw
 
 
 def cmd_feedback_marks(args: argparse.Namespace) -> None:
@@ -2218,6 +2248,52 @@ def cmd_feedback_marks_exam(args: argparse.Namespace) -> None:
               f"F1 {one['f1']:.2f}")
     print(f"feedback-marks-exam: совет: подгонка {report['advice']['fit'] or 'ни одна не прошла'}, атрибуты "
           f"{report['advice']['agent'] or 'нет данных'}")
+
+
+def cmd_feedback_weekly_exam_pack(args: argparse.Namespace) -> None:
+    """Эталон проверки уровня рассуждения агента ОС (ОС v2, недельный список правил) с ядра, только чтение: JSON в
+    stdout, без имён авторов. --meanings: файл «номер предложения: смысл» (группы пересказов)."""
+    from datetime import datetime, time
+
+    from oiltech_digest import feedback_weekly_exam
+    from oiltech_digest.feed_window import MSK
+
+    since = datetime.combine(datetime.fromisoformat(args.since).date(), time(), MSK)
+    meanings = json.loads(Path(args.meanings).read_text(encoding="utf-8")) if args.meanings else None
+    slices = [int(one) for one in args.slices.split(",") if one.strip()]
+    print(json.dumps(feedback_weekly_exam.build_pack(since, slices=slices, meanings=meanings), ensure_ascii=False,
+                     indent=1, default=str))
+
+
+def cmd_feedback_weekly_exam(args: argparse.Namespace) -> None:
+    """Проверка уровня рассуждения агента ОС на эталоне: разметка карточек и недельное сведение по уровням. По
+    умолчанию сухой прогон: вызовы и цена; --run: вызовы и счёт по смыслам эталона, отчёт в --out."""
+    from oiltech_digest import feedback_weekly_exam
+    from oiltech_digest.processing.pipeline import make_client
+
+    levels = tuple(one.strip() for one in args.levels.split(",") if one.strip())
+    try:
+        pack = json.loads(Path(args.pack).read_text(encoding="utf-8"))
+        if not args.run:
+            plan = feedback_weekly_exam.plan(pack, model=args.model, levels=levels)
+            print(f"feedback-weekly-exam (сухой прогон, {plan['model']}): карточек {plan['cards']}, эталонных "
+                  f"предложений {plan['reference']}, смыслов {plan['meanings']}; всего около {_usd(plan['cost_usd'])}")
+            for one in plan["levels"]:
+                print(f"  {one['level']}: вызовов {one['calls']}, около {_usd(one['cost_usd'])}")
+            return
+        report = feedback_weekly_exam.run(pack, model=args.model, levels=levels, client=make_client())
+    except (feedback_weekly_exam.ExamError, OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"feedback-weekly-exam: {exc}") from exc
+    if args.out:
+        Path(args.out).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    for one in report["levels"]:
+        if "error" in one:
+            print(f"  {one['level']}: сбой сведения: {one['error']}")
+            continue
+        print(f"  {one['level']}: смыслов {one['meanings_found']} из {one['meanings_total']}, пересказов "
+              f"{one['retellings']}, без эталона {one['unmatched']}, предложений {one['proposals']}, "
+              f"{_usd(one['cost_usd'])}")
+    print(f"feedback-weekly-exam: совет: {report['advice'] or 'нет данных'}")
 
 
 def cmd_enqueue_signal_scores(args: argparse.Namespace) -> None:
@@ -3249,12 +3325,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_feedback_slice = sub.add_parser(
         "feedback-slice",
-        help="шаг планировщика «недельный срез» контура ОС: разбор ОС по отметкам с прошлого среза в день и час из "
-             "настроек контура",
+        help="шаг планировщика «недельный срез» контура ОС: недельное сведение разметок сигналов в список правил в "
+             "день и час из настроек контура",
     )
-    p_feedback_slice.add_argument("--now", action="store_true",
-                                  help="срез сейчас, вне расписания (как кнопка «собрать сейчас»)")
     p_feedback_slice.set_defaults(func=cmd_feedback_slice)
+
+    p_feedback_settings = sub.add_parser(
+        "feedback-settings",
+        help="настройки контура ОС: показать; --set ключ=значение сохраняет новой строкой (действует без выката)",
+    )
+    p_feedback_settings.add_argument("--set", action="append", default=[], metavar="КЛЮЧ=ЗНАЧЕНИЕ")
+    p_feedback_settings.add_argument("--author", default=None, help="кто и почему меняет (в историю настроек)")
+    p_feedback_settings.set_defaults(func=cmd_feedback_settings)
 
     p_feedback_marks = sub.add_parser(
         "feedback-marks",
@@ -3307,6 +3389,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_marks_exam.add_argument("--run", action="store_true", help="вызвать модели (платно, по «да» владельца)")
     p_marks_exam.add_argument("--out", default=None, help="файл отчёта")
     p_marks_exam.set_defaults(func=cmd_feedback_marks_exam)
+
+    p_weekly_pack = sub.add_parser(
+        "feedback-weekly-exam-pack",
+        help="эталон проверки уровня рассуждения агента ОС (недельный список правил) с ядра, только чтение: JSON в "
+             "stdout",
+    )
+    p_weekly_pack.add_argument("--since", default="2026-11-13", help="отметки администратора с дня (МСК)")
+    p_weekly_pack.add_argument("--slices", required=True, help="срезы эталонных предложений через запятую")
+    p_weekly_pack.add_argument("--meanings", default=None, help="файл JSON «номер предложения: смысл»")
+    p_weekly_pack.set_defaults(func=cmd_feedback_weekly_exam_pack)
+
+    p_weekly_exam = sub.add_parser(
+        "feedback-weekly-exam",
+        help="проверка уровня рассуждения агента ОС на эталоне; по умолчанию сухой прогон с ценой",
+    )
+    p_weekly_exam.add_argument("pack", help="файл эталона из feedback-weekly-exam-pack")
+    p_weekly_exam.add_argument("--model", default="gpt-6-sol", help="модель агента ОС (только gpt-6)")
+    p_weekly_exam.add_argument("--levels", default="low,medium,high", help="уровни рассуждения через запятую")
+    p_weekly_exam.add_argument("--run", action="store_true", help="вызвать модели (платно, по «да» владельца)")
+    p_weekly_exam.add_argument("--out", default=None, help="файл отчёта")
+    p_weekly_exam.set_defaults(func=cmd_feedback_weekly_exam)
 
     p_otbor_materials = sub.add_parser(
         "otbor-materials",

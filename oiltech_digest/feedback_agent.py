@@ -1,14 +1,16 @@
 """Агент ОС по отметке (ОС v2): атрибуты, которые администратор написал словами в «Рекомендациях
-AI-агенту», ложатся в эту карточку сразу.
+AI-агенту», ложатся в эту карточку сразу, и разметка сигнала для правил агентам (feedback_markup).
 
-Вид задачи feedback_mark на внешнем воркере (контракт 16), полоса пересчётов, одна задача на карточку, пока прежняя не
-выполнена; модель и уровень рассуждения из настроек контура ОС (gpt-6-sol с рассуждением). Ядро собирает пакет при
-выдаче: карточка (поля и кто их поставил), текст главной публикации, отметки карточки за 30 дней без имён авторов
-(роль), что уже применено сразу, справочники атрибутов. Воркер без базы зовёт модель на карточку и возвращает ответ как
-есть. Ядро проверяет его кодом: поле из «Атрибутов сигнала», значение из справочника (feedback_attributes.parse), номер
-отметки администратора этой карточки из задачи, цитата дословно из текста этой отметки; атрибут, заданный в поле формы
-той же отметки, не трогается (поле формы главнее). Прошедшее ложится сразу записью изменения с отменой. Расход: стадия
-feedback_mark. Разметку сигнала для правил агентам добавит недельный список правил (следующий шаг ОС v2).
+Вид задачи feedback_mark на внешнем воркере (контракт 16; с разметкой сигнала: 17), полоса пересчётов, одна задача на
+карточку, пока прежняя не выполнена; модель и уровень рассуждения из настроек контура ОС. Задачу ставит любая отметка
+карточки (разметка), у отметки администратора с рекомендациями ещё и перенос атрибутов. Ядро собирает пакет при выдаче:
+карточка (поля и кто их поставил), текст главной публикации, отметки карточки за 30 дней без имён авторов (роль),
+отклики потребителя выпуска, что уже применено сразу, справочники атрибутов, агенты и шаги, действующие правила.
+Воркер без базы зовёт модель на карточку и возвращает ответ как есть. Ядро проверяет атрибуты кодом: поле из
+«Атрибутов сигнала», значение из справочника (feedback_attributes.parse), номер отметки администратора этой карточки
+из задачи, цитата дословно из текста этой отметки; атрибут, заданный в поле формы той же отметки, не трогается (поле
+формы главнее). Прошедшее ложится сразу записью изменения с отменой. Разметку проверяет и пишет feedback_markup.
+Расход: стадия feedback_mark.
 """
 
 from __future__ import annotations
@@ -16,23 +18,22 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any, Callable
 
-from oiltech_digest import feedback_attributes, feedback_describe, feedback_settings
-from oiltech_digest.db import feedback_marks_store, feedback_store, repository
+from oiltech_digest import feedback_attributes, feedback_describe, feedback_markup, feedback_settings
+from oiltech_digest.db import feedback_markup_store, feedback_marks_store, feedback_store, repository
 from oiltech_digest.db.feedback_marks_store import AGENT, TRIGGER
 
 KIND = "feedback_mark"
 STAGE = KIND
-PROMPT_VERSION = "2026-11-29.1"
-_OUTPUT_TOKENS = 1200
+PROMPT_VERSION = "2026-11-30.1"
+_OUTPUT_TOKENS = 2500
 _TEXT_CHARS = 4000
 _MARK_CHARS = 2000
-_WINDOW_DAYS = 30
 _QUOTE_MIN = 4
 _TASK = """Ты агент ОС платформы мониторинга нефтесервиса. Эксперты оставляют на карточке сигнала отметки обратной связи.
 В отметках администратора в «Рекомендациях AI-агенту» бывают правки атрибутов этой карточки, написанные словами:
 «дата события март 2025», «регион: Ближний Восток», «участники: SLB; ADNOC», «это пилот, а не внедрение».
 
-Найди такие правки только в отметках, помеченных «перенести», и верни их списком:
+Первая задача: найди такие правки только в отметках, помеченных «перенести», и верни их списком attributes:
 - field: поле из списка полей ниже; value: значение из списка значений этого поля (дата события: ГГГГ-ММ-ДД, ГГГГ-ММ
   или ГГГГ; страны события: до трёх коротких русских имён через «;»; компании-участники: имена через «;»);
 - mark: номер отметки, где правка написана; quote: дословный фрагмент текста этой отметки, где она названа.
@@ -64,8 +65,9 @@ def build_payload(job_payload: dict[str, Any]) -> dict[str, Any]:
     справочники атрибутов."""
     ctx = feedback_attributes.context()
     items = [item for one in job_payload.get("signal_ids") or [] if (item := _item(int(one)))]
+    rules = feedback_markup.rules_block() if any("markup_to" in item for item in items) else []
     return {"kind": KIND, "model": job_payload.get("model"), "reasoning": job_payload.get("reasoning"),
-            "prompt_version": PROMPT_VERSION, "choices": _choices(ctx), "items": items}
+            "prompt_version": PROMPT_VERSION, "choices": _choices(ctx), "items": items, "rules": rules}
 
 
 def _choices(ctx: dict[str, Any]) -> dict[str, list[str]]:
@@ -78,24 +80,38 @@ def _choices(ctx: dict[str, Any]) -> dict[str, list[str]]:
 
 
 def _item(signal_id: int) -> dict[str, Any] | None:
+    actions = feedback_marks_store.pending_actions(signal_id, AGENT)
+    wanted = sorted({int(one) for action in actions for one in action["event_ids"]})
+    if not wanted and feedback_markup_store.waiting(signal_id) is None:
+        return None
+    # Часы базы, а не приложения: свежая отметка записана по ним и иначе выпала бы из окна.
+    now = feedback_store.db_now()
+    marks = feedback_store.signal_marks([signal_id], now - timedelta(days=feedback_markup.window_days()), now).get(
+        signal_id) or []
+    applied = [change for action in actions for change in (action["details"] or {}).get("changes") or []]
+    item = _card_item(signal_id, marks, wanted, applied)
+    return None if item is None else {**item, **feedback_markup.item_part(signal_id, marks, now)}
+
+
+def exam_item(signal_id: int, marks: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Карточка для проверки уровня рассуждения на эталоне (feedback_weekly_exam): вход разметки, как у воркера, без
+    переноса атрибутов и откликов."""
+    item = _card_item(signal_id, marks, [], [])
+    return None if item is None or not marks else {**item, "markup_to": max(int(mark["id"]) for mark in marks),
+                                                    "reactions": []}
+
+
+def _card_item(signal_id: int, marks: list[dict[str, Any]], wanted: list[int],
+               applied: list[dict[str, Any]]) -> dict[str, Any] | None:
     from oiltech_digest.db import signal_card_store
     from oiltech_digest.feedback_review import card_lines
     from oiltech_digest.signal_card_pack import publication_text
 
-    actions = feedback_marks_store.pending_actions(signal_id, AGENT)
-    wanted = sorted({int(one) for action in actions for one in action["event_ids"]})
-    if not wanted:
-        return None
     card = feedback_store.review_cards([signal_id]).get(signal_id)
     if card is None:
         return None
-
-    # Часы базы, а не приложения: свежая отметка записана по ним и иначе выпала бы из окна.
-    now = feedback_store.db_now()
-    marks = feedback_store.signal_marks([signal_id], now - timedelta(days=_WINDOW_DAYS), now).get(signal_id) or []
-    rows = feedback_marks_store.mark_rows(wanted)
+    rows = feedback_marks_store.mark_rows([int(mark["id"]) for mark in marks])
     publication = next(iter(signal_card_store.card_inputs([signal_id])), {})
-    applied = [change for action in actions for change in (action["details"] or {}).get("changes") or []]
     return {
         "signal_id": signal_id, "event_ids": wanted, "card": card_lines(card),
         "set_by": {key: value for key, value in (card.get("card_set_by") or {}).items() if isinstance(value, str)},
@@ -111,10 +127,14 @@ def _mark(mark: dict[str, Any], wanted: list[int], rows: dict[int, dict[str, Any
     from oiltech_digest.feedback_review_rules import VERDICT_RU
 
     own = rows.get(int(mark["id"])) or {}
+    undone = mark.get("correction_undone_at") is not None
     return {"id": int(mark["id"]), "role": feedback_describe.role_label(mark.get("role"), without="автор материала"),
             "day": feedback_describe.day(mark["created_at"]), "transfer": int(mark["id"]) in wanted,
             "verdict": VERDICT_RU.get(mark.get("verdict") or "", mark.get("verdict") or ""),
             "reason": _cut(mark.get("reason")), "comment": _cut(mark.get("comment")),
+            "title": "" if undone else _cut(mark.get("corrected_title")),
+            "summary": "" if undone else _cut(mark.get("corrected_thesis")),
+            "duplicate_of": mark.get("duplicate_of_signal_id"),
             "form_fields": sorted((own.get("attributes_json") or {}).keys())}
 
 
@@ -126,13 +146,13 @@ def _cut(value: Any) -> str:
 
 
 def answer_schema() -> dict[str, Any]:
-    return {"name": "feedback_mark_attributes", "schema": {
-        "type": "object", "additionalProperties": False, "required": ["attributes"],
+    return {"name": "feedback_mark", "schema": {
+        "type": "object", "additionalProperties": False, "required": ["attributes", "errors"],
         "properties": {"attributes": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["field", "value", "mark", "quote"],
             "properties": {"field": {"type": "string", "enum": list(feedback_attributes.ATTRIBUTES)},
                            "value": {"type": "string"}, "mark": {"type": "integer"}, "quote": {"type": "string"}},
-        }}},
+        }}, "errors": feedback_markup.errors_schema()},
     }}
 
 
@@ -146,10 +166,11 @@ def instructions(choices: dict[str, list[str]]) -> str:
                                                     "event_countries": "до трёх стран",
                                                     "participants": "компании через «;»"}.get(field, "")
         lines.append(f"- {field} ({FIELDS[field].label}): {values}")
+    lines += ["", feedback_markup.TASK, "", feedback_markup.agents_text()]
     return "\n".join(lines)
 
 
-def model_input(item: dict[str, Any]) -> str:
+def model_input(item: dict[str, Any], rules: list[dict[str, Any]] | None = None) -> str:
     lines = [f"Карточка №{item.get('signal_id')}"]
     lines += [f"{label}: {value}" for label, value in (item.get("card") or {}).items()]
     if item.get("applied"):
@@ -161,9 +182,12 @@ def model_input(item: dict[str, Any]) -> str:
         form = f"; в «Атрибутах сигнала» уже задано: {', '.join(mark['form_fields'])}" if mark.get("form_fields") else ""
         lines.append(f"Отметка №{mark['id']} ({mark['role']}, {mark['day']}{flag}{form}):")
         for label, key in (("Оценка", "verdict"), ("Обоснование оценки", "reason"),
-                           ("Рекомендации AI-агенту", "comment")):
+                           ("Рекомендации AI-агенту", "comment"), ("Предложенный заголовок", "title"),
+                           ("Предложенная суть", "summary"), ("Дубль карточки №", "duplicate_of")):
             if mark.get(key):
                 lines.append(f"  {label}: {mark[key]}")
+    if "markup_to" in item:
+        lines += feedback_markup.input_lines(item, rules or [])
     return "\n".join(lines)
 
 
@@ -186,10 +210,11 @@ def process_payload(payload: dict[str, Any], heartbeat: Callable[..., None] | No
             except StopRequested:
                 result["partial"] = True
                 break
-        row: dict[str, Any] = {"signal_id": item.get("signal_id"), "event_ids": item.get("event_ids") or []}
+        row: dict[str, Any] = {"signal_id": item.get("signal_id"), "event_ids": item.get("event_ids") or [],
+                               **({"markup_to": item["markup_to"]} if "markup_to" in item else {})}
         try:
             response = client.complete_json(
-                instructions(payload.get("choices") or {}), model_input(item), answer_schema(),
+                instructions(payload.get("choices") or {}), model_input(item, payload.get("rules")), answer_schema(),
                 max_output_tokens=output_budget(_OUTPUT_TOKENS, payload.get("reasoning")), model=model,
                 reasoning_effort=payload.get("reasoning"))
         except Exception as exc:  # noqa: BLE001 - одна карточка не роняет пачку
@@ -205,7 +230,7 @@ def process_payload(payload: dict[str, Any], heartbeat: Callable[..., None] | No
 
 def apply_result(result: dict[str, Any], *, job_id: int | None, signal_ids: list[Any] | None) -> dict[str, Any]:
     """Сторона ядра: проверить ответ кодом и положить прошедшие атрибуты на карточку; закрыть часть агента ОС у
-    отметок, что вошли в задачу. Сбой модели: часть ждёт следующей попытки."""
+    отметок, что вошли в задачу; записать разметку сигнала. Сбой модели: часть и разметка ждут следующей попытки."""
     from oiltech_digest import feedback_marks
     from oiltech_digest.feedback_review import _usage
 
@@ -218,14 +243,33 @@ def apply_result(result: dict[str, Any], *, job_id: int | None, signal_ids: list
         actions = feedback_marks_store.pending_actions(signal_id, AGENT)
         pending = {int(one) for action in actions for one in action["event_ids"]}
         taken = sorted(pending & {int(one) for one in row.get("event_ids") or [] if isinstance(one, int)})
+        marked_up = isinstance(row.get("markup_to"), int) and not row.get("error")
+        if marked_up:
+            applied["markups"] = applied.get("markups", 0) + feedback_markup.record(
+                signal_id, row, job_id=job_id, prompt_version=str(result.get("prompt_version") or "")[:40] or None)
         if row.get("error") or not taken:
-            applied["errors"].append({"signal_id": signal_id, "error": str(row.get("error") or "отметки не из задачи")})
+            if row.get("error") or not marked_up:
+                applied["errors"].append({"signal_id": signal_id,
+                                          "error": str(row.get("error") or "отметки не из задачи")})
+            _requeue(signal_id)
             continue
         changes, refused = checked_apply(signal_id, row.get("answer"), taken)
         applied["written"] += sum(len(one) for one in changes.values())
         applied["refused"] += sum(len(one) for one in refused.values())
         feedback_marks.settle(signal_id, AGENT, taken, changes=changes, refused=refused)
     return applied
+
+
+def _requeue(signal_id: int) -> None:
+    """Пока задача шла, по карточке пришла новая отметка: следующую задачу поставить сразу (иначе: шаг планировщика)."""
+    import logging
+
+    from oiltech_digest import feedback_marks
+
+    try:
+        feedback_marks.queue(signal_id)
+    except Exception:  # noqa: BLE001 - следующую поставит шаг планировщика
+        logging.getLogger(__name__).exception("feedback_mark_requeue_failed signal=%s", signal_id)
 
 
 def checked_apply(signal_id: int, answer: Any, taken: list[int]) -> tuple[dict[int, list], dict[int, list]]:

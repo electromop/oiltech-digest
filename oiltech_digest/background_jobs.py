@@ -474,6 +474,15 @@ def _run_feedback_review(payload: dict[str, Any], job_id: int) -> dict[str, Any]
     return {"feedback_review": True, "applied": applied}
 
 
+def _run_feedback_weekly(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
+    """Недельное сведение в местном контуре: пакет, вызов модели и запись списка в одном процессе."""
+    from oiltech_digest import feedback_weekly
+
+    result = feedback_weekly.process_payload(feedback_weekly.build_payload(payload))
+    return {"feedback_weekly": True,
+            "applied": feedback_weekly.apply_result(result, job_id=job_id, job_payload=payload)}
+
+
 def _run_feedback_mark(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
     """Агент ОС по отметке (ОС v2) в местном контуре: как разбор ОС."""
     from oiltech_digest import feedback_agent
@@ -514,6 +523,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any], int], dict[str, Any]]] = {
     "signal_scores": _run_signal_scores,
     "feedback_review": _run_feedback_review,
     "feedback_mark": _run_feedback_mark,
+    "feedback_weekly": _run_feedback_weekly,
     "rule_check": _run_rule_check,
     "admission_notify": _nl_only("admission_notify"),
     "source_watch_notify": _nl_only("source_watch_notify"),

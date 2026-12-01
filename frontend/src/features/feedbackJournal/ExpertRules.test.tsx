@@ -1,11 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExpertRulesOverview, JournalCheck, JournalEntry, JournalOverview } from "../../api/feedbackJournal";
+import type { ExpertRulesOverview, JournalCheck, JournalEntry, JournalOverview, WeekSummary } from "../../api/feedbackJournal";
 import { FeedbackJournalPage } from "./FeedbackJournalPage";
 
-// Правила эксперта (#190, спека #187), шов 3: вкладка «Обратная связь» на подставном API. Предложение правила с
-// итогом автопроверки (к эталону, от эталона, совет, «мало данных»), согласование с отдельным подтверждением,
-// новая формулировка, откат версии и проверка заново у администратора; набор правил агентов виден всем.
+// Правила эксперта (#190, спека #187; ОС v2, недельный список), шов 3: вкладка «Обратная связь» на подставном API.
+// Недельный список по агентам: у предложения вид, новый и прежний текст, на скольких карточках и отметках стоит, цитаты,
+// итог автопроверки; только «Согласовать» и «Отклонить» (без «Изменить»), согласование с отдельным подтверждением,
+// проверка заново; свёрнутые отклонённые кандидаты и разметок к следующему срезу. «История»: итог недели, отклонённые
+// смыслы с «Вернуть в предложения», версии наборов правил с откатом.
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -25,7 +27,7 @@ const rule: JournalEntry = {
   rule: { agent: "card", agent_label: "«Карточка»", step: "maturity", step_label: "стадия", category: null,
     category_label: null, topic: null, text: "«PoC» не промышленное внедрение." },
   proposed_rule: null, rule_kind: "new", replaced: [], check, confirm_reasons: [], version: null, can_rollback: false,
-  can_recheck: true, can_decide: true,
+  can_recheck: true, can_decide: true, cards: 3, marks: 4, quotes: ["PoC это не внедрение"],
   basis: [{ id: 21, author: "expert@example.test", role: "admin", at: null, verdict: "watch_later", reason: null,
     comment: "PoC это не внедрение", corrected_title: null, corrected_thesis: null, duplicate_of_signal_id: null }],
   path: [{ label: "Предложено разбором ОС (срез №4)", at: "2026-11-16T06:10:00+00:00", author: null }],
@@ -77,9 +79,29 @@ const rules: ExpertRulesOverview = {
   ],
 };
 
+const removal: JournalEntry = {
+  ...rule, key: "action:124", id: 124, agents: ["otbor"], rule_kind: "remove", cards: 3, marks: 3, against: [31, 32, 33],
+  quotes: ["Ремонт скважин нужен в выпуске"],
+  rule: { ...rule.rule!, agent: "otbor", agent_label: "«Отбор»", step: "decision", step_label: "решение и причина",
+    text: "Контракты на ремонт скважин не брать." },
+};
+
 const overview: JournalOverview = {
-  slices: [], running: false, next_slice_at: "2026-11-23T09:00:00+03:00", month_spend_usd: 1.2, ceiling_usd: 50,
-  warning: null, can_collect: true, can_configure: false,
+  slices: [], running: false, next_slice_at: "2026-11-23T09:00:00+03:00", month_spend_usd: 1.2, ceiling_usd: 80,
+  warning: null, markups_waiting: 7,
+  rule_list: { slice_id: 6, at: "2026-11-16T06:10:00+00:00", markups: 12, new_markups: 5, carried: 2,
+    rejected: [{ agent: "otbor", agent_label: "«Отбор»", step: "category", step_label: "категория",
+      text: "Сделки операторов в бизнес.", reason: "мало оснований", source: "agent", signals: [601] }] },
+};
+
+const week: WeekSummary = {
+  week: { start: "2026-11-16", end: "2026-11-22" },
+  slices: [{ id: 6, status: "done", markups: 12, proposals: 3, rejected: 1, note: null, at: "2026-11-16T06:00:00+00:00" }],
+  decisions: { approved: 2, dismissed: 1, carried: 2 },
+  meanings: [{ id: 3, rule: { agent: "otbor", agent_label: "«Отбор»", step: "decision", step_label: "решение и причина",
+    category: null, category_label: null, topic: null, text: "Подборки новостей не брать." }, rule_kind: "new",
+  author: "expert@example.test", at: "2026-11-17T08:00:00+00:00", proposal_id: 99, signals: 3, marks: 3, quote: null,
+  returned_at: null, returned_by: null, returned_proposal_id: null, can_return: true }],
 };
 
 const fetchMock = vi.fn();
@@ -88,6 +110,7 @@ function serve(entries: JournalEntry[], extraRules: Partial<ExpertRulesOverview>
   fetchMock.mockImplementation((url: string, init?: RequestInit) => {
     if (url.startsWith("/api/feedback-journal/overview")) return Promise.resolve(json(overview));
     if (url.startsWith("/api/feedback-journal/rules")) return Promise.resolve(json({ ...rules, ...extraRules }));
+    if (url.startsWith("/api/feedback-journal/week")) return Promise.resolve(json(week));
     if ((init?.method ?? "GET") === "POST") return Promise.resolve(json({ status: "applied", version: 4 }));
     return Promise.resolve(json({ entries, authors: [] }));
   });
@@ -98,9 +121,9 @@ function asParticipant(entry: JournalEntry): JournalEntry {
 }
 
 // Предложения правил, проверки наборов и наборы правил агентов живут во вкладке «Изменение правил агентов» (ОС v2).
-async function renderJournal(isAdmin: boolean) {
+async function renderJournal(isAdmin: boolean, tab: RegExp = /Изменение правил агентов/) {
   render(<FeedbackJournalPage onUnauthorized={() => undefined} showToast={() => undefined} isAdmin={isAdmin} />);
-  fireEvent.click(await screen.findByRole("tab", { name: /Изменение правил агентов/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: tab }));
 }
 
 function posted(url: string) {
@@ -124,7 +147,9 @@ describe("правила эксперта на вкладке «Обратная
     await renderJournal(false);
 
     const row = await screen.findByRole("article", { name: "Предложение правила №120" });
-    expect(within(row).getByLabelText("Правило")).toHaveTextContent("Новое правило для агента «Карточка»: стадия");
+    expect(within(row).getByLabelText("Правило")).toHaveTextContent(
+      "Добавить правило для агента «Карточка»: стадия · на 3 карточках, 4 отметках");
+    expect(within(row).getByLabelText("Цитаты отметок")).toHaveTextContent("«PoC это не внедрение»");
     expect(within(row).getByText("«PoC» не промышленное внедрение.")).toBeInTheDocument();
     // Основание (отметки людей) свёрнуто под «Обоснование и рекомендации» (ОС v2, разбор строки журнала).
     expect(within(row).queryByLabelText("Основание")).toBeNull();
@@ -156,24 +181,18 @@ describe("правила эксперта на вкладке «Обратная
       { decision: "approve", changes: [], confirm: true }]));
   });
 
-  it("администратор согласует, меняет формулировку, проверяет заново и откатывает версию", async () => {
+  it("администратор согласует или отклоняет без «Изменить», проверяет заново и откатывает версию", async () => {
     serve([rule, applied]);
     await renderJournal(true);
     const pending = await screen.findByRole("article", { name: "Предложение правила №120" });
 
+    expect(within(pending).queryByRole("button", { name: "Изменить" })).toBeNull();
     fireEvent.click(within(pending).getByRole("button", { name: "Согласовать" }));
     await waitFor(() => expect(posted("/api/feedback-journal/proposals/120/decision")).toEqual([
       { decision: "approve", changes: [] }]));
-
-    fireEvent.click(within(pending).getByRole("button", { name: "Изменить" }));
-    fireEvent.change(within(pending).getByRole("textbox", { name: "Новая формулировка правила" }),
-      { target: { value: "«PoC» и пилот не промышленное внедрение." } });
-    fireEvent.click(within(pending).getByRole("button", { name: "Применить новую формулировку" }));
-    // Новую формулировку проверка не мерила: отдельное подтверждение.
-    expect(within(pending).getByRole("alert")).toHaveTextContent("новая формулировка не проходила автопроверку");
-    fireEvent.click(within(pending).getByRole("button", { name: "Подтверждаю, согласовать" }));
+    fireEvent.click(within(pending).getByRole("button", { name: "Отклонить" }));
     await waitFor(() => expect(posted("/api/feedback-journal/proposals/120/decision")).toContainEqual(
-      { decision: "modify", changes: [], text: "«PoC» и пилот не промышленное внедрение.", confirm: true }));
+      { decision: "dismiss", changes: [] }));
 
     fireEvent.click(within(pending).getByRole("button", { name: "Проверить снова" }));
     await waitFor(() => expect(posted("/api/feedback-journal/proposals/120/check")).toHaveLength(1));
@@ -183,6 +202,48 @@ describe("правила эксперта на вкладке «Обратная
     expect(posted("/api/feedback-journal/proposals/122/rollback")).toHaveLength(0);
     fireEvent.click(within(within(done).getByRole("alertdialog")).getByRole("button", { name: "Откатить к версии 2" }));
     await waitFor(() => expect(posted("/api/feedback-journal/proposals/122/rollback")).toEqual([{ confirm: true }]));
+  });
+
+  it("недельный список по агентам, фильтр вида предложения, «снять» с противоречащими отметками, свёрнутые "
+    + "отклонённые кандидаты и разметок к следующему срезу", async () => {
+    serve([rule, removal]);
+    await renderJournal(true);
+
+    const card = await screen.findByRole("region", { name: "Агент «Карточка»" });
+    expect(within(card).getByRole("article", { name: "Предложение правила №120" })).toBeInTheDocument();
+    const otbor = screen.getByRole("region", { name: "Агент «Отбор»" });
+    const removed = within(otbor).getByRole("article", { name: "Предложение правила №124" });
+    expect(within(removed).getByLabelText("Правило")).toHaveTextContent("Снять правило для агента «Отбор»");
+    expect(within(removed).getByLabelText("Правило")).toHaveTextContent("Перестанет действовать:");
+    expect(within(removed).getByLabelText("Правило")).toHaveTextContent("Противоречат отметки: №31, №32, №33");
+
+    const list = screen.getByRole("region", { name: "Недельный список" });
+    expect(list).toHaveTextContent("Разметок к нему: 7");
+    expect(list).toHaveTextContent("Список среза №6");
+    expect(within(list).queryByLabelText("Отклонённые кандидаты")).not.toBeVisible();
+    fireEvent.click(within(list).getByText("Не вошло в список: 1"));
+    expect(within(list).getByLabelText("Отклонённые кандидаты")).toHaveTextContent(
+      "Сделки операторов в бизнес. · отклонил агент ОС: мало оснований");
+    expect(screen.queryByRole("button", { name: "Собрать сейчас" })).toBeNull();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Вид предложения" }), { target: { value: "remove" } });
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("rule_kind=remove")))
+      .toBe(true));
+  });
+
+  it("«История»: итог недели, отклонённые смыслы с «Вернуть в предложения», настроек контура нет", async () => {
+    serve([]);
+    await renderJournal(true, /История/);
+
+    const panel = await screen.findByRole("region", { name: "Итог недели" });
+    expect(panel).toHaveTextContent("Согласовано: 2 · отклонено: 1 · перенесено в следующий список: 2");
+    expect(panel).toHaveTextContent("Срез №6");
+    const meanings = within(panel).getByLabelText("Отклонённые смыслы");
+    expect(meanings).toHaveTextContent("«Отбор» · решение и причина: Подборки новостей не брать.");
+    fireEvent.click(within(meanings).getByRole("button", { name: "Вернуть в предложения" }));
+    await waitFor(() => expect(posted("/api/feedback-journal/meanings/3/return")).toHaveLength(1));
+    expect(screen.queryByRole("region", { name: "Настройки контура ОС" })).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/settings"))).toBe(false);
   });
 
   it("у «Сути и перевода» «было / стало» рядом с текстом эксперта, проверка набора: итог строкой", async () => {
@@ -201,9 +262,9 @@ describe("правила эксперта на вкладке «Обратная
     expect(within(set).getByLabelText("Автопроверка")).toHaveTextContent("мало данных: 4");
   });
 
-  it("набор правил агентов виден всем, откатить его к прежней версии может администратор", async () => {
+  it("набор правил агентов в «Истории» виден всем, откатить его к прежней версии может администратор", async () => {
     serve([]);
-    await renderJournal(true);
+    await renderJournal(true, /История/);
 
     const panel = await screen.findByRole("region", { name: "Правила эксперта" });
     const card = within(panel).getByRole("region", { name: "Правила: «Карточка»" });

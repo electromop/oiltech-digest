@@ -157,6 +157,29 @@ def apply_rule(rule: dict[str, Any], *, replaces: Sequence[int], action_id: int 
             "previous_version": int(current["version"]) if current else 0}
 
 
+def remove_rules(agent: str, rule_ids: Sequence[int], *, action_id: int | None, author: str | None,
+                 user_id: int | None, conn) -> dict[str, Any]:
+    """Согласованное «снять правило»: новая версия набора агента без этих правил, внутри транзакции вызывающего.
+    Правила уже нет в действующем наборе (откат, другое согласование): отказ."""
+    _lock(conn, agent)
+    current = current_set(agent, conn=conn)
+    rule_ids_now = [int(one) for one in (current or {}).get("rule_ids") or []]
+    gone = [int(one) for one in rule_ids if int(one) not in rule_ids_now]
+    if gone or not rule_ids:
+        raise RulesRefused("правило №" + ", №".join(map(str, gone)) + " уже не действует: набор сменился после "
+                           "предложения, нужно новое предложение")
+    kept = [one for one in rule_ids_now if one not in {int(value) for value in rule_ids}]
+    number = int(conn.execute("SELECT COALESCE(max(version), 0) + 1 FROM expert_rule_sets WHERE agent = %s",
+                              (agent,)).fetchone()[0])
+    conn.execute("UPDATE expert_rule_sets SET current = FALSE WHERE id = %s", (current["id"],))
+    set_id = int(conn.execute(
+        "INSERT INTO expert_rule_sets (agent, version, rule_ids, previous_id, current, action_id, author, user_id)"
+        " VALUES (%s, %s, %s, %s, TRUE, %s, %s, %s) RETURNING id",
+        (agent, number, kept, current["id"], action_id, author, user_id)).fetchone()[0])
+    return {"rule_id": None, "set_id": set_id, "version": number, "previous_version": int(current["version"]),
+            "removed": sorted({int(one) for one in rule_ids})}
+
+
 def rollback(set_id: int, *, conn) -> dict[str, Any]:
     """Откат: действующей снова становится версия, которая действовала до этой (у первой: версия 0, правил нет).
     Откатить можно только действующую версию. Внутри транзакции вызывающего."""

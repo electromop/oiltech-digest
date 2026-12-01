@@ -133,15 +133,32 @@ def journal_marks(*, status: str | None, showcase: str | None, agent: str | None
             """, params).fetchall()
 
 
+# Время строки журнала: у предложения правила в «Истории»: когда его решили (или перенесли), у прочих: когда завели.
+_RULE_DECIDED_AT_SQL = f"(CASE WHEN fa.kind = '{RULE_PROPOSAL}' THEN fa.updated_at ELSE fa.created_at END)"
+
+
 def journal_actions(*, status: str | None, showcase: str | None, agent: str | None, author: str | None,
                     signal_id: int | None, kinds: Sequence[str], limit: int, since: datetime | None = None,
-                    until: datetime | None = None, q: str | None = None) -> list[dict[str, Any]]:
+                    until: datetime | None = None, q: str | None = None, rules: str | None = None,
+                    rule_kind: str | None = None) -> list[dict[str, Any]]:
     """Предложения, задачи выборки и явные действия без отметки журнала ОС, новые сверху. Автор у предложения: автор
-    любой отметки основания, у явного действия: администратор."""
+    любой отметки основания, у явного действия: администратор. rules (недельный список правил): «list»: ждущие
+    предложения правил при любой неделе и решённые за неделю; «history»: предложения правил только решённые, неделя
+    по времени решения. rule_kind: вид предложения правила (добавить, уточнить, свести, снять)."""
     params: dict[str, Any] = {"kinds": list(kinds), "limit": int(limit)}
+    time_column = _RULE_DECIDED_AT_SQL if rules == "history" else "fa.created_at"
     clauses = [f"fa.kind = ANY(%(kinds)s) AND (fa.kind <> '{IMMEDIATE}' OR cardinality(fa.event_ids) = 0)",
-               *_card_clauses("fa.created_at", since=since, until=until, showcase=showcase, signal_id=signal_id, q=q,
-                              params=params, signal_column="fa.signal_id")]
+               *_card_clauses(time_column, since=None if rules == "list" else since, until=None if rules == "list"
+                              else until, showcase=showcase, signal_id=signal_id, q=q, params=params,
+                              signal_column="fa.signal_id")]
+    if rules == "list" and since is not None:
+        clauses.append(f"(fa.status = '{PENDING}' OR (fa.created_at >= %(since)s AND fa.created_at < %(until)s))")
+        params.update(since=since, until=until)
+    if rules == "history":
+        clauses.append(f"(fa.kind <> '{RULE_PROPOSAL}' OR fa.status <> '{PENDING}')")
+    if rule_kind:
+        clauses.append(f"(fa.kind <> '{RULE_PROPOSAL}' OR COALESCE(fa.details->>'rule_kind', 'new') = %(rule_kind)s)")
+        params["rule_kind"] = rule_kind
     if status:
         clauses.append("fa.status = %(status)s")
         params["status"] = status

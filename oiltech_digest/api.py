@@ -29,7 +29,7 @@ from oiltech_digest.db.connection import get_connection
 from oiltech_digest.db import analytics, collection_methods, documents_repo, marks, rejected_sections, repository
 from oiltech_digest.logging_utils import setup_logging
 from oiltech_digest.maintenance import maintenance_cleanup, maintenance_status
-from oiltech_digest import (contract, feedback_agent, feedback_changes, feedback_journal, feedback_review,
+from oiltech_digest import (contract, feedback_agent, feedback_changes, feedback_journal, feedback_review, feedback_weekly,
                             feedback_settings, lanes,
                             rule_check,
                             network_policy, otbor, signal_card, signal_card_filters, signal_scores, signal_scoring,
@@ -2359,6 +2359,10 @@ def _apply_external_result(job: dict[str, Any], result: dict[str, Any], job_id: 
         applied = feedback_agent.apply_result(result, job_id=job_id,
                                               signal_ids=(job.get("payload_json") or {}).get("signal_ids") or [])
         result = {"feedback_mark": True, "applied": applied}
+    if job.get("kind") == feedback_weekly.KIND and result.get("feedback_weekly"):
+        # Конверт ЗАМЕНЯЕТСЯ итогом: список правил уже лежит в журнале ОС, срез закрыт (ОС v2).
+        applied = feedback_weekly.apply_result(result, job_id=job_id, job_payload=job.get("payload_json") or {})
+        result = {"feedback_weekly": True, "applied": applied}
     if job.get("kind") == feedback_review.KIND and result.get("feedback_review"):
         # Конверт ЗАМЕНЯЕТСЯ итогом: предложения уже лежат в журнале ОС (#189).
         applied = feedback_review.apply_result(result, job_id=job_id, job_payload=job.get("payload_json") or {})
@@ -2662,6 +2666,8 @@ _EXTERNAL_PAYLOAD_BUILDERS: dict[str, Any] = {
     "feedback_review": lambda payload, job_id: feedback_review.build_payload(payload),
     # Агент ОС по отметке (ОС v2): карточка, публикация, отметки без имён и справочники атрибутов.
     "feedback_mark": lambda payload, job_id: feedback_agent.build_payload(payload),
+    # Недельное сведение (ОС v2): разметки сигналов, отметки без имён, правила, отклонённые смыслы, прошлый список.
+    "feedback_weekly": lambda payload, job_id: feedback_weekly.build_payload(payload),
     # Автопроверка правила эксперта (#190): два набора правил агента и вход строк эталона ОС.
     "rule_check": lambda payload, job_id: rule_check.build_payload(payload),
 }

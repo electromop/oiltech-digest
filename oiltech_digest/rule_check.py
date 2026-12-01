@@ -54,8 +54,10 @@ def check_proposal(action_id: int, *, now: datetime | None = None) -> dict[str, 
         raise CheckRefused(f"предложения правила №{int(action_id)} нет")
     details = proposal["details"] or {}
     rule = details.get("rule") or {}
+    # «Снять правило» (ОС v2): набор «с предложением» это действующий без снимаемого правила.
     return _enqueue(RULE, rule.get("agent"), int(proposal["id"]),
-                    {"rule": rule, "replaces": details.get("replaces") or []}, now=now)
+                    {"rule": rule, "replaces": details.get("replaces") or [],
+                     **({"remove": True} if details.get("rule_kind") == "remove" else {})}, now=now)
 
 
 def recheck(action_id: int) -> dict[str, Any]:
@@ -153,8 +155,10 @@ def blocks(mode: str, agent: str, spec: dict[str, Any]) -> dict[str, dict[str, A
     rule = spec.get("rule") or {}
     replaced = {int(one) for one in spec.get("replaces") or []}
     rules = [one for one in current["rules"] if int(one.get("id") or 0) not in replaced]
-    candidate = {"id": 0, **{key: rule.get(key) for key in ("step", "category", "topic", "text")}}
-    return {"with": expert_rules.block(agent, current["version"] + 1, [*rules, candidate], priority=current["priority"]),
+    candidate = [] if spec.get("remove") else [{"id": 0, **{key: rule.get(key) for key in ("step", "category", "topic",
+                                                                                            "text")}}]
+    return {"with": expert_rules.block(agent, current["version"] + 1, [*rules, *candidate],
+                                       priority=current["priority"]),
             "without": current}
 
 

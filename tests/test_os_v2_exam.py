@@ -15,7 +15,7 @@ from oiltech_digest.db import connection, feedback_store
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.os_journal_support import business
-from tests.os_v2_support import Models, attribute, fitted, mark, marks_contour  # noqa: F401: фикстура
+from tests.os_v2_support import Models, attribute, error, fitted, mark, marks_contour  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 
 TITLE = "Сервисная компания взяла контракт на ремонт 40 скважин в Западной Сибири"
@@ -74,3 +74,55 @@ def test_exam_pack_has_admin_texts_and_agreed_attributes_without_names_and_the_d
 
     assert (report["fit"][0]["passed"], report["agent"][0]["f1"]) == (1.0, 1.0)
     assert report["advice"] == {"fit": "gpt-6-luna", "agent": "gpt-6-sol"}
+
+
+def test_weekly_exam_pack_has_marks_without_names_the_dry_run_names_the_price_by_level_and_the_run_counts_meanings(
+        issue, marks_contour):
+    """Проверка уровня рассуждения агента ОС: эталон с ядра только чтением (отметки администратора без имён, эталонные
+    предложения среза со смыслами), сухой прогон называет цену по уровням до запуска, прогон зовёт разметку и сведение
+    теми же функциями, что воркер, и считает найденные смыслы и пересказы."""
+    from oiltech_digest import feedback_rules, feedback_weekly_exam
+
+    admin, a = issue["admin"], issue["a"]
+    cards = [business(a[key]) for key in ("hi", "mid", "low")]
+    events = [mark(admin, one, verdict="reject", reason=f"Рядовой контракт без новизны, карточка {one}")["event_id"]
+              for one in cards]
+    now = feedback_store.db_now()
+    slice_id = feedback_store.create_slice(trigger="schedule", status="done", window_from=now, window_to=now)
+    with connection.get_connection() as conn:
+        ids = [feedback_rules.create_proposal(
+            {"agent": "otbor", "step": "decision", "category": None, "topic": None, "text": text}, rule_kind="new",
+            replaces=[], event_ids=events, quote="Рядовой контракт", slice_id=slice_id, author="Разбор ОС", conn=conn)
+            for text in ("Рядовые контракты не брать.", "Обычные контракты без новизны не брать.")]
+        conn.commit()
+
+    pack = feedback_weekly_exam.build_pack(SINCE, slices=[slice_id], meanings={str(one): "рядовые" for one in ids})
+
+    assert "@example.test" not in json.dumps(pack, ensure_ascii=False, default=str)
+    assert (len(pack["items"]), [one["meaning"] for one in pack["reference"]]) == (3, ["рядовые", "рядовые"])
+    plan = feedback_weekly_exam.plan(pack, model="gpt-6-sol", levels=("low", "high"))
+    low, high = plan["levels"]
+    assert (low["calls"], plan["meanings"], low["cost_usd"] < high["cost_usd"]) == (4, 1, True)
+    for wrong in ({"model": "gpt-5-mini", "levels": ("low",)}, {"model": "gpt-6-sol", "levels": ("max",)}):
+        try:
+            feedback_weekly_exam.plan(pack, **wrong)
+        except feedback_weekly_exam.ExamError:
+            continue
+        raise AssertionError(f"проверка пропустила {wrong}")
+
+    def markup(user_input):
+        number = int(user_input.splitlines()[0].split("№", 1)[1])
+        event = events[cards.index(number)]
+        return {"attributes": [], "errors": [error("otbor", "decision", "взял рядовой", "не брать", [event],
+                                                   "Рядовой контракт без новизны")]}
+
+    rule = {"agent": "otbor", "step": "decision", "category": "", "topic": "", "kind": "new", "replaces": [],
+            "signals": cards, "marks": events, "against": [], "quote": "Рядовой контракт без новизны", "carries": []}
+    models = Models(agent={one: markup for one in cards}, weekly={"proposals": [
+        {**rule, "text": "Рядовые контракты не брать."}, {**rule, "text": "Контракты без новизны не брать."}],
+        "rejected": []})
+    report = feedback_weekly_exam.run(pack, model="gpt-6-sol", levels=("low",), client=models)
+
+    [level] = report["levels"]
+    assert (level["meanings_found"], level["meanings_total"], level["retellings"], level["proposals"]) == (1, 1, 1, 2)
+    assert report["advice"] == "low" and level["cost_usd"] > 0

@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from oiltech_digest import (config, feedback_changes, feedback_describe, feedback_review_reactions,
-                            feedback_review_rules, feedback_settings)
+                            feedback_review_rules)
 from oiltech_digest.db import connection, feedback_store, repository
 from oiltech_digest.db.feedback_store import PENDING, PROPOSAL, STALE
 from oiltech_digest.feedback_review_prompt import answer_schema, instructions, model_input
@@ -156,7 +156,9 @@ def apply_result(result: dict[str, Any], *, job_id: int | None, job_payload: dic
     reactions = feedback_review_reactions.for_signals(reviewed, _reactions_since(job_payload), until)
     cards = feedback_store.review_cards(reviewed)
     context = choices_context()
-    threshold = int(feedback_settings.current()["card_threshold_marks"])
+    # Порог улучшения карточки снят с настроек вместе с предложениями по карточке (ОС v2): итог задачи, выданной до
+    # выката, меряется прежним умолчанием.
+    threshold = 1
     slice_id = job_payload.get("slice_id")
     applied: dict[str, Any] = {"proposals": 0, "errors": []}
     for row in rows:

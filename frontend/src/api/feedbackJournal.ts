@@ -187,7 +187,15 @@ export type JournalEntry = {
   // Предложение правила эксперта (#190) и проверка набора правил.
   rule?: JournalRule | null;
   proposed_rule?: JournalRule | null;
-  rule_kind?: "new" | "refine" | "merge";
+  rule_kind?: RuleKind;
+  // Недельный список правил (ОС v2): на скольких карточках и отметках стоит, цитаты, у «снять» противоречащие отметки,
+  // какое предложение прошлого списка продолжает.
+  cards?: number;
+  marks?: number;
+  quotes?: string[];
+  against?: number[];
+  carries?: number[];
+  list_slice?: number | null;
   replaced?: Array<JournalRule & { id: number }>;
   check?: JournalCheck | null;
   // Почему согласование требует отдельного подтверждения (мало данных, перевес «от эталона», проверки нет).
@@ -217,8 +225,13 @@ export type JournalFilters = {
   undone?: boolean;
   // Вид отклика у вкладки «Предложено потребителями (RAG)».
   reaction?: string;
+  // Вид предложения у вкладки «Изменение правил агентов».
+  rule_kind?: string;
   limit?: number;
 };
+
+// Вид предложения правила: добавить, уточнить, свести, снять (сервер: feedback_rules.RULE_KINDS).
+export type RuleKind = "new" | "refine" | "merge" | "remove";
 
 export type JournalPage = {
   entries: JournalEntry[];
@@ -242,6 +255,27 @@ export type JournalSlice = {
   finished_at: string | null;
 };
 
+// Кандидат, которого недельное сведение не взяло в список: отклонил агент ОС или код, с причиной.
+export type RuleCandidate = {
+  agent: string;
+  agent_label: string;
+  step: string;
+  step_label: string;
+  text: string;
+  reason: string;
+  source: "agent" | "code";
+  signals: number[];
+};
+
+export type RuleList = {
+  slice_id: number;
+  at: string | null;
+  rejected: RuleCandidate[];
+  markups: number;
+  new_markups: number;
+  carried: number;
+};
+
 export type JournalOverview = {
   slices: JournalSlice[];
   running: boolean;
@@ -251,25 +285,41 @@ export type JournalOverview = {
   warning: string | null;
   // Предохранитель задач по отметкам за сутки (ОС v2): части отметок ждут.
   marks_warning?: string | null;
-  can_collect: boolean;
-  can_configure: boolean;
+  // Последний недельный список правил с отклонёнными кандидатами и разметок к следующему срезу.
+  rule_list?: RuleList | null;
+  markups_waiting?: number;
 };
 
-export type ContourSettingField = {
-  key: string;
-  label: string;
-  kind: "int" | "number" | "bool" | "time" | "choice" | "model";
-  default: unknown;
-  low: number | null;
-  high: number | null;
-  choices: Array<{ value: string; label: string }>;
+// Отклонённый смысл правила: агент ОС его больше не предлагает, пока его не вернут в предложения.
+export type RejectedMeaning = {
+  id: number;
+  rule: JournalRule;
+  rule_kind: RuleKind;
+  author: string | null;
+  at: string;
+  proposal_id: number | null;
+  signals: number;
+  marks: number;
+  quote: string | null;
+  returned_at: string | null;
+  returned_by: string | null;
+  returned_proposal_id: number | null;
+  can_return: boolean;
 };
 
-export type ContourSettings = { values: Record<string, unknown>; fields: ContourSettingField[]; can_edit: boolean };
+// «История» по неделе: срезы недели, решения по предложениям правил, отклонённые смыслы.
+export type WeekSummary = {
+  week: { start: string; end: string } | null;
+  slices: Array<{ id: number; status: string; markups: number; proposals: number; rejected: number;
+    note: string | null; at: string }>;
+  decisions: { approved: number; dismissed: number; carried: number };
+  meanings: RejectedMeaning[];
+};
 
 export function listJournal(filters: JournalFilters = {}) {
   const params = new URLSearchParams();
-  for (const key of ["tab", "status", "showcase", "agent", "author", "kind", "week", "q", "edit", "reaction"] as const) {
+  for (const key of ["tab", "status", "showcase", "agent", "author", "kind", "week", "q", "edit", "reaction",
+    "rule_kind"] as const) {
     const value = filters[key];
     if (value) params.set(key, value);
   }
@@ -283,16 +333,21 @@ export function journalOverview() {
   return apiFetch<JournalOverview>("/api/feedback-journal/overview");
 }
 
-export function collectNow() {
-  return apiFetch<{ slice_id: number | null; status: string; signals?: number; note?: string }>(
-    "/api/feedback-journal/slices", { method: "POST" });
+export function weekSummary(week?: string) {
+  const params = new URLSearchParams();
+  if (week) params.set("week", week);
+  return apiFetch<WeekSummary>(`/api/feedback-journal/week?${params.toString()}`);
+}
+
+export function returnMeaning(meaningId: number) {
+  return apiFetch<{ proposal_id: number }>(`/api/feedback-journal/meanings/${meaningId}/return`, { method: "POST" });
 }
 
 export type ProposalDecision = "approve" | "modify" | "dismiss";
 
-// Решение по предложению. У предложения правила (#190): text: новая формулировка правила, confirm: отдельное
-// подтверждение согласования без готовой проверки, с «мало данных» или с перевесом «от эталона».
-export type RuleDecisionExtra = { text?: string; confirm?: boolean };
+// Решение по предложению. У предложения правила только «Согласовать» и «Отклонить»; confirm: отдельное подтверждение
+// согласования без готовой проверки, с «мало данных» или с перевесом «от эталона».
+export type RuleDecisionExtra = { confirm?: boolean };
 
 // Итог решения. У принятой правки участника (ОС v2) ещё то, что сделала с карточкой отметка администратора: что
 // легло (removed, recategorized, merged, attributes), что ждёт модели и что не применено.
@@ -362,12 +417,4 @@ export function undoAction(actionId: number, change?: number) {
 
 export function closeTask(actionId: number) {
   return apiFetch<{ status: JournalStatus }>(`/api/feedback-journal/tasks/${actionId}/close`, { method: "POST" });
-}
-
-export function getContourSettings() {
-  return apiFetch<ContourSettings>("/api/feedback-journal/settings");
-}
-
-export function saveContourSettings(values: Record<string, unknown>) {
-  return apiFetch<ContourSettings>("/api/feedback-journal/settings", { method: "PUT", body: JSON.stringify({ values }) });
 }

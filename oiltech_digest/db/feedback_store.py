@@ -184,10 +184,12 @@ def attach_job(slice_id: int, job_id: int) -> None:
         conn.commit()
 
 
-def finish_slice(slice_id: int, *, status: str, note: str | None = None) -> None:
+def finish_slice(slice_id: int, *, status: str, note: str | None = None,
+                 details: dict[str, Any] | None = None) -> None:
+    """Закрыть срез; details: итог недельного сведения (отклонённые кандидаты, сколько разметок взято)."""
     with connection.get_connection() as conn:
-        conn.execute("UPDATE feedback_slices SET status = %s, note = COALESCE(%s, note), finished_at = now()"
-                     " WHERE id = %s", (status, note, int(slice_id)))
+        conn.execute("UPDATE feedback_slices SET status = %s, note = COALESCE(%s, note), finished_at = now(),"
+                     " details = details || %s::jsonb WHERE id = %s", (status, note, Json(details or {}), int(slice_id)))
         conn.commit()
 
 
@@ -210,7 +212,7 @@ def slices(*, limit: int = 10) -> list[dict[str, Any]]:
             f"""
             SELECT f.id, f.trigger, CASE WHEN {_SLICE_FAILED_SQL} THEN 'failed' ELSE f.status END AS status,
                    f.window_from, f.window_to, f.week_start, f.job_id, f.signals, f.proposals,
-                   {_SLICE_NOTE_SQL} AS note, f.author, f.created_at, f.finished_at
+                   {_SLICE_NOTE_SQL} AS note, f.author, f.created_at, f.finished_at, f.details
             FROM feedback_slices f LEFT JOIN background_jobs j ON j.id = f.job_id
             WHERE f.trigger <> 'seed'
             ORDER BY f.id DESC
@@ -241,6 +243,14 @@ def last_done_window_end() -> datetime | None:
     with connection.get_connection() as conn:
         row = conn.execute("SELECT max(window_to) FROM feedback_slices WHERE status = 'done'").fetchone()
     return row[0] if row else None
+
+
+def last_list_slice() -> dict[str, Any] | None:
+    """Последний срез, который свёл список правил (недельное сведение закончилось)."""
+    with connection.get_connection() as conn:
+        return conn.cursor(row_factory=dict_row).execute(
+            "SELECT * FROM feedback_slices WHERE status = 'done' AND details ? 'rejected' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
 
 
 def running_slice() -> dict[str, Any] | None:

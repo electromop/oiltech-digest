@@ -1,11 +1,11 @@
-"""Недельный срез ОС (#189, спека #187): раз в неделю по настройке (понедельник, 09:00 МСК) и по кнопке «собрать
-сейчас» разбор ОС берёт отметки с прошлого среза.
+"""Недельный срез ОС: раз в неделю по настройке (понедельник, 09:00 МСК) недельное сведение
+(feedback_weekly) сводит разметки сигналов в один список предложений правил агентам. Кнопки «собрать сейчас» нет.
 
-Окно среза: с конца окна прошлого выполненного среза (у первого: со строки seed, выкат #188) по сейчас; в срез идут
-сигналы с новыми отметками и с новыми отрицательными откликами потребителя выпуска (#200); срез по
-расписанию не идёт дважды за неделю, упавший или отложенный своё окно не закрывает: его отметки возьмёт следующий.
-Перед постановкой разбора сверяется потолок расходов контура в месяц: расход стадий контура с начала месяца не меньше
-потолка, и срез откладывает разбор до следующего месяца, а администратор видит предупреждение. В первый день среза в
+Окно среза: с конца окна прошлого выполненного среза (у первого: со строки seed) по сейчас; новые в нём
+разметки сигналов, записанные агентом ОС по отметкам. Новых разметок нет: модель не зовём. Срез по расписанию не идёт
+дважды за неделю, упавший или отложенный своё окно не закрывает: его разметки возьмёт следующий как новые. Перед
+постановкой сведения сверяется потолок расходов контура в месяц: расход стадий контура с начала месяца не меньше
+потолка, и срез откладывает сведение до следующего месяца, а администратор видит предупреждение. В первый день среза в
 месяце (первый понедельник) в журнале появляется задача: случайные отклонённые «Отбором» публикации по темам на
 просмотр эксперту. Каждый шаг заодно переводит в «устарело» предложения без решения дольше срока жизни.
 """
@@ -15,20 +15,17 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
-from oiltech_digest import feedback_agent, feedback_journal, feedback_review, feedback_settings, rule_check, text_fit
-from oiltech_digest.db import feedback_store, repository
+from oiltech_digest import (feedback_agent, feedback_journal, feedback_review, feedback_settings, feedback_weekly,
+                            rule_check, text_fit)
+from oiltech_digest.db import feedback_markup_store, feedback_store, repository
 from oiltech_digest.db.feedback_store import PENDING, SAMPLE_TASK
 from oiltech_digest.feed_window import MSK
 
-# Стадии расхода контура ОС под потолком: разбор ОС, автопроверка правил эксперта, агент ОС по отметке и подгонка
-# текста (задачи по отметкам потолок не держит: их держит предохранитель за сутки).
-STAGES = (feedback_review.STAGE, rule_check.STAGE, feedback_agent.STAGE, text_fit.STAGE)
+# Стадии расхода контура ОС под потолком: недельное сведение (и прежний разбор ОС), автопроверка правил эксперта, агент
+# ОС по отметке и подгонка текста (задачи по отметкам потолок не держит: их держит предохранитель за сутки).
+STAGES = (feedback_weekly.STAGE, feedback_review.STAGE, rule_check.STAGE, feedback_agent.STAGE, text_fit.STAGE)
 SLICE_AUTHOR = "Недельный срез"
 _SAMPLE_POOL_DAYS = 31
-
-
-class SliceRefused(Exception):
-    """Срез не запущен: причина словами для ответа администратору (409)."""
 
 
 def _now() -> datetime:
@@ -49,58 +46,47 @@ def scheduler_step(now: datetime | None = None) -> dict[str, Any]:
             result["slice"] = run(trigger="schedule", author=None, now=now, week_start=week, settings=settings)
         if local.day <= 7:
             result["sample"] = sample_task(now, settings)
-    # Автопроверки правил эксперта (#190): каждый цикл: предложения без проверки; в первый срез месяца: проверка
+    # Автопроверки правил эксперта: каждый цикл: предложения без проверки; в первый срез месяца: проверка
     # всего набора правил каждого агента против голой инструкции.
     result["checks"] = rule_check.scheduler_step(now, monthly=due and local.day <= 7)
     return result
 
 
-def collect_now(*, author: str | None) -> dict[str, Any]:
-    """Кнопка «собрать сейчас» у администратора: срез вне расписания, если кнопка включена настройкой."""
-    settings = feedback_settings.current()
-    if not settings["manual_slice"]:
-        raise SliceRefused("кнопка «собрать сейчас» выключена в настройках контура")
-    return run(trigger="manual", author=author, now=_now(), settings=settings)
-
-
 def run(*, trigger: str, author: str | None, now: datetime, settings: dict[str, Any],
         week_start: date | None = None) -> dict[str, Any]:
-    """Срез: окно с прошлого выполненного среза по часам базы, сигналы с новыми отметками, потолок расходов, задача
-    разбора ОС. now: часы расписания (день недели, месяц потолка)."""
+    """Срез: окно с прошлого выполненного среза по часам базы, новые разметки сигналов, потолок расходов, задача
+    недельного сведения. now: часы расписания (день недели, месяц потолка)."""
     running = feedback_store.running_slice()
     if running is not None:
-        if trigger == "manual":
-            raise SliceRefused(f"срез №{running['id']} ещё идёт")
         return {"skipped": f"срез №{running['id']} ещё идёт"}
     days = int(settings["similar_window_days"])
     window_to = feedback_store.db_now()
     window_from = feedback_store.last_done_window_end() or window_to - timedelta(days=days)
-    # Сигналы с новыми отметками. Отклики потребителя выпуска срез больше не берёт: они обосновывали только правки
-    # карточки, а их срез с ОС v2 не предлагает; неделя с одними откликами без вызова модели.
-    signal_ids = sorted(feedback_store.signals_with_new_marks(window_from, window_to))
+    # Новые разметки с ошибками агентов (не только этой карточки); отклики потребителя входят в разметку сигнала.
+    markups = len([row for row in feedback_markup_store.marked_between(window_from, window_to)
+                   if any(not error.get("only_this_card") for error in row["errors"] or [])])
     common = {"trigger": trigger, "window_from": window_from, "window_to": window_to, "week_start": week_start,
               "author": author}
-    if not signal_ids:
-        slice_id = feedback_store.create_slice(status="done", note="новых отметок нет", **common)
+    if not markups:
+        slice_id = feedback_store.create_slice(status="done", note="новых разметок нет", **common)
         return {"slice_id": slice_id, "status": "done", "signals": 0}
     spent, ceiling = month_spend(now), float(settings["monthly_ceiling_usd"])
     if spent >= ceiling:
         note = (f"потолок расходов контура: ${spent:.2f} из ${ceiling:.2f} в этом месяце; разбор отложен до "
                 "следующего месяца")
-        slice_id = feedback_store.create_slice(status="postponed", signals=len(signal_ids), note=note, **common)
-        return {"slice_id": slice_id, "status": "postponed", "signals": len(signal_ids), "note": note}
-    slice_id = feedback_store.create_slice(status="running", signals=len(signal_ids), **common)
+        slice_id = feedback_store.create_slice(status="postponed", signals=markups, note=note, **common)
+        return {"slice_id": slice_id, "status": "postponed", "signals": markups, "note": note}
+    slice_id = feedback_store.create_slice(status="running", signals=markups, **common)
     if slice_id is None:
         return {"skipped": "срез этой недели уже есть"}
     try:
-        job = feedback_review.enqueue(slice_id, signal_ids, since=window_to - timedelta(days=days), until=window_to,
-                                      model=str(settings["review_model"]), window_from=window_from)
+        job = feedback_weekly.enqueue(slice_id, window_from=window_from, window_to=window_to)
     except Exception as exc:
         # Срез без задачи не держит следующие: не выполнен, его окно возьмёт следующий.
-        feedback_store.finish_slice(slice_id, status="failed", note=f"задача разбора ОС не поставлена: {exc}"[:500])
+        feedback_store.finish_slice(slice_id, status="failed", note=f"задача недельного сведения не поставлена: {exc}"[:500])
         raise
     feedback_store.attach_job(slice_id, int(job["id"]))
-    return {"slice_id": slice_id, "status": "running", "signals": len(signal_ids), "job_id": int(job["id"])}
+    return {"slice_id": slice_id, "status": "running", "signals": markups, "job_id": int(job["id"])}
 
 
 def overview(*, is_admin: bool, now: datetime | None = None) -> dict[str, Any]:
@@ -112,8 +98,8 @@ def overview(*, is_admin: bool, now: datetime | None = None) -> dict[str, Any]:
     last = slices[0] if slices else None
     warning = None
     if spent >= ceiling or (last is not None and last["status"] == "postponed"):
-        warning = (f"Потолок расходов контура ОС: ${spent:.2f} из ${ceiling:.2f} в этом месяце. Разбор ОС отложен до "
-                   "следующего месяца: поднимите потолок в настройках или дождитесь нового месяца.")
+        warning = (f"Потолок расходов контура ОС: ${spent:.2f} из ${ceiling:.2f} в этом месяце. Недельное сведение и "
+                   "автопроверка ждут следующего месяца.")
     return {
         "slices": [_slice(row) for row in slices],
         "running": any(row["status"] == "running" for row in slices),
@@ -121,9 +107,20 @@ def overview(*, is_admin: bool, now: datetime | None = None) -> dict[str, Any]:
         "month_spend_usd": round(spent, 2), "ceiling_usd": ceiling,
         "warning": warning if is_admin else None,
         "marks_warning": _marks_warning() if is_admin else None,
-        "can_collect": is_admin and bool(settings["manual_slice"]),
-        "can_configure": is_admin,
+        # Недельный список правил: последний сведённый срез с отклонёнными кандидатами; разметок к следующему срезу.
+        "rule_list": _rule_list(),
+        "markups_waiting": feedback_markup_store.count_marked_after(feedback_store.last_done_window_end()),
     }
+
+
+def _rule_list() -> dict[str, Any] | None:
+    found = feedback_store.last_list_slice()
+    if found is None:
+        return None
+    details = found["details"] or {}
+    return {"slice_id": int(found["id"]), "at": found["finished_at"].isoformat() if found["finished_at"] else None,
+            "rejected": details.get("rejected") or [], "markups": details.get("markups", 0),
+            "new_markups": details.get("new_markups", 0), "carried": details.get("carried", 0)}
 
 
 def _marks_warning() -> str | None:
@@ -190,4 +187,4 @@ def _due(local: datetime, settings: dict[str, Any]) -> bool:
 def _slice(row: dict[str, Any]) -> dict[str, Any]:
     return {key: (value.isoformat() if hasattr(value, "isoformat") else value) for key, value in row.items()
             if key in ("id", "trigger", "status", "window_from", "window_to", "signals", "proposals", "note",
-                       "author", "created_at", "finished_at")}
+                       "author", "created_at", "finished_at", "details")}

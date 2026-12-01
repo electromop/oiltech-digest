@@ -28,7 +28,7 @@ NOTIFY = "external-notify"
 
 _AI_KINDS = frozenset({"process_articles", "translate_titles", "process_document", "reprint_review",
                        "signal_card", "otbor", "signal_summary", "signal_scores", "feedback_review", "rule_check",
-                       "feedback_mark"})
+                       "feedback_mark", "feedback_weekly"})
 _FETCH_KINDS = frozenset({"scrape_source", "refetch_text"})
 _AGENT_KINDS = frozenset({"signal_discovery"})
 
@@ -40,9 +40,10 @@ EXTERNAL_LANES: dict[str, frozenset[str]] = {
     # повтор после разбора сбоя: новые статьи идут потоком дня. Так же «Суть и перевод» названных сигналов (#131), баллы
     # «Карточки» названных сигналов и возврат в «Отбор» из «Карточки» (#132).
     # Автопроверка правил эксперта (#190): до 150 строк эталона по одному-два вызова агента, тоже пересчёт. Задачи по
-    # отметке администратора (ОС v2): агент ОС, подгонка текста, пересчёт по «Оценка завышена».
+    # отметке администратора (ОС v2): агент ОС, подгонка текста, пересчёт по «Оценка завышена»; недельное сведение
+    # разметок в список правил.
     AI_BULK: frozenset({"process_articles", "translate_titles", "signal_card", "otbor", "signal_summary",
-                        "signal_scores", "rule_check", "feedback_mark"}),
+                        "signal_scores", "rule_check", "feedback_mark", "feedback_weekly"}),
     FETCH: _FETCH_KINDS,
     BROWSER: _FETCH_KINDS,
     # Радар (ADR 0001): прогон радара длится минуты, а не секунды, и в общей полосе пакет статей дня ждал бы его,

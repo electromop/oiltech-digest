@@ -61,7 +61,10 @@ def _mark(admin, signal_id: int, **fields) -> dict:
 
 
 def _settings(admin, **values) -> None:
-    api_send("PUT", "/api/feedback-journal/settings", admin, {"values": values})
+    """Настройки контура ОС: с экрана сняты, меняет их команда на сервере."""
+    from oiltech_digest import feedback_settings
+
+    feedback_settings.save(values, author="test")
 
 
 def _entry(admin, action_id: int) -> dict:
