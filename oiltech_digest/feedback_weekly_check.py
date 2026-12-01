@@ -28,7 +28,8 @@ def checked(answer: Any, item: dict[str, Any]) -> tuple[list[dict[str, Any]], li
     current = {agent["agent"]: {int(rule["id"]): rule for rule in agent.get("rules") or []}
                for agent in item.get("agents") or []}
     counts = {agent: len(rules) for agent, rules in current.items()}
-    rejected_texts = {(one["agent"], plain(one["text"])) for one in item.get("rejected") or []}
+    # Отклонённое «снять правило» запоминает текст снимаемого правила: оно блокирует только снятие, остальные: остальное.
+    rejected_texts = {(one["agent"], plain(one["text"]), one.get("kind") == "remove") for one in item.get("rejected") or []}
     pending = {int(one["id"]) for one in item.get("pending") or []}
     proposals, candidates, seen = [], [], set()
     for one in answer["proposals"]:
@@ -37,7 +38,7 @@ def checked(answer: Any, item: dict[str, Any]) -> tuple[list[dict[str, Any]], li
         try:
             proposal = _proposal(one, item, current, pending)
             key = (proposal["rule"]["agent"], plain(proposal["rule"]["text"]))
-            if key in rejected_texts and proposal["kind"] != "remove":
+            if (*key, proposal["kind"] == "remove") in rejected_texts:
                 raise expert_rules.RuleProblem("этот смысл администратор уже отклонил")
             if key in seen:
                 raise expert_rules.RuleProblem("то же предложение в списке дважды")

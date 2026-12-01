@@ -80,7 +80,8 @@ def model_input(item: dict[str, Any]) -> str:
         lines += [f"  №{rule['id']} [{_where(rule)}] {rule['text']}" for rule in agent.get("rules") or []]
     lines += ["", "Темы поиска радара: " + "; ".join(item.get("topics") or [])]
     lines += ["", "Отклонённые смыслы (не предлагать):"]
-    lines += [f"- {one['agent']} [{one['step']}] {one['text']}" for one in item.get("rejected") or []] or ["- нет"]
+    lines += [f"- {one['agent']} [{one['step']}] " + ("снять правило: " if one.get("kind") == "remove" else "")
+              + one["text"] for one in item.get("rejected") or []] or ["- нет"]
     lines += ["", "Предложения прошлого списка без решения:"]
     lines += [f"- №{one['id']} {one['agent']} [{one['step']}] ({KINDS.get(one['kind'], one['kind'])}) {one['text']}"
               for one in item.get("pending") or []] or ["- нет"]

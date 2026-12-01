@@ -78,8 +78,8 @@ def build(job_payload: dict[str, Any]) -> dict[str, Any]:
                     "rules": [{key: rule[key] for key in ("id", "step", "category", "topic", "text")}
                               for rule in (current.get(agent) or {}).get("rules") or []]}
                    for agent, spec in expert_rules.AGENTS.items()],
-        "rejected": [{"id": int(one["id"]), "agent": one["agent"], "step": one["step"], "text": one["text"]}
-                     for one in rejected_meanings_store.active()],
+        "rejected": [{"id": int(one["id"]), "agent": one["agent"], "step": one["step"], "text": one["text"],
+                      "kind": one["rule_kind"] or "new"} for one in rejected_meanings_store.active()],
         "pending": [_pending(row) for row in _pending_proposals()],
         "markups": markups, "marks": _marks(cited[-_MARKS_LIMIT:]),
     }

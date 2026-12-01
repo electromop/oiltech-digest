@@ -192,16 +192,29 @@ def test_remove_needs_contradicting_marks_and_its_approval_drops_the_rule_from_a
         proposal("otbor", "decision", "снять без отметок", [], [], "Ремонт скважин", kind="remove",
                  replaces=[rule["id"]]),
     ], "rejected": []}))
+    assert [one["reason"] for one in _overview(admin)["rule_list"]["rejected"]] == [
+        "снять можно только с номерами отметок, которые правилу противоречат"]
 
     [removal] = _pending(admin).values()
     assert (removal["rule_kind"], removal["rule"]["text"], removal["against"]) == (
         "remove", "Контракты на ремонт скважин не брать.", marks)
+    # Отклонённое снятие агент ОС больше не предлагает: код отбрасывает его и в следующем списке.
+    assert decide(admin, removal["id"], "dismiss").status_code == 200
+    events.update(_marked_up(colleague, monkeypatch, {_fourth(): ("otbor", "decision")},
+                             text="Ремонт скважин нужен в выпуске"))
+    again = proposal("otbor", "decision", "снять", [], [], "Ремонт скважин нужен в выпуске", kind="remove",
+                     replaces=[rule["id"]], against=list(events.values()))
+    _week(monkeypatch, Models(weekly={"proposals": [again], "rejected": []}), weeks_later=1)
+    assert _pending(admin) == {}
+    assert [one["reason"] for one in _overview(admin)["rule_list"]["rejected"]] == [
+        "этот смысл администратор уже отклонил"]
+    returned = admin.get("/api/feedback-journal/week", params={"week": "all"}).json()["meanings"]
+    assert admin.post(f"/api/feedback-journal/meanings/{returned[0]['id']}/return").status_code == 200
+    [removal] = _pending(admin).values()
     checked(removal["id"], "otbor")
     approve(admin, removal["id"], confirm=True)
     after = agent_rules(admin, "otbor")
     assert (after["version"], after["rules"]) == (2, [])
-    assert [one["reason"] for one in _overview(admin)["rule_list"]["rejected"]] == [
-        "снять можно только с номерами отметок, которые правилу противоречат"]
 
 
 def test_cost_ceiling_postpones_the_weekly_list_and_the_admin_sees_a_warning(issue, marks_contour, monkeypatch):
