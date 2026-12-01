@@ -1,4 +1,6 @@
-"""Таблица source_watch_checks и выборки сторожа вёрстки источников (source_watch.py).
+"""Таблицы сторожа вёрстки источников и его выборки: проверки (source_watch_checks), паспорта второго шага
+(source_watch_passports), а также чтение статей и задач NL, по которым он судит (source_watch.py,
+source_watch_passport.py).
 
 Все функции принимают соединение: сторож читает базу до проверок сети и пишет итог одной транзакцией после них, чтобы
 не держать транзакцию открытой на время запросов к сайтам.
@@ -131,3 +133,135 @@ def verdict_history(conn, source_ids: list[int]) -> dict[int, dict[str, Any]]:
 def mark_notified(conn, check_ids: list[int]) -> None:
     if check_ids:
         conn.execute("UPDATE source_watch_checks SET notified = TRUE WHERE id = ANY(%s)", (list(check_ids),))
+
+
+# --- второй шаг: паспорт источника, история адресов, кандидаты в контрольные, последние тексты, замеры NL ----------
+
+
+def passports(conn, source_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """Паспорта источников (source_watch_passports): контрольные статьи с эталоном, каркасы, версия извлечения."""
+    if not source_ids:
+        return {}
+    cur = conn.cursor(row_factory=dict_row)
+    cur.execute("SELECT source_id, controls, layout, extraction_version, judged, nl_planned_at, updated_at "
+                "FROM source_watch_passports WHERE source_id = ANY(%s)", (list(source_ids),))
+    return {int(row["source_id"]): row for row in cur.fetchall()}
+
+
+def save_passports(conn, rows: list[dict[str, Any]]) -> None:
+    """Записать паспорта целиком (вставка или замена). Пометку плана NL (nl_planned_at) ставит mark_nl_planned."""
+    for row in rows:
+        conn.execute(
+            """
+            INSERT INTO source_watch_passports (source_id, controls, layout, extraction_version, judged, updated_at)
+            VALUES (%s, %s, %s, %s, %s, now())
+            ON CONFLICT (source_id) DO UPDATE SET controls = EXCLUDED.controls, layout = EXCLUDED.layout,
+              extraction_version = EXCLUDED.extraction_version, judged = EXCLUDED.judged, updated_at = now()
+            """,
+            (int(row["source_id"]), Jsonb(row.get("controls") or []), Jsonb(row.get("layout") or {}),
+             row.get("extraction_version") or "", Jsonb(row.get("judged") or {})),
+        )
+
+
+def mark_nl_planned(conn, source_id: int, at: datetime) -> None:
+    """План проверки ушёл источнику NL в задаче сбора: следующий не раньше следующих суток."""
+    conn.execute(
+        """
+        INSERT INTO source_watch_passports (source_id, nl_planned_at) VALUES (%s, %s)
+        ON CONFLICT (source_id) DO UPDATE SET nl_planned_at = EXCLUDED.nl_planned_at
+        """,
+        (int(source_id), at),
+    )
+
+
+def article_history(conn, source_ids: list[int], per_source: int = 60) -> dict[int, list[str]]:
+    """Адреса последних статей источника за год (свежие первыми): из них выводится шаблон адреса статей."""
+    if not source_ids:
+        return {}
+    rows = conn.execute(
+        """
+        SELECT source_id, url FROM (
+          SELECT source_id, url, row_number() OVER (PARTITION BY source_id ORDER BY collected_at DESC) AS position
+          FROM articles WHERE source_id = ANY(%s) AND NOT pending_deletion
+            AND collected_at >= now() - make_interval(days => %s)
+        ) recent WHERE position <= %s ORDER BY source_id, position
+        """,
+        (list(source_ids), BASELINE_DAYS, per_source),
+    ).fetchall()
+    history: dict[int, list[str]] = {}
+    for source_id, url in rows:
+        history.setdefault(int(source_id), []).append(url)
+    return history
+
+
+def control_candidates(conn, source_ids: list[int], *, min_age_days: int, max_age_days: int, min_chars: int,
+                       per_source: int = 20) -> dict[int, list[dict[str, Any]]]:
+    """Кандидаты в контрольные статьи: собранные возрастом от min_age до max_age дней, видимые, с заголовком и
+    текстом от min_chars (с отрезанным хвостом, как пришёл), свежие первыми. head: начало сохранённого текста."""
+    if not source_ids:
+        return {}
+    cur = conn.cursor(row_factory=dict_row)
+    cur.execute(
+        """
+        SELECT source_id, id, url, title, published_at, collected_at, full_text_status, left(raw_text, 600) AS head
+        FROM (
+          SELECT a.*, row_number() OVER (PARTITION BY source_id ORDER BY collected_at DESC) AS position
+          FROM articles a
+          WHERE source_id = ANY(%s) AND NOT pending_deletion AND coalesce(title, '') <> '' AND url <> ''
+            AND collected_at <= now() - make_interval(days => %s) AND collected_at >= now() - make_interval(days => %s)
+            AND length(coalesce(raw_text, '') || coalesce(text_tail, '')) >= %s
+        ) recent WHERE position <= %s ORDER BY source_id, position
+        """,
+        (list(source_ids), min_age_days, max_age_days, min_chars, per_source),
+    )
+    result: dict[int, list[dict[str, Any]]] = {}
+    for row in cur.fetchall():
+        result.setdefault(int(row["source_id"]), []).append(row)
+    return result
+
+
+def latest_texts(conn, source_ids: list[int], *, per_source: int = 6, days: int = 60,
+                 min_chars: int = 300) -> dict[int, list[str]]:
+    """Начала текстов последних статей источника за days дней: по ним видно одно начало у разных статей."""
+    if not source_ids:
+        return {}
+    rows = conn.execute(
+        """
+        SELECT source_id, head FROM (
+          SELECT source_id, left(raw_text, 600) AS head,
+                 row_number() OVER (PARTITION BY source_id ORDER BY collected_at DESC) AS position
+          FROM articles WHERE source_id = ANY(%s) AND NOT pending_deletion
+            AND collected_at >= now() - make_interval(days => %s) AND length(coalesce(raw_text, '')) >= %s
+        ) recent WHERE position <= %s ORDER BY source_id, position
+        """,
+        (list(source_ids), days, min_chars, per_source),
+    ).fetchall()
+    texts: dict[int, list[str]] = {}
+    for source_id, head in rows:
+        texts.setdefault(int(source_id), []).append(head or "")
+    return texts
+
+
+def nl_measurements(conn, since: datetime) -> dict[int, dict[str, Any]]:
+    """Последний замер сторожа, который воркер NL вернул в итоге задачи сбора (поле watch) с момента since, с номером
+    задачи (job): один замер судится один раз."""
+    rows = conn.execute(
+        """
+        SELECT DISTINCT ON ((payload_json->>'source_id')::bigint) (payload_json->>'source_id')::bigint,
+               result_json->'watch', id
+        FROM background_jobs
+        WHERE kind = 'scrape_source' AND status = 'ok' AND finished_at >= %s AND payload_json ? 'source_id'
+          AND result_json ? 'watch'
+        ORDER BY (payload_json->>'source_id')::bigint, finished_at DESC
+        """,
+        (since,),
+    ).fetchall()
+    return {int(source_id): {**watch, "job": int(job_id)}
+            for source_id, watch, job_id in rows if isinstance(watch, dict)}
+
+
+def reset_passports(conn, source_ids: list[int]) -> int:
+    """Снять паспорта источников (ручной сброс): следующая проверка выберет контрольные статьи и каркас заново."""
+    if not source_ids:
+        return 0
+    return conn.execute("DELETE FROM source_watch_passports WHERE source_id = ANY(%s)", (list(source_ids),)).rowcount

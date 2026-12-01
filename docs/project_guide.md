@@ -165,7 +165,8 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
 - Источники: `sources`, `source-health`, `source-quality`, `source-enable`, `source-add-rss`,
   `set-source-region`, `apply-source-overrides`, `source-audit`, `source-diagnose`, `source-probe`,
   `source-dump-listing`, `source-watch` (сторож вёрстки: шаг планировщика раз в сутки; `--now`, `--source-id`,
-  `--dry-run`: проверка без записи).
+  `--dry-run`: проверка без записи; `--rebaseline` с `--source-id`: паспорт источника заново, когда сайт сменился
+  нарочно, а разбор верен).
 - Суть и перевод ленты: `process`, `process-full`, `process-articles`, `enqueue-process`, `summarize`,
   `translate-titles`, `enqueue-translate`, `enqueue-resummarize`, `enqueue-title-edit`.
 - Агенты: `enqueue-otbor`, `enqueue-signal-summary`, `enqueue-signal-cards`, `enqueue-signal-scores`,

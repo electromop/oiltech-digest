@@ -25,7 +25,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from oiltech_digest.ingestion import dates
@@ -64,6 +64,8 @@ class ArticleFetch:
     title: str = ""
     text_chars: int | None = None
     detail: str = ""
+    # Скачанная страница: её каркас сверяет сторож вёрстки (source_watch_pages). Сбору не нужна, в сравнение не входит.
+    content: bytes | str | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
