@@ -94,7 +94,7 @@ export function WeekHistoryPanel({ summary, isAdmin, busy, onReturn }: {
             <li key={one.id}>
               Срез №{one.id} от {formatMoment(one.at)}: {SLICE_STATUS[one.status] ?? one.status}, разметок{" "}
               {one.markups}, предложений {one.proposals}, не вошло {one.rejected}
-              {one.note ? <span className="metaText"> · {one.note}</span> : null}
+              {one.note && one.status !== "done" ? <span className="metaText"> · {one.note}</span> : null}
             </li>
           ))}
         </ul>

@@ -187,7 +187,9 @@ def _result(entry: dict[str, Any]) -> str:
         return "; ".join(f"{one.get('label')}: {one.get('previous') or 'не определено'} → {one.get('shown')}"
                          for one in (entry.get("changes") or [])[:2])
     if entry["kind"] == RULE_PROPOSAL:
-        return str((entry.get("rule") or {}).get("text") or "")
+        text = str((entry.get("rule") or {}).get("text") or "")
+        # «Снять» показывает текст действующего правила: строка итога называет, что с ним будет.
+        return f"Снять правило: {text}" if entry.get("rule_kind") == "remove" else text
     return ""
 
 
