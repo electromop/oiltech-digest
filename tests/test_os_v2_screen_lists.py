@@ -38,3 +38,13 @@ def test_participant_edit_statuses_and_negative_reactions_of_the_journal_are_the
     assert dict(re.findall(r'(\w+): "([^"]+)"', statuses)) == participant_edits.STATUS_LABELS
     assert dict(re.findall(r'(\w+): "([^"]+)"', reactions)) == {
         kind: exchange_reactions.LABELS[kind] for kind in exchange_reactions.NEGATIVE}
+
+
+def test_rule_proposal_kinds_of_the_weekly_list_are_the_server_ones():
+    from oiltech_digest import feedback_journal, feedback_weekly_prompt
+
+    block = _block("feedbackJournal/RuleListPanels.tsx", "export const RULE_KIND_LABELS")
+
+    shown = {key: label.lower() for key, label in re.findall(r'(\w+): "([^"]+)"', block)}
+    assert shown == feedback_weekly_prompt.KINDS
+    assert tuple(shown) == feedback_journal.RULE_KIND_FILTER

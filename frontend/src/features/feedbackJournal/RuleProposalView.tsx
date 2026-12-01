@@ -1,14 +1,26 @@
-import type { JournalCheck, JournalCheckSample, JournalRule } from "../../api/feedbackJournal";
+import type { JournalCheck, JournalCheckSample, JournalEntry, JournalRule } from "../../api/feedbackJournal";
 
 // Правило эксперта и его автопроверка в строке журнала ОС (#190, спека #187): что предлагается какому агенту и шагу,
 // что уточняет или сводит, и что показала проверка на эталоне ОС: к эталону, от эталона, без изменений и совет; у
 // «Сути и перевода» «было / стало» рядом с текстом эксперта, у поиска сверка повторного поиска с ТОП-списком темы.
 
 const RULE_KINDS: Record<string, string> = {
-  new: "Новое правило",
-  refine: "Уточнение правила",
-  merge: "Сведение правил",
+  new: "Добавить правило",
+  refine: "Уточнить правило",
+  merge: "Свести правила",
+  remove: "Снять правило",
 };
+
+// «на 3 карточках, 4 отметках» (недельный список правил: на чём стоит предложение).
+function basisLine(cards: number, marks: number): string {
+  const word = (count: number, one: string, few: string, many: string) => {
+    const tail = count % 100;
+    if (tail >= 11 && tail <= 14) return many;
+    return count % 10 === 1 ? one : count % 10 >= 2 && count % 10 <= 4 ? few : many;
+  };
+  return `на ${cards} ${word(cards, "карточке", "карточках", "карточках")}, ${marks} ${word(marks, "отметке",
+    "отметках", "отметках")}`;
+}
 
 const VALUE_LABELS: Record<string, string> = {
   accept: "брать",
@@ -42,23 +54,37 @@ export function ruleWhere(rule: JournalRule): string {
     rule.topic ? `тема «${rule.topic}»` : null].filter(Boolean).join(" · ");
 }
 
-export function RuleSummary({ rule, ruleKind, replaced, proposed }: {
+export function RuleSummary({ rule, ruleKind, replaced, proposed, basis }: {
   rule: JournalRule;
   ruleKind?: string;
   replaced?: Array<JournalRule & { id: number }>;
   proposed?: JournalRule | null;
+  basis?: Pick<JournalEntry, "cards" | "marks" | "quotes" | "against">;
 }) {
   const where = ruleWhere(rule);
+  const removing = ruleKind === "remove";
   return (
     <div className="ruleSummary" aria-label="Правило">
-      <p className="metaText">{RULE_KINDS[ruleKind ?? "new"] ?? ruleKind} для агента {rule.agent_label}: {where}</p>
+      <p className="metaText">
+        {RULE_KINDS[ruleKind ?? "new"] ?? ruleKind} для агента {rule.agent_label}: {where}
+        {basis?.cards ? ` · ${basisLine(basis.cards, basis.marks ?? 0)}` : ""}
+      </p>
+      {removing ? <p className="metaText">Перестанет действовать:</p> : null}
       <p className="ruleText">{rule.text}</p>
       {proposed && proposed.text !== rule.text ? (
         <p className="metaText">Разбор ОС предлагал: {proposed.text}</p>
       ) : null}
-      {replaced?.length ? (
-        <ul className="journalLines" aria-label="Что уточняет или сводит">
-          {replaced.map((one) => <li key={one.id}>Правило №{one.id}: {one.text}</li>)}
+      {replaced?.length && !removing ? (
+        <ul className="journalLines" aria-label="Прежний текст">
+          {replaced.map((one) => <li key={one.id}>Было, правило №{one.id}: {one.text}</li>)}
+        </ul>
+      ) : null}
+      {removing && basis?.against?.length ? (
+        <p className="metaText">Противоречат отметки: {basis.against.map((one) => `№${one}`).join(", ")}</p>
+      ) : null}
+      {basis?.quotes?.length ? (
+        <ul className="journalLines" aria-label="Цитаты отметок">
+          {basis.quotes.map((quote) => <li key={quote}>«{quote}»</li>)}
         </ul>
       ) : null}
     </div>

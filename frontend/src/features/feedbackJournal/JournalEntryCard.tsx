@@ -100,9 +100,9 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [wording, setWording] = useState<Record<string, string>>({});
-  // Предложение правила (#190): новая формулировка и шаг отдельного подтверждения (мало данных, перевес «от эталона»).
-  const [ruleText, setRuleText] = useState("");
-  const [confirming, setConfirming] = useState<null | { decision: ProposalDecision; text?: string }>(null);
+  // Предложение правила: шаг отдельного подтверждения согласования (мало данных, перевес «от эталона»). Формулировку
+  // правила администратор не меняет (ОС v2): только «Согласовать» и «Отклонить».
+  const [confirming, setConfirming] = useState(false);
   const [askRollback, setAskRollback] = useState(false);
   const isRule = entry.kind === "rule_proposal";
   const isEdit = entry.kind === "participant_edit";
@@ -120,35 +120,28 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
     || entry.basis?.length || entry.reactions?.length || entry.changes?.length);
 
   function startEdit() {
-    if (isRule) setRuleText(entry.rule?.text ?? "");
-    else setWording(Object.fromEntries((entry.changes ?? []).map((change) => [change.field, change.shown ?? ""])));
+    setWording(Object.fromEntries((entry.changes ?? []).map((change) => [change.field, change.shown ?? ""])));
     setEditing(true);
   }
 
   function saveWording() {
-    if (isRule) {
-      decideRule("modify", ruleText);
-    } else {
-      onDecide(entry, "modify", Object.entries(wording).map(([field, value]) => ({ field, value })));
-    }
+    onDecide(entry, "modify", Object.entries(wording).map(([field, value]) => ({ field, value })));
     setEditing(false);
   }
 
-  // Согласование правила без готовой проверки, с «мало данных» или с перевесом «от эталона», и новая формулировка (её
-  // проверка не мерила): сначала отдельное подтверждение (сервер без него отказывает).
-  function decideRule(decision: ProposalDecision, text?: string) {
-    if (decision === "modify" || (decision === "approve" && reasons.length)) {
-      setConfirming({ decision, text });
+  // Согласование правила без готовой проверки, с «мало данных» или с перевесом «от эталона»: сначала отдельное
+  // подтверждение (сервер без него отказывает).
+  function approveRule() {
+    if (reasons.length) {
+      setConfirming(true);
       return;
     }
-    onDecide(entry, decision, [], text === undefined ? {} : { text });
+    onDecide(entry, "approve");
   }
 
   function confirm() {
-    if (!confirming) return;
-    onDecide(entry, confirming.decision, [], { ...(confirming.text === undefined ? {} : { text: confirming.text }),
-      confirm: true });
-    setConfirming(null);
+    onDecide(entry, "approve", [], { confirm: true });
+    setConfirming(false);
   }
 
   return (
@@ -175,8 +168,7 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
       {isEdit && touched.length ? (
         <p className="journalTouched" role="note">Поле уже менял администратор: {touched.join(", ")}</p>
       ) : null}
-      <Body entry={entry} editing={editing} wording={wording} onWording={setWording} ruleText={ruleText}
-        onRuleText={setRuleText} />
+      <Body entry={entry} editing={editing} wording={wording} onWording={setWording} />
       {hasDetails ? (
         <div className="journalDetails">
           <button type="button" className="ghostButton compactButton" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -199,13 +191,12 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
       ) : null}
       {confirming ? (
         <div className="documentAlert warn" role="alert">
-          Нужно отдельное подтверждение: {[...reasons, ...(confirming.decision === "modify"
-            ? ["новая формулировка не проходила автопроверку"] : [])].join("; ")}.
+          Нужно отдельное подтверждение: {reasons.join("; ")}.
           <div className="journalActions">
             <button type="button" className="primaryButton compactButton" disabled={busy} onClick={confirm}>
               Подтверждаю, согласовать
             </button>
-            <button type="button" className="ghostButton compactButton" onClick={() => setConfirming(null)}>Отмена</button>
+            <button type="button" className="ghostButton compactButton" onClick={() => setConfirming(false)}>Отмена</button>
           </div>
         </div>
       ) : null}
@@ -227,8 +218,10 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
         {entry.can_decide && !isEdit && !editing && !confirming ? (
           <>
             <button type="button" className="primaryButton compactButton" disabled={busy}
-              onClick={() => (isRule ? decideRule("approve") : onDecide(entry, "approve"))}>Согласовать</button>
-            <button type="button" className="ghostButton compactButton" disabled={busy} onClick={startEdit}>Изменить</button>
+              onClick={() => (isRule ? approveRule() : onDecide(entry, "approve"))}>Согласовать</button>
+            {isRule ? null : (
+              <button type="button" className="ghostButton compactButton" disabled={busy} onClick={startEdit}>Изменить</button>
+            )}
             <button type="button" className="ghostButton compactButton" disabled={busy}
               onClick={() => onDecide(entry, "dismiss")}>Отклонить</button>
           </>
@@ -304,28 +297,19 @@ export function RollbackConfirm({ preview, busy, onConfirm, onCancel }: {
   );
 }
 
-function Body({ entry, editing, wording, onWording, ruleText, onRuleText }: {
+function Body({ entry, editing, wording, onWording }: {
   entry: JournalEntry;
   editing: boolean;
   wording: Record<string, string>;
   onWording: (next: Record<string, string>) => void;
-  ruleText: string;
-  onRuleText: (next: string) => void;
 }) {
-  if (entry.kind === "rule_proposal" && editing) {
-    return (
-      <label className="field">
-        <span>Новая формулировка правила</span>
-        <textarea value={ruleText} rows={3} onChange={(event) => onRuleText(event.target.value)} />
-      </label>
-    );
-  }
   if (editing) return <Wording changes={entry.changes ?? []} wording={wording} onChange={onWording} />;
   if (entry.kind === "rule_proposal" && entry.rule) {
     return (
       <>
         {entry.seed ? <p className="metaText">{entry.seed}</p> : null}
-        <RuleSummary rule={entry.rule} ruleKind={entry.rule_kind} replaced={entry.replaced} proposed={entry.proposed_rule} />
+        <RuleSummary rule={entry.rule} ruleKind={entry.rule_kind} replaced={entry.replaced} proposed={entry.proposed_rule}
+          basis={entry} />
         <CheckSummary check={entry.check} />
       </>
     );

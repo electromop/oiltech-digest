@@ -104,7 +104,7 @@ const consumerRow: JournalEntry = {
 
 const overview: JournalOverview = {
   slices: [], running: false, next_slice_at: "2026-11-30T09:00:00+03:00", month_spend_usd: 0.42, ceiling_usd: 50,
-  warning: null, marks_warning: null, can_collect: false, can_configure: true,
+  warning: null, marks_warning: null, markups_waiting: 0, rule_list: null,
 };
 
 const fetchMock = vi.fn();
@@ -119,7 +119,10 @@ function serveJournal(tabs: Tabs, extra: Partial<JournalOverview> = {}, rules = 
     if (url.startsWith("/api/feedback-journal/rules")) {
       return Promise.resolve(json({ agents: [], limit: 20, can_rollback: true }));
     }
-    if (url.startsWith("/api/feedback-journal/settings")) return Promise.resolve(json({ values: {}, fields: [], can_edit: true }));
+    if (url.startsWith("/api/feedback-journal/week")) {
+      return Promise.resolve(json({ week: null, slices: [], decisions: { approved: 0, dismissed: 0, carried: 0 },
+        meanings: [] }));
+    }
     if (url.includes("/undo")) {
       return Promise.resolve(json({ status: "undone", undone: 1, failed: null,
         consequence: "Карточки разделены, «Дедуп» запомнил, что это разные события" }));
