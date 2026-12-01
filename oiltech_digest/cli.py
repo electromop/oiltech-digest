@@ -3396,7 +3396,7 @@ def build_parser() -> argparse.ArgumentParser:
              "stdout",
     )
     p_weekly_pack.add_argument("--since", default="2026-11-13", help="отметки администратора с дня (МСК)")
-    p_weekly_pack.add_argument("--slices", default="3,4", help="срезы эталонных предложений через запятую")
+    p_weekly_pack.add_argument("--slices", required=True, help="срезы эталонных предложений через запятую")
     p_weekly_pack.add_argument("--meanings", default=None, help="файл JSON «номер предложения: смысл»")
     p_weekly_pack.set_defaults(func=cmd_feedback_weekly_exam_pack)
 

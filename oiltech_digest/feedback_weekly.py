@@ -29,7 +29,6 @@ KIND = "feedback_weekly"
 STAGE = KIND
 PROMPT_VERSION = "2026-11-30.1"
 AUTHOR = "Недельное сведение"
-WINDOW_DAYS = 30
 _MARKS_LIMIT = 400
 _TEXT_CHARS = 600
 
@@ -61,15 +60,23 @@ def build(job_payload: dict[str, Any]) -> dict[str, Any]:
     """Вход сведения по окну среза задачи."""
     window_from, until = _moment(job_payload["window_from"]), _moment(job_payload["window_to"])
     settings = feedback_settings.current()
+    days = int(settings["similar_window_days"])
+    rows = [(row, [{key: error.get(key) for key in ("agent", "step", "category", "what", "how", "event_ids", "quote")}
+                   for error in row["errors"] or [] if not error.get("only_this_card")])
+            for row in feedback_markup_store.marked_between(until - timedelta(days=days), until)]
+    cited = sorted({int(n) for _row, errors in rows for error in errors for n in error["event_ids"] or []})
+    marks = _marks(cited[-_MARKS_LIMIT:], window_from)
+    fresh = {mark["id"] for mark in marks if mark["new"]}
     markups = []
-    for row in feedback_markup_store.marked_between(until - timedelta(days=WINDOW_DAYS), until):
-        errors = [{key: error.get(key) for key in ("agent", "step", "category", "what", "how", "event_ids", "quote")}
-                  for error in row["errors"] or [] if not error.get("only_this_card")]
+    for row, errors in rows:
+        for error in errors:
+            # Ошибка новая, если на ней стоит отметка с прошлого среза: новая отметка на карточке переписывает
+            # разметку целиком, и время разметки старую ошибку новой не делает.
+            error["new"] = any(int(n) in fresh for n in error["event_ids"] or [])
         if errors:
             markups.append({"signal_id": int(row["signal_id"]), "title": row["card_title"],
                             "category": expert_rules.CATEGORIES.get(row["signal_category"] or "", ""),
-                            "new": row["marked_at"] > window_from, "errors": errors})
-    cited = sorted({int(n) for markup in markups for error in markup["errors"] for n in error["event_ids"] or []})
+                            "new": any(error["new"] for error in errors), "errors": errors})
     current = expert_rules_store.current_sets()
     return {
         "prompt_version": PROMPT_VERSION, "limit": expert_rules.LIMIT, "topics": feedback_rules.topics(),
@@ -81,7 +88,7 @@ def build(job_payload: dict[str, Any]) -> dict[str, Any]:
         "rejected": [{"id": int(one["id"]), "agent": one["agent"], "step": one["step"], "text": one["text"],
                       "kind": one["rule_kind"] or "new"} for one in rejected_meanings_store.active()],
         "pending": [_pending(row) for row in _pending_proposals()],
-        "markups": markups, "marks": _marks(cited[-_MARKS_LIMIT:]),
+        "markups": markups, "marks": marks,
     }
 
 
@@ -101,8 +108,8 @@ def _pending_proposals() -> list[dict[str, Any]]:
         ).fetchall()
 
 
-def _marks(event_ids: list[int]) -> list[dict[str, Any]]:
-    """Отметки разметок без имён авторов: роль, день, тексты (из них цитата)."""
+def _marks(event_ids: list[int], window_from: datetime) -> list[dict[str, Any]]:
+    """Отметки разметок без имён авторов: роль, день, тексты (из них цитата), новая ли (с прошлого среза)."""
     from oiltech_digest import feedback_describe
     from oiltech_digest.feedback_review_rules import VERDICT_RU
 
@@ -115,7 +122,7 @@ def _marks(event_ids: list[int]) -> list[dict[str, Any]]:
         undone = mark.get("correction_undone_at") is not None
         found.append({"id": event_id, "signal_id": int(mark["signal_id"]),
                       "role": feedback_describe.role_label(mark.get("role"), without="автор материала"),
-                      "day": feedback_describe.day(mark["created_at"]),
+                      "day": feedback_describe.day(mark["created_at"]), "new": mark["created_at"] > window_from,
                       "verdict": VERDICT_RU.get(mark.get("verdict") or "", ""), "reason": _cut(mark.get("reason")),
                       "comment": _cut(mark.get("comment")),
                       "title": "" if undone else _cut(mark.get("corrected_title")),

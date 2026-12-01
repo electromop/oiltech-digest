@@ -88,11 +88,16 @@ def _proposal(one: dict[str, Any], item: dict[str, Any], current: dict[str, dict
     markups = {int(markup["signal_id"]): markup for markup in item.get("markups") or []}
     marks = {int(mark["id"]): mark for mark in item.get("marks") or []}
     if kind == "remove":
+        # Противоречат правилу отметки, на которых стоит ошибка того же агента и шага.
+        same = [error for markup in markups.values() for error in markup.get("errors") or []
+                if error["agent"] == rule["agent"] and error["step"] == rule["step"]]
+        allowed = {int(e) for error in same for e in error.get("event_ids") or []}
         against = sorted({int(n) for n in one.get("against") or [] if isinstance(n, int)})
-        if not against or any(n not in marks for n in against):
+        if not against or any(n not in allowed or n not in marks for n in against):
             raise expert_rules.RuleProblem("снять можно только с номерами отметок, которые правилу противоречат")
         signals = sorted({int(marks[n]["signal_id"]) for n in against})
-        cited, errors = against, []
+        cited = against
+        errors = [error for error in same if set(error.get("event_ids") or []) & set(against)]
     else:
         against = []
         signals = sorted({int(n) for n in one.get("signals") or [] if isinstance(n, int)})
@@ -109,8 +114,8 @@ def _proposal(one: dict[str, Any], item: dict[str, Any], current: dict[str, dict
         item.get("threshold") or 3)
     if len(signals) < threshold:
         raise expert_rules.RuleProblem(f"разных карточек {len(signals)}, нужно не меньше {threshold}")
-    if not any(markups.get(n, {}).get("new") for n in signals):
-        raise expert_rules.RuleProblem("ни одной новой разметки с прошлого среза")
+    if not any(error.get("new") for error in errors):
+        raise expert_rules.RuleProblem("ни одной новой отметки с этой ошибкой с прошлого среза")
     quote = " ".join(str(one.get("quote") or "").split())[:500]
     if not feedback_markup.quoted(quote, [_text(marks[n]) for n in cited if n in marks]):
         raise expert_rules.RuleProblem("цитаты нет в тексте отметок")

@@ -28,7 +28,6 @@ PROMPT_VERSION = "2026-11-30.1"
 _OUTPUT_TOKENS = 2500
 _TEXT_CHARS = 4000
 _MARK_CHARS = 2000
-_WINDOW_DAYS = 30
 _QUOTE_MIN = 4
 _TASK = """Ты агент ОС платформы мониторинга нефтесервиса. Эксперты оставляют на карточке сигнала отметки обратной связи.
 В отметках администратора в «Рекомендациях AI-агенту» бывают правки атрибутов этой карточки, написанные словами:
@@ -87,7 +86,8 @@ def _item(signal_id: int) -> dict[str, Any] | None:
         return None
     # Часы базы, а не приложения: свежая отметка записана по ним и иначе выпала бы из окна.
     now = feedback_store.db_now()
-    marks = feedback_store.signal_marks([signal_id], now - timedelta(days=_WINDOW_DAYS), now).get(signal_id) or []
+    marks = feedback_store.signal_marks([signal_id], now - timedelta(days=feedback_markup.window_days()), now).get(
+        signal_id) or []
     applied = [change for action in actions for change in (action["details"] or {}).get("changes") or []]
     item = _card_item(signal_id, marks, wanted, applied)
     return None if item is None else {**item, **feedback_markup.item_part(signal_id, marks, now)}

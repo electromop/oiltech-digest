@@ -1,8 +1,8 @@
-"""HTTP API журнала ОС (#189, спека #187; ОС v2): вкладка «Обратная связь».
+"""HTTP API журнала ОС: вкладка «Обратная связь».
 
 Чтение журнала и состояния среза: любая допущенная учётка (если настройка «кто видит вкладку» не закрыла её
 участникам). Решения по предложениям, отмена, закрытие задачи выборки и возврат отклонённого смысла: только
-администратор (ADR 0004, поправка 12.11), остальным 403. Настроек контура и «собрать сейчас» в API нет: настройки
+администратор, остальным 403. Настроек контура и «собрать сейчас» в API нет: настройки
 меняет команда на сервере, срез идёт по расписанию. Роутер подключает api.py.
 """
 
@@ -154,7 +154,7 @@ class RollbackConfirm(BaseModel):
 @router.post("/api/feedback-journal/proposals/{proposal_id}/rollback")
 def feedback_journal_rollback(proposal_id: int, payload: RollbackConfirm | None = None,
                               user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    """Откат версии набора правил, которую выпустило согласование предложения: действует прежняя (#190). Только с
+    """Откат версии набора правил, которую выпустило согласование предложения: действует прежняя. Только с
     подтверждением: экран называет версию и правила, которые перестанут действовать."""
     if payload is None or not payload.confirm:
         raise HTTPException(status_code=409, detail="Откат нужно подтвердить: правила этой версии перестанут "
@@ -165,14 +165,14 @@ def feedback_journal_rollback(proposal_id: int, payload: RollbackConfirm | None 
 
 @router.post("/api/feedback-journal/proposals/{proposal_id}/check")
 def feedback_journal_recheck(proposal_id: int, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    """Автопроверка предложения правила заново: после сбоя, отсрочки или смены инструкции (#190)."""
+    """Автопроверка предложения правила заново: после сбоя, отсрочки или смены инструкции."""
     with _refusals():
         return rule_check.recheck(proposal_id)
 
 
 @router.get("/api/feedback-journal/rules")
 def feedback_journal_rules(user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
-    """Правила эксперта по агентам: действующая версия набора и её правила, прежние версии (#190)."""
+    """Правила эксперта по агентам: действующая версия набора и её правила, прежние версии."""
     return {**feedback_rules.overview(), "can_rollback": _is_admin(user)}
 
 

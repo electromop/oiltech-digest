@@ -1,8 +1,7 @@
 """Проверка уровня рассуждения агента ОС на эталоне (ОС v2, недельный список правил агентов).
 
-Эталон: предложения правил прежних срезов с известными пересказами (по умолчанию срезы 23.11, 18 предложений,
-сводятся к 10 смыслам) и отметки с даты (администратора с 13.11). Два шага, как у прежних проверок: база на ядре,
-ключ модели там, где идёт прогон.
+Эталон: предложения правил названных прежних срезов с известными пересказами и отметки администратора с даты. Два шага,
+как у прежних проверок: база на ядре, ключ модели там, где идёт прогон.
 1. pack (ядро, только чтение): отметки по карточкам без имён авторов (роль), карточка и публикация, как их видит агент
    ОС; эталонные предложения (агент, шаг, текст, отметки основания, смысл: группа пересказов из файла владельца или
    своя у каждого).
@@ -182,14 +181,21 @@ def _weekly_item(pack: dict[str, Any], markups: dict[int, list[dict[str, Any]]])
         "agents": [{"agent": agent, "label": spec.label, "steps": spec.steps, "rules": []}
                    for agent, spec in expert_rules.AGENTS.items()],
         "rejected": [], "pending": [],
-        "markups": [{"signal_id": signal_id, "title": "", "category": "", "new": True, "errors": errors}
+        "markups": [{"signal_id": signal_id, "title": "", "category": "", "new": True,
+                     "errors": [{**error, "new": True} for error in errors]}
                     for signal_id, errors in markups.items() if errors],
-        "marks": [{"id": n, "signal_id": int(marks[n]["signal_id"]),
-                   "role": feedback_describe.role_label("admin", without="автор материала"), "day": "",
-                   "verdict": VERDICT_RU.get(marks[n].get("verdict") or "", ""), "reason": marks[n].get("reason") or "",
-                   "comment": marks[n].get("comment") or "", "title": marks[n].get("corrected_title") or "",
-                   "summary": marks[n].get("corrected_thesis") or ""} for n in cited if n in marks],
+        "marks": [_mark(marks[n], VERDICT_RU, feedback_describe) for n in cited if n in marks],
     }
+
+
+def _mark(mark: dict[str, Any], verdicts: dict[str, str], describe: Any) -> dict[str, Any]:
+    """Отметка эталона во входе сведения, как у ядра: отменённая правка текста в цитату не идёт."""
+    undone = mark.get("correction_undone_at") is not None
+    return {"id": int(mark["id"]), "signal_id": int(mark["signal_id"]), "new": True,
+            "role": describe.role_label("admin", without="автор материала"), "day": "",
+            "verdict": verdicts.get(mark.get("verdict") or "", ""), "reason": mark.get("reason") or "",
+            "comment": mark.get("comment") or "", "title": "" if undone else mark.get("corrected_title") or "",
+            "summary": "" if undone else mark.get("corrected_thesis") or ""}
 
 
 def _check(pack: dict[str, Any], model: str, levels: tuple[str, ...]) -> None:
