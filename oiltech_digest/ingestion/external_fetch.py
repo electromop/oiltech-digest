@@ -19,7 +19,7 @@ def build_scrape_source_payload(source_id: int, payload: dict[str, Any]) -> dict
     source = repository.get_source(source_id)
     if source is None:
         raise ValueError("Source not found")
-    return {
+    worker_payload = {
         "kind": "scrape_source",
         "source": _jsonable_dict(source),
         "max_age_days": payload.get("max_age_days"),
@@ -27,6 +27,21 @@ def build_scrape_source_payload(source_id: int, payload: dict[str, Any]) -> dict
         "known_urls": repository.recent_article_urls_for_site(source.get("listing_url") or source.get("url")),
         "prefilter_tag_keywords": _prefilter_tag_keywords(),
     }
+    watch = _watch_plan(source)
+    return {**worker_payload, "watch": watch} if watch else worker_payload
+
+
+def _watch_plan(source: dict[str, Any]) -> dict[str, Any] | None:
+    """План проверки сторожа вёрстки раз в сутки (source_watch_passport.nl_plan). Совместимая добавка: сборка NL без
+    второго шага поле пропускает. Сбой плана задачу сбора не роняет: проверка подождёт до завтра."""
+    from oiltech_digest import source_watch_passport
+
+    try:
+        return source_watch_passport.nl_plan(source)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("external_fetch: план сторожа для источника %s не собран: %s", source.get("id"),
+                       type(exc).__name__)
+        return None
 
 
 def _prefilter_tag_keywords() -> dict[str, list[str]]:
@@ -37,9 +52,29 @@ def _prefilter_tag_keywords() -> dict[str, list[str]]:
 def process_payload(payload: dict[str, Any], heartbeat=None) -> dict[str, Any]:
     keywords = payload.get("prefilter_tag_keywords")
     if keywords is None:  # ядро старее воркера: работаем как раньше
-        return _process_source(payload, heartbeat=heartbeat)
-    with relevance_filter.use_tag_keywords(keywords.get("positive") or [], keywords.get("negative") or []):
-        return _process_source(payload, heartbeat=heartbeat)
+        result = _process_source(payload, heartbeat=heartbeat)
+    else:
+        with relevance_filter.use_tag_keywords(keywords.get("positive") or [], keywords.get("negative") or []):
+            result = _process_source(payload, heartbeat=heartbeat)
+    plan = payload.get("watch")
+    return {**result, "watch": _watch_measure(payload["source"], plan, heartbeat)} if plan else result
+
+
+def _watch_measure(source: dict[str, Any], plan: dict[str, Any], heartbeat=None) -> dict[str, Any]:
+    """Замер сторожа вёрстки отсюда, из сети NL, после сбора (source_watch_pages): судит по нему ядро. Сбой замера
+    сбор не трогает: статьи уже в итоге. Отозванную аренду и остановку воркера (LeaseLost, StopRequested из биения)
+    замер не глотает: задачу обрывают, как и сам сбор."""
+    from oiltech_digest import source_watch_pages
+    from oiltech_digest.processing.external_ai import LeaseLost
+
+    try:
+        return source_watch_pages.measure(source, plan, heartbeat=heartbeat)
+    except LeaseLost:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("external_fetch: замер сторожа для источника %s упал: %s", source.get("id"),
+                       type(exc).__name__)
+        return {"error": type(exc).__name__}
 
 
 def _process_source(payload: dict[str, Any], heartbeat=None) -> dict[str, Any]:

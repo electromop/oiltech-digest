@@ -15,6 +15,11 @@
   молчит сам, это не поломка. Чего правило не видит: на NL лента из давно собранных пунктов меню (дат итог задачи не
   несёт); это ловит разовый проход источников.
 
+Второй шаг (source_watch_passport, source_watch_pages): контрольные статьи источника извлекаются заново тем же путём
+и сверяются с эталоном, опора без селекторов ищет на странице ленты свежие статьи мимо способа сбора, каркас ленты и
+статей сверяется с прежним, а по базе видно одно начало текста у разных статей. У источников NL замер делает воркер в
+задаче сбора, судит ядро.
+
 Вердикт и причина пишутся в source_watch_checks и видны на экране «Источники». Смена вердикта, которую подтвердили две
 проверки подряд (разовый сбой сети не тревожит), уходит строкой ТРЕВОГА в журнал планировщика, а при
 SOURCE_WATCH_NOTIFY_ENABLED и сообщением админам через полосу уведомлений NL (вид задачи source_watch_notify).
@@ -23,6 +28,7 @@ SOURCE_WATCH_NOTIFY_ENABLED и сообщением админам через п
 from __future__ import annotations
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta, timezone
 import logging
@@ -30,9 +36,11 @@ import math
 import os
 from typing import Any
 
-from oiltech_digest import config, feed_window, lanes
+from oiltech_digest import config, feed_window, lanes, source_watch_pages
+from oiltech_digest import source_watch_passport as passport
 from oiltech_digest.db import connection, source_watch_store
 from oiltech_digest.ingestion import normalize, rss_parser, source_diagnostics
+from oiltech_digest.source_watch_passport import ARTICLE_DRIFT, FEED_MISSES, LAYOUT_CHANGED, SAME_TEXT, Finding
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +56,20 @@ NOTIFY_ENABLED = os.environ.get("SOURCE_WATCH_NOTIFY_ENABLED", "0").strip().lowe
 OK, SILENT, FEED_FAILED, FEED_EMPTY, FEED_FROZEN = "ok", "silent", "feed_failed", "feed_empty", "feed_frozen"
 # Сама проверка упала (исключение): не тревога и не «снова работает», такие проверки смену вердикта не объявляют.
 UNKNOWN = "unknown"
-VERDICTS = (FEED_FAILED, FEED_EMPTY, FEED_FROZEN, SILENT, UNKNOWN, OK)
+# Порядок тяжести: из вердиктов первого и второго шага в проверку идёт самый тяжёлый, остальные в причину.
+VERDICTS = (FEED_FAILED, FEED_EMPTY, ARTICLE_DRIFT, SAME_TEXT, FEED_MISSES, FEED_FROZEN, SILENT, LAYOUT_CHANGED,
+            UNKNOWN, OK)
 LABELS = {OK: "работает", SILENT: "молчит дольше обычного", FEED_FAILED: "лента не открывается",
-          FEED_EMPTY: "лента без статей", FEED_FROZEN: "лента застыла", UNKNOWN: "проверить не удалось"}
+          FEED_EMPTY: "лента без статей", FEED_FROZEN: "лента застыла", UNKNOWN: "проверить не удалось",
+          ARTICLE_DRIFT: "статьи извлекаются иначе", SAME_TEXT: "один текст у разных статей",
+          FEED_MISSES: "лента пропускает статьи", LAYOUT_CHANGED: "сменилась вёрстка"}
+# Путь сломан или проверка упала: второй шаг не нужен, вердикт уже есть.
+_NO_SECOND_STEP = (FEED_FAILED, FEED_EMPTY, UNKNOWN)
+# Страницы второго шага у листинга и RSS замеряются в столько потоков, пока браузер рисует свои по одной (как сбор,
+# parse_all): сухой прогон 30.11 шёл 16 минут подряд, из них 8 без браузера. Telegram по одному: t.me с ядра рвёт
+# соединения, а после трёх отказов сбор ставит сайту паузу, и разом в потоках не открылся бы ни один пост.
+MEASURE_WORKERS = 4
+_ONE_BY_ONE = ("playwright", "telegram")
 
 # Порог молчания не короче недели (как «Требует внимания» на экране) и не короче двух 90-х процентилей промежутка
 # между выходами источника за год. Меньше пяти промежутков: истории мало, берутся две недели (сухой прогон 27.11:
@@ -188,6 +207,20 @@ def judge(feed: FeedCheck, baseline: dict[str, Any] | None, source: dict[str, An
     return OK, feed.reason
 
 
+def combine(verdict: str, reason: str, findings: list[Finding]) -> tuple[str, str]:
+    """Вердикт первого шага и находки второго: самый тяжёлый, его причина, остальные вердикты словами в конце."""
+    if not findings:
+        return verdict, reason
+    items = [Finding(verdict, reason), *findings]
+    main = min(items, key=lambda item: VERDICTS.index(item.verdict))
+    extra = []
+    for item in sorted(items, key=lambda item: VERDICTS.index(item.verdict)):
+        if item.verdict not in (main.verdict, OK, UNKNOWN) and LABELS[item.verdict] not in extra:
+            extra.append(LABELS[item.verdict])
+    text = main.reason + (f"; ещё: {', '.join(extra)}" if extra else "")
+    return main.verdict, text.removeprefix("; ")
+
+
 def path_of(source: dict[str, Any]) -> str:
     return "NL" if rss_parser.collected_externally(source) else "ядро"
 
@@ -199,11 +232,80 @@ def check_feed(source: dict[str, Any], nl_jobs: list[dict[str, Any]]) -> tuple[s
 
 
 def verdict_row(source: dict[str, Any], path: str, feed: FeedCheck, baseline: dict[str, Any] | None, now: datetime,
-                known_keys: set[str]) -> dict[str, Any]:
+                known_keys: set[str], findings: list[Finding] | None = None,
+                second_step: dict[str, Any] | None = None) -> dict[str, Any]:
     top_known = bool(feed.top_url) and normalize.url_key(feed.top_url) in known_keys
-    verdict, reason = judge(feed, baseline, source, now, top_known=top_known)
+    verdict, reason = combine(*judge(feed, baseline, source, now, top_known=top_known), findings or [])
     return {"source_id": int(source["id"]), "name": source.get("name") or "", "verdict": verdict, "reason": reason,
-            "path": path, "details": {**feed.details, **({"top_url": feed.top_url} if feed.top_url else {})}}
+            "path": path, "details": {**feed.details, **({"top_url": feed.top_url} if feed.top_url else {}),
+                                      **({"second_step": second_step} if second_step else {})}}
+
+
+def second_step_inputs(conn, sources: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
+    """Всё, что второму шагу нужно из базы, одним заходом до сети: паспорта, адреса статей для шаблона, кандидаты в
+    контрольные, начала последних текстов, замеры NL за сутки."""
+    ids = [int(source["id"]) for source in sources if passport.applies(source)]
+    return {
+        "passports": source_watch_store.passports(conn, ids),
+        "history": source_watch_store.article_history(conn, ids),
+        "candidates": passport.load_candidates(conn, sources),
+        "texts": source_watch_store.latest_texts(conn, ids, per_source=passport.LATEST_TEXTS),
+        "nl": source_watch_store.nl_measurements(conn, since=now - NL_WINDOW),
+    }
+
+
+def second_step_applies(source: dict[str, Any], feed: FeedCheck) -> bool:
+    """Второй шаг нужен, когда путь сбора живой (или его здесь не проверить) и у источника есть страницы статей."""
+    return passport.applies(source) and feed.verdict not in _NO_SECOND_STEP
+
+
+def second_step_measure(source: dict[str, Any], path: str, feed: FeedCheck,
+                        inputs: dict[str, Any]) -> dict[str, Any] | None:
+    """Замер страниц второго шага: на ядре сейчас, у источника NL: что прислал воркер в задаче сбора за сутки."""
+    if not second_step_applies(source, feed):
+        return None
+    source_id = int(source["id"])
+    if path == "NL":
+        return inputs["nl"].get(source_id)
+    try:
+        plan = passport.plan(source, inputs["passports"].get(source_id), inputs["candidates"].get(source_id, []))
+        return source_watch_pages.measure(source, plan)
+    except Exception as exc:  # второй шаг одного источника не роняет проход: вердикт остаётся по первому
+        logger.warning("source-watch: замер второго шага у источника %s упал: %s", source_id, type(exc).__name__)
+        return None
+
+
+def measure_all(feeds: list[tuple[dict[str, Any], str, FeedCheck]],
+                inputs: dict[str, Any]) -> dict[int, dict[str, Any] | None]:
+    """Замеры второго шага по всем источникам: листинг и RSS в MEASURE_WORKERS потоков, браузерные (Chromium по
+    одному на сервере с 2 ГБ памяти) и Telegram по одному в этом потоке."""
+    browser = [item for item in feeds if (item[0].get("parse_strategy") or "") in _ONE_BY_ONE]
+    others = [item for item in feeds if (item[0].get("parse_strategy") or "") not in _ONE_BY_ONE]
+    measured: dict[int, dict[str, Any] | None] = {}
+    with ThreadPoolExecutor(max_workers=MEASURE_WORKERS) as pool:
+        futures = {int(source["id"]): pool.submit(second_step_measure, source, path, feed, inputs)
+                   for source, path, feed in others}
+        for source, path, feed in browser:
+            measured[int(source["id"])] = second_step_measure(source, path, feed, inputs)
+        measured.update({source_id: future.result() for source_id, future in futures.items()})
+    return measured
+
+
+def second_step(source: dict[str, Any], feed: FeedCheck, measurement: dict[str, Any] | None, inputs: dict[str, Any],
+                known_keys: set[str], now: datetime) -> passport.Judgement:
+    """Суд второго шага: находки, новый паспорт (None: паспорт не меняется) и подробности для строки проверки."""
+    if not second_step_applies(source, feed):
+        return passport.Judgement([], None, {})
+    source_id = int(source["id"])
+    try:
+        judgement = passport.judge(
+            source, inputs["passports"].get(source_id), measurement, now=now,
+            history=inputs["history"].get(source_id, []), known_keys=known_keys,
+            texts=inputs["texts"].get(source_id, []), candidates=inputs["candidates"].get(source_id, []))
+    except Exception as exc:  # суд второго шага упал: вердикт по первому шагу, паспорт прежний
+        logger.warning("source-watch: второй шаг у источника %s упал: %s", source_id, type(exc).__name__)
+        return passport.Judgement([], None, {"error": type(exc).__name__})
+    return judgement._replace(passport=judgement.passport if measurement else None)
 
 
 def due(last_check: datetime | None, now: datetime) -> bool:
@@ -293,25 +395,38 @@ def run(*, now: datetime | None = None, force: bool = False, source_ids: list[in
         sources = source_watch_store.watched_sources(conn, source_ids)
         baseline = source_watch_store.silence_baseline(conn)
         nl_jobs = source_watch_store.nl_job_stats(conn, since=now - NL_WINDOW)
-    # Сеть: вне транзакции базы.
+        inputs = second_step_inputs(conn, sources, now)
+    # Сеть: вне транзакции базы. Сперва путь сбора (первый шаг), затем страницы второго шага там, где путь живой.
     feeds = [(source, *check_feed(source, nl_jobs.get(int(source["id"]), []))) for source in sources]
+    measured = measure_all(feeds, inputs)
     with connection.get_connection() as conn:
         known_keys = source_watch_store.collected_url_keys(
-            conn, [normalize.url_key(feed.top_url) for _, _, feed in feeds if feed.top_url])
-    checks = [verdict_row(source, path, feed, baseline.get(int(source["id"])), now, known_keys)
-              for source, path, feed in feeds]
+            conn, [normalize.url_key(feed.top_url) for _, _, feed in feeds if feed.top_url]
+            + [key for measurement in measured.values() for key in passport.measured_keys(measurement)])
+    checks, passports = [], []
+    for source, path, feed in feeds:
+        source_id = int(source["id"])
+        judgement = second_step(source, feed, measured.get(source_id), inputs, known_keys, now)
+        checks.append(verdict_row(source, path, feed, baseline.get(source_id), now, known_keys, judgement.findings,
+                                  judgement.details or None))
+        if judgement.passport is not None:
+            passports.append(judgement.passport)
     if dry_run:
         return RunResult(checks, [])
     with connection.get_connection() as conn:
         check_ids = source_watch_store.record(conn, checks, now, partial=bool(source_ids))
+        source_watch_store.save_passports(conn, passports)
         history = source_watch_store.verdict_history(conn, [c["source_id"] for c in checks])
         changes = confirmed_changes(checks, check_ids, history)
+        # Подтверждённая смена вёрстки, после которой новый каркас стал эталоном, не «снова работает»: ничего не
+        # ломалось, сообщение о ней уже ушло.
+        loud = [change for change in changes if not (change.before == LAYOUT_CHANGED and change.after == OK)]
         # Задача отправки до фиксации: упала постановка, не записан и проход, и следующий цикл повторит его целиком,
         # а не потеряет тревогу.
-        job = notify(changes, now)
+        job = notify(loud, now)
         source_watch_store.mark_notified(conn, [c.check_id for c in changes])
         conn.commit()
-    return RunResult(checks, changes, job)
+    return RunResult(checks, loud, job)
 
 
 def send_notification(payload: dict[str, Any], heartbeat=None) -> dict[str, Any]:

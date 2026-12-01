@@ -56,8 +56,19 @@ export type SourceHealth = {
   watch_reason?: string | null;
   watch_checked_at?: string | null;
 };
-// unknown: сама проверка упала; не тревога и на экране не показывается.
-export type SourceWatchVerdict = "ok" | "silent" | "feed_failed" | "feed_empty" | "feed_frozen" | "unknown";
+// unknown: сама проверка упала; не тревога и на экране не показывается. article_drift, same_text, feed_misses и
+// layout_changed: второй шаг сторожа (контрольные статьи, один текст у разных статей, опора без селекторов, каркас).
+export type SourceWatchVerdict =
+  | "ok"
+  | "silent"
+  | "feed_failed"
+  | "feed_empty"
+  | "feed_frozen"
+  | "article_drift"
+  | "same_text"
+  | "feed_misses"
+  | "layout_changed"
+  | "unknown";
 export type SignalEvidence = {
   id: number;
   signal_id: number;

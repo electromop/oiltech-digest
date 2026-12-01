@@ -237,7 +237,7 @@ def fetch_article(candidate: CandidateLink, source: dict) -> ArticleFetch:
     title, published_at, raw_text = parse_article_page(content, candidate.title, url=candidate.url,
                                                        fallback_date=candidate.published_at)
     if not title or len(raw_text) < MIN_ARTICLE_TEXT_CHARS:
-        return ArticleFetch(None, verdicts.TOO_SHORT, title, len(raw_text))
+        return ArticleFetch(None, verdicts.TOO_SHORT, title, len(raw_text), content=content)
     return ArticleFetch({
         "source_id": source["id"],
         "title": title[:500],
@@ -247,7 +247,7 @@ def fetch_article(candidate: CandidateLink, source: dict) -> ArticleFetch:
         "text_truncated": normalize.is_truncated(raw_text),
         "language": _guess_language(source),
         "content_hash": normalize.compute_content_hash(title, candidate.url),
-    }, None, title, len(raw_text))
+    }, None, title, len(raw_text), content=content)
 
 
 def fetch_article_candidate(candidate: CandidateLink, source: dict) -> dict | None:

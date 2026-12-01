@@ -363,6 +363,9 @@ def test_watch_run_records_alarms_and_shows_them_on_the_sources_screen(isolated_
 
 def test_quiet_site_with_known_newest_item_gives_no_alarm(isolated_db, monkeypatch):
     """Сквозь базу: источник молчит 40 дней, лента открывается, её свежайшая статья у нас есть: тревоги нет."""
+    from oiltech_digest import source_watch_pages
+
+    monkeypatch.setattr(source_watch_pages, "measure", lambda source, plan, heartbeat=None: None)  # без сети
     now = datetime.now(timezone.utc)
     with connection.get_connection() as conn:
         source_id = _source(conn, "quiet", parse_strategy="request", listing_url="https://quiet.example/news")
