@@ -4,13 +4,14 @@
 как у прежних проверок: база на ядре, ключ модели там, где идёт прогон.
 1. pack (ядро, только чтение): отметки по карточкам без имён авторов (роль), карточка и публикация, как их видит агент
    ОС; эталонные предложения (агент, шаг, текст, отметки основания, смысл: группа пересказов из файла владельца или
-   своя у каждого). Модели как на проде: разметка на модели агента ОС, сведение на модели недельного сведения; уровень
-   рассуждения меряется у обоих вызовов вместе.
-2. run (где есть модель): по умолчанию сухой прогон: вызовы и цена по уровням до запуска; с run: по каждому уровню
-   разметка каждой карточки и одно недельное сведение теми же функциями, что у воркера, и те же проверки кодом, что у
-   ядра. Счёт: сколько смыслов эталона нашлось (предложение относится к смыслу по общим отметкам основания), сколько
-   пересказов (второе предложение того же смысла), сколько предложений без эталона, цена. Совет: самый низкий уровень с
-   наибольшим «смыслы минус пересказы».
+   своя у каждого).
+2. run (где есть модель): по умолчанию сухой прогон: вызовы и цена до запуска; с run: вызовы теми же функциями, что у
+   воркера, и те же проверки кодом, что у ядра. Как на проде, у разметки и сведения свои модели и свои уровни
+   рассуждения (настройки агента ОС и сведения): разметка всех карточек идёт на каждом своём уровне один раз, сведение
+   на каждом своём уровне поверх этих разметок. Счёт на каждую пару уровней: сколько смыслов эталона нашлось
+   (предложение относится к смыслу по общим отметкам основания), сколько пересказов (второе предложение того же смысла),
+   сколько предложений без эталона; цена разметки и сведения отдельно. Совет: пара с наибольшим «смыслы минус
+   пересказы», при равенстве дешевле (ниже уровень разметки, затем сведения), названная настройками.
 Действующие правила в прогоне пустые: эталонные предложения делались, пока их не было.
 """
 
@@ -76,70 +77,79 @@ def build_pack(since: datetime, *, slices: list[int], meanings: dict[str, str] |
 # --- Прогон (где есть модель) --------------------------------------------------------------------
 
 
-def plan(pack: dict[str, Any], *, markup_model: str, weekly_model: str, levels: tuple[str, ...]) -> dict[str, Any]:
-    """Сухой прогон: вызовы и цена по уровням (оценка по длине входа и уровню рассуждения). Разметка и сведение на своих
-    моделях, как на проде: модель агента ОС и модель недельного сведения."""
+def plan(pack: dict[str, Any], *, markup_model: str, weekly_model: str, markup_levels: tuple[str, ...],
+         weekly_levels: tuple[str, ...]) -> dict[str, Any]:
+    """Сухой прогон: вызовы и цена разметки по её уровням и сведения по парам уровней (оценка по длине входа и уровню
+    рассуждения; вход сведения взят сверху: все отметки эталона, как будто каждая стоит на ошибке)."""
     from oiltech_digest import feedback_agent, feedback_weekly_prompt
 
-    _check(pack, (markup_model, weekly_model), levels)
-    markup_tokens = -(-sum(len(feedback_agent.instructions(pack["choices"])) + len(feedback_agent.model_input(item))
-                           for item in pack["items"]) // _CHARS_PER_TOKEN)
-    weekly_tokens = -(-len(feedback_weekly_prompt.model_input(_weekly_item(pack, {}))) * 2 // _CHARS_PER_TOKEN)
-    found = []
-    for level in levels:
-        factor = _REASONING_FACTOR[level]
-        markup_out, weekly_out = _OUTPUT["markup"] * len(pack["items"]) * factor, _OUTPUT["weekly"] * factor
-        cost = _cost(markup_model, markup_tokens, markup_out) + _cost(weekly_model, weekly_tokens, weekly_out)
-        found.append({"level": level, "calls": len(pack["items"]) + 1, "input_tokens": markup_tokens + weekly_tokens,
-                      "output_tokens": markup_out + weekly_out, "cost_usd": round(cost, 4)})
-    return {"markup_model": markup_model, "weekly_model": weekly_model, "levels": found,
-            "cost_usd": round(sum(one["cost_usd"] for one in found), 4), "cards": len(pack["items"]),
+    _check(pack, (markup_model, weekly_model), markup_levels + weekly_levels)
+    markup_in = -(-sum(len(feedback_agent.instructions(pack["choices"])) + len(feedback_agent.model_input(item))
+                       for item in pack["items"]) // _CHARS_PER_TOKEN)
+    fullest = _weekly_item(pack, {int(item["signal_id"]): [{
+        "agent": "otbor", "step": "decision", "what": "", "how": "", "quote": "",
+        "event_ids": [int(one["id"]) for one in item["marks"]]}] for item in pack["items"]})
+    weekly_in = -(-(len(feedback_weekly_prompt.instructions(fullest)) + len(feedback_weekly_prompt.model_input(fullest)))
+                  // _CHARS_PER_TOKEN)
+    markup = [{"level": level, "calls": len(pack["items"]), "cost_usd": round(_cost(
+        markup_model, markup_in, _OUTPUT["markup"] * len(pack["items"]) * _REASONING_FACTOR[level]), 4)}
+        for level in markup_levels]
+    weekly = [{"markup_level": ml, "weekly_level": wl, "calls": 1, "cost_usd": round(_cost(
+        weekly_model, weekly_in, _OUTPUT["weekly"] * _REASONING_FACTOR[wl]), 4)}
+        for ml in markup_levels for wl in weekly_levels]
+    return {"markup_model": markup_model, "weekly_model": weekly_model, "markup": markup, "weekly": weekly,
+            "cost_usd": round(sum(one["cost_usd"] for one in markup + weekly), 4), "cards": len(pack["items"]),
             "reference": len(pack["reference"]), "meanings": len({one["meaning"] for one in pack["reference"]})}
 
 
-def run(pack: dict[str, Any], *, markup_model: str, weekly_model: str, levels: tuple[str, ...],
-        client: Any = None) -> dict[str, Any]:
-    """Прогон по уровням: разметка карточек на модели агента ОС, сведение на модели сведения, счёт по смыслам
-    эталона, цена по факту."""
+def run(pack: dict[str, Any], *, markup_model: str, weekly_model: str, markup_levels: tuple[str, ...],
+        weekly_levels: tuple[str, ...], client: Any = None) -> dict[str, Any]:
+    """Прогон: разметка карточек на каждом своём уровне, сведение на каждом своём уровне поверх неё, счёт по смыслам
+    эталона на пару уровней, цена по факту отдельно."""
     from oiltech_digest import feedback_agent, feedback_markup, feedback_weekly_check, feedback_weekly_prompt
     from oiltech_digest.processing.openai_client import output_budget
     from oiltech_digest.processing.pipeline import make_client
 
-    _check(pack, (markup_model, weekly_model), levels)
+    _check(pack, (markup_model, weekly_model), markup_levels + weekly_levels)
     client = client or make_client()
     marks = {int(key): value for key, value in pack["marks"].items()}
-    report = []
-    for level in levels:
-        cost = 0.0
+    markup_report, report = [], []
+    for markup_level in markup_levels:
+        cost, failed = 0.0, 0
         markups: dict[int, list[dict[str, Any]]] = {}
         for item in pack["items"]:
             try:
                 response = client.complete_json(
                     feedback_agent.instructions(pack["choices"]), feedback_agent.model_input(item),
-                    feedback_agent.answer_schema(), max_output_tokens=output_budget(2500, level), model=markup_model,
-                    reasoning_effort=level)
+                    feedback_agent.answer_schema(), max_output_tokens=output_budget(2500, markup_level),
+                    model=markup_model, reasoning_effort=markup_level)
             except Exception:  # noqa: BLE001 - сбой карточки: её разметки нет
+                failed += 1
                 continue
             cost += _cost(markup_model, int(response.input_tokens or 0), int(response.output_tokens or 0))
             own = [marks[int(one["id"])] for one in item["marks"] if int(one["id"]) in marks]
             answer = response.data if isinstance(response.data, dict) else {}
             errors, _refused = feedback_markup.checked(answer.get("errors"), own, [])
             markups[int(item["signal_id"])] = [one for one in errors if not one["only_this_card"]]
+        markup_report.append({"level": markup_level, "cards": len(markups), "failed": failed,
+                              "errors": sum(len(one) for one in markups.values()), "cost_usd": round(cost, 4)})
         weekly = _weekly_item(pack, markups)
-        proposals: list[dict[str, Any]] = []
-        try:
-            response = client.complete_json(
-                feedback_weekly_prompt.instructions(weekly), feedback_weekly_prompt.model_input(weekly),
-                feedback_weekly_prompt.answer_schema(),
-                max_output_tokens=output_budget(feedback_weekly_prompt.OUTPUT_TOKENS, level), model=weekly_model,
-                reasoning_effort=level)
-            cost += _cost(weekly_model, int(response.input_tokens or 0), int(response.output_tokens or 0))
-            proposals, _candidates = feedback_weekly_check.checked(response.data, weekly)
-        except Exception as exc:  # noqa: BLE001 - сбой сведения: уровень без предложений
-            report.append({"level": level, "error": str(exc)[:300], "cost_usd": round(cost, 4)})
-            continue
-        report.append({"level": level, **score(proposals, pack["reference"]), "cost_usd": round(cost, 4)})
-    return {"markup_model": markup_model, "weekly_model": weekly_model, "levels": report, "advice": advice(report)}
+        for weekly_level in weekly_levels:
+            row = {"markup_level": markup_level, "weekly_level": weekly_level}
+            try:
+                response = client.complete_json(
+                    feedback_weekly_prompt.instructions(weekly), feedback_weekly_prompt.model_input(weekly),
+                    feedback_weekly_prompt.answer_schema(),
+                    max_output_tokens=output_budget(feedback_weekly_prompt.OUTPUT_TOKENS, weekly_level),
+                    model=weekly_model, reasoning_effort=weekly_level)
+                proposals, _candidates = feedback_weekly_check.checked(response.data, weekly)
+            except Exception as exc:  # noqa: BLE001 - сбой сведения: пара без предложений
+                report.append({**row, "error": str(exc)[:300]})
+                continue
+            report.append({**row, **score(proposals, pack["reference"]), "cost_usd": round(_cost(
+                weekly_model, int(response.input_tokens or 0), int(response.output_tokens or 0)), 4)})
+    return {"markup_model": markup_model, "weekly_model": weekly_model, "markup": markup_report, "pairs": report,
+            "advice": advice(report)}
 
 
 def _cost(model: str, tokens_in: int, tokens_out: int) -> float:
@@ -164,12 +174,14 @@ def score(proposals: list[dict[str, Any]], reference: list[dict[str, Any]]) -> d
             "retellings": sum(count - 1 for count in hit.values()), "unmatched": unmatched}
 
 
-def advice(report: list[dict[str, Any]]) -> str | None:
-    scored = [one for one in report if "meanings_found" in one]
+def advice(pairs: list[dict[str, Any]]) -> dict[str, str] | None:
+    """Совет настройками контура: пара уровней с наибольшим «смыслы минус пересказы», при равенстве дешевле."""
+    scored = [one for one in pairs if "meanings_found" in one]
     if not scored:
         return None
-    best = max(one["meanings_found"] - one["retellings"] for one in scored)
-    return next(one["level"] for one in scored if one["meanings_found"] - one["retellings"] == best)
+    best = min(scored, key=lambda one: (one["retellings"] - one["meanings_found"], LEVELS.index(one["markup_level"]),
+                                        LEVELS.index(one["weekly_level"])))
+    return {"agent_reasoning": best["markup_level"], "review_reasoning": best["weekly_level"]}
 
 
 def _weekly_item(pack: dict[str, Any], markups: dict[int, list[dict[str, Any]]]) -> dict[str, Any]:

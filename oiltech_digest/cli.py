@@ -2266,38 +2266,64 @@ def cmd_feedback_weekly_exam_pack(args: argparse.Namespace) -> None:
 
 
 def cmd_feedback_weekly_exam(args: argparse.Namespace) -> None:
-    """Проверка уровня рассуждения агента ОС на эталоне: разметка карточек и недельное сведение по уровням. По
-    умолчанию сухой прогон: вызовы и цена; --run: вызовы и счёт по смыслам эталона, отчёт в --out."""
-    from oiltech_digest import feedback_settings, feedback_weekly_exam
+    """Проверка уровня рассуждения агента ОС на эталоне: разметка карточек и недельное сведение на своих моделях и
+    уровнях, как на проде. По умолчанию сухой прогон: вызовы и цена; --run: вызовы и счёт по смыслам эталона на каждую
+    пару уровней, отчёт в --out. Модели по умолчанию из настроек контура (нужна база); с обоими ключами моделей база не
+    нужна."""
+    from oiltech_digest import feedback_weekly_exam
     from oiltech_digest.processing.pipeline import make_client
 
-    levels = tuple(one.strip() for one in args.levels.split(",") if one.strip())
-    settings = feedback_settings.current()
-    models = {"markup_model": args.markup_model or str(settings["agent_model"]),
-              "weekly_model": args.weekly_model or str(settings["review_model"])}
+    def levels(value: str) -> tuple[str, ...]:
+        return tuple(one.strip() for one in value.split(",") if one.strip())
+
     try:
+        models = _exam_models(args.markup_model, args.weekly_model)
         pack = json.loads(Path(args.pack).read_text(encoding="utf-8"))
+        common = {**models, "markup_levels": levels(args.markup_levels), "weekly_levels": levels(args.weekly_levels)}
         if not args.run:
-            plan = feedback_weekly_exam.plan(pack, levels=levels, **models)
-            print(f"feedback-weekly-exam (сухой прогон, разметка {plan['markup_model']}, сведение "
-                  f"{plan['weekly_model']}): карточек {plan['cards']}, эталонных предложений {plan['reference']}, "
-                  f"смыслов {plan['meanings']}; всего около {_usd(plan['cost_usd'])}")
-            for one in plan["levels"]:
-                print(f"  {one['level']}: вызовов {one['calls']}, около {_usd(one['cost_usd'])}")
+            plan = feedback_weekly_exam.plan(pack, **common)
+            print(f"feedback-weekly-exam (сухой прогон): карточек {plan['cards']}, эталонных предложений "
+                  f"{plan['reference']}, смыслов {plan['meanings']}; всего около {_usd(plan['cost_usd'])}")
+            for one in plan["markup"]:
+                print(f"  разметка {plan['markup_model']} {one['level']}: вызовов {one['calls']}, около "
+                      f"{_usd(one['cost_usd'])}")
+            for one in plan["weekly"]:
+                print(f"  сведение {plan['weekly_model']} {one['weekly_level']} (по разметке {one['markup_level']}): "
+                      f"вызов 1, не больше {_usd(one['cost_usd'])}")
             return
-        report = feedback_weekly_exam.run(pack, levels=levels, client=make_client(), **models)
+        report = feedback_weekly_exam.run(pack, client=make_client(), **common)
     except (feedback_weekly_exam.ExamError, OSError, json.JSONDecodeError) as exc:
         raise SystemExit(f"feedback-weekly-exam: {exc}") from exc
     if args.out:
         Path(args.out).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
-    for one in report["levels"]:
+    for one in report["markup"]:
+        print(f"  разметка {one['level']}: карточек {one['cards']}, сбоев {one['failed']}, ошибок агентов "
+              f"{one['errors']}, {_usd(one['cost_usd'])}")
+    for one in report["pairs"]:
+        pair = f"разметка {one['markup_level']}, сведение {one['weekly_level']}"
         if "error" in one:
-            print(f"  {one['level']}: сбой сведения: {one['error']}")
+            print(f"  {pair}: сбой сведения: {one['error']}")
             continue
-        print(f"  {one['level']}: смыслов {one['meanings_found']} из {one['meanings_total']}, пересказов "
-              f"{one['retellings']}, без эталона {one['unmatched']}, предложений {one['proposals']}, "
-              f"{_usd(one['cost_usd'])}")
-    print(f"feedback-weekly-exam: совет: {report['advice'] or 'нет данных'}")
+        print(f"  {pair}: смыслов {one['meanings_found']} из {one['meanings_total']}, пересказов {one['retellings']}, "
+              f"без эталона {one['unmatched']}, предложений {one['proposals']}, сведение {_usd(one['cost_usd'])}")
+    found = report["advice"]
+    print("feedback-weekly-exam: совет: " + (f"agent_reasoning = {found['agent_reasoning']}, review_reasoning = "
+                                              f"{found['review_reasoning']}" if found else "нет данных"))
+
+
+def _exam_models(markup_model: str | None, weekly_model: str | None) -> dict[str, str]:
+    """Модели проверки: заданные ключами, иначе из настроек контура (модели агента ОС и сведения на проде)."""
+    if markup_model and weekly_model:
+        return {"markup_model": markup_model, "weekly_model": weekly_model}
+    from oiltech_digest import feedback_settings
+
+    try:
+        settings = feedback_settings.current()
+    except Exception as exc:  # noqa: BLE001 - без базы: понятная причина вместо трассировки
+        raise SystemExit("feedback-weekly-exam: настройки контура не прочитать (нет базы): задайте --markup-model и "
+                         "--weekly-model") from exc
+    return {"markup_model": markup_model or str(settings["agent_model"]),
+            "weekly_model": weekly_model or str(settings["review_model"])}
 
 
 def cmd_enqueue_signal_scores(args: argparse.Namespace) -> None:
@@ -3413,7 +3439,10 @@ def build_parser() -> argparse.ArgumentParser:
                                help="модель разметки (только gpt-6); по умолчанию модель агента ОС из настроек контура")
     p_weekly_exam.add_argument("--weekly-model", default=None,
                                help="модель сведения (только gpt-6); по умолчанию модель сведения из настроек контура")
-    p_weekly_exam.add_argument("--levels", default="low,medium,high", help="уровни рассуждения через запятую")
+    p_weekly_exam.add_argument("--markup-levels", default="low,medium",
+                               help="уровни рассуждения разметки через запятую (настройка agent_reasoning)")
+    p_weekly_exam.add_argument("--weekly-levels", default="low,medium,high",
+                               help="уровни рассуждения сведения через запятую (настройка review_reasoning)")
     p_weekly_exam.add_argument("--run", action="store_true", help="вызвать модели (платно, по «да» владельца)")
     p_weekly_exam.add_argument("--out", default=None, help="файл отчёта")
     p_weekly_exam.set_defaults(func=cmd_feedback_weekly_exam)
