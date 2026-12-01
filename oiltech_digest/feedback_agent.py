@@ -81,24 +81,37 @@ def _choices(ctx: dict[str, Any]) -> dict[str, list[str]]:
 
 
 def _item(signal_id: int) -> dict[str, Any] | None:
-    from oiltech_digest.db import signal_card_store
-    from oiltech_digest.feedback_review import card_lines
-    from oiltech_digest.signal_card_pack import publication_text
-
     actions = feedback_marks_store.pending_actions(signal_id, AGENT)
     wanted = sorted({int(one) for action in actions for one in action["event_ids"]})
     if not wanted and feedback_markup_store.waiting(signal_id) is None:
         return None
-    card = feedback_store.review_cards([signal_id]).get(signal_id)
-    if card is None:
-        return None
-
     # Часы базы, а не приложения: свежая отметка записана по ним и иначе выпала бы из окна.
     now = feedback_store.db_now()
     marks = feedback_store.signal_marks([signal_id], now - timedelta(days=_WINDOW_DAYS), now).get(signal_id) or []
+    applied = [change for action in actions for change in (action["details"] or {}).get("changes") or []]
+    item = _card_item(signal_id, marks, wanted, applied)
+    return None if item is None else {**item, **feedback_markup.item_part(signal_id, marks, now)}
+
+
+def exam_item(signal_id: int, marks: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Карточка для проверки уровня рассуждения на эталоне (feedback_weekly_exam): вход разметки, как у воркера, без
+    переноса атрибутов и откликов."""
+    item = _card_item(signal_id, marks, [], [])
+    return None if item is None or not marks else {**item, "markup_to": max(int(mark["id"]) for mark in marks),
+                                                    "reactions": []}
+
+
+def _card_item(signal_id: int, marks: list[dict[str, Any]], wanted: list[int],
+               applied: list[dict[str, Any]]) -> dict[str, Any] | None:
+    from oiltech_digest.db import signal_card_store
+    from oiltech_digest.feedback_review import card_lines
+    from oiltech_digest.signal_card_pack import publication_text
+
+    card = feedback_store.review_cards([signal_id]).get(signal_id)
+    if card is None:
+        return None
     rows = feedback_marks_store.mark_rows([int(mark["id"]) for mark in marks])
     publication = next(iter(signal_card_store.card_inputs([signal_id])), {})
-    applied = [change for action in actions for change in (action["details"] or {}).get("changes") or []]
     return {
         "signal_id": signal_id, "event_ids": wanted, "card": card_lines(card),
         "set_by": {key: value for key, value in (card.get("card_set_by") or {}).items() if isinstance(value, str)},
@@ -106,7 +119,6 @@ def _item(signal_id: int) -> dict[str, Any] | None:
                         "text": publication_text(publication.get("text"))[:_TEXT_CHARS]},
         "marks": [_mark(mark, wanted, rows) for mark in marks],
         "applied": [feedback_describe.describe(change) for change in applied],
-        **feedback_markup.item_part(signal_id, marks, now),
     }
 
 

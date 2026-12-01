@@ -2250,6 +2250,52 @@ def cmd_feedback_marks_exam(args: argparse.Namespace) -> None:
           f"{report['advice']['agent'] or 'нет данных'}")
 
 
+def cmd_feedback_weekly_exam_pack(args: argparse.Namespace) -> None:
+    """Эталон проверки уровня рассуждения агента ОС (ОС v2, недельный список правил) с ядра, только чтение: JSON в
+    stdout, без имён авторов. --meanings: файл «номер предложения: смысл» (группы пересказов)."""
+    from datetime import datetime, time
+
+    from oiltech_digest import feedback_weekly_exam
+    from oiltech_digest.feed_window import MSK
+
+    since = datetime.combine(datetime.fromisoformat(args.since).date(), time(), MSK)
+    meanings = json.loads(Path(args.meanings).read_text(encoding="utf-8")) if args.meanings else None
+    slices = [int(one) for one in args.slices.split(",") if one.strip()]
+    print(json.dumps(feedback_weekly_exam.build_pack(since, slices=slices, meanings=meanings), ensure_ascii=False,
+                     indent=1, default=str))
+
+
+def cmd_feedback_weekly_exam(args: argparse.Namespace) -> None:
+    """Проверка уровня рассуждения агента ОС на эталоне: разметка карточек и недельное сведение по уровням. По
+    умолчанию сухой прогон: вызовы и цена; --run: вызовы и счёт по смыслам эталона, отчёт в --out."""
+    from oiltech_digest import feedback_weekly_exam
+    from oiltech_digest.processing.pipeline import make_client
+
+    levels = tuple(one.strip() for one in args.levels.split(",") if one.strip())
+    try:
+        pack = json.loads(Path(args.pack).read_text(encoding="utf-8"))
+        if not args.run:
+            plan = feedback_weekly_exam.plan(pack, model=args.model, levels=levels)
+            print(f"feedback-weekly-exam (сухой прогон, {plan['model']}): карточек {plan['cards']}, эталонных "
+                  f"предложений {plan['reference']}, смыслов {plan['meanings']}; всего около {_usd(plan['cost_usd'])}")
+            for one in plan["levels"]:
+                print(f"  {one['level']}: вызовов {one['calls']}, около {_usd(one['cost_usd'])}")
+            return
+        report = feedback_weekly_exam.run(pack, model=args.model, levels=levels, client=make_client())
+    except (feedback_weekly_exam.ExamError, OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"feedback-weekly-exam: {exc}") from exc
+    if args.out:
+        Path(args.out).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    for one in report["levels"]:
+        if "error" in one:
+            print(f"  {one['level']}: сбой сведения: {one['error']}")
+            continue
+        print(f"  {one['level']}: смыслов {one['meanings_found']} из {one['meanings_total']}, пересказов "
+              f"{one['retellings']}, без эталона {one['unmatched']}, предложений {one['proposals']}, "
+              f"{_usd(one['cost_usd'])}")
+    print(f"feedback-weekly-exam: совет: {report['advice'] or 'нет данных'}")
+
+
 def cmd_enqueue_signal_scores(args: argparse.Namespace) -> None:
     """Шаг планировщика «баллы», второй вызов «Карточки» (#132): сигналы после основного вызова без баллов и с
     баллами, которые «пересчитываются» после «не тот блок», ставит в задачи по полосе ежедневной обработки. Модель:
@@ -3343,6 +3389,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_marks_exam.add_argument("--run", action="store_true", help="вызвать модели (платно, по «да» владельца)")
     p_marks_exam.add_argument("--out", default=None, help="файл отчёта")
     p_marks_exam.set_defaults(func=cmd_feedback_marks_exam)
+
+    p_weekly_pack = sub.add_parser(
+        "feedback-weekly-exam-pack",
+        help="эталон проверки уровня рассуждения агента ОС (недельный список правил) с ядра, только чтение: JSON в "
+             "stdout",
+    )
+    p_weekly_pack.add_argument("--since", default="2026-11-13", help="отметки администратора с дня (МСК)")
+    p_weekly_pack.add_argument("--slices", default="3,4", help="срезы эталонных предложений через запятую")
+    p_weekly_pack.add_argument("--meanings", default=None, help="файл JSON «номер предложения: смысл»")
+    p_weekly_pack.set_defaults(func=cmd_feedback_weekly_exam_pack)
+
+    p_weekly_exam = sub.add_parser(
+        "feedback-weekly-exam",
+        help="проверка уровня рассуждения агента ОС на эталоне; по умолчанию сухой прогон с ценой",
+    )
+    p_weekly_exam.add_argument("pack", help="файл эталона из feedback-weekly-exam-pack")
+    p_weekly_exam.add_argument("--model", default="gpt-6-sol", help="модель агента ОС (только gpt-6)")
+    p_weekly_exam.add_argument("--levels", default="low,medium,high", help="уровни рассуждения через запятую")
+    p_weekly_exam.add_argument("--run", action="store_true", help="вызвать модели (платно, по «да» владельца)")
+    p_weekly_exam.add_argument("--out", default=None, help="файл отчёта")
+    p_weekly_exam.set_defaults(func=cmd_feedback_weekly_exam)
 
     p_otbor_materials = sub.add_parser(
         "otbor-materials",
