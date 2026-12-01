@@ -103,3 +103,31 @@ def test_section_rule_stays_silent_with_a_heading_a_real_og_title_or_a_later_sec
     assert silent("Ministerial meeting in Vienna today", "", f"<h2>Ministerial meeting in Vienna today</h2><h3>{TITLE}</h3>")
     # Название раздела не первым заголовком: под ним может быть соседняя новость, а не заголовок этой статьи.
     assert silent("Итоги года", "", f"<h3>{TITLE}</h3><h2>Итоги года</h2><h3>Соседняя новость о буровой установке</h3>")
+
+
+def _page_with(heading_html: str, menu: str = "") -> bytes:
+    return (f"<html><head><title>2026 Company site</title></head><body>{menu}{heading_html}<article>{BODY}"
+            "</article></body></html>").encode()
+
+
+def test_first_h1_of_every_parent_is_not_glued_into_the_title():
+    # CNOOC: `//h1[1]` это первый h1 у каждого родителя; к разделу над релизом приклеивались два h1 подвала, и у всех
+    # релизов был заголовок «Press Releases Quick Links Address». Годный h1 страницы берётся один, первым.
+    page = _page_with(f'<div><h1>{TITLE}</h1></div><div class="foot"><h1>Quick Links</h1></div><div><h1>Address</h1>'
+                      '</div>')
+
+    assert parse_article_page(page, "")[0] == TITLE
+
+
+def test_short_h1_repeating_a_menu_link_is_a_section_and_the_card_title_wins():
+    # CNOOC: h1 «Press Releases» это раздел, он же пункт меню слева; заголовок релиза только в карточке ленты.
+    menu = '<ul class="left-menu"><li><a href="../../">Press Releases</a></li><li><a href="../news/">News</a></li></ul>'
+    page = _page_with('<div><h1>Press Releases</h1></div><div class="foot"><h1>Quick Links</h1></div>', menu)
+
+    assert parse_article_page(page, TITLE)[0] == TITLE
+
+
+def test_short_h1_that_is_not_a_menu_link_stays_the_title():
+    page = _page_with("<h1>Q3 2026 results</h1>")
+
+    assert parse_article_page(page, TITLE)[0] == "Q3 2026 results"

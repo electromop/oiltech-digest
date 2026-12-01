@@ -716,3 +716,27 @@ def test_page_order_strategy_without_selector_changes_nothing():
         PETRONAS_LIKE_HTML, limit=4)
 
     assert [c.url for c in with_strategy] == [c.url for c in plain]
+
+
+def test_clean_query_drops_html_entity_residue_from_parameter_names():
+    # Сайт экранировал амперсанд дважды: после разбора страницы в адресе `&amp;quarter_3=22` или `&apos;from_24=329`.
+    assert request_parser._clean_query("id_4=7704&apos;from_24=329&r=768") == "id_4=7704&from_24=329&r=768"
+    assert request_parser._clean_query("id=5&amp;amp;page=2&#38;utm_source=x") == "id=5&page=2"
+
+
+# Лента, где номер статьи в параметре адреса, а дата лежит в карточке рядом со ссылкой.
+QUERY_CARDS_HTML = """<html><body><div class="news-block">""" + "".join(
+    f"""<div class="onenews"><div class="inner"><div class="img"><div class="date">{day}</div><img src="/p{n}.jpg"></div>
+    <div class="text"><a href="/ru/press/releases/index.php?id_4={n}">Компания сообщила итоги работы, выпуск номер {n}</a>
+    </div></div></div>""" for n, day in ((7964, "23 ноября 2026"), (7923, "14 октября 2026"), (7904, "02 октября 2026"))
+) + "</div></body></html>"
+
+
+def test_card_of_a_link_with_the_article_number_in_the_query_is_its_own():
+    # Новатэк: без параметров адреса все ссылки ленты считались одной, карточкой становилась вся лента, и каждый релиз
+    # получал дату самого свежего.
+    items = request_parser.extract_candidate_links("https://www.site.example/ru/press/releases/",
+                                                   QUERY_CARDS_HTML.encode(), limit=10)
+
+    assert [(item.url.split("=")[-1], item.published_at.date().isoformat()) for item in items] == [
+        ("7964", "2026-11-23"), ("7923", "2026-10-14"), ("7904", "2026-10-02")]

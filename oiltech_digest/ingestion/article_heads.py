@@ -140,13 +140,20 @@ def drop_chrome_blocks(doc, heading=None) -> None:
     Теги <nav>, <header>, <footer> выбрасывались всегда, а меню в <div class="header"> оставалось: у Vertechs на странице
     нет ни одного блока статьи по классу, и в текст шла вся страница с меню продуктов первым. `heading`: заголовок
     статьи (own_article_block), его блок не трогаем."""
+    totals = _prose_totals(doc)
+    page_prose = totals.get(doc, 0)
     marked: list = []
     marked_ids: set[int] = set()
     for node in doc.iter():
         if not isinstance(node.tag, str) or any(id(ancestor) in marked_ids for ancestor in node.iterancestors()):
             continue
         kind = _chrome_kind(node)
-        if kind is None or _protected(node, heading) or (kind == _HEADER and _has_prose(node)):
+        if kind is None or _protected(node, heading):
+            continue
+        prose = totals.get(node, 0)
+        # Обёртка статьи с меткой в классе (body-sidebar-wrap): в ней больше половины связного текста страницы. Шапка
+        # со связным текстом: шапка самой статьи с лидом.
+        if prose * 2 > page_prose or (kind == _HEADER and prose):
             continue
         marked.append(node)
         marked_ids.add(id(node))
@@ -221,10 +228,6 @@ def _prose_totals(root) -> dict:
         if element is not root and parent in totals:
             totals[parent] += totals[element]
     return totals
-
-
-def _has_prose(node) -> bool:
-    return _prose_totals(node)[node] > 0
 
 
 # Связный текст обёртки перед вложенным блоком, которым можно пренебречь: подпись к картинке, строка даты. Больше:
