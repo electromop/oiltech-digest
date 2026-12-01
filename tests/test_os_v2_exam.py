@@ -100,15 +100,27 @@ def test_weekly_exam_pack_has_marks_without_names_the_dry_run_names_the_price_by
 
     assert "@example.test" not in json.dumps(pack, ensure_ascii=False, default=str)
     assert (len(pack["items"]), [one["meaning"] for one in pack["reference"]]) == (3, ["рядовые", "рядовые"])
-    plan = feedback_weekly_exam.plan(pack, model="gpt-6-sol", levels=("low", "high"))
-    low, high = plan["levels"]
-    assert (low["calls"], plan["meanings"], low["cost_usd"] < high["cost_usd"]) == (4, 1, True)
-    for wrong in ({"model": "gpt-5-mini", "levels": ("low",)}, {"model": "gpt-6-sol", "levels": ("max",)}):
+    plan = feedback_weekly_exam.plan(pack, markup_model="gpt-6.1-terra", weekly_model="gpt-6-sol",
+                                     markup_levels=("low", "medium"), weekly_levels=("low", "high"))
+    assert ([(one["level"], one["calls"]) for one in plan["markup"]], plan["meanings"]) == ([("low", 3), ("medium", 3)], 1)
+    assert [(one["markup_level"], one["weekly_level"]) for one in plan["weekly"]] == [
+        ("low", "low"), ("low", "high"), ("medium", "low"), ("medium", "high")]
+    low, medium = plan["markup"]
+    assert low["cost_usd"] < medium["cost_usd"] and plan["weekly"][0]["cost_usd"] < plan["weekly"][1]["cost_usd"]
+    for wrong in ({"markup_model": "gpt-5-mini", "weekly_model": "gpt-6-sol"},
+                  {"markup_model": "gpt-6-sol", "weekly_model": "gpt-5-mini"}):
         try:
-            feedback_weekly_exam.plan(pack, **wrong)
+            feedback_weekly_exam.plan(pack, markup_levels=("low",), weekly_levels=("low",), **wrong)
         except feedback_weekly_exam.ExamError:
             continue
         raise AssertionError(f"проверка пропустила {wrong}")
+    try:
+        feedback_weekly_exam.plan(pack, markup_model="gpt-6-sol", weekly_model="gpt-6-sol", markup_levels=("max",),
+                                  weekly_levels=("low",))
+    except feedback_weekly_exam.ExamError:
+        pass
+    else:
+        raise AssertionError("уровень не из списка прошёл")
 
     def markup(user_input):
         number = int(user_input.splitlines()[0].split("№", 1)[1])
@@ -121,8 +133,39 @@ def test_weekly_exam_pack_has_marks_without_names_the_dry_run_names_the_price_by
     models = Models(agent={one: markup for one in cards}, weekly={"proposals": [
         {**rule, "text": "Рядовые контракты не брать."}, {**rule, "text": "Контракты без новизны не брать."}],
         "rejected": []})
-    report = feedback_weekly_exam.run(pack, model="gpt-6-sol", levels=("low",), client=models)
+    report = feedback_weekly_exam.run(pack, markup_model="gpt-6.1-terra", weekly_model="gpt-6-sol",
+                                      markup_levels=("low",), weekly_levels=("low", "medium"), client=models)
 
-    [level] = report["levels"]
-    assert (level["meanings_found"], level["meanings_total"], level["retellings"], level["proposals"]) == (1, 1, 1, 2)
-    assert report["advice"] == "low" and level["cost_usd"] > 0
+    [markup_run] = report["markup"]
+    assert (markup_run["level"], markup_run["cards"], markup_run["errors"]) == ("low", 3, 3)
+    first, second = report["pairs"]
+    assert [(one["markup_level"], one["weekly_level"]) for one in report["pairs"]] == [("low", "low"), ("low", "medium")]
+    assert (first["meanings_found"], first["meanings_total"], first["retellings"], first["proposals"]) == (1, 1, 1, 2)
+    # Равный счёт: совет берёт пару подешевле и называет её настройками контура.
+    assert report["advice"] == {"agent_reasoning": "low", "review_reasoning": "low"}
+    assert first["cost_usd"] > 0 and markup_run["cost_usd"] > 0
+    assert ({(one["model"], one["reasoning"]) for one in models.calls if one["name"] == "feedback_mark"},
+            [(one["model"], one["reasoning"]) for one in models.calls if one["name"] == "feedback_weekly"]) == (
+        {("gpt-6.1-terra", "low")}, [("gpt-6-sol", "low"), ("gpt-6-sol", "medium")])
+
+
+def test_weekly_exam_takes_models_from_the_contour_settings_or_from_both_keys_without_a_database(monkeypatch):
+    """Модели проверки по умолчанию из настроек контура (как на проде); с обоими ключами моделей база не нужна, а без
+    базы и без ключей команда называет причину, а не падает трассировкой."""
+    from oiltech_digest import cli, feedback_settings
+
+    def no_database():
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(feedback_settings, "current", no_database)
+    assert cli._exam_models("gpt-6.1-terra", "gpt-6-sol") == {"markup_model": "gpt-6.1-terra",
+                                                              "weekly_model": "gpt-6-sol"}
+    try:
+        cli._exam_models(None, "gpt-6-sol")
+    except SystemExit as exc:
+        assert "задайте --markup-model и --weekly-model" in str(exc)
+    else:
+        raise AssertionError("без базы и ключа команда не назвала причину")
+    monkeypatch.setattr(feedback_settings, "current", lambda: {"agent_model": "gpt-6.1-terra",
+                                                               "review_model": "gpt-6-sol"})
+    assert cli._exam_models(None, None) == {"markup_model": "gpt-6.1-terra", "weekly_model": "gpt-6-sol"}
