@@ -173,6 +173,43 @@ def test_lead_before_the_inner_block_keeps_the_wrapper():
     assert text.startswith(lead) and all(item in text for item in BODY)
 
 
+def test_lead_in_inline_formatting_before_the_inner_block_keeps_the_wrapper():
+    # Тело строками без абзацев, обёртка выигрывает по очкам; лид перед блоком статьи целиком в <strong>: это связный
+    # текст обёртки, и правило вложенного блока его не уносит.
+    lead = "The operator reported the first results of the pilot today and confirmed the plan for the next year."
+    cards = "".join(f'<a href="/news/{i}"><div>Соседняя новость номер {i} о другом событии в отрасли</div></a>'
+                    for i in range(10))
+    page = (f'<html><body><main class="layout"><div class="intro"><strong>{lead}</strong></div>'
+            f'<article class="article-content"><div class="detail">{"<br><br>".join(BODY)}</div></article>'
+            f'<div class="cards">{cards}</div></main></body></html>')
+
+    text = _text(page)
+
+    assert lead in text and all(item in text for item in BODY)
+
+
+def test_subheading_sentence_before_the_body_block_keeps_the_wrapper():
+    # JPT: под заголовком h2 с выжимкой статьи, законченным предложением; это начало текста, а не обвязка.
+    deck = "Buyers are looking for extra shale inventory and added another $18 billion in purchases in October alone."
+    page = (f'<html><body><article class="ArticlePage-mainContent"><div class="ArticlePage-breadcrumbs">'
+            f'<a href="/topic/business">Business and economics</a></div><h1>Activity accelerates in the third quarter</h1>'
+            f'<h2 class="ArticlePage-subHeadline">{deck}</h2><div class="ArticlePage-byline">November 11, 2026</div>'
+            f'<div class="ArticlePage-articleBody">{_paragraphs(*BODY)}</div></article></body></html>')
+
+    text = _text(page, "Activity accelerates in the third quarter")
+
+    assert text.startswith(deck) and all(item in text for item in BODY)
+
+
+def test_link_with_a_nav_class_inside_a_sentence_stays_in_the_text():
+    # BP: ссылка посреди предложения с классом ui-text-nav-link; правило обвязки про блоки, а не про ссылки в тексте.
+    sentence = ('<p>The report can be obtained from the regulator by calling the office or on its website at '
+                '<a class="ui-text-nav-link" href="https://www.regulator.example/">www.regulator.example</a>.</p>')
+    page = f'<html><body><article>{_paragraphs(*BODY)}{sentence}</article></body></html>'
+
+    assert "on its website at www.regulator.example." in _text(page)
+
+
 def test_page_wrapper_marked_as_a_layout_setting_is_not_chrome():
     page = (f'<html><body><div class="has-sidebar with-header"><div class="content">{_paragraphs(*BODY)}</div>'
             f'</div></body></html>')

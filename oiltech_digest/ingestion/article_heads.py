@@ -127,9 +127,13 @@ def _holds(node, heading) -> bool:
 
 
 def _protected(node, heading) -> bool:
-    """Блок обвязки нельзя выбросить: в нём заголовок статьи, h1, <main> или <article>. Это обёртка страницы или шапка
-    самой статьи, а меню внутри неё выбросится своим узлом."""
-    if node.tag in _KEEP_TAGS or _holds(node, heading):
+    """Узел нельзя выбросить как обвязку. Строчный элемент, ссылка или заголовок: правило про блоки, а у BP ссылка
+    посреди предложения с классом `ui-text-nav-link` уносила из текста «www.sec.gov». Всё внутри абзаца: это текст.
+    Блок с заголовком статьи, h1, <main> или <article>: обёртка страницы или шапка самой статьи, а меню внутри неё
+    выбросится своим узлом."""
+    if node.tag in _KEEP_TAGS or node.tag in _INLINE_TAGS or node.tag in _NOT_PROSE_TAGS or _holds(node, heading):
+        return True
+    if any(ancestor.tag in _PARAGRAPH_TAGS for ancestor in node.iterancestors()):
         return True
     return bool(node.xpath(".//h1|.//main|.//article"))
 
@@ -176,12 +180,17 @@ def wraps_page(node) -> bool:
 _PROSE_PARAGRAPH_CHARS = 60
 _PROSE_ENDINGS = (".", "!", "?", "…", "»", "”", "\"", ")", "。", "！", "？")
 _PARAGRAPH_TAGS = frozenset({"p", "blockquote"})
-# Строчные элементы: их текст часть абзаца или ссылки, своим куском не считается. Заголовок тоже не связный текст, хотя
-# бы и кончался скобкой: «…АЭС «Тяньвань» (Китай)».
+# Строчные элементы: их текст часть строки блока, своим куском не считается.
 _INLINE_TAGS = frozenset({
-    "a", "abbr", "b", "br", "cite", "code", "em", "font", "i", "img", "label", "mark", "q", "s", "small", "span",
-    "strong", "sub", "sup", "time", "u", "h1", "h2", "h3", "h4", "h5", "h6",
+    "abbr", "b", "br", "cite", "code", "em", "font", "i", "img", "label", "mark", "q", "s", "small", "span", "strong",
+    "sub", "sup", "time", "u",
 })
+# Не связный текст: ссылка (пункт меню, карточка соседней новости) и заголовок, хотя бы он кончался скобкой
+# («…АЭС «Тяньвань» (Китай)»). Подзаголовок h2-h6, который сам законченное предложение, связный текст: у JPT под
+# заголовком h2 с выжимкой статьи («…added another $18 billion in purchases in October alone.»).
+_NOT_PROSE_TAGS = frozenset({"a", "h1", "h2", "h3", "h4", "h5", "h6"})
+_SUBHEADING_TAGS = frozenset({"h2", "h3", "h4", "h5", "h6"})
+_SENTENCE_ENDINGS = (".", "!", "?", "…", "。", "！", "？")
 
 
 def _prose_value(text: str, own: int) -> int:
@@ -190,19 +199,35 @@ def _prose_value(text: str, own: int) -> int:
     return own if text.endswith(_PROSE_ENDINGS) or article_tails._SENTENCE_BREAK_RE.search(text) else 0
 
 
+def _unlinked_text(element) -> str:
+    """Текст строчного элемента без текста ссылок внутри него."""
+    text = normalize.clean_html(element.text_content())
+    for link in element.iter("a"):
+        text = text.replace(normalize.clean_html(link.text_content()), " ", 1)
+    return text
+
+
 def _own_prose(element) -> int:
     """Знаков связного текста у самого элемента, если в нём есть предложение; иначе 0. У абзаца это весь его текст вне
-    ссылок, у блока прямой текст между вложенными элементами: у Росатома тело статьи идёт строками через <br> без
-    единого абзаца."""
+    ссылок, у блока его строка: прямой текст и строчные элементы между вложенными блоками (у Росатома тело статьи идёт
+    строками через <br> без единого абзаца, лид бывает целиком в <strong>)."""
     tag = element.tag if isinstance(element.tag, str) else ""
-    if not tag or tag in _INLINE_TAGS:
+    if tag in _SUBHEADING_TAGS:
+        text = _unlinked_text(element)
+        return len(text) if len(text) >= _PROSE_PARAGRAPH_CHARS and text.endswith(_SENTENCE_ENDINGS) else 0
+    if not tag or tag in _INLINE_TAGS or tag in _NOT_PROSE_TAGS:
         return 0
     if tag in _PARAGRAPH_TAGS:
         text = normalize.clean_html(element.text_content())
         linked = sum(len(normalize.clean_html(link.text_content())) for link in element.iter("a"))
         return _prose_value(text, len(text) - linked)
-    direct = normalize.clean_html(" ".join([element.text or ""] + [child.tail or "" for child in element]))
-    return _prose_value(direct, len(direct))
+    parts = [element.text or ""]
+    for child in element:
+        if isinstance(child.tag, str) and child.tag in _INLINE_TAGS:
+            parts.append(_unlinked_text(child))
+        parts.append(child.tail or "")
+    line = normalize.clean_html(" ".join(parts))
+    return _prose_value(line, len(line))
 
 
 def _own_prose_map(root) -> dict:
