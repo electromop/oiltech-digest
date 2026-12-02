@@ -40,6 +40,8 @@ def test_menu_at_the_start_is_replaced_by_the_new_extraction_of_the_page():
     assert (item["article_id"], item["how"]) == (7355556, "page")
     assert item["new_text"].startswith(BODY[0]) and MENU not in item["new_text"]
     assert item["old_hash"] == head_repair.text_hash(STORED)
+    assert item["cut_start"].startswith(MENU[:60]) and item["cut_start_chars"] == len(MENU) + 1
+    assert (item["cut_end_chars"], item["flags"]) == (0, []), "срезано одно меню"
 
 
 def test_contacts_at_the_start_are_cut_from_the_stored_text_without_the_page():
@@ -48,6 +50,35 @@ def test_contacts_at_the_start_are_cut_from_the_stored_text_without_the_page():
                                       fetch_fn=lambda url: pytest.fail(f"срез контактов качает {url}"))
 
     assert [(item["how"], item["new_text"]) for item in result["changes"]] == [("contacts", "\n\n".join(BODY))]
+
+
+def test_contacts_cut_keeps_the_tail_cut_at_collection():
+    # Отрезанный при записи хвост остаётся в тексте плана: запись срежет его заново тем же правилом повторов.
+    stored = CONTACTS + "\n\n" + "\n\n".join(BODY)
+    tail = "\n\nAbout the company: a supplier of completion tools for oil and gas operators worldwide."
+    result = head_repair.repair_heads([_article(raw_text=stored, text_tail=tail)], pause_seconds=0,
+                                      fetch_fn=lambda url: pytest.fail(f"срез контактов качает {url}"))
+
+    assert result["changes"][0]["new_text"] == "\n\n".join(BODY) + tail
+
+
+def test_changed_figure_on_the_page_keeps_the_article_out_of_the_plan():
+    # Сайт поправил цифру после сбора: буквы те же, а текст уже другой, и в план он не идёт.
+    stored = MENU + " " + " ".join(BODY) + " Investment reached 5 billion roubles."
+    page = PAGE.replace(b"</div></div></body>", b"<p>Investment reached 8 billion roubles.</p></div></div></body>")
+
+    result = _plan(_article(raw_text=stored), page=page)
+
+    assert [item["reason"] for item in result["skipped"]] == ["page text differs from stored"]
+
+
+def test_text_cut_at_the_end_is_shown_and_flagged_for_a_look():
+    stored = MENU + " " + "\n\n".join(BODY) + "\n\nThe operator will publish the full results of the pilot next month."
+
+    item = _plan(_article(raw_text=stored))["changes"][0]
+
+    assert item["cut_end_chars"] > 0 and "full results of the pilot" in item["cut_end"]
+    assert item["flags"] == ["text cut at end"]
 
 
 @pytest.mark.parametrize(("fields", "page", "reason"), [
@@ -131,3 +162,15 @@ def test_dry_run_writes_nothing_and_apply_writes_exactly_the_saved_plan(isolated
     assert text.startswith(BODY[0]) and MENU not in text
     assert body_hash == normalize.compute_body_hash(text)
     assert _stored(ids[1])[0] == "поправлено руками"
+
+    # Повтор записи того же плана (после сбоя): записанное второй раз не пишется и в «не записано» не идёт.
+    cli.main(["repair-article-heads", "--apply", str(plan), "--reprocess-days", "0"])
+    again = capsys.readouterr().out
+    assert "записано=0 уже записано раньше=1" in again
+
+
+def test_paid_recount_window_is_at_most_two_weeks(tmp_path):
+    from oiltech_digest import cli
+
+    with pytest.raises(SystemExit, match="платный перерасчёт только за две недели"):
+        cli.main(["repair-article-heads", "--apply", str(tmp_path / "plan.json"), "--reprocess-days", "30"])

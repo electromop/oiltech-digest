@@ -740,3 +740,16 @@ def test_card_of_a_link_with_the_article_number_in_the_query_is_its_own():
 
     assert [(item.url.split("=")[-1], item.published_at.date().isoformat()) for item in items] == [
         ("7964", "2026-11-23"), ("7923", "2026-10-14"), ("7904", "2026-10-02")]
+
+
+def test_card_of_an_image_link_with_a_slash_in_the_query_is_found_by_its_own_markup():
+    # Ключ своей ссылки из её разметки, как у соседних: очищенный адрес кодирует косую черту, и карточка терялась.
+    cards = "".join(f'<div class="item"><div class="date">{day} ноября 2026</div>'
+                    f'<a href="/index.php?route=news/item&amp;id={n}"><img src="/i{n}.jpg" alt=""></a>'
+                    f'<div class="caption">Компания сообщила итоги работы, выпуск номер {n}</div></div>'
+                    for n, day in ((7964, 23), (7923, 14)))
+    items = request_parser.extract_candidate_links("https://www.site.example/news/",
+                                                   f"<html><body>{cards}</body></html>".encode(), limit=10)
+
+    assert [(item.title.endswith(f"выпуск номер {n}"), item.published_at.date().isoformat())
+            for item, n in zip(items, (7964, 7923))] == [(True, "2026-11-23"), (True, "2026-11-14")]

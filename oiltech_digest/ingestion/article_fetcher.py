@@ -32,11 +32,7 @@ _DROP_XPATH = (
 # чистка выбрасывала любую <form>, у SWPU с каждой страницы извлекалось меню сайта
 # (549 знаков), и рубеж «то же тело» отбивал все новые статьи после первой (25.09).
 _FORM_FIELDS_XPATH = ".//input[not(@type='hidden')]|.//select|.//textarea|.//button"
-_BAD_CLASS_RE = re.compile(
-    r"(nav|menu|footer|header|cookie|banner|share|social|subscribe|"
-    r"newsletter|advert|promo|related|sidebar|breadcrumb|comment)",
-    re.I,
-)
+_BAD_CLASS_RE = article_heads.BAD_CLASS_RE
 _GOOD_CLASS_RE = re.compile(r"(article|content|story|post|entry|body|main|text)", re.I)
 
 
@@ -284,18 +280,19 @@ def extract_main_text(content: bytes | str, title: str = "") -> str:
         if score > best_score:
             best_score, best_text, best_node = score, text, node
     if best_node is not None:
-        best_text = article_heads.inner_text(best_node, best_text, scored)
+        best_text = article_heads.inner_text(best_node, best_text, scored, title)
     if scope is not None and best_score < 0:
         # Внутри своего блока нет ни одного узла-кандидата: берём сам блок.
         best_text = _node_text(article_tails.strip_block(scope))
-    if article_heads.reads_like_list(best_text):
+    elif (best_node is not None and article_heads.reads_like_list(best_text)
+          and article_heads.link_share(best_node) >= 0.5):
         best_text = _prose_text(root, title, best_text)
     return article_heads.cut_leading_contacts(article_tails.cut_text_at_heading(best_text))
 
 
 def _prose_text(root, title: str, text: str) -> str:
-    """Текст блока абзацев вместо выбранного, в котором нет ни одного предложения (меню вместо статьи); блок должен
-    быть про заголовок. Нет такого блока: прежний текст."""
+    """Текст блока абзацев вместо победившего блока из одних ссылок (меню вместо статьи); блок должен быть про
+    заголовок. Короткая новость и релиз списком своими остаются: в них ссылок мало. Нет такого блока: прежний текст."""
     block = article_heads.prose_block(root)
     if block is None:
         return text

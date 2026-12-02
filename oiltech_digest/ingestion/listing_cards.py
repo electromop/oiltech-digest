@@ -100,7 +100,10 @@ def card_of(node, home_url: str, url: str):
     (`index.php?id_4=…`), и без него все ссылки ленты считались одной; карточкой становилась вся лента, и каждый
     релиз получал дату самого свежего.
     """
-    own = normalize.url_key(url)
+    # Ключ своей ссылки из её же разметки, как у соседних: адрес кандидата уже очищен (_clean_query), и с косой чертой
+    # или двоеточием в параметре он с разметкой не совпал бы.
+    own_href = (node.get("href") or "").strip() if getattr(node, "tag", None) == "a" else ""
+    own = normalize.url_key(urljoin(home_url, own_href) if own_href else url)
     card, current = None, node
     try:
         for _ in range(4):

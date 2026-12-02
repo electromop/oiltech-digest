@@ -74,7 +74,8 @@ def own_article_block(doc, title: str):
 
     Новостные сайты с подгрузкой ленты отдают на одной странице несколько статей: у Neftegaz.ru на странице новости ОДК
     стояли ещё пять, каждая со своим <h1>, и побеждал самый длинный блок. Блок None: якоря нет или статья на странице
-    одна, тогда извлечение идёт по всей странице, как раньше. Заголовок есть и без блока: им обвязка не выбрасывается."""
+    одна, тогда извлечение идёт по всей странице, как раньше. Заголовок есть и без блока: им обвязка не
+    выбрасывается."""
     anchor, count = _anchor_heading(doc, title)
     if anchor is None:
         return None, None
@@ -131,7 +132,7 @@ def _protected(node, heading) -> bool:
     посреди предложения с классом `ui-text-nav-link` уносила из текста «www.sec.gov». Всё внутри абзаца: это текст.
     Блок с заголовком статьи, h1, <main> или <article>: обёртка страницы или шапка самой статьи, а меню внутри неё
     выбросится своим узлом."""
-    if node.tag in _KEEP_TAGS or node.tag in _INLINE_TAGS or node.tag in _NOT_PROSE_TAGS or _holds(node, heading):
+    if node.tag in _KEEP_TAGS or node.tag in _INLINE_TAGS or node.tag in _NOT_TEXT_TAGS or _holds(node, heading):
         return True
     if any(ancestor.tag in _PARAGRAPH_TAGS for ancestor in node.iterancestors()):
         return True
@@ -141,11 +142,11 @@ def _protected(node, heading) -> bool:
 def drop_chrome_blocks(doc, heading=None) -> None:
     """Выбросить блоки обвязки страницы до выбора блока статьи. Правит документ на месте.
 
-    Теги <nav>, <header>, <footer> выбрасывались всегда, а меню в <div class="header"> оставалось: у Vertechs на странице
-    нет ни одного блока статьи по классу, и в текст шла вся страница с меню продуктов первым. `heading`: заголовок
-    статьи (own_article_block), его блок не трогаем."""
-    totals = _prose_totals(doc)
-    page_prose = totals.get(doc, 0)
+    Теги <nav>, <header>, <footer> выбрасывались всегда, а меню в <div class="header"> оставалось: у Vertechs на
+    странице нет ни одного блока статьи по классу, и в текст шла вся страница с меню продуктов первым.
+    `heading`: заголовок статьи (own_article_block), его блок не трогаем."""
+    totals = _text_totals(doc, set())
+    page_text = totals.get(doc, 0)
     marked: list = []
     marked_ids: set[int] = set()
     for node in doc.iter():
@@ -154,10 +155,10 @@ def drop_chrome_blocks(doc, heading=None) -> None:
         kind = _chrome_kind(node)
         if kind is None or _protected(node, heading):
             continue
-        prose = totals.get(node, 0)
-        # Обёртка статьи с меткой в классе (body-sidebar-wrap): в ней больше половины связного текста страницы. Шапка
-        # со связным текстом: шапка самой статьи с лидом.
-        if prose * 2 > page_prose or (kind == _HEADER and prose):
+        text = totals.get(node, 0)
+        # Обёртка статьи с меткой в классе (body-sidebar-wrap): в ней больше половины текста статьи страницы. Шапка с
+        # текстом статьи: шапка самой статьи с лидом или подзаголовком.
+        if text * 2 > page_text or (kind == _HEADER and text):
             continue
         marked.append(node)
         marked_ids.add(id(node))
@@ -175,22 +176,29 @@ def wraps_page(node) -> bool:
 
 
 # ---------------------------------------------------------------------------
-#  Связный текст: абзацы и строки с предложениями
+#  Текст статьи в блоке: что из блока взял бы сбор и где связный текст
 # ---------------------------------------------------------------------------
+# Метки класса, с которыми сбор не берёт абзац в текст (article_fetcher._node_text): подстрокой, как там.
+BAD_CLASS_RE = re.compile(
+    r"(nav|menu|footer|header|cookie|banner|share|social|subscribe|"
+    r"newsletter|advert|promo|related|sidebar|breadcrumb|comment)",
+    re.I,
+)
 _PROSE_PARAGRAPH_CHARS = 60
 _PROSE_ENDINGS = (".", "!", "?", "…", "»", "”", "\"", ")", "。", "！", "？")
 _PARAGRAPH_TAGS = frozenset({"p", "blockquote"})
+# Куски текста статьи, как их собирает article_fetcher._node_text: абзац, пункт списка, цитата, подзаголовок.
+_ITEM_TAGS = frozenset({"p", "li", "blockquote", "h2", "h3"})
+_ITEM_MIN_CHARS = 30
 # Строчные элементы: их текст часть строки блока, своим куском не считается.
 _INLINE_TAGS = frozenset({
     "abbr", "b", "br", "cite", "code", "em", "font", "i", "img", "label", "mark", "q", "s", "small", "span", "strong",
     "sub", "sup", "time", "u",
 })
-# Не связный текст: ссылка (пункт меню, карточка соседней новости) и заголовок, хотя бы он кончался скобкой
-# («…АЭС «Тяньвань» (Китай)»). Подзаголовок h2-h6, который сам законченное предложение, связный текст: у JPT под
-# заголовком h2 с выжимкой статьи («…added another $18 billion in purchases in October alone.»).
-_NOT_PROSE_TAGS = frozenset({"a", "h1", "h2", "h3", "h4", "h5", "h6"})
-_SUBHEADING_TAGS = frozenset({"h2", "h3", "h4", "h5", "h6"})
-_SENTENCE_ENDINGS = (".", "!", "?", "…", "。", "！", "？")
+# Не текст статьи: ссылка (пункт меню, карточка соседней новости) и заголовки, которые сбор в текст не берёт.
+_NOT_TEXT_TAGS = frozenset({"a", "h1", "h4", "h5", "h6"})
+# Не текст страницы вовсе: счётчики, данные страницы для скрипта (`__NEXT_DATA__`), стили.
+_SKIP_TAGS = frozenset({"script", "style", "noscript", "template", "svg"})
 
 
 def _prose_value(text: str, own: int) -> int:
@@ -200,53 +208,75 @@ def _prose_value(text: str, own: int) -> int:
 
 
 def _unlinked_text(element) -> str:
-    """Текст строчного элемента без текста ссылок внутри него."""
+    """Текст элемента без текста ссылок внутри него."""
     text = normalize.clean_html(element.text_content())
     for link in element.iter("a"):
         text = text.replace(normalize.clean_html(link.text_content()), " ", 1)
-    return text
+    return normalize.clean_html(text)
 
 
-def _own_prose(element) -> int:
-    """Знаков связного текста у самого элемента, если в нём есть предложение; иначе 0. У абзаца это весь его текст вне
-    ссылок, у блока его строка: прямой текст и строчные элементы между вложенными блоками (у Росатома тело статьи идёт
-    строками через <br> без единого абзаца, лид бывает целиком в <strong>)."""
-    tag = element.tag if isinstance(element.tag, str) else ""
-    if tag in _SUBHEADING_TAGS:
-        text = _unlinked_text(element)
-        return len(text) if len(text) >= _PROSE_PARAGRAPH_CHARS and text.endswith(_SENTENCE_ENDINGS) else 0
-    if not tag or tag in _INLINE_TAGS or tag in _NOT_PROSE_TAGS:
-        return 0
-    if tag in _PARAGRAPH_TAGS:
-        text = normalize.clean_html(element.text_content())
-        linked = sum(len(normalize.clean_html(link.text_content())) for link in element.iter("a"))
-        return _prose_value(text, len(text) - linked)
+def _block_line(element) -> str:
+    """Строка блока: прямой текст и строчные элементы между вложенными блоками (у Росатома тело статьи идёт строками
+    через <br> без единого абзаца, лид бывает целиком в <strong>)."""
     parts = [element.text or ""]
     for child in element:
         if isinstance(child.tag, str) and child.tag in _INLINE_TAGS:
             parts.append(_unlinked_text(child))
         parts.append(child.tail or "")
-    line = normalize.clean_html(" ".join(parts))
+    return normalize.clean_html(" ".join(parts))
+
+
+def _own_prose(element) -> int:
+    """Знаков связного текста у самого элемента: у абзаца его текст вне ссылок, у блока строка блока, если в них есть
+    предложение; иначе 0. Связный текст отличает статью от меню и подписей (prose_block)."""
+    tag = element.tag if isinstance(element.tag, str) else ""
+    if not tag or tag in _INLINE_TAGS or tag in _NOT_TEXT_TAGS or tag in _SKIP_TAGS or tag in ("h2", "h3"):
+        return 0
+    if tag in _PARAGRAPH_TAGS:
+        text = _unlinked_text(element)
+        return _prose_value(text, len(text))
+    line = _block_line(element)
     return _prose_value(line, len(line))
 
 
-def _own_prose_map(root) -> dict:
-    """Связный текст каждого элемента под `root` (сам `root` тоже), в порядке документа. Текст внутри ссылки не
-    связный текст (карточка соседней новости), а вложенное в абзац уже посчитано абзацем. Ключи: сами элементы, чтобы
-    lxml держал те же объекты узлов, пока словарь жив. Обход без рекурсии: у битой вёрстки вложенность бывает глубокой."""
+def _repeats_title(text: str, title_words: set[str]) -> bool:
+    return bool(title_words) and len(text) <= 2 * len(" ".join(title_words)) + 20 and (
+        title_share_in(title_words, text) >= ANCHOR_MIN_SHARE)
+
+
+def _own_text(element, title_words: set[str]) -> int:
+    """Знаков текста статьи у самого элемента: кусок, который взял бы сбор (абзац, пункт, цитата, подзаголовок h2-h3 от
+    30 знаков вне ссылок, без меток обвязки, не повтор заголовка статьи), или строка блока с предложением. Лид и
+    подзаголовок без точки тоже текст: у вёрстки «лид, затем блок тела» их терять нельзя."""
+    tag = element.tag if isinstance(element.tag, str) else ""
+    if tag in _ITEM_TAGS:
+        if BAD_CLASS_RE.search(" ".join(filter(None, (element.get("class"), element.get("id"))))):
+            return 0
+        text = _unlinked_text(element)
+        if len(text) < _ITEM_MIN_CHARS or _repeats_title(text, title_words):
+            return 0
+        return len(text)
+    return _own_prose(element)
+
+
+def _text_map(root, measure) -> dict:
+    """Текст каждого элемента под `root` (сам `root` тоже) по мере `measure`, в порядке документа. Внутри ссылки,
+    абзаца, пункта, подзаголовка и скрипта своего текста нет (посчитан у них или не текст). Ключи: сами элементы,
+    чтобы lxml держал те же объекты узлов, пока словарь жив. Обход без рекурсии: у битой вёрстки вложенность бывает
+    глубокой."""
     own: dict = {}
     stack = [(root, False)]
     while stack:
         element, hidden = stack.pop()
-        own[element] = 0 if hidden else _own_prose(element)
-        hidden_below = hidden or element.tag == "a" or element.tag in _PARAGRAPH_TAGS
+        own[element] = 0 if hidden or element.tag in _SKIP_TAGS else measure(element)
+        hidden_below = hidden or element.tag in _SKIP_TAGS or element.tag == "a" or element.tag in _ITEM_TAGS
         stack.extend((child, hidden_below) for child in reversed(element) if isinstance(child.tag, str))
     return own
 
 
-def _prose_totals(root) -> dict:
-    """Связный текст каждого элемента под `root` вместе с вложенными."""
-    own = _own_prose_map(root)
+def _text_totals(root, title_words: set[str]) -> dict:
+    """Текст статьи каждого элемента под `root` вместе с вложенными."""
+    own = _text_map(root, lambda element: _own_text(element, title_words))
     totals = dict(own)
     for element in reversed(list(own)):  # вложенные раньше родителей
         parent = element.getparent()
@@ -255,18 +285,18 @@ def _prose_totals(root) -> dict:
     return totals
 
 
-# Связный текст обёртки перед вложенным блоком, которым можно пренебречь: подпись к картинке, строка даты. Больше:
-# там лид, и обёртка остаётся.
-_INNER_SLACK_CHARS = 80
+# Текст обёртки перед вложенным блоком, которым можно пренебречь: строка подписи или автора. Больше: там лид или
+# подзаголовок, и обёртка остаётся.
+_INNER_SLACK_CHARS = 40
 # После вложенного блока: аннотации карточек соседних статей, «о компании». Это хвост, его чистит article_tails; доля
 # больше этой: продолжение статьи, и обёртка остаётся.
 _INNER_TAIL_SHARE = 0.15
-_INNER_MIN_PROSE = 200
+_INNER_MIN_TEXT = 200
 
 
-def _prose_layout(root) -> tuple[dict, list[int]]:
-    """Где связный текст под `root` по порядку документа: {узел: (начало, конец поддерева)} и суммы с начала."""
-    own = _own_prose_map(root)
+def _text_layout(root, title_words: set[str]) -> tuple[list, dict, list[int]]:
+    """Текст статьи под `root` по порядку документа: элементы, {узел: (начало, конец поддерева)} и суммы с начала."""
+    own = _text_map(root, lambda element: _own_text(element, title_words))
     elements = list(own)
     sizes = dict.fromkeys(elements, 1)
     for element in reversed(elements):
@@ -277,26 +307,40 @@ def _prose_layout(root) -> tuple[dict, list[int]]:
     sums = [0]
     for element in elements:
         sums.append(sums[-1] + own[element])
-    return spans, sums
+    return elements, spans, sums
 
 
-def inner_text(best, best_text: str, scored: Iterable[tuple]) -> str:
-    """Текст вложенного блока-кандидата вместо обёртки, если связный текст обёртки в нём.
+def _continues_after(node, elements: list, spans: dict, sums: list[int]) -> bool:
+    """После блока есть блок того же тега и класса с текстом: статья продолжается (тело разорвано врезкой рекламы)."""
+    signature = (node.tag, (node.get("class") or "").strip())
+    if not signature[1]:
+        return False
+    for element in elements[spans[node][1]:]:
+        start, end = spans[element]
+        if (element.tag, (element.get("class") or "").strip()) == signature and sums[end] > sums[start]:
+            return True
+    return False
+
+
+def inner_text(best, best_text: str, scored: Iterable[tuple], title: str = "") -> str:
+    """Текст вложенного блока-кандидата вместо обёртки, если текст статьи обёртки в нём.
 
     `scored`: (узел, текст) оценённых кандидатов в порядке документа. У Новатэка и Росатома побеждала обёртка, а в ней
     меню, хлебные крошки, заголовок дважды и карточки чужих новостей; статья лежала внутри своим блоком. Берётся самый
-    глубокий такой блок. Перед ним связного текста не больше подписи (иначе там лид), после него не больше
-    _INNER_TAIL_SHARE (иначе продолжение статьи)."""
-    spans, sums = _prose_layout(best)
+    глубокий такой блок. Перед ним текста статьи не больше строки подписи (иначе там лид или подзаголовок), после него
+    не больше _INNER_TAIL_SHARE и нет блока того же класса (иначе продолжение статьи)."""
+    elements, spans, sums = _text_layout(best, set(heading_words(title)))
     total = sums[-1]
-    if total < _INNER_MIN_PROSE:
+    if total < _INNER_MIN_TEXT:
         return best_text
     chosen, chosen_text = best, best_text
     for node, text in scored:
         if node is chosen or node not in spans or not any(ancestor is chosen for ancestor in node.iterancestors()):
             continue
         start, end = spans[node]
-        if sums[start] <= _INNER_SLACK_CHARS and total - sums[end] <= max(_INNER_SLACK_CHARS, _INNER_TAIL_SHARE * total):
+        after = total - sums[end]
+        if (sums[start] <= _INNER_SLACK_CHARS and after <= max(_INNER_SLACK_CHARS, _INNER_TAIL_SHARE * total)
+                and not _continues_after(node, elements, spans, sums)):
             chosen, chosen_text = node, text
     return chosen_text
 
@@ -304,21 +348,33 @@ def inner_text(best, best_text: str, scored: Iterable[tuple]) -> str:
 _PROSE_BLOCK_MIN_CHARS = 400
 
 
+def _foreign_block(node) -> bool:
+    return article_tails._has_mark(node, article_tails._FOREIGN_WORDS, article_tails._FOREIGN_PAIRS) or \
+        article_tails._has_mark(node, article_tails._SITE_WORDS, article_tails._SITE_PAIRS)
+
+
 def prose_block(root):
     """Узел с самым длинным связным текстом в прямых абзацах и строках, если его не меньше _PROSE_BLOCK_MIN_CHARS;
-    иначе None.
+    иначе None. Блоки соседних материалов, комментариев, подвала и колонки (метки article_tails) не в счёт.
 
-    Для текста без единого предложения (меню вместо статьи): у AOGR после смены вёрстки лучшим кандидатом стал блок
-    меню с классом content, а сама статья лежит в блоке абзацев без подходящего класса."""
-    own = _own_prose_map(root)
+    Для текста из одних ссылок (меню вместо статьи): у AOGR после смены вёрстки лучшим кандидатом стал блок меню с
+    классом content, а сама статья лежит в блоке абзацев без подходящего класса."""
+    own = _text_map(root, _own_prose)
     best, best_chars = None, 0
     for node, value in own.items():
-        if node.tag in _PARAGRAPH_TAGS:
+        if node.tag in _PARAGRAPH_TAGS or any(_foreign_block(item) for item in (node, *node.iterancestors())):
             continue
         chars = value + sum(own.get(child, 0) for child in node if child.tag in _PARAGRAPH_TAGS)
         if chars > best_chars:
             best, best_chars = node, chars
     return best if best_chars >= _PROSE_BLOCK_MIN_CHARS else None
+
+
+def link_share(node) -> float:
+    """Доля текста узла в ссылках: у меню почти весь."""
+    text = len(normalize.clean_html(node.text_content()))
+    linked = sum(len(normalize.clean_html(link.text_content())) for link in node.iter("a"))
+    return linked / text if text else 0.0
 
 
 def reads_like_list(text: str) -> bool:
@@ -330,20 +386,35 @@ def reads_like_list(text: str) -> bool:
 #  Строки контактов в начале текста
 # ---------------------------------------------------------------------------
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_PHONE_RE = re.compile(r"\+\d[\d\s().-]{6,}\d|\b(?:tel|phone|тел)\.?\s*:?\s*\+?\d", re.I)
+_PHONE_RE = re.compile(r"\+\d[\d\s().-]{6,}\d|\b(?:tel|phone|тел)\.?\s*:?\s*\+?[\d\s().-]{6,}\d", re.I)
 _CONTACT_LINE_MAX_CHARS = 200
+_SENTENCE_ENDINGS = (".", "!", "?", "…", "。", "！", "？")
+# Слов в строке контактов кроме почты и телефона: имя, фамилия, должность.
+_CONTACT_LINE_MAX_WORDS = 8
+_WORD_RE = re.compile(r"[^\W\d_]+")
+
+
+def _contact_line(part: str) -> bool:
+    """Строка контактов: почта или телефон, не предложение (нет точки в конце и границы предложений) и мало слов."""
+    if len(part) > _CONTACT_LINE_MAX_CHARS or part.rstrip().endswith(_SENTENCE_ENDINGS):
+        return False
+    if article_tails._SENTENCE_BREAK_RE.search(part) or not (_EMAIL_RE.search(part) or _PHONE_RE.search(part)):
+        return False
+    rest = _PHONE_RE.sub(" ", _EMAIL_RE.sub(" ", part))
+    return len(_WORD_RE.findall(rest)) <= _CONTACT_LINE_MAX_WORDS
 
 
 def cut_leading_contacts(text: str) -> str:
     """Текст без строк контактов для прессы в начале: имя, почта, телефон, ни одного предложения.
 
     У Wood Mackenzie каждый релиз начинался с четырёх таких строк, и сторож видел одно начало у всех. Режутся строки
-    подряд с начала текста, пока не встретится обычная; от текста должно остаться не меньше порога статьи."""
+    подряд с начала текста, пока не встретится обычная; от текста должно остаться не меньше порога статьи. Лид из одного
+    предложения с почтой или телефоном («…open until 15 December at events@forum.org.») строкой контактов не
+    считается."""
     parts = (text or "").split("\n\n")
     count = 0
     for part in parts[:-1]:
-        if (len(part) > _CONTACT_LINE_MAX_CHARS or article_tails._SENTENCE_BREAK_RE.search(part)
-                or not (_EMAIL_RE.search(part) or _PHONE_RE.search(part))):
+        if not _contact_line(part):
             break
         count += 1
     if not count:

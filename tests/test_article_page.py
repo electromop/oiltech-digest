@@ -274,3 +274,10 @@ def test_time_linked_to_a_day_archive_is_still_the_article_date():
 def test_without_the_article_url_the_first_time_is_read_as_before():
     # Ручной импорт и диагностика зовут разбор без адреса: прежний разбор.
     assert _day(_page_with_neighbour_cards(), url=None) == "2026-11-27"
+
+
+def test_time_in_a_link_to_the_article_itself_with_a_caption_is_the_article_date():
+    own_card = (f'<a href="{ROSATOM_URL}?utm_source=feed"><time datetime="2026-11-18">18 ноября 2026</time>'
+                "<span>Состоялся энергопуск блока № 1, подробности</span></a>")
+
+    assert _day(_page_with_neighbour_cards(own_card)) == "2026-11-18"

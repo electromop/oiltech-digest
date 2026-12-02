@@ -131,3 +131,12 @@ def test_short_h1_that_is_not_a_menu_link_stays_the_title():
     page = _page_with("<h1>Q3 2026 results</h1>")
 
     assert parse_article_page(page, TITLE)[0] == "Q3 2026 results"
+
+
+def test_site_logo_in_h1_is_not_the_title():
+    # Тема сайта держит имя сайта в <h1 class="site-title"><a href="/">…</a></h1> перед h1 статьи.
+    site = "Oil and Gas Technology Review"
+    page = (f"<html><head><title>{TITLE} | {site}</title></head><body><header><h1 class=\"site-title\">"
+            f"<a href=\"/\">{site}</a></h1></header><div class=\"post\"><h1>{TITLE}</h1>{BODY}</div></body></html>").encode()
+
+    assert parse_article_page(page, "")[0] == TITLE

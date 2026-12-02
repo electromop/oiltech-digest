@@ -76,9 +76,9 @@ def test_topbar_header_and_sidebar_of_a_portal_are_dropped_and_teasers_after_the
         '<div class="isa-sidebar"><p>We attract over a hundred thousand unique automation professionals monthly, '
         'making us the premier online destination.</p></div>'
         '<div class="isa-content-wrap"><h1>Pilot of the new completion system</h1>'
-        f'<div class="isa-article-content">{_paragraphs(*BODY)}</div>'
+        f'<div class="isa-article-content">{_paragraphs(*BODY, *BODY, *BODY)}</div>'
         f'<div class="isa-article-card"><a href="/article/other">Other article title</a>'
-        f'<div class="isa-article-card__summary">{teaser}</div></div>'
+        f'<p class="isa-article-card__summary">{teaser}</p></div>'
         '</div></section></body></html>')
 
     text = _text(page, "Pilot of the new completion system")
@@ -220,10 +220,14 @@ def test_page_wrapper_marked_as_a_layout_setting_is_not_chrome():
 def test_contacts_are_cut_only_as_whole_lines_without_sentences():
     text = "\n\n".join(("Media: press@example.com +7 495 123 4567", *BODY))
     prose_first = "\n\n".join(("Write to press@example.com. The operator confirmed the plan.", *BODY))
+    sentence = "\n\n".join(("Registration for the drilling forum is open until 15 December at events@forum.org.", *BODY))
+    hotline = "\n\n".join(("Горячая линия +7 800 555-35-35 заработала для клиентов сети АЗС в Московском регионе",
+                           *BODY))
     short = "press@example.com +7 495 123 4567\n\nShort note."
 
     assert article_heads.cut_leading_contacts(text) == "\n\n".join(BODY)
-    assert article_heads.cut_leading_contacts(prose_first) == prose_first
+    for kept in (prose_first, sentence, hotline):
+        assert article_heads.cut_leading_contacts(kept) == kept, kept[:40]
     assert article_heads.cut_leading_contacts(short) == short, "от текста осталось бы меньше порога статьи"
 
 
@@ -234,3 +238,116 @@ def test_own_article_block_returns_the_heading_even_when_the_article_is_alone():
     block, heading = article_heads.own_article_block(doc, "Pilot of the new completion system")
 
     assert block is None and heading is not None and heading.tag == "h1"
+
+
+# ---- Находки ревью: страницы, где правила могли бы испортить статью ----
+
+SCRIPT = "<script>" + "window.dataLayer=window.dataLayer||[];" * 40 + "gtag('config','G-1')</script>"
+NEXT_DATA = ('<script id="__NEXT_DATA__" type="application/json">{"props": {"pageProps": {"body": "'
+             + " ".join(BODY) * 3 + '"}}}</script>')
+
+
+def test_script_text_is_not_article_text_and_does_not_unprotect_the_article_wrapper():
+    # Статья в блоке с меткой колонки (две колонки вёрстки), h1 над ним, на странице счётчик или данные для скрипта:
+    # текст скриптов не текст статьи, и обёртка статьи не выбрасывается как обвязка.
+    for script in (SCRIPT, NEXT_DATA):
+        page = (f'<html><head>{script}</head><body><ul><li><a href="/p">Products</a></li></ul>'
+                f'<div class="page-title"><h1>Pilot of the new completion system</h1></div>'
+                f'<div class="layout-sidebar-right"><div class="col-text">{_paragraphs(*BODY)}</div>'
+                '<div class="col-right"><a href="/e">Events</a></div></div></body></html>')
+
+        _assert_body_first(_text(page, "Pilot of the new completion system"))
+
+
+def test_header_menu_with_an_inline_script_is_still_dropped():
+    page = (f'<html><body><div class="header">{SCRIPT}{_menu(*MENU)}</div>'
+            f'<div class="newsdel"><div class="txt">{_paragraphs(*BODY)}</div></div></body></html>')
+
+    _assert_body_first(_text(page))
+
+
+def test_short_news_and_list_release_keep_their_own_text_over_a_longer_foreign_block():
+    # Новость из одного предложения и релиз списком: текст без границ предложений, но это не меню, и справка о компании
+    # или аннотации соседних новостей их не подменяют.
+    title = "Operator raised gas output in October by five percent"
+    news = ("Operator raised gas output in October by five percent year on year to 7.1 billion cubic metres, according "
+            "to the monthly operating report of the company.")
+    about = ("Operator is one of the largest independent producers of gas in the country. Its gas output in October "
+             "and in the year rose on new fields in the north. The company also runs a liquefaction plant and a "
+             "fleet of carriers. Its shares trade on the main exchange of the country. The output of gas is sold "
+             "under long contracts to the largest buyers in the region and abroad. The company plans to raise "
+             "output again next year as two more fields in the north come on stream.")
+    page = (f'<html><body><h1>{title}</h1><div class="article-content"><p>{news}</p></div>'
+            f'<div class="company-info"><p>{about}</p></div></body></html>')
+    figures = "".join(f"<li>Output of gas in the period number {i} reached {i} billion cubic metres</li>" for i in range(5))
+    release = (f'<html><body><h1>{title}</h1><div class="article-content"><ul>{figures}</ul></div>'
+               f'<div class="more-news">' + "".join(f'<p><a href="/n/{i}">Other</a> {item}</p>'
+                                                     for i, item in enumerate(BODY * 2)) + '</div></body></html>')
+
+    assert _text(page, title).startswith(news)
+    assert _text(release, title).startswith("Output of gas in the period number 0")
+
+
+def test_subheading_without_a_full_stop_and_a_short_lead_stay_before_the_body_block():
+    title = "Pilot of the new completion system"
+    dek = "Six new wells came on stream two months ahead of the schedule agreed with the regulator"
+    lead = "The plant will make fuel of the fifth class."
+    for intro in (f"<h2>{dek}</h2>", f'<p class="lead">{lead}</p>'):
+        page = (f'<html><body><div class="article-wrap"><h1>{title}</h1>{intro}<div class="date">30.11.2026</div>'
+                f'<div class="article-body">{_paragraphs(*BODY)}</div></div></body></html>')
+
+        text = _text(page, title)
+
+        assert (dek in text or lead in text) and all(item in text for item in BODY), intro
+
+
+def test_article_body_split_by_an_ad_slot_keeps_its_last_part():
+    last = "The company expects first gas from the new wells in the second quarter of next year, ahead of plan."
+    page = (f'<html><body><h1>Pilot of the new completion system</h1><div class="article">'
+            f'<div class="article-text">{_paragraphs(*BODY, *BODY)}</div><div class="ad-slot"></div>'
+            f'<div class="article-text"><p>{last}</p></div></div></body></html>')
+
+    assert last in _text(page, "Pilot of the new completion system")
+
+
+def test_continuation_bigger_than_the_tail_share_keeps_the_wrapper():
+    rest = ("The second stage of the programme covers four more wells in the southern part of the licence area.",
+            "Engineers will reuse the same completion design, adjusted for the higher reservoir pressure there.")
+    page = (f'<html><body><div class="article"><div class="article-body">{_paragraphs(*BODY)}</div>'
+            f'<div class="second-part">{_paragraphs(*rest)}</div></div></body></html>')
+
+    text = _text(page)
+
+    assert all(item in text for item in (*BODY, *rest))
+
+
+def test_article_wrapper_marked_as_a_column_is_kept_by_its_share_of_the_text():
+    # Обёртка `content-sidebar-wrap` с телом статьи, h1 снаружи: в ней больше половины текста страницы.
+    page = (f'<html><body><h1>Pilot of the new completion system</h1><div class="content-sidebar-wrap">'
+            f'<div class="entry">{_paragraphs(*BODY)}</div><div class="widget"><a href="/x">Archive</a></div></div>'
+            f'<div class="footer-widgets"><p>Short note about the site.</p></div></body></html>')
+
+    _assert_body_first(_text(page, "Pilot of the new completion system"))
+
+
+def test_chrome_mark_on_a_block_with_an_article_inside_does_not_drop_it():
+    # Блок с меткой меню, в котором <article>: это обёртка, а не обвязка, хотя текста в нём меньше половины страницы.
+    page = (f'<html><body><div class="menu-holder"><article class="teaser">{_paragraphs(BODY[0])}</article></div>'
+            f'<div class="content">{_paragraphs(BODY[1], BODY[2], *BODY)}</div></body></html>')
+
+    doc = normalize.parse_html(page)
+    article_heads.drop_chrome_blocks(doc)
+    assert doc.xpath("//div[@class='menu-holder']//article"), "блок с <article> не выброшен"
+
+
+def test_navigation_role_is_chrome_and_the_article_heading_block_is_not():
+    page = (f'<html><body><div role="navigation">{_menu(*MENU)}</div>'
+            f'<div class="topbar-title"><h2>Pilot of the new completion system starts</h2></div>'
+            f'<div class="content">{_paragraphs(*BODY)}</div></body></html>')
+    doc = normalize.parse_html(page)
+    _, heading = article_heads.own_article_block(doc, "Pilot of the new completion system starts")
+
+    article_heads.drop_chrome_blocks(doc, heading)
+
+    assert not doc.xpath("//*[@role='navigation']"), "навигация по роли выброшена"
+    assert doc.xpath("//div[@class='topbar-title']/h2"), "блок с заголовком статьи остался"

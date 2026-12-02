@@ -211,14 +211,15 @@ def _visible_text(doc) -> str:
 
 
 def _first_heading(doc) -> str:
-    """Заголовок h1 страницы: первый годный (usable_title), а без годного первый непустой, если это не подпись раздела.
+    """Заголовок h1 страницы: первый годный (usable_title), а без годного первый непустой, если это не подпись раздела;
+    h1, который целиком ссылка (логотип с именем сайта), не берётся.
 
     Не `//h1[1]`: это первый h1 у КАЖДОГО родителя, и у CNOOC к «Press Releases» над релизом приклеивались два h1
     подвала: все релизы получали заголовок «Press Releases Quick Links Address». Короткий h1, который повторяет подпись
     ссылки той же страницы, это пункт меню, раздел, а не заголовок статьи (_is_section_label): тогда заголовком идёт
     подпись карточки ленты."""
     try:
-        texts = [normalize.clean_html(_text_with_separators(node)) for node in doc.xpath("//h1")]
+        texts = [normalize.clean_html(_text_with_separators(node)) for node in doc.xpath("//h1") if not _is_logo(node)]
     except Exception:  # noqa: BLE001: битая разметка не должна ронять разбор статьи
         return ""
     texts = [text for text in texts if text]
@@ -228,6 +229,13 @@ def _first_heading(doc) -> str:
     if usable:
         return usable
     return "" if _is_section_label(doc, texts[0]) else texts[0]
+
+
+def _is_logo(heading) -> bool:
+    """h1 целиком ссылка: имя сайта в шапке (`<h1 class="site-title"><a href="/">…</a></h1>`), а не заголовок статьи."""
+    text = normalize.clean_html(heading.text_content())
+    linked = sum(len(normalize.clean_html(link.text_content())) for link in heading.iter("a"))
+    return bool(text) and linked >= len(text)
 
 
 def _is_section_label(doc, text: str) -> bool:

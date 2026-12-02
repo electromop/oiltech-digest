@@ -1029,15 +1029,19 @@ def cmd_repair_article_heads(args: argparse.Namespace) -> None:
     """Начало текста без обвязки страницы (меню, шапка, контакты для прессы) у собранных статей.
 
     Сухой прогон (--ids или --source-id) ничего не пишет: строки контактов в начале режутся по самому тексту, прочее
-    новым разбором страницы; по строке на статью «id: было → стало». --save-plan сохраняет план. --apply ПЛАН пишет
-    ровно его, без новой перекачки; текст, поменявшийся после сухого прогона, не пишется (новое согласование).
-    Перерасчёт сути платный: статьям, собранным за последние --reprocess-days дней (по умолчанию 14, 0: без
-    перерасчёта), тем же путём, что у починки тел: принятым «Отбором», в открытых месяцах, мимо выпуска."""
+    новым разбором страницы; по строке на статью: сколько знаков было и стало, что срезано в начале и в конце, пометка
+    к ручной проверке, если срезан связный текст. --save-plan сохраняет план. --apply ПЛАН пишет ровно его, без новой
+    перекачки; текст, поменявшийся после сухого прогона, не пишется (новое согласование). Перерасчёт сути платный:
+    статьям, собранным за последние --reprocess-days дней (по умолчанию 14, не больше 14, 0: без перерасчёта), тем же
+    путём, что у починки тел: принятым «Отбором», в открытых месяцах, мимо выпуска."""
     from oiltech_digest import feed_window
     from oiltech_digest.db import repository
     from oiltech_digest.ingestion import body_repair, head_repair
     from oiltech_digest.processing import fulltext_recompute
 
+    if not 0 <= args.reprocess_days <= head_repair.MAX_REPROCESS_DAYS:
+        raise SystemExit(f"repair-article-heads: --reprocess-days от 0 до {head_repair.MAX_REPROCESS_DAYS}: "
+                         "платный перерасчёт только за две недели")
     ids = [int(item) for item in args.ids.split(",") if item.strip()] if args.ids else None
     if args.apply:
         if ids or args.source_id is not None or args.save_plan:
@@ -1057,6 +1061,7 @@ def cmd_repair_article_heads(args: argparse.Namespace) -> None:
             print(json.dumps(written, ensure_ascii=False, indent=2, default=str))
             return
         print(f"repair-article-heads: в плане={written['planned']} записано={len(written['written_ids'])} "
+              f"уже записано раньше={len(written['already_written_ids'])} "
               f"перерасчёт сути={len(recount['articles'])} (задач {len(recount['jobs'])})")
         if written["not_written_ids"]:
             print("  не записано, текст после сухого прогона поменяли (новое согласование): "
@@ -1075,20 +1080,28 @@ def cmd_repair_article_heads(args: argparse.Namespace) -> None:
     if args.limit:
         articles = articles[: args.limit]
     result = head_repair.repair_heads(articles, pause_seconds=args.pause)
+    planned = [item["article_id"] for item in result["changes"]]
+    result["reprocess_window_ids"] = head_repair.recent_ids(result["changes"], planned, args.reprocess_days)
     if args.save_plan:
         Path(args.save_plan).write_text(json.dumps(result, ensure_ascii=False, indent=2, default=str),
                                         encoding="utf-8")
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
         return
-    print(f"repair-article-heads: проверено={result['checked']} в плане={result['changed']} [сухой прогон, без записи]")
+    print(f"repair-article-heads: проверено={result['checked']} в плане={result['changed']} "
+          f"к ручной проверке={result['flagged']} [сухой прогон, без записи]")
     for key, count in result["stats"].items():
         print(f"  {key}: {count}")
     for item in result["changes"]:
-        print(f"  {item['article_id']} ({item['how']}, {item['old_chars']} → {item['new_chars']} знаков): "
-              f"{item['old_head'][:60]!r} → {item['new_head'][:60]!r}")
+        flags = f" ПРОВЕРИТЬ: {', '.join(item['flags'])}" if item["flags"] else ""
+        print(f"  {item['article_id']} ({item['how']}, {item['old_chars']} → {item['new_chars']} знаков){flags}\n"
+              f"      срезано в начале {item['cut_start_chars']}: {item['cut_start'][:70]!r}\n"
+              f"      срезано в конце {item['cut_end_chars']}: {item['cut_end'][-70:]!r}\n"
+              f"      стало: {item['new_head'][:70]!r}")
     for item in result["skipped"]:
         print(f"  {item['article_id']}: не в плане ({item['reason']})  {item['url']}")
+    print(f"  перерасчёт сути после записи (за {args.reprocess_days} дн., из них уйдут принятые «Отбором» в открытых "
+          f"месяцах): не больше {len(result['reprocess_window_ids'])}")
     if args.save_plan:
         print(f"  план: {args.save_plan}")
 
@@ -3339,7 +3352,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_repair_heads.add_argument("--apply", default="", metavar="ПЛАН",
                                 help="записать план сухого прогона из файла; без него ничего не пишется")
     p_repair_heads.add_argument("--reprocess-days", type=int, default=14,
-                                help="с --apply: перерасчёт сути статьям, собранным за N дней (0: без перерасчёта)")
+                                help="перерасчёт сути статьям, собранным за N дней, от 0 до 14 (0: без перерасчёта)")
     p_repair_heads.add_argument("--json", action="store_true")
     p_repair_heads.set_defaults(func=cmd_repair_article_heads)
 
