@@ -174,3 +174,25 @@ def test_paid_recount_window_is_at_most_two_weeks(tmp_path):
 
     with pytest.raises(SystemExit, match="платный перерасчёт только за две недели"):
         cli.main(["repair-article-heads", "--apply", str(tmp_path / "plan.json"), "--reprocess-days", "30"])
+
+
+def test_short_chinese_last_line_stays_with_the_article_when_the_page_chrome_goes():
+    # Sinopec: последняя строка статьи «有关负责人等参加。» короче порога куска, и починка срезала её вместе с подвалом;
+    # такие статьи из плана исключали руками. Короткое китайское предложение это текст статьи, срезается один подвал.
+    title, last, footer = "伴生气回收利用项目成功完成登记", "有关负责人等参加。", "联系我们 版权所有"
+    body = (
+        "本报讯 近日，某油田采油厂伴生气回收利用项目成功完成登记，这是全国首个完成登记的同类项目，标志着碳资产开发取得新进展。",
+        "项目团队摸清资源家底，优选符合方法学条件的项目先行先试，跑通了从项目识别、审定到国家平台登记的全链路。",
+        "油田将把首批项目的经验做法固化形成标准化指南，持续加大碳资产开发力度，探索增值创效新路径。",
+        "下一步，采油厂将在陆上、海上油田伴生气回收利用领域扩大应用范围，打造绿色低碳发展新优势，实现减排与增效双赢。",
+    )
+    menu = "首页 公司简介 新闻中心"
+    page = (f'<html><body><div class="header"><ul class="menu"><li><a href="/m">{menu}</a></li></ul></div>'
+            f'<div class="newsdel"><h1>{title}</h1><div class="txt">' + "".join(f"<p>{item}</p>" for item in (*body, last))
+            + f'</div></div><div class="footer"><p>{footer}</p></div></body></html>').encode()
+    stored = " ".join((menu, title, *body, last, footer))
+
+    item = _plan(_article(title=title, raw_text=stored), page=page)["changes"][0]
+
+    assert item["new_text"].endswith(last), item["new_text"][-60:]
+    assert last not in item["cut_end"] and item["flags"] == []

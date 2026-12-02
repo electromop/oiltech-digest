@@ -427,4 +427,12 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # разделе /article/ (около 6 в день, отраслевые руководства по обслуживанию заводов и ИИ): у каждой карточки дата,
     # ссылки относительные, без селектора 12 последних статей.
     "iFactory (промышленный AI)": {"parse_strategy": "request", "listing_url": "https://ifactoryapp.com/article/"},
+    # Anton Oilfield Services, 02.12: лентой стояла главная сайта, и сбор брал страницы меню и объявления для биржи
+    # 2021-2022 годов. Новости компании в разделе Corporate News: таблица «дата, заголовок» от новых к старым, дата
+    # годом вперёд из двух цифр («26-09-09»), 1-3 новости в год. На странице новости даты нет: она берётся из ленты.
+    "Anton Oilfield Services / 安东石油": {
+        "parse_strategy": "request",
+        "listing_url": "https://en.antonoil.com/index.php?m=content&c=index&a=lists&catid=82",
+        "listing_selector": "tr.results-row", "article_link_selector": 'a[href*="a=show"]',
+        "article_date_selector": "td:first-child", "listing_strategy": "page_order"},
 }

@@ -140,3 +140,52 @@ def test_site_logo_in_h1_is_not_the_title():
             f"<a href=\"/\">{site}</a></h1></header><div class=\"post\"><h1>{TITLE}</h1>{BODY}</div></body></html>").encode()
 
     assert parse_article_page(page, "")[0] == TITLE
+
+
+def test_section_h1_inside_og_title_gives_way_to_the_title_under_it():
+    # Новатэк: og:title «Пресс-центр : <раздел> | <заголовок>», h1 это раздел (пункт меню), заголовок в h2 под ним. Без
+    # подписи карточки (починка, ручной импорт) и с подписью, в которой уже стоит раздел, заголовок без раздела.
+    og = f"Пресс-центр : {SECTION} | {TITLE}"
+    page = (f'<html><head><title>ПАО Компания {og}</title><meta property="og:title" content="{og}"></head><body>'
+            f'<ul class="menu"><li><a href="/ru/press/releases/">{SECTION}</a></li></ul><h1>{SECTION}</h1>'
+            f'<h2>{TITLE}</h2><article>{BODY}</article></body></html>').encode()
+
+    assert [parse_article_page(page, card)[0] for card in ("", og)] == [TITLE, TITLE]
+
+
+def test_h1_that_is_not_a_menu_item_is_not_taken_for_a_section():
+    # h1 без пункта меню с тем же текстом разделом не считается: og:title с рамкой остаётся, как без правила.
+    og = f"Пресс-центр : {SECTION} | {TITLE}"
+    page = (f'<html><head><meta property="og:title" content="{og}"></head><body><h1>{SECTION}</h1><h2>{TITLE}</h2>'
+            f'<article>{BODY}</article></body></html>').encode()
+
+    assert parse_article_page(page, "")[0] == og
+
+
+def test_title_h1_repeated_by_a_crumb_keeps_its_og_title_before_a_longer_company_name():
+    # «<заголовок> | <длинное имя компании>»: h1 с заголовком повторяет последнюю ссылку навигации, первый h2 после него
+    # это имя компании в подвале. Раздел крайним куском рамки не годится: имя компании заголовком не становится.
+    title, company = "Third quarter results 2026", "Offshore Contractor Holding Group ASA"
+    og = f"{title} | {company}"
+    page = (f'<html><head><meta property="og:title" content="{og}"></head><body><ul class="crumbs">'
+            f'<li><a href="/news/">News</a></li><li><a href="/news/q3/">{title}</a></li></ul><h1>{title}</h1>'
+            f'<article>{BODY}</article><footer><h2>{company}</h2></footer></body></html>').encode()
+
+    assert parse_article_page(page, "")[0] == og
+
+
+def test_h1_in_a_hidden_block_is_not_the_title():
+    # Anton Oilfield Services: в скрытом окне «сайты группы» на каждой странице h1 с именем группы, заголовок статьи в
+    # h4; заголовком идёт подпись карточки ленты.
+    page = ('<html><body><div class="websites-container" style="display: none"><h1>Ecological Enterprise Website '
+            'Group</h1><a href="https://a.example/">Inspection services</a></div>'
+            f'<div class="list"><h4 class="h">{TITLE}</h4>{BODY}</div></body></html>').encode()
+
+    assert parse_article_page(page, TITLE)[0] == TITLE
+
+
+def test_h1_in_a_block_with_the_hidden_attribute_stays_the_title():
+    # Блок с атрибутом hidden открывает скрипт страницы, и в нём настоящий h1 статьи.
+    page = f'<html><body><div id="page" hidden><h1>{TITLE}</h1><article>{BODY}</article></div></body></html>'.encode()
+
+    assert parse_article_page(page, "Card caption of the news item in the feed")[0] == TITLE

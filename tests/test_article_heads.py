@@ -390,3 +390,67 @@ def test_heading_with_a_header_class_stays_and_still_cuts_the_related_list():
 
     assert text.startswith(lead) and all(item in text for item in BODY), text[:200]
     assert related not in text
+
+
+# Китайский текст: короткое предложение с китайской точкой это текст статьи (Sinopec), строка без точки или из нескольких
+# иероглифов нет.
+ZH_BODY = (
+    "本报讯 近日，某油田采油厂伴生气回收利用项目成功完成登记，这是全国首个完成登记的同类项目，标志着碳资产开发取得新进展。",
+    "项目团队摸清资源家底，优选符合方法学条件的项目先行先试，跑通了从项目识别、审定到国家平台登记的全链路。",
+    "油田将把首批项目的经验做法固化形成标准化指南，持续加大碳资产开发力度，探索增值创效新路径。",
+    "下一步，采油厂将在陆上、海上油田伴生气回收利用领域扩大应用范围，打造绿色低碳发展新优势，实现减排与增效双赢。",
+)
+ZH_MENU = ("公司简介", "新闻中心", "石油工程技术服务", "社会责任报告")
+
+
+def _zh_page(*paragraphs: str) -> str:
+    return (f'<html><body><ul class="menu">' + "".join(f'<li><a href="/m/{i}">{item}</a></li>'
+                                                     for i, item in enumerate(ZH_MENU))
+            + f'</ul><div class="article-content"><h1>伴生气回收利用项目落地</h1>{_paragraphs(*paragraphs)}</div>'
+            '<div class="footer"><p>版权所有</p></div></body></html>')
+
+
+def test_short_chinese_sentence_stays_in_the_middle_and_at_the_end_of_the_text():
+    short, last = "有关负责人等参加。", "有关负责人等参加调研。"
+
+    text = _text(_zh_page(ZH_BODY[0], short, *ZH_BODY[1:], last))
+
+    assert text.split("\n\n") == [ZH_BODY[0], short, *ZH_BODY[1:], last]
+
+
+def test_short_chinese_line_without_a_full_stop_or_with_few_characters_is_not_text():
+    text = _text(_zh_page(ZH_BODY[0], "统筹储气外输，保供更“稳”", "形势逼人。", *ZH_BODY[1:]))
+
+    assert text.split("\n\n") == list(ZH_BODY)
+
+
+def test_short_chinese_sentence_counts_as_article_text_for_the_page_rules():
+    root = normalize.parse_html(f"<div><p>{ZH_BODY[0]}</p><p>有关负责人等参加。</p></div>")
+
+    totals = article_heads._text_totals(root, set())
+
+    assert totals[root] == len(ZH_BODY[0]) + len("有关负责人等参加。")
+
+
+# Вводка блоком без абзацев (Aker Solutions, JOGMEC): первой в тексте, а подпись формы с меткой lead не вводка.
+LEAD = "The contractor has received a letter of award for a substantial contract with an operator in the North Sea."
+
+
+def test_lead_block_without_paragraphs_opens_the_text():
+    title = "Contractor receives a letter of award"
+    page = ('<html><body><main class="article-page"><div class="hero-article"><ul class="breadcrumbs"><li>News</li>'
+            f'</ul><h1>{title}</h1><div class="hero-article__ingress">{LEAD}</div></div>'
+            f'<div class="rich-text-block">{_paragraphs(*BODY)}</div></main></body></html>')
+
+    assert _text(page, title).split("\n\n") == [LEAD, *BODY]
+
+
+def test_lead_mark_on_a_form_caption_or_a_block_with_paragraphs_is_not_a_lead_block():
+    caption = "Get in touch with our experts on completion systems today"
+    page = (f'<html><body><article><div class="lead-form">{caption}</div>'
+            f'<div class="section lead">{_paragraphs(LEAD, BODY[0])}</div>{_paragraphs(*BODY[1:])}</article></body></html>')
+
+    text = _text(page)
+
+    assert caption not in text
+    assert text.split("\n\n") == [LEAD, *BODY], "блок с абзацами разбирается по абзацам, а не одним куском"

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 import hashlib
 import logging
@@ -293,6 +293,7 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict) -> li
 
     seen: set[str] = set()
     candidates: list[tuple[int, CandidateLink]] = []
+    date_texts: list[str] = []
     for node in nodes:
         link_nodes = _nodes_by_selector(node, link_selector) if link_selector else node.xpath(".//a[@href]")
         for link in link_nodes:
@@ -310,7 +311,13 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict) -> li
                 published_at = (_parse_datetime(date_text) or dates.date_from_text(date_text)
                                 or published_at)
             seen.add(item.url)
+            date_texts.append(date_text if date_selector else "")
             candidates.append((len(candidates), CandidateLink(item.url, item.title, item.score + 2, published_at)))
+    # Даты с годом из двух цифр («26-09-09») читаются тем порядком чисел, при котором лента идёт от новых к старым.
+    readings = dates.listing_order_dates(date_texts) if date_selector else None
+    if readings:
+        candidates = [(index, replace(item, published_at=reading or item.published_at))
+                      for (index, item), reading in zip(candidates, readings)]
     # Селектор задан человеком под эту ленту: её порядок и есть порядок свежести. С
     # `listing_strategy='page_order'`: целиком, вместе с карточками без даты. Только
     # здесь, а не в общем разборе: без селектора первыми на странице идут шапка и меню.

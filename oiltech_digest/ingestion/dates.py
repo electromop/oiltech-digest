@@ -186,6 +186,40 @@ def possible_dates(value: str | None) -> list[datetime]:
     return unique
 
 
+# Числовая дата карточки ленты с годом из двух цифр: «26-09-09» у Anton Oilfield Services это 9 сентября 2026 года, а
+# разбор читал её 26.09.2009, и свежая новость оказывалась самой старой; «01.12.26» читалась 12 января. Какое число
+# год, страница не говорит, зато лента идёт от новых к старым: верно то прочтение, при котором даты по порядку не растут.
+_SHORT_YEAR_RE = re.compile(r"^\s*(\d{1,2})([-./])(\d{1,2})\2(\d{2})\s*$")
+# Год, месяц и день из трёх чисел даты: год первым, день первым, месяц первым.
+_SHORT_YEAR_ORDERS = ((0, 1, 2), (2, 1, 0), (2, 0, 1))
+
+
+def listing_order_dates(texts: list[str]) -> list[datetime | None] | None:
+    """Даты карточек ленты с годом из двух цифр в том прочтении, при котором по порядку `texts` они не растут и ни одна
+    не в будущем; у строки другого вида None. Такое прочтение одно: список; ни одного или больше одного: None, даты
+    остаются как их прочёл разбор."""
+    matches = [_SHORT_YEAR_RE.match(text or "") for text in texts]
+    if not any(matches):
+        return None
+    fitting = []
+    for order in _SHORT_YEAR_ORDERS:
+        values = [_short_year_date(match, order) if match else None for match in matches]
+        read = [value for value, match in zip(values, matches) if match]
+        if all(read) and all(earlier >= later for earlier, later in zip(read, read[1:])):
+            fitting.append(values)
+    return fitting[0] if len(fitting) == 1 else None
+
+
+def _short_year_date(match: re.Match[str], order: tuple[int, int, int]) -> datetime | None:
+    numbers = (int(match[1]), int(match[3]), int(match[4]))
+    year, month, day = (numbers[index] for index in order)
+    try:
+        value = datetime(2000 + year, month, day, tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    return None if normalize.is_future_date(value) else value
+
+
 # Подпись ссылки сверх самой даты, с которой ссылка вокруг <time> уже карточка другой страницы, а не ссылка из одной
 # даты (на архив дня).
 _CARD_CAPTION_CHARS = 20

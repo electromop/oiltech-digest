@@ -352,14 +352,21 @@ def _json_ld_entries(payload) -> list[tuple[str, str]]:
     return values
 
 
+_TEXT_ITEM_TAGS = frozenset({"p", "li", "h2", "h3", "blockquote"})
+
+
 def _node_text(node) -> str:
     chunks = []
-    for item in node.xpath(".//p|.//li|.//h2|.//h3|.//blockquote"):
+    # Абзацы, пункты, подзаголовки, цитаты и вводка блоком без абзацев, в порядке документа; короткий кусок берётся,
+    # только если это китайское предложение (article_heads.is_text_piece).
+    for item in node.iterdescendants():
+        if item.tag not in _TEXT_ITEM_TAGS and not article_heads.is_lead_block(item):
+            continue
         class_id = " ".join(filter(None, [item.get("class"), item.get("id")]))
         if _BAD_CLASS_RE.search(class_id):
             continue
         text = normalize.clean_html(item.text_content())
-        if len(text) >= 30:
+        if article_heads.is_text_piece(text):
             chunks.append(text)
     text = "\n\n".join(_dedupe_preserve_order(chunks))
     # Текст, лежащий прямо в узле, а не во вложенных тегах: тело на <br> без <p>.
