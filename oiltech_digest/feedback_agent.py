@@ -15,6 +15,7 @@ AI-агенту», ложатся в эту карточку сразу, и ра
 
 from __future__ import annotations
 
+import math
 from datetime import timedelta
 from typing import Any, Callable
 
@@ -24,7 +25,7 @@ from oiltech_digest.db.feedback_marks_store import AGENT, TRIGGER
 
 KIND = "feedback_mark"
 STAGE = KIND
-PROMPT_VERSION = "2026-11-30.1"
+PROMPT_VERSION = "2026-12-02.1"
 _OUTPUT_TOKENS = 2500
 _TEXT_CHARS = 4000
 _MARK_CHARS = 2000
@@ -113,13 +114,55 @@ def _card_item(signal_id: int, marks: list[dict[str, Any]], wanted: list[int],
     rows = feedback_marks_store.mark_rows([int(mark["id"]) for mark in marks])
     publication = next(iter(signal_card_store.card_inputs([signal_id])), {})
     return {
-        "signal_id": signal_id, "event_ids": wanted, "card": card_lines(card),
+        "signal_id": signal_id, "event_ids": wanted, "card": {**card_lines(card), **score_lines(card)},
         "set_by": {key: value for key, value in (card.get("card_set_by") or {}).items() if isinstance(value, str)},
         "publication": {"title": publication_text(publication.get("title"))[:500],
                         "text": publication_text(publication.get("text"))[:_TEXT_CHARS]},
         "marks": [_mark(mark, wanted, rows) for mark in marks],
         "applied": [feedback_describe.describe(change) for change in applied],
     }
+
+
+# Подписи «Решения платформы», как на экране витрины (SignalRadarPage.MATURITY_LABELS).
+PLATFORM_DECISION_RU = {"watch": "Наблюдать", "shortlist": "Кандидат", "proven": "Подтверждено", "reject": "Отклонено"}
+
+
+def score_lines(card: dict[str, Any]) -> dict[str, str]:
+    """Балл, ступень и «Решение платформы», как их видят люди, и откуда балл: без них агент ОС не сравнит оценку
+    человека с оценкой агента баллов. Строка говорит, чей это балл или почему его нет: расхождение с отклонённой
+    «Отбором», «другим», ещё не оценённой или решённой до «Отбора» карточкой не ошибка агента баллов."""
+    lines = {"Балл платформы": _score_text(card)}
+    decision = PLATFORM_DECISION_RU.get(card.get("maturity") or "")
+    if decision:
+        lines["Решение платформы"] = decision
+    return lines
+
+
+def _score_text(card: dict[str, Any]) -> str:
+    from oiltech_digest import signal_scoring
+    from oiltech_digest.feed_window import OTBOR_REJECT
+
+    score = card.get("score")
+    if card.get("otbor_decision") is None and card.get("otbor_failure") is None \
+            and card.get("filter_stage") != "search":
+        if score is None:
+            return "без баллов"
+        return f"{_rounded(score)}, балл прежней цепочки до «Отбора», агент баллов его не ставил"
+    if card.get("otbor_decision") == OTBOR_REJECT:
+        return "без баллов: отклонено «Отбором»"
+    if card.get("signal_category") == "other":
+        return "без баллов: категория «другое»"
+    if card.get("scores_stale_since") is not None:
+        return "пересчитывается"
+    if signal_scoring.unscored(card) or score is None:
+        return "без баллов: ещё не оценена"
+    band = signal_scoring.label(float(score), card.get("score_band"))
+    return f"{_rounded(score)} (ступень «{band.lower()}»)" if band else str(_rounded(score))
+
+
+def _rounded(score: Any) -> int:
+    """Целое, как на экране (Math.round): половина вверх, а не к чётному."""
+    return int(math.floor(float(score) + 0.5))
 
 
 def _mark(mark: dict[str, Any], wanted: list[int], rows: dict[int, dict[str, Any]]) -> dict[str, Any]:

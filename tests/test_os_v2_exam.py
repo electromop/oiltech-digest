@@ -141,6 +141,11 @@ def test_weekly_exam_pack_has_marks_without_names_the_dry_run_names_the_price_by
     first, second = report["pairs"]
     assert [(one["markup_level"], one["weekly_level"]) for one in report["pairs"]] == [("low", "low"), ("low", "medium")]
     assert (first["meanings_found"], first["meanings_total"], first["retellings"], first["proposals"]) == (1, 1, 1, 2)
+    # Отчёт несёт тексты: предложения со смыслом эталона, кандидатов и разметки по карточкам.
+    assert [(one["text"], one["meaning"]) for one in first["list"]] == [
+        ("Рядовые контракты не брать.", "рядовые"), ("Контракты без новизны не брать.", "рядовые")]
+    assert first["candidates"] == [] and sorted(markup_run["markups"]) == sorted(str(one) for one in cards)
+    assert markup_run["markups"][str(cards[0])][0]["agent"] == "otbor"
     # Равный счёт: совет берёт пару подешевле и называет её настройками контура.
     assert report["advice"] == {"agent_reasoning": "low", "review_reasoning": "low"}
     assert first["cost_usd"] > 0 and markup_run["cost_usd"] > 0
