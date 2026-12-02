@@ -284,15 +284,15 @@ def extract_main_text(content: bytes | str, title: str = "") -> str:
     if scope is not None and best_score < 0:
         # Внутри своего блока нет ни одного узла-кандидата: берём сам блок.
         best_text = _node_text(article_tails.strip_block(scope))
-    elif (best_node is not None and article_heads.reads_like_list(best_text)
-          and article_heads.link_share(best_node) >= 0.5):
+    elif article_heads.reads_like_list(best_text) and (best_node is None or article_heads.link_share(best_node) >= 0.5):
         best_text = _prose_text(root, title, best_text)
     return article_heads.cut_leading_contacts(article_tails.cut_text_at_heading(best_text))
 
 
 def _prose_text(root, title: str, text: str) -> str:
-    """Текст блока абзацев вместо победившего блока из одних ссылок (меню вместо статьи); блок должен быть про
-    заголовок. Короткая новость и релиз списком своими остаются: в них ссылок мало. Нет такого блока: прежний текст."""
+    """Текст блока абзацев вместо победившего блока из одних ссылок (меню вместо статьи) или когда не победил ни один
+    блок; блок должен быть про заголовок. Короткая новость и релиз списком своими остаются: в них ссылок мало. Нет
+    такого блока: прежний текст."""
     block = article_heads.prose_block(root)
     if block is None:
         return text

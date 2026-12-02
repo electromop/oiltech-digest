@@ -351,3 +351,26 @@ def test_navigation_role_is_chrome_and_the_article_heading_block_is_not():
 
     assert not doc.xpath("//*[@role='navigation']"), "навигация по роли выброшена"
     assert doc.xpath("//div[@class='topbar-title']/h2"), "блок с заголовком статьи остался"
+
+
+def test_header_with_a_mega_menu_of_labelled_items_is_dropped():
+    # Vertechs: в пунктах мегаменю сотни знаков подписей вне ссылок; это меню, а не шапка статьи с лидом.
+    mega = "".join(f"<li><h3><a href='/s/{i}'>{item}</a></h3><div class='nls'><div class='nt3'>{item} for wells of every "
+                   f"depth and pressure class used by the operators</div></div></li>" for i, item in enumerate(MENU))
+    page = (f'<html><body><div class="header"><div class="naver"><ul>{mega}</ul></div></div>'
+            f'<div class="newsdel"><div class="txt">{_paragraphs(*BODY)}</div></div></body></html>')
+
+    _assert_body_first(_text(page))
+
+
+def test_text_block_is_taken_when_no_candidate_wins():
+    # AOGR: меню из блоков с классом content выброшено, остался блок подписки, он проигрывает по очкам: победителя нет,
+    # и текст статьи берётся из блока абзацев про заголовок, а не всей страницей.
+    title = "Pilot of the new completion system completes"
+    page = (f'<html><body><div class="grey_box_content"><ul class="menu-list">'
+            + "".join(f'<li><a href="/m/{i}">{item}</a></li>' for i, item in enumerate(MENU)) + '</ul></div>'
+            f'<div id="mainbody"><h2>{title}</h2><div class="wysiwyg">{_paragraphs(*BODY, *BODY)}</div>'
+            '<div class="article_subscribe"><p>For other great articles subscribe to the magazine and bookmark '
+            'the site.</p></div></div></body></html>')
+
+    assert _text(page, title).startswith(BODY[0])

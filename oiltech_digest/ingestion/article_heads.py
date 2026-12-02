@@ -145,7 +145,7 @@ def drop_chrome_blocks(doc, heading=None) -> None:
     Теги <nav>, <header>, <footer> выбрасывались всегда, а меню в <div class="header"> оставалось: у Vertechs на
     странице нет ни одного блока статьи по классу, и в текст шла вся страница с меню продуктов первым.
     `heading`: заголовок статьи (own_article_block), его блок не трогаем."""
-    totals = _text_totals(doc, set())
+    totals = _text_totals(doc, set(), _CHROME_GUARD_ITEMS)
     page_text = totals.get(doc, 0)
     marked: list = []
     marked_ids: set[int] = set()
@@ -244,11 +244,15 @@ def _repeats_title(text: str, title_words: set[str]) -> bool:
         title_share_in(title_words, text) >= ANCHOR_MIN_SHARE)
 
 
-def _own_text(element, title_words: set[str]) -> int:
+def _own_text(element, title_words: set[str], items: frozenset[str] = _ITEM_TAGS) -> int:
     """Знаков текста статьи у самого элемента: кусок, который взял бы сбор (абзац, пункт, цитата, подзаголовок h2-h3 от
     30 знаков вне ссылок, без меток обвязки, не повтор заголовка статьи), или строка блока с предложением. Лид и
-    подзаголовок без точки тоже текст: у вёрстки «лид, затем блок тела» их терять нельзя."""
+    подзаголовок без точки тоже текст: у вёрстки «лид, затем блок тела» их терять нельзя. `items`: какие куски
+    считать; защиты обвязки не считают пунктов списка: меню это список, и в пунктах мегаменю бывают сотни знаков
+    подписей вне ссылок (Vertechs)."""
     tag = element.tag if isinstance(element.tag, str) else ""
+    if tag in _ITEM_TAGS and tag not in items:
+        return 0
     if tag in _ITEM_TAGS:
         if BAD_CLASS_RE.search(" ".join(filter(None, (element.get("class"), element.get("id"))))):
             return 0
@@ -274,9 +278,13 @@ def _text_map(root, measure) -> dict:
     return own
 
 
-def _text_totals(root, title_words: set[str]) -> dict:
+# Куски, которые считают защиты обвязки: без пунктов списка.
+_CHROME_GUARD_ITEMS = frozenset({"p", "blockquote", "h2", "h3"})
+
+
+def _text_totals(root, title_words: set[str], items: frozenset[str] = _ITEM_TAGS) -> dict:
     """Текст статьи каждого элемента под `root` вместе с вложенными."""
-    own = _text_map(root, lambda element: _own_text(element, title_words))
+    own = _text_map(root, lambda element: _own_text(element, title_words, items))
     totals = dict(own)
     for element in reversed(list(own)):  # вложенные раньше родителей
         parent = element.getparent()
