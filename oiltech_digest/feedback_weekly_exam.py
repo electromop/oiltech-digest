@@ -132,7 +132,8 @@ def run(pack: dict[str, Any], *, markup_model: str, weekly_model: str, markup_le
             errors, _refused = feedback_markup.checked(answer.get("errors"), own, [])
             markups[int(item["signal_id"])] = [one for one in errors if not one["only_this_card"]]
         markup_report.append({"level": markup_level, "cards": len(markups), "failed": failed,
-                              "errors": sum(len(one) for one in markups.values()), "cost_usd": round(cost, 4)})
+                              "errors": sum(len(one) for one in markups.values()), "cost_usd": round(cost, 4),
+                              "markups": {str(signal_id): errors for signal_id, errors in markups.items() if errors}})
         weekly = _weekly_item(pack, markups)
         for weekly_level in weekly_levels:
             row = {"markup_level": markup_level, "weekly_level": weekly_level}
@@ -142,12 +143,13 @@ def run(pack: dict[str, Any], *, markup_model: str, weekly_model: str, markup_le
                     feedback_weekly_prompt.answer_schema(),
                     max_output_tokens=output_budget(feedback_weekly_prompt.OUTPUT_TOKENS, weekly_level),
                     model=weekly_model, reasoning_effort=weekly_level)
-                proposals, _candidates = feedback_weekly_check.checked(response.data, weekly)
+                proposals, candidates = feedback_weekly_check.checked(response.data, weekly)
             except Exception as exc:  # noqa: BLE001 - сбой сведения: пара без предложений
                 report.append({**row, "error": str(exc)[:300]})
                 continue
             report.append({**row, **score(proposals, pack["reference"]), "cost_usd": round(_cost(
-                weekly_model, int(response.input_tokens or 0), int(response.output_tokens or 0)), 4)})
+                weekly_model, int(response.input_tokens or 0), int(response.output_tokens or 0)), 4),
+                "list": [_listed(one, pack["reference"]) for one in proposals], "candidates": candidates})
     return {"markup_model": markup_model, "weekly_model": weekly_model, "markup": markup_report, "pairs": report,
             "advice": advice(report)}
 
@@ -164,12 +166,11 @@ def score(proposals: list[dict[str, Any]], reference: list[dict[str, Any]]) -> d
     hit: dict[str, int] = {}
     unmatched = 0
     for proposal in proposals:
-        cited = set(proposal["marks"])
-        best = max(reference, key=lambda one: len(cited & set(one["event_ids"])), default=None)
-        if best is None or not cited & set(best["event_ids"]):
+        meaning = _meaning(proposal, reference)
+        if meaning is None:
             unmatched += 1
             continue
-        hit[best["meaning"]] = hit.get(best["meaning"], 0) + 1
+        hit[meaning] = hit.get(meaning, 0) + 1
     return {"proposals": len(proposals), "meanings_found": len(hit), "meanings_total": len(meanings),
             "retellings": sum(count - 1 for count in hit.values()), "unmatched": unmatched}
 
@@ -183,6 +184,21 @@ def advice(pairs: list[dict[str, Any]]) -> dict[str, str] | None:
                                         LEVELS.index(one["weekly_level"])))
     return {"agent_reasoning": best["markup_level"], "review_reasoning": best["weekly_level"]}
 
+
+def _meaning(proposal: dict[str, Any], reference: list[dict[str, Any]]) -> str | None:
+    """Смысл эталона с наибольшим числом общих отметок основания; общих нет: None."""
+    cited = set(proposal["marks"])
+    best = max(reference, key=lambda one: len(cited & set(one["event_ids"])), default=None)
+    return best["meaning"] if best is not None and cited & set(best["event_ids"]) else None
+
+
+def _listed(proposal: dict[str, Any], reference: list[dict[str, Any]]) -> dict[str, Any]:
+    """Предложение в отчёте: текст, вид, основание и смысл эталона, чтобы сверять по существу, а не только счётом."""
+    rule = proposal["rule"]
+    return {"agent": rule.get("agent"), "step": rule.get("step"), "category": rule.get("category") or "",
+            "topic": rule.get("topic") or "", "kind": proposal["kind"], "text": rule.get("text"),
+            "replaces": proposal["replaces"], "signals": proposal["signals"], "marks": proposal["marks"],
+            "quote": proposal["quote"], "meaning": _meaning(proposal, reference)}
 
 def _weekly_item(pack: dict[str, Any], markups: dict[int, list[dict[str, Any]]]) -> dict[str, Any]:
     """Вход сведения, как его собирает ядро (feedback_weekly.build): все разметки новые, правил нет."""
