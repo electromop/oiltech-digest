@@ -128,11 +128,13 @@ def _holds(node, heading) -> bool:
 
 
 def _protected(node, heading) -> bool:
-    """Узел нельзя выбросить как обвязку. Строчный элемент, ссылка или заголовок: правило про блоки, а у BP ссылка
-    посреди предложения с классом `ui-text-nav-link` уносила из текста «www.sec.gov». Всё внутри абзаца: это текст.
-    Блок с заголовком статьи, h1, <main> или <article>: обёртка страницы или шапка самой статьи, а меню внутри неё
-    выбросится своим узлом."""
-    if node.tag in _KEEP_TAGS or node.tag in _INLINE_TAGS or node.tag in _NOT_TEXT_TAGS or _holds(node, heading):
+    """Узел нельзя выбросить как обвязку. Строчный элемент, ссылка или заголовок любого уровня: правило про блоки, а у
+    BP ссылка посреди предложения с классом `ui-text-nav-link` уносила из текста «www.sec.gov», у СПбГУ заголовок
+    «Похожие материалы» с классом `header-h3` уходил, и чистка хвостов теряла рубеж перед соседними новостями. Всё
+    внутри абзаца: это текст. Блок с заголовком статьи, h1, <main> или <article>: обёртка страницы или шапка самой
+    статьи, а меню внутри неё выбросится своим узлом."""
+    if (node.tag in _KEEP_TAGS or node.tag in _INLINE_TAGS or node.tag in _NOT_TEXT_TAGS or node.tag in _HEADING_TAGS
+            or _holds(node, heading)):
         return True
     if any(ancestor.tag in _PARAGRAPH_TAGS for ancestor in node.iterancestors()):
         return True
@@ -197,6 +199,7 @@ _INLINE_TAGS = frozenset({
 })
 # Не текст статьи: ссылка (пункт меню, карточка соседней новости) и заголовки, которые сбор в текст не берёт.
 _NOT_TEXT_TAGS = frozenset({"a", "h1", "h4", "h5", "h6"})
+_HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 # Не текст страницы вовсе: счётчики, данные страницы для скрипта (`__NEXT_DATA__`), стили.
 _SKIP_TAGS = frozenset({"script", "style", "noscript", "template", "svg"})
 

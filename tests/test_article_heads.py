@@ -374,3 +374,19 @@ def test_text_block_is_taken_when_no_candidate_wins():
             'the site.</p></div></div></body></html>')
 
     assert _text(page, title).startswith(BODY[0])
+
+
+def test_heading_with_a_header_class_stays_and_still_cuts_the_related_list():
+    # СПбГУ: над списком соседних новостей заголовок с классом header-h3. Правило обвязки про блоки: заголовок оно не
+    # трогает, иначе чистка хвостов теряет рубеж, и пункт списка шёл в конец текста статьи.
+    lead = "The university presented the pilot results at the regional energy forum on Monday."
+    related = "More than seven thousand delegates of universities take part in the congress of young scientists"
+    page = (f'<html><body><main><div class="lead"><p>{lead}</p></div><article>{_paragraphs(*BODY)}</article>'
+            f'<div class="divider-top"><h3 class="header-h3 header-h3--spacing">Related articles</h3>'
+            f'<ul class="list"><li class="list__item"><a href="/news/1">{related}</a></li></ul></div></main>'
+            f'</body></html>')
+
+    text = _text(page)
+
+    assert text.startswith(lead) and all(item in text for item in BODY), text[:200]
+    assert related not in text
