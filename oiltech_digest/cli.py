@@ -1025,6 +1025,87 @@ def cmd_repair_article_dates(args: argparse.Namespace) -> None:
         print(f"  план: {args.save_plan}")
 
 
+def cmd_repair_article_heads(args: argparse.Namespace) -> None:
+    """Начало текста без обвязки страницы (меню, шапка, контакты для прессы) у собранных статей.
+
+    Сухой прогон (--ids или --source-id) ничего не пишет: строки контактов в начале режутся по самому тексту, прочее
+    новым разбором страницы; по строке на статью: сколько знаков было и стало, что срезано в начале и в конце, пометка
+    к ручной проверке, если срезан связный текст. --save-plan сохраняет план. --apply ПЛАН пишет ровно его, без новой
+    перекачки; текст, поменявшийся после сухого прогона, не пишется (новое согласование). Перерасчёт сути платный:
+    статьям, собранным за последние --reprocess-days дней (по умолчанию 14, не больше 14, 0: без перерасчёта), тем же
+    путём, что у починки тел: принятым «Отбором», в открытых месяцах, мимо выпуска."""
+    from oiltech_digest import feed_window
+    from oiltech_digest.db import repository
+    from oiltech_digest.ingestion import body_repair, head_repair
+    from oiltech_digest.processing import fulltext_recompute
+
+    if not 0 <= args.reprocess_days <= head_repair.MAX_REPROCESS_DAYS:
+        raise SystemExit(f"repair-article-heads: --reprocess-days от 0 до {head_repair.MAX_REPROCESS_DAYS}: "
+                         "платный перерасчёт только за две недели")
+    ids = [int(item) for item in args.ids.split(",") if item.strip()] if args.ids else None
+    if args.apply:
+        if ids or args.source_id is not None or args.save_plan:
+            raise SystemExit("repair-article-heads: --apply пишет план сухого прогона; --ids, --source-id и "
+                             "--save-plan с ним не задаются")
+        try:
+            changes = head_repair.load_plan(args.apply)
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"repair-article-heads: {exc}") from exc
+        written = head_repair.apply_plan(changes)
+        recent = head_repair.recent_ids(changes, written["written_ids"], args.reprocess_days)
+        archive = repository.closed_month_article_ids(recent, feed_window.current())
+        recount = fulltext_recompute.enqueue_after_body([item for item in recent if item not in archive])
+        written.update(reprocess_articles=recount["articles"], reprocess_jobs=recount["jobs"],
+                       reprocess_skipped=recount["skipped"], reprocess_skipped_archive=archive)
+        if args.json:
+            print(json.dumps(written, ensure_ascii=False, indent=2, default=str))
+            return
+        print(f"repair-article-heads: в плане={written['planned']} записано={len(written['written_ids'])} "
+              f"уже записано раньше={len(written['already_written_ids'])} "
+              f"перерасчёт сути={len(recount['articles'])} (задач {len(recount['jobs'])})")
+        if written["not_written_ids"]:
+            print("  не записано, текст после сухого прогона поменяли (новое согласование): "
+                  + ", ".join(str(item) for item in written["not_written_ids"]))
+        if archive:
+            print(f"  без перерасчёта, закрытый месяц: {', '.join(str(item) for item in archive)}")
+        if recount["skipped"]:
+            print(f"  перерасчёт не поставлен: {recount['skipped']}")
+        return
+
+    if not ids and args.source_id is None:
+        raise SystemExit("repair-article-heads: нужен --ids, --source-id или --apply ПЛАН")
+    if args.limit < 0 or args.pause < 0 or args.days < 1:
+        raise SystemExit("repair-article-heads: --limit и --pause не меньше 0, --days не меньше 1")
+    articles = body_repair.candidate_articles(source_id=args.source_id, days=args.days, ids=ids)
+    if args.limit:
+        articles = articles[: args.limit]
+    result = head_repair.repair_heads(articles, pause_seconds=args.pause)
+    planned = [item["article_id"] for item in result["changes"]]
+    result["reprocess_window_ids"] = head_repair.recent_ids(result["changes"], planned, args.reprocess_days)
+    if args.save_plan:
+        Path(args.save_plan).write_text(json.dumps(result, ensure_ascii=False, indent=2, default=str),
+                                        encoding="utf-8")
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+        return
+    print(f"repair-article-heads: проверено={result['checked']} в плане={result['changed']} "
+          f"к ручной проверке={result['flagged']} [сухой прогон, без записи]")
+    for key, count in result["stats"].items():
+        print(f"  {key}: {count}")
+    for item in result["changes"]:
+        flags = f" ПРОВЕРИТЬ: {', '.join(item['flags'])}" if item["flags"] else ""
+        print(f"  {item['article_id']} ({item['how']}, {item['old_chars']} → {item['new_chars']} знаков){flags}\n"
+              f"      срезано в начале {item['cut_start_chars']}: {item['cut_start'][:70]!r}\n"
+              f"      срезано в конце {item['cut_end_chars']}: {item['cut_end'][-70:]!r}\n"
+              f"      стало: {item['new_head'][:70]!r}")
+    for item in result["skipped"]:
+        print(f"  {item['article_id']}: не в плане ({item['reason']})  {item['url']}")
+    print(f"  перерасчёт сути после записи (за {args.reprocess_days} дн., из них уйдут принятые «Отбором» в открытых "
+          f"месяцах): не больше {len(result['reprocess_window_ids'])}")
+    if args.save_plan:
+        print(f"  план: {args.save_plan}")
+
+
 def cmd_repair_url_keys(args: argparse.Namespace) -> None:
     """Ключ адреса 13.09 срезал query целиком и склеил статьи, у которых номер: в query
     (Минэнерго, EIA, Новатэк, Лукойл, РГУ Губкина); схема тогда же спрятала «копии».
@@ -3258,6 +3339,22 @@ def build_parser() -> argparse.ArgumentParser:
                                 help="записать план сухого прогона из файла; без него ничего не пишется")
     p_repair_dates.add_argument("--json", action="store_true")
     p_repair_dates.set_defaults(func=cmd_repair_article_dates)
+
+    p_repair_heads = sub.add_parser(
+        "repair-article-heads",
+        help="начало текста без меню, шапки и контактов для прессы у собранных статей, по плану сухого прогона")
+    p_repair_heads.add_argument("--ids", default="", help="id статей через запятую")
+    p_repair_heads.add_argument("--source-id", type=int, default=None, help="все статьи источника за --days")
+    p_repair_heads.add_argument("--days", type=int, default=60, help="окно по дате поступления, дней")
+    p_repair_heads.add_argument("--limit", type=int, default=0, help="не больше N статей, 0 значит все")
+    p_repair_heads.add_argument("--pause", type=float, default=0.5, help="пауза между страницами, с")
+    p_repair_heads.add_argument("--save-plan", default="", help="сохранить план сухого прогона в файл")
+    p_repair_heads.add_argument("--apply", default="", metavar="ПЛАН",
+                                help="записать план сухого прогона из файла; без него ничего не пишется")
+    p_repair_heads.add_argument("--reprocess-days", type=int, default=14,
+                                help="перерасчёт сути статьям, собранным за N дней, от 0 до 14 (0: без перерасчёта)")
+    p_repair_heads.add_argument("--json", action="store_true")
+    p_repair_heads.set_defaults(func=cmd_repair_article_heads)
 
     p_repair_keys = sub.add_parser(
         "repair-url-keys",

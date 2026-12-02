@@ -112,7 +112,10 @@ SOURCE_OVERRIDES: dict[str, dict] = {
             "article_link_selector": 'a[href*="/media/press-release/20"]'},
     "Petrobras": {"parse_strategy": "request", "listing_url": "https://agencia.petrobras.com.br/en/mais-recentes"},  # +6 на проде
     "IEA": {"parse_strategy": "request", "listing_url": "https://www.iea.org/news"},  # +4 на проде
-    "CNOOC": {"parse_strategy": "request", "listing_url": "https://www.cnoocltd.com/english/presscenter/pressreleases/2026/"},  # +6 (годовой путь: обновить в 2027)
+    # CNOOC, 01.12: без селектора в кандидаты шли и пункты меню («News by Email», отчёты ESG), и они ложились статьями.
+    # Ссылки релизов относительные (`./202611/t20261111_123326.html`), селектор по номеру страницы: 8 релизов с датой.
+    "CNOOC": {"parse_strategy": "request", "listing_url": "https://www.cnoocltd.com/english/presscenter/pressreleases/2026/",
+              "article_link_selector": 'a[href*="/t20"]'},  # годовой путь: обновить в 2027
     # ВАЖНЫЙ УРОК: WebFetch из US-облака видит SSR-версию newsroom, но на NL-проде те же
     # /news часто отдают JS-навигацию (0 статей у request). Поэтому request оставляем
     # ТОЛЬКО для проверенных живым parse на проде. Ниже, playwright-кандидаты: news-URL
@@ -237,8 +240,11 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # Все они парсили ГЛАВНУЮ (listing_url не задан → фоллбэк на url), т.е. собирали навигацию.
     "Сургутнефтегаз": {"parse_strategy": "request",
                        "listing_url": "https://www.surgutneftegas.ru/press-center/press_releases/"},
+    # Новатэк, 02.12: после релизов на странице ленты идут разделы сайта и фильтры ленты, и сбор положил их статьями
+    # («Инвесторам и акционерам», «Раскрытие информации»). Номер релиза в параметре адреса: селектор по нему.
     "Новатэк": {"parse_strategy": "request",
-                "listing_url": "https://www.novatek.ru/ru/press/releases/"},
+                "listing_url": "https://www.novatek.ru/ru/press/releases/",
+                "article_link_selector": 'a[href*="id_4="]'},
     "Сибур": {"parse_strategy": "request",
               "listing_url": "https://www.sibur.ru/ru/press-center/news-and-press/"},
     "Росатом": {"parse_strategy": "request",
@@ -417,4 +423,8 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # страницы (атрибут data-content, поля Link и Date). Без дат сбор открывал бы старые новости в каждом цикле.
     "Welltec": {"parse_strategy": "playwright", "listing_url": "https://www.welltec.com/discover/news",
                 "article_link_selector": 'a[href*="/discover/news/"]'},
+    # iFactory, 01.12: лентой стояла главная, и сбор брал страницы продуктов. Новостей у сайта нет, статьи вендора в
+    # разделе /article/ (около 6 в день, отраслевые руководства по обслуживанию заводов и ИИ): у каждой карточки дата,
+    # ссылки относительные, без селектора 12 последних статей.
+    "iFactory (промышленный AI)": {"parse_strategy": "request", "listing_url": "https://ifactoryapp.com/article/"},
 }

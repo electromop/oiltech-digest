@@ -20,7 +20,7 @@ import calendar
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from dateutil import parser as dateparser
 
@@ -186,11 +186,49 @@ def possible_dates(value: str | None) -> list[datetime]:
     return unique
 
 
-def date_from_markup(doc) -> datetime | None:
+# Подпись ссылки сверх самой даты, с которой ссылка вокруг <time> уже карточка другой страницы, а не ссылка из одной
+# даты (на архив дня).
+_CARD_CAPTION_CHARS = 20
+
+
+def own_times(doc, url: str | None = None) -> list:
+    """Элементы `<time>` страницы статьи, которые относятся к ней самой, в порядке документа.
+
+    С адресом статьи пропускается `<time>` в ссылке на другую страницу вместе с её подписью: это карточка соседней
+    новости. У Росатома в блоке свежих новостей рядом со статьёй первым стоит `<time>` самой свежей, и при каждом
+    разборе пять разных статей получали одну дату 27.11.2026. Ссылка на эту же статью (у WordPress дата ведёт на саму
+    запись) и ссылка из одной даты не карточка. Без адреса, как раньше: все `<time>`."""
+    try:
+        stamps = doc.xpath("//time")
+    except Exception:  # noqa: BLE001: битая разметка не должна ронять разбор
+        return []
+    if url is None:
+        return stamps
+    own = normalize.url_key(url)
+    return [stamp for stamp in stamps if not _in_card_of_other_page(stamp, url, own)]
+
+
+def _in_card_of_other_page(stamp, url: str, own: str) -> bool:
+    for link in stamp.iterancestors("a"):
+        href = (link.get("href") or "").strip()
+        if not href or href.startswith(("#", "javascript:")):
+            continue
+        try:
+            elsewhere = normalize.url_key(urljoin(url, href)) != own
+        except ValueError:
+            continue
+        caption = len(normalize.clean_html(link.text_content())) - len(normalize.clean_html(stamp.text_content()))
+        if elsewhere and caption >= _CARD_CAPTION_CHARS:
+            return True
+    return False
+
+
+def date_from_markup(doc, url: str | None = None) -> datetime | None:
     """Дата публикации из разметки страницы статьи: мета-теги, itemprop, JSON-LD.
 
     Прежде смотрелись только `article:published_time`, `pubdate` и первый `<time>`:
     на ЦДУ ТЭК, Сколтехе и ТеДо этого не было, и `published_at` оставался пуст.
+    `url`: адрес статьи; с ним `<time>` в карточке соседней новости не в счёт (own_times).
     """
     values: list[str] = []
     for xpath in (
@@ -200,17 +238,16 @@ def date_from_markup(doc) -> datetime | None:
         "//*[@itemprop='datePublished']/@datetime",
         "//meta[@name='date']/@content",
         "//meta[@name='DC.date' or @name='dc.date']/@content",
-        "//time[1]/@datetime",
     ):
         try:
             values.extend(str(v) for v in doc.xpath(xpath))
         except Exception:  # noqa: BLE001: битая разметка не должна ронять разбор
             continue
+    stamps = own_times(doc, url)
+    values.extend(str(stamp.get("datetime")) for stamp in stamps if stamp.get("datetime"))
     values.extend(_json_ld_published(doc))
-    try:
-        values.append(str(doc.xpath("string(//time[1])")))
-    except Exception:  # noqa: BLE001
-        pass
+    if stamps:
+        values.append(str(stamps[0].xpath("string()")))
     for value in values:
         parsed = date_from_text(value)
         if parsed is not None:
@@ -226,8 +263,7 @@ def date_from_markup(doc) -> datetime | None:
 _ARTICLE_DATE_XPATHS = (
     "string(//meta[@property='article:published_time']/@content)",
     "string(//meta[@name='pubdate']/@content)",
-    "string(//time[1]/@datetime)",
-    "string(//time[1])",
+    None,  # первый свой <time>: атрибут datetime и видимый текст (own_times)
     "string(//meta[@itemprop='datePublished']/@content)",
     "string(//*[@itemprop='datePublished']/@datetime)",
     "string(//meta[@name='date']/@content)",
@@ -235,10 +271,15 @@ _ARTICLE_DATE_XPATHS = (
 )
 
 
-def article_date_values(doc) -> list[str]:
-    """Строки дат статьи со страницы: по одной из каждого своего места, JSON-LD последним."""
+def article_date_values(doc, url: str | None = None) -> list[str]:
+    """Строки дат статьи со страницы: по одной из каждого своего места, JSON-LD последним. `url`: как у own_times."""
     values: list[str] = []
     for xpath in _ARTICLE_DATE_XPATHS:
+        if xpath is None:
+            stamps = own_times(doc, url)
+            values.extend([str(stamps[0].get("datetime") or ""), str(stamps[0].xpath("string()"))] if stamps
+                          else ["", ""])
+            continue
         try:
             values.append(str(doc.xpath(xpath)))
         except Exception:  # noqa: BLE001: битая разметка не должна ронять разбор

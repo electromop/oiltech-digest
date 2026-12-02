@@ -14,7 +14,7 @@ import re
 
 from oiltech_digest import config
 from oiltech_digest.db import repository
-from oiltech_digest.ingestion import article_tails, normalize
+from oiltech_digest.ingestion import article_heads, article_tails, normalize
 from oiltech_digest.ingestion.http_client import fetch
 
 logger = logging.getLogger(__name__)
@@ -32,11 +32,7 @@ _DROP_XPATH = (
 # чистка выбрасывала любую <form>, у SWPU с каждой страницы извлекалось меню сайта
 # (549 знаков), и рубеж «то же тело» отбивал все новые статьи после первой (25.09).
 _FORM_FIELDS_XPATH = ".//input[not(@type='hidden')]|.//select|.//textarea|.//button"
-_BAD_CLASS_RE = re.compile(
-    r"(nav|menu|footer|header|cookie|banner|share|social|subscribe|"
-    r"newsletter|advert|promo|related|sidebar|breadcrumb|comment)",
-    re.I,
-)
+_BAD_CLASS_RE = article_heads.BAD_CLASS_RE
 _GOOD_CLASS_RE = re.compile(r"(article|content|story|post|entry|body|main|text)", re.I)
 
 
@@ -252,12 +248,13 @@ def extract_main_text(content: bytes | str, title: str = "") -> str:
 
     structured_text = _json_ld_article_text(doc, title=title)
     # Якорь, ДО чистки: <h1> статьи часто лежит в <header>, который чистка выбросит.
-    scope = _own_article_block(doc, title) if title else None
+    scope, heading = article_heads.own_article_block(doc, title) if title else (None, None)
 
+    article_heads.drop_chrome_blocks(doc, heading)
     for xpath in _DROP_XPATH:
         for node in doc.xpath(xpath):
             parent = node.getparent()
-            if parent is not None:
+            if parent is not None and not article_heads.wraps_page(node):
                 parent.remove(node)
     for form in doc.xpath(".//form"):
         parent = form.getparent()
@@ -273,72 +270,34 @@ def extract_main_text(content: bytes | str, title: str = "") -> str:
 
     best_text = structured_text
     best_score = len(structured_text) + 300 if len(structured_text) >= 120 else -1
+    best_node, scored = None, []
     for node in article_tails.strip_candidates(candidates, root):
         text = _node_text(node)
         if len(text) < 120:
             continue
+        scored.append((node, text))
         score = _score_node(node, text)
         if score > best_score:
-            best_score = score
-            best_text = text
+            best_score, best_text, best_node = score, text, node
+    if best_node is not None:
+        best_text = article_heads.inner_text(best_node, best_text, scored, title)
     if scope is not None and best_score < 0:
         # Внутри своего блока нет ни одного узла-кандидата: берём сам блок.
         best_text = _node_text(article_tails.strip_block(scope))
-    return article_tails.cut_text_at_heading(best_text)
+    elif article_heads.reads_like_list(best_text) and (best_node is None or article_heads.link_share(best_node) >= 0.5):
+        best_text = _prose_text(root, title, best_text)
+    return article_heads.cut_leading_contacts(article_tails.cut_text_at_heading(best_text))
 
 
-# Слова заголовка должны почти целиком найтись в тексте <h1> страницы. Не «равен»:
-# у Neftegaz.ru внутри того же <h1> лежит лид, у других к заголовку прилипает рубрика.
-_ANCHOR_MIN_SHARE = 0.85
-_ANCHOR_CLEAR_LEADER = 0.6
-_ANCHOR_CLEAR_MARGIN = 0.3
-_ANCHOR_MIN_WORDS = 3
-_ANCHOR_MIN_BLOCK_CHARS = 200
-
-
-def _heading_words(text: str) -> list[str]:
-    return re.findall(r"[a-zа-я0-9]{2,}", (text or "").lower().replace("ё", "е"))
-
-
-def _title_share_in(title_words: set[str], text: str) -> float:
-    if not title_words:
-        return 0.0
-    return len(title_words & set(_heading_words(text))) / len(title_words)
-
-
-def _own_article_block(doc, title: str):
-    """Блок страницы, где заголовок ЭТОЙ статьи: единственный заголовок своего уровня.
-
-    None: якоря нет (заголовок не нашёлся или он на странице один): тогда извлечение
-    идёт по всей странице, как раньше."""
-    title_words = set(_heading_words(title))
-    if len(title_words) < _ANCHOR_MIN_WORDS:
-        return None
-    for tag in ("h1", "h2", "h3"):
-        headings = doc.xpath(f"//{tag}")
-        if not headings:
-            continue
-        shares = [_title_share_in(title_words, " ".join(heading.itertext())) for heading in headings]
-        best = max(shares)
-        best_index = shares.index(best)
-        runner_up = max((share for index, share in enumerate(shares) if index != best_index), default=0.0)
-        # Заголовок в ленте и на странице расходится на опечатку («На Чукотку прибило
-        # третье судно» против «прибыло» на странице, 0,83 при пороге 0,85): 40 статей
-        # Neftegaz из-за этого остались с чужим телом. Явный лидер с отрывом: тоже якорь.
-        if not (best >= _ANCHOR_MIN_SHARE
-                or (best >= _ANCHOR_CLEAR_LEADER and best - runner_up >= _ANCHOR_CLEAR_MARGIN)):
-            continue
-        anchor = headings[best_index]
-        if len(headings) < 2:
-            return None  # статья на странице одна: ограничивать нечего
-        block = anchor
-        parent = block.getparent()
-        while parent is not None and len(parent.xpath(f".//{tag}")) == 1:
-            block, parent = parent, parent.getparent()
-        if len(normalize.clean_html(block.text_content())) < _ANCHOR_MIN_BLOCK_CHARS:
-            return None  # блок: один заголовок без текста (плоская вёрстка ленты)
-        return block
-    return None
+def _prose_text(root, title: str, text: str) -> str:
+    """Текст блока абзацев вместо победившего блока из одних ссылок (меню вместо статьи) или когда не победил ни один
+    блок; блок должен быть про заголовок. Короткая новость и релиз списком своими остаются: в них ссылок мало. Нет
+    такого блока: прежний текст."""
+    block = article_heads.prose_block(root)
+    if block is None:
+        return text
+    prose = _node_text(article_tails.strip_block(block))
+    return prose if not title or normalize.title_matches_body(title, prose) else text
 
 
 def _json_ld_article_text(doc, title: str = "") -> str:
@@ -359,10 +318,10 @@ def _json_ld_article_text(doc, title: str = "") -> str:
         entries.extend(_json_ld_entries(payload))
     if not entries:
         return ""
-    title_words = set(_heading_words(title))
-    if len(title_words) >= _ANCHOR_MIN_WORDS:
+    title_words = set(article_heads.heading_words(title))
+    if len(title_words) >= article_heads.ANCHOR_MIN_WORDS:
         own = [text for headline, text in entries
-               if headline and _title_share_in(title_words, headline) >= _ANCHOR_MIN_SHARE]
+               if headline and article_heads.title_share_in(title_words, headline) >= article_heads.ANCHOR_MIN_SHARE]
         if own:
             return max((normalize.clean_html(text) for text in own), key=len, default="")
         if len(entries) > 1 or any(headline for headline, _ in entries):

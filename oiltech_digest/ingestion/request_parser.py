@@ -324,16 +324,17 @@ _TRACKING_PARAMS = {
 }
 
 
+# Остаток HTML-сущности в имени параметра: сайт экранировал амперсанд дважды, и после разбора страницы в адресе
+# осталось `&amp;quarter_3=22` или `&apos;from_24=329`. Новатэк так дал одной статье несколько адресов.
+_ENTITY_RESIDUE_RE = re.compile(r"^(?:(?:amp|apos|quot|lt|gt|#\d+|#x[0-9a-f]+);)+", re.I)
+
+
 def _clean_query(query: str) -> str:
-    """Оставить значимые query-параметры, выкинув рекламно-трекинговые."""
+    """Оставить значимые query-параметры, выкинув рекламно-трекинговые; имя без остатка HTML-сущности."""
     if not query:
         return ""
-    kept = [
-        (key, value)
-        for key, value in parse_qsl(query, keep_blank_values=True)
-        if key.lower() not in _TRACKING_PARAMS
-    ]
-    return urlencode(kept)
+    pairs = [(_ENTITY_RESIDUE_RE.sub("", key), value) for key, value in parse_qsl(query, keep_blank_values=True)]
+    return urlencode([(key, value) for key, value in pairs if key and key.lower() not in _TRACKING_PARAMS])
 
 
 def _build_candidate_from_anchor(home_url: str, base_host: str, node,

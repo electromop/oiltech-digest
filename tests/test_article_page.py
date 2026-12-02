@@ -232,3 +232,52 @@ def test_rendered_collection_checks_page_and_listing_dates_against_the_article_u
 
     assert shown.article["published_at"].date().isoformat() == "2026-10-06"
     assert from_listing.article["published_at"] == agrees
+
+
+ROSATOM_URL = "https://site.example/press_center/news/energopusk_bloka_1"
+
+
+def _page_with_neighbour_cards(own: str = "") -> bytes:
+    """Страница статьи: блок свежих новостей сбоку, у каждой карточки ссылка на свою новость и <time>."""
+    cards = "".join(f'<a href="/press_center/news/other_{day}" class="card"><time datetime="">{day} ноября 2026</time>'
+                    f"<div>Соседняя новость о другом событии отрасли от {day} ноября</div></a>" for day in (27, 26, 25))
+    return (f"<html><body><h1>Состоялся энергопуск блока № 1</h1>{own}"
+            "<article><p>Энергоблок синхронизирован с национальной энергосистемой страны, в сеть поступили первые "
+            "мегаватты. Реакторная установка достигла сорока процентов мощности от номинальной.</p></article>"
+            f"<div class=\"widget\">{cards}</div></body></html>").encode()
+
+
+def _day(page: bytes, url: str | None = ROSATOM_URL, fallback_date: datetime | None = None) -> str | None:
+    published = article_page.parse_article_page(page, "", url=url, fallback_date=fallback_date)[1]
+    return published.date().isoformat() if published else None
+
+
+def test_time_of_a_neighbour_news_card_is_not_the_article_date():
+    # Росатом: первым <time> на странице стоит дата свежей новости из соседнего блока, и все статьи получали её.
+    assert _day(_page_with_neighbour_cards(), fallback_date=datetime(2026, 11, 18, tzinfo=timezone.utc)) == "2026-11-18"
+    assert _day(_page_with_neighbour_cards()) is None, "без даты ленты: пусто, а не дата соседней новости"
+
+
+def test_own_time_and_a_permalink_time_still_count():
+    own = '<time datetime="2026-11-18">18 ноября 2026</time>'
+    permalink = f'<a href="{ROSATOM_URL}/" rel="bookmark"><time datetime="2026-11-18">18 ноября 2026</time></a>'
+
+    assert [_day(_page_with_neighbour_cards(markup)) for markup in (own, permalink)] == ["2026-11-18", "2026-11-18"]
+
+
+def test_time_linked_to_a_day_archive_is_still_the_article_date():
+    archive = '<a href="/press_center/news/2026/11/18/"><time datetime="2026-11-18">18.11.2026</time></a>'
+
+    assert _day(_page_with_neighbour_cards(archive)) == "2026-11-18"
+
+
+def test_without_the_article_url_the_first_time_is_read_as_before():
+    # Ручной импорт и диагностика зовут разбор без адреса: прежний разбор.
+    assert _day(_page_with_neighbour_cards(), url=None) == "2026-11-27"
+
+
+def test_time_in_a_link_to_the_article_itself_with_a_caption_is_the_article_date():
+    own_card = (f'<a href="{ROSATOM_URL}?utm_source=feed"><time datetime="2026-11-18">18 ноября 2026</time>'
+                "<span>Состоялся энергопуск блока № 1, подробности</span></a>")
+
+    assert _day(_page_with_neighbour_cards(own_card)) == "2026-11-18"
