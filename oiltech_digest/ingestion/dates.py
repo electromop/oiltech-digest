@@ -19,12 +19,15 @@ from __future__ import annotations
 import calendar
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+import logging
 import re
 from urllib.parse import urljoin, urlsplit
 
 from dateutil import parser as dateparser
 
 from oiltech_digest.ingestion import normalize
+
+logger = logging.getLogger(__name__)
 
 _RU_MONTHS = {
     "янв": 1, "фев": 2, "мар": 3, "апр": 4, "мая": 5, "май": 5, "июн": 6, "июл": 7,
@@ -184,6 +187,47 @@ def possible_dates(value: str | None) -> list[datetime]:
         if item is not None and item not in unique and not normalize.is_future_date(item):
             unique.append(item)
     return unique
+
+
+# Числовая дата карточки ленты с годом из двух цифр: «26-09-09» у Anton Oilfield Services это 9 сентября 2026 года, а
+# разбор читал её 26.09.2009, и свежая новость оказывалась самой старой; «01.12.26» читалась 12 января. Какое число
+# год, страница не говорит, зато лента идёт от новых к старым: верно то прочтение, при котором даты по порядку не растут.
+# Ограничение: карточка не на своём месте (закреплённая, правленая задним числом) или дата из будущего (анонс) могут
+# оставить ленту без прочтения, тогда даты как прочёл разбор, и в журнал идёт предупреждение.
+_SHORT_YEAR_RE = re.compile(r"^\s*(\d{1,2})([-./])(\d{1,2})\2(\d{2})\s*$")
+# Где в трёх числах даты год, месяц и день.
+_YEAR_FIRST, _DAY_FIRST, _MONTH_FIRST = (0, 1, 2), (2, 1, 0), (2, 0, 1)
+
+
+def listing_order_dates(texts: list[str]) -> list[datetime | None] | None:
+    """Даты карточек ленты с годом из двух цифр в том прочтении, при котором по порядку `texts` они не растут и ни одна
+    не в будущем; у строки другого вида None. Такое прочтение одно: список; ни одного или больше одного: None, даты
+    остаются как их прочёл разбор."""
+    matches = [_SHORT_YEAR_RE.match(text or "") for text in texts]
+    if not any(matches):
+        return None
+    fitting = []
+    for order in (_YEAR_FIRST, _DAY_FIRST, _MONTH_FIRST):
+        values = [_short_year_date(match, order) if match else None for match in matches]
+        dated = [value for value, match in zip(values, matches) if match]
+        if all(dated) and all(earlier >= later for earlier, later in zip(dated, dated[1:])):
+            fitting.append(values)
+    if len(fitting) == 1:
+        return fitting[0]
+    if len(fitting) == 0 and sum(1 for match in matches if match) > 1:
+        logger.warning("даты ленты с годом из двух цифр не идут от новых к старым ни в одном прочтении: %s",
+                       [text for text, match in zip(texts, matches) if match][:5])
+    return None
+
+
+def _short_year_date(match: re.Match[str], order: tuple[int, int, int]) -> datetime | None:
+    numbers = (int(match[1]), int(match[3]), int(match[4]))
+    year, month, day = (numbers[index] for index in order)
+    try:
+        value = datetime(2000 + year, month, day, tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    return None if normalize.is_future_date(value) else value
 
 
 # Подпись ссылки сверх самой даты, с которой ссылка вокруг <time> уже карточка другой страницы, а не ссылка из одной

@@ -15,6 +15,9 @@
 - prose_block: блок абзацев вместо выбранного текста, если в выбранном нет связного текста;
 - cut_leading_contacts: строки контактов (почта, телефон) в начале текста.
 
+Что из блока идёт в текст, решают is_text_item (абзац, пункт, цитата, подзаголовок, вводка блоком) и is_text_piece
+(не короче порога или короткое китайское предложение): ими пользуется article_fetcher._node_text и правила выше.
+
 Только разбор, без сети и базы.
 """
 
@@ -192,6 +195,14 @@ _PARAGRAPH_TAGS = frozenset({"p", "blockquote"})
 # Куски текста статьи, как их собирает article_fetcher._node_text: абзац, пункт списка, цитата, подзаголовок.
 _ITEM_TAGS = frozenset({"p", "li", "blockquote", "h2", "h3"})
 _ITEM_MIN_CHARS = 30
+# Китайское предложение короче порога: «有关总助总师级负责人等参加。» в 14 знаков, по-английски та же мысль заняла бы
+# полсотни. У Sinopec такие строки терялись посреди текста и в конце статьи. Короткий кусок тоже текст, если кончается
+# китайской точкой, восклицательным или вопросительным знаком (за ним может стоять закрывающая кавычка или скобка) и в
+# нём не меньше _CJK_SENTENCE_MIN иероглифов. Подзаголовок без точки и пункт меню остаются за порогом; с порогом в пять
+# иероглифов в текст шли подписи к фото («图为会见现场。»).
+_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_CJK_SENTENCE_END_RE = re.compile("[。！？][”’」』）)\"']*$")
+_CJK_SENTENCE_MIN = 8
 # Строчные элементы: их текст часть строки блока, своим куском не считается.
 _INLINE_TAGS = frozenset({
     "abbr", "b", "br", "cite", "code", "em", "font", "i", "img", "label", "mark", "q", "s", "small", "span", "strong",
@@ -204,10 +215,62 @@ _HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _SKIP_TAGS = frozenset({"script", "style", "noscript", "template", "svg"})
 
 
+def is_text_piece(text: str) -> bool:
+    """Кусок, который сбор берёт в текст статьи по длине: не короче _ITEM_MIN_CHARS или короткое китайское
+    предложение."""
+    return len(text) >= _ITEM_MIN_CHARS or (
+        _CJK_SENTENCE_END_RE.search(text) is not None and len(_CJK_RE.findall(text)) >= _CJK_SENTENCE_MIN)
+
+
+# Вводка статьи блоком без абзацев: у Aker Solutions `div.hero-article__ingress`, у JOGMEC `div.section.lead`. Сбор
+# брал из блока только абзацы, пункты, цитаты и подзаголовки, и вводка терялась у каждой статьи. Метка словом целиком:
+# `ingress`, но не `progress`, `lead`, но не `leadership`; в том же слове класса нет стоп-слова: `lead-image` это
+# подпись к фото, `lead-form` форма заявки, `lead-story` и `card__lead` карточка чужого материала. Похожие метки на
+# страницах наших источников это обвязка: `description` у баннеров куки и пейвола, `summary` и `teaser` у карточек
+# соседних статей.
+_LEAD_WORDS = frozenset({"ingress", "lead", "lede", "standfirst"})
+_LEAD_STOP_WORDS = frozenset({"art", "caption", "card", "form", "image", "img", "media", "photo", "picture", "story",
+                              "video"})
+_LEAD_TAGS = frozenset({"div", "section"})
+# Блок с абзацами, списком, вложенными блоками или картинкой вводкой не считается: блок сбор разберёт по кускам, а
+# текст рядом с картинкой это подпись к ней.
+_INNER_BLOCKS_XPATH = (".//p|.//li|.//blockquote|.//h1|.//h2|.//h3|.//h4|.//h5|.//h6|.//div|.//section|.//table"
+                       "|.//form|.//img|.//figure|.//figcaption|.//picture|.//video")
+
+
+def is_text_item(element) -> bool:
+    """Элемент, текст которого сбор берёт одним куском: абзац, пункт, цитата, подзаголовок h2-h3 без меток обвязки
+    (BAD_CLASS_RE) или вводка блоком (is_lead_block)."""
+    if element.tag in _ITEM_TAGS:
+        return not BAD_CLASS_RE.search(" ".join(filter(None, (element.get("class"), element.get("id")))))
+    return is_lead_block(element)
+
+
+def is_lead_block(element) -> bool:
+    """Вводка блоком: div или section с меткой вводки, без меток обвязки, без блоков и картинок внутри, не внутри куска
+    текста или ссылки (их текст сбор берёт и так), текст читается как предложение."""
+    if not isinstance(element.tag, str) or element.tag not in _LEAD_TAGS:
+        return False
+    marks = f"{element.get('class') or ''} {element.get('id') or ''}"
+    if not any(word in marks.lower() for word in _LEAD_WORDS):
+        return False  # метки вводки нет и подстрокой: дёшево отсеивает почти все блоки страницы
+    if not any(_LEAD_WORDS.intersection(token) and not _LEAD_STOP_WORDS.intersection(token)
+               for token in article_tails._class_tokens(element) if not article_tails._MODIFIER_WORDS.intersection(token)):
+        return False
+    if (BAD_CLASS_RE.search(marks) or element.xpath(_INNER_BLOCKS_XPATH)
+            or any(ancestor.tag in _ITEM_TAGS or ancestor.tag == "a" for ancestor in element.iterancestors())):
+        return False
+    return _reads_as_sentence(normalize.clean_html(element.text_content()))
+
+
+def _reads_as_sentence(text: str) -> bool:
+    return text.endswith(_PROSE_ENDINGS) or article_tails._SENTENCE_BREAK_RE.search(text) is not None
+
+
 def _prose_value(text: str, own: int) -> int:
     if own < _PROSE_PARAGRAPH_CHARS:
         return 0
-    return own if text.endswith(_PROSE_ENDINGS) or article_tails._SENTENCE_BREAK_RE.search(text) else 0
+    return own if _reads_as_sentence(text) else 0
 
 
 def _unlinked_text(element) -> str:
@@ -248,21 +311,21 @@ def _repeats_title(text: str, title_words: set[str]) -> bool:
 
 
 def _own_text(element, title_words: set[str], items: frozenset[str] = _ITEM_TAGS) -> int:
-    """Знаков текста статьи у самого элемента: кусок, который взял бы сбор (абзац, пункт, цитата, подзаголовок h2-h3 от
-    30 знаков вне ссылок, без меток обвязки, не повтор заголовка статьи), или строка блока с предложением. Лид и
-    подзаголовок без точки тоже текст: у вёрстки «лид, затем блок тела» их терять нельзя. `items`: какие куски
-    считать; защиты обвязки не считают пунктов списка: меню это список, и в пунктах мегаменю бывают сотни знаков
-    подписей вне ссылок (Vertechs)."""
+    """Знаков текста статьи у самого элемента: кусок, который взял бы сбор (абзац, пункт, цитата, подзаголовок h2-h3,
+    вводка блоком; вне ссылок, по мере is_text_piece, без меток обвязки, не повтор заголовка статьи), или строка блока с
+    предложением. Лид и подзаголовок без точки тоже текст: у вёрстки «лид, затем блок тела» их терять нельзя. `items`:
+    какие куски считать; защиты обвязки не считают пунктов списка: меню это список, и в пунктах мегаменю бывают сотни
+    знаков подписей вне ссылок (Vertechs)."""
     tag = element.tag if isinstance(element.tag, str) else ""
     if tag in _ITEM_TAGS and tag not in items:
         return 0
-    if tag in _ITEM_TAGS:
-        if BAD_CLASS_RE.search(" ".join(filter(None, (element.get("class"), element.get("id"))))):
-            return 0
+    if is_text_item(element):
         text = _unlinked_text(element)
-        if len(text) < _ITEM_MIN_CHARS or _repeats_title(text, title_words):
+        if not is_text_piece(text) or _repeats_title(text, title_words):
             return 0
         return len(text)
+    if tag in _ITEM_TAGS:
+        return 0  # кусок с меткой обвязки
     return _own_prose(element)
 
 

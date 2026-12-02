@@ -390,3 +390,75 @@ def test_heading_with_a_header_class_stays_and_still_cuts_the_related_list():
 
     assert text.startswith(lead) and all(item in text for item in BODY), text[:200]
     assert related not in text
+
+
+# Китайский текст: короткое предложение с китайской точкой это текст статьи (Sinopec), строка без точки или из семи
+# иероглифов нет. Текст выдуманный.
+ZH_BODY = (
+    "本报讯 某研究院近日在实验室完成了一套新型钻头的耐磨试验，连续运行三百小时后磨损量低于设计指标，试验结果得到专家组认可。",
+    "研究团队对比了五种材料配方，最终选用陶瓷复合涂层，并在模拟井下高温高压环境中反复验证，各项性能参数保持稳定。",
+    "下一阶段，研究院计划在两个区块开展现场试用，同步收集钻速和寿命数据，为后续批量生产和推广应用提供依据。",
+    "项目负责人表示，新型钻头有望缩短单井作业周期，降低更换频次，预计可为合作单位节约可观的作业成本。",
+)
+ZH_MENU = ("关于我们", "新闻动态", "产品与服务", "联系我们")
+
+
+def _zh_page(*paragraphs: str) -> str:
+    return (f'<html><body><ul class="menu">' + "".join(f'<li><a href="/m/{i}">{item}</a></li>'
+                                                     for i, item in enumerate(ZH_MENU))
+            + f'</ul><div class="article-content"><h1>新型钻头耐磨试验顺利完成</h1>{_paragraphs(*paragraphs)}</div>'
+            '<div class="footer"><p>版权所有</p></div></body></html>')
+
+
+def test_short_chinese_sentence_stays_in_the_middle_and_at_the_end_of_the_text():
+    short, last = "与会专家合影留念。", "相关单位负责人参加了评审。"
+
+    text = _text(_zh_page(ZH_BODY[0], short, *ZH_BODY[1:], last))
+
+    assert text.split("\n\n") == [ZH_BODY[0], short, *ZH_BODY[1:], last]
+
+
+def test_short_chinese_line_without_a_full_stop_or_with_seven_characters_is_not_text():
+    text = _text(_zh_page(ZH_BODY[0], "强化现场管理 提升作业效率", "气氛热烈而融洽。", *ZH_BODY[1:]))
+
+    assert text.split("\n\n") == list(ZH_BODY)
+
+
+def test_short_chinese_sentence_counts_as_article_text_for_the_page_rules():
+    root = normalize.parse_html(f"<div><p>{ZH_BODY[0]}</p><p>与会专家合影留念。</p></div>")
+
+    totals = article_heads._text_totals(root, set())
+
+    assert totals[root] == len(ZH_BODY[0]) + len("与会专家合影留念。")
+
+
+# Вводка блоком без абзацев (Aker Solutions, JOGMEC): первой в тексте. Метка вводки рядом со стоп-словом, блок с
+# картинкой, блок без предложения, блок внутри пункта и метка-часть слова вводкой не считаются.
+LEAD = "The contractor has received a letter of award for a substantial contract with an operator in the North Sea."
+
+
+def test_lead_block_without_paragraphs_opens_the_text():
+    title = "Contractor receives a letter of award"
+    page = ('<html><body><main class="article-page"><div class="hero-article"><ul class="breadcrumbs"><li>News</li>'
+            f'</ul><h1>{title}</h1><div class="hero-article__ingress">{LEAD}</div></div>'
+            f'<div class="rich-text-block">{_paragraphs(*BODY)}</div></main></body></html>')
+
+    assert _text(page, title).split("\n\n") == [LEAD, *BODY]
+
+
+def test_lead_marks_that_are_not_the_article_lead_stay_out_of_the_text():
+    item = "The operator confirmed the plan for the next stage of the pilot."
+    junk = {
+        "lead-form__intro": "Get in touch with our experts on completion systems today.",
+        "lead": '<img src="/rig.jpg" alt="">Photo: the drilling rig at the field during the pilot (archive).',
+        "article__lead": "Updated on 12 November 2026 by the press office of the operator",
+        "leadership": "Our leadership team guides the strategy and the growth of the company.",
+    }
+    page = ("<html><body><article>" + "".join(f'<div class="{mark}">{value}</div>' for mark, value in junk.items())
+            + _paragraphs(*BODY) + f'<ul><li><div class="lead">{item}</div> Work starts in spring.</li></ul>'
+            + "</article></body></html>")
+
+    text = _text(page)
+
+    assert not any(value.split(">")[-1][:30] in text for value in junk.values()), text[:300]
+    assert text.count(item) == 1 and all(paragraph in text for paragraph in BODY)
