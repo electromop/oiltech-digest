@@ -238,6 +238,9 @@ def is_lead_block(element) -> bool:
     блоков, текст читается как предложение. Подпись «Get in touch with our experts» у формы `lead-form` не вводка."""
     if not isinstance(element.tag, str) or element.tag not in _LEAD_TAGS:
         return False
+    marks = f"{element.get('class') or ''} {element.get('id') or ''}".lower()
+    if not any(word in marks for word in _LEAD_WORDS):
+        return False  # без метки вводки и подстрокой: дёшево отсеивает почти все блоки страницы
     if not any(_LEAD_WORDS.intersection(token) for token in article_tails._class_tokens(element)
                if not article_tails._MODIFIER_WORDS.intersection(token)):
         return False
