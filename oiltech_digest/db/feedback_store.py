@@ -345,7 +345,8 @@ def review_cards(signal_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
             SELECT s.id, s.origin, s.title, s.title_ru, s.summary, s.signal_category, s.theme, s.event_type,
                    s.technology_maturity, s.event_date, s.event_date_precision, s.event_date_source, s.event_countries,
                    s.region, s.technology_class, s.participants_json, s.oilfield_relevance, s.card_set_by,
-                   s.merged_into_signal_id, s.otbor_decision, s.score, s.score_band, s.human_removal,
+                   s.merged_into_signal_id, s.otbor_decision, s.score, s.score_band, s.human_removal, s.maturity,
+                   s.scores_stale_since, s.otbor_failure, s.filter_stage,
                    corr.corrected_title, corr.corrected_thesis
             FROM signals s
             {_signal_corrections_lateral("s")}

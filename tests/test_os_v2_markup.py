@@ -93,3 +93,41 @@ def test_markup_answer_out_of_schema_is_not_written_and_a_mark_while_the_task_ru
     markup = feedback_markup.of_signal(signal_id)
     assert (markup["errors"], markup["refused"], markup["event_ids"]) == ([], ["разметка не по схеме"],
                                                                          [first, second])
+
+
+def test_markup_input_shows_the_platform_score_band_and_decision_so_a_strong_mark_on_a_useful_card_is_a_scores_error(
+        issue, marks_contour, monkeypatch):
+    """Агент ОС сравнивает оценку человека с оценкой платформы: во входе балл со ступенью и «Решение платформы», как на
+    экране; у карточки без баллов «без баллов», а не 0. Положительная отметка «Сильный сигнал» у карточки со ступенью
+    «полезный» с обоснованием, за что сигнал сильнее, становится ошибкой агента баллов."""
+    admin, a = issue["admin"], issue["a"]
+    useful = business(a["hi"], score=62, score_band="useful", maturity="watch")
+    unscored = business(a["mid"])
+    strong = mark(admin, useful, verdict="strong_signal",
+                  reason="Смена ролей подрядчика и доступа к заказчику, сильный сигнал даже на раннем этапе")["event_id"]
+    mark(admin, unscored, verdict="approved", reason="Полезный материал")
+    models = Models(agent={useful: {"errors": [
+        error("scores", "criteria", "ступень ниже оценки эксперта", "смену ролей и доступа оценивать выше",
+              [strong], "Смена ролей подрядчика")]}, unscored: {"errors": []}})
+
+    run_marks(monkeypatch, models)
+
+    inputs = {int(one["input"].splitlines()[0].split("№", 1)[1]): one for one in models.calls
+              if one["name"] == "feedback_mark"}
+    assert "Балл платформы: 62 (полезный)" in inputs[useful]["input"]
+    assert "Решение платформы: Наблюдать" in inputs[useful]["input"]
+    assert "Балл платформы: без баллов" in inputs[unscored]["input"]
+    assert "сравни с баллом и «Решением" in inputs[useful]["instructions"]
+    assert _errors(useful) == [("scores", "criteria", False, [strong])]
+
+
+def test_platform_decision_labels_match_the_showcase_screen():
+    """Подписи «Решения платформы» во входе агента ОС те же, что на экране витрины."""
+    import re
+    from pathlib import Path
+
+    from oiltech_digest import feedback_agent
+
+    screen = Path(__file__).resolve().parents[1] / "frontend/src/features/signals/SignalRadarPage.tsx"
+    block = re.search(r"const MATURITY_LABELS[^{]*\{(.*?)\};", screen.read_text(encoding="utf-8"), re.S).group(1)
+    assert dict(re.findall(r'(\w+): "([^"]+)"', block)) == feedback_agent.PLATFORM_DECISION_RU
