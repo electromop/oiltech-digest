@@ -753,3 +753,21 @@ def test_card_of_an_image_link_with_a_slash_in_the_query_is_found_by_its_own_mar
 
     assert [(item.title.endswith(f"выпуск номер {n}"), item.published_at.date().isoformat())
             for item, n in zip(items, (7964, 7923))] == [(True, "2026-11-23"), (True, "2026-11-14")]
+
+
+def test_registry_selector_of_a_release_list_with_query_numbers_skips_the_site_menu():
+    # Новатэк, 02.12: после релизов на странице ленты идут разделы сайта и фильтры ленты, и сбор положил их статьями
+    # («Инвесторам и акционерам», «Раскрытие информации»). Селектор реестра берёт только ссылки релизов.
+    from oiltech_digest.ingestion.source_overrides_registry import SOURCE_OVERRIDES
+
+    menu = "".join(f'<li><a href="{href}">{label}</a></li>' for href, label in (
+        ("/ru/investors/", "Инвесторам и акционерам"), ("/ru/investors/disclosure/", "Раскрытие информации компании"),
+        ("/ru/press/releases/?newsFilterFormMode_4=all", "Пресс-релизы и мероприятия: все материалы")))
+    page = QUERY_CARDS_HTML.replace("<body>", f"<body><ul class='menu'>{menu}</ul>")
+    source = {"listing_url": "https://www.site.example/ru/press/releases/",
+              "article_link_selector": SOURCE_OVERRIDES["Новатэк"].get("article_link_selector")}
+
+    items = request_parser.extract_candidate_links(source, source["listing_url"], page.encode(), limit=40)
+
+    assert [(item.url.split("=")[-1], item.published_at.date().isoformat()) for item in items] == [
+        ("7964", "2026-11-23"), ("7923", "2026-10-14"), ("7904", "2026-10-02")]

@@ -240,8 +240,11 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # Все они парсили ГЛАВНУЮ (listing_url не задан → фоллбэк на url), т.е. собирали навигацию.
     "Сургутнефтегаз": {"parse_strategy": "request",
                        "listing_url": "https://www.surgutneftegas.ru/press-center/press_releases/"},
+    # Новатэк, 02.12: после релизов на странице ленты идут разделы сайта и фильтры ленты, и сбор положил их статьями
+    # («Инвесторам и акционерам», «Раскрытие информации»). Номер релиза в параметре адреса: селектор по нему.
     "Новатэк": {"parse_strategy": "request",
-                "listing_url": "https://www.novatek.ru/ru/press/releases/"},
+                "listing_url": "https://www.novatek.ru/ru/press/releases/",
+                "article_link_selector": 'a[href*="id_4="]'},
     "Сибур": {"parse_strategy": "request",
               "listing_url": "https://www.sibur.ru/ru/press-center/news-and-press/"},
     "Росатом": {"parse_strategy": "request",
