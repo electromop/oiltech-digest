@@ -352,18 +352,12 @@ def _json_ld_entries(payload) -> list[tuple[str, str]]:
     return values
 
 
-_TEXT_ITEM_TAGS = frozenset({"p", "li", "h2", "h3", "blockquote"})
-
-
 def _node_text(node) -> str:
     chunks = []
-    # Абзацы, пункты, подзаголовки, цитаты и вводка блоком без абзацев, в порядке документа; короткий кусок берётся,
-    # только если это китайское предложение (article_heads.is_text_piece).
+    # Куски текста статьи в порядке документа: абзацы, пункты, подзаголовки, цитаты и вводка блоком без абзацев
+    # (article_heads.is_text_item); короткий кусок только китайским предложением (article_heads.is_text_piece).
     for item in node.iterdescendants():
-        if item.tag not in _TEXT_ITEM_TAGS and not article_heads.is_lead_block(item):
-            continue
-        class_id = " ".join(filter(None, [item.get("class"), item.get("id")]))
-        if _BAD_CLASS_RE.search(class_id):
+        if not article_heads.is_text_item(item):
             continue
         text = normalize.clean_html(item.text_content())
         if article_heads.is_text_piece(text):

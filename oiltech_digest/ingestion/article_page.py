@@ -57,7 +57,7 @@ def _title(doc, card_title: str) -> str:
     ))
     return first_non_empty(
         _instead_of_section(doc, meta, heading, card_title),
-        _without_site_name(meta, heading, card_title, page_title, _under_sections(doc)) if meta else "",
+        _without_site_name(meta, heading, card_title, page_title, _titles_under_section_h1(doc)) if meta else "",
         heading,
         # Заголовок карточки ленты: раньше <title> страницы. У CNOOC нет ни og:title, ни
         # <h1>, а <title>, название раздела: 18.09 все 7 собранных новостей получили
@@ -89,7 +89,7 @@ def _instead_of_section(doc, meta: str, heading: str, card_title: str) -> str:
     return ""
 
 
-def _under_sections(doc) -> list[tuple[str, str]]:
+def _titles_under_section_h1(doc) -> list[tuple[str, str]]:
     """(раздел, заголовок под ним): h1, который повторяет подпись ссылки той же страницы (пункт меню, раздел), и первый
     h2-h3 после него. Битая разметка: пусто."""
     pairs = []
@@ -136,7 +136,7 @@ def _strips_to(whole: str, part: str) -> bool:
 
 
 def _without_site_name(meta: str, heading: str, card_title: str, page_title: str,
-                       under_sections: Iterable[tuple[str, str]] = ()) -> str:
+                       under_sections: Iterable[tuple[str, str]]) -> str:
     """og:title без имени сайта и раздела, которые сайт к нему пристёгивает и которые шли в заголовок статьи.
 
     «<заголовок> | Shell Global», «Пресс-центр : Пресс-релизы и мероприятия | <заголовок>» (Новатэк, h1 там название
@@ -147,14 +147,16 @@ def _without_site_name(meta: str, heading: str, card_title: str, page_title: str
 
     Заголовок под разделом: у Новатэка h1 это раздел, а заголовок стоит в h2 сразу за ним, и без подписи карточки
     (починка, ручной импорт) или с испорченной подписью раздел оставался в заголовке. `under_sections`: пары (h1-раздел,
-    первый h2-h3 за ним), _under_sections. Заголовок под разделом берётся, если og:title его обрамляет, а раздел стоит в
+    первый h2-h3 за ним), _titles_under_section_h1. Заголовок под разделом берётся, если og:title его обрамляет, а раздел стоит в
     рамке между заголовком и крайним куском, именем сайта («Пресс-центр : <раздел> | <заголовок>»). Раздел крайним
     куском не годится: у «<заголовок> | <длинное имя компании>», где h1 с заголовком повторяет последнюю ссылку
     навигации, имя компании из следующего h2 стало бы заголовком."""
     usable_heading, usable_card = usable_title(heading), usable_title(card_title)
     stripped = [part for part in (usable_heading, usable_card) if part and _strips_to(meta, part)]
-    stripped += [title for section, title in under_sections
-                 if usable_title(title) and _strips_to(meta, title) and section in (_frame(meta, title) or [])[:-1]]
+    for section, title in under_sections:
+        frame = _frame(meta, title) if usable_title(title) else None
+        if frame and section in frame[:-1] and _strips_to(meta, title):
+            stripped.append(title)
     if stripped:
         return max(stripped, key=len)
     if not usable_heading or len(meta) >= len(usable_heading):
@@ -267,13 +269,14 @@ def _is_logo(heading) -> bool:
 
 # Скрытый блок по стилю: окно, которое показывает скрипт. У Anton Oilfield Services на каждой странице в скрытом окне
 # «сайты группы» стоит h1 «Ecological Enterprise Website Group», заголовок статьи в h4, и h1 из окна побеждал подпись
-# карточки ленты у каждой новости. Атрибут `hidden` скрытым не считаем: у Equinor и LNG Industry в блоке с ним лежит
-# настоящий h1 статьи, блок открывает скрипт.
+# карточки ленты у каждой новости. Атрибут `hidden` скрытым не считаем, как и скрытый блок с <main> или <article>
+# внутри: так прячут всю страницу до загрузки скрипта (у Equinor и LNG Industry в блоке с `hidden` настоящий h1 статьи).
 _HIDDEN_STYLE_RE = re.compile(r"(?:^|;)\s*display\s*:\s*none\b", re.I)
 
 
 def _is_hidden(node) -> bool:
-    return any(_HIDDEN_STYLE_RE.search(item.get("style") or "") for item in (node, *node.iterancestors()))
+    return any(_HIDDEN_STYLE_RE.search(item.get("style") or "") and not item.xpath(".//main|.//article")
+               for item in (node, *node.iterancestors()))
 
 
 def _is_section_label(doc, text: str) -> bool:

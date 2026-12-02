@@ -177,11 +177,18 @@ def test_title_h1_repeated_by_a_crumb_keeps_its_og_title_before_a_longer_company
 def test_h1_in_a_hidden_block_is_not_the_title():
     # Anton Oilfield Services: в скрытом окне «сайты группы» на каждой странице h1 с именем группы, заголовок статьи в
     # h4; заголовком идёт подпись карточки ленты.
-    page = ('<html><body><div class="websites-container" style="display: none"><h1>Ecological Enterprise Website '
-            'Group</h1><a href="https://a.example/">Inspection services</a></div>'
+    page = ('<html><body><div class="websites-container" style="display: none"><h1>Directory of the group websites'
+            '</h1><a href="https://a.example/">Inspection services</a></div>'
             f'<div class="list"><h4 class="h">{TITLE}</h4>{BODY}</div></body></html>').encode()
 
     assert parse_article_page(page, TITLE)[0] == TITLE
+
+
+def test_h1_in_a_hidden_wrapper_of_the_whole_page_stays_the_title():
+    # Страницу целиком прячут до загрузки скрипта: скрытый блок с <article> внутри не окно, его h1 это заголовок.
+    page = f'<html><body><div id="app" style="display: none"><h1>{TITLE}</h1><article>{BODY}</article></div></body></html>'
+
+    assert parse_article_page(page.encode(), "Card caption of the news item in the feed")[0] == TITLE
 
 
 def test_h1_in_a_block_with_the_hidden_attribute_stays_the_title():

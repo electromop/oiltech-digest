@@ -314,7 +314,7 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict) -> li
             date_texts.append(date_text if date_selector else "")
             candidates.append((len(candidates), CandidateLink(item.url, item.title, item.score + 2, published_at)))
     # Даты с годом из двух цифр («26-09-09») читаются тем порядком чисел, при котором лента идёт от новых к старым.
-    readings = dates.listing_order_dates(date_texts) if date_selector else None
+    readings = dates.listing_order_dates(date_texts)
     if readings:
         candidates = [(index, replace(item, published_at=reading or item.published_at))
                       for (index, item), reading in zip(candidates, readings)]
