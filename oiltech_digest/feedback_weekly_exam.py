@@ -200,6 +200,7 @@ def _listed(proposal: dict[str, Any], reference: list[dict[str, Any]]) -> dict[s
             "replaces": proposal["replaces"], "signals": proposal["signals"], "marks": proposal["marks"],
             "quote": proposal["quote"], "meaning": _meaning(proposal, reference)}
 
+
 def _weekly_item(pack: dict[str, Any], markups: dict[int, list[dict[str, Any]]]) -> dict[str, Any]:
     """Вход сведения, как его собирает ядро (feedback_weekly.build): все разметки новые, правил нет."""
     from oiltech_digest import expert_rules, feedback_describe

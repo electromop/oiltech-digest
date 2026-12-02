@@ -15,6 +15,7 @@ AI-агенту», ложатся в эту карточку сразу, и ра
 
 from __future__ import annotations
 
+import math
 from datetime import timedelta
 from typing import Any, Callable
 
@@ -127,23 +128,41 @@ PLATFORM_DECISION_RU = {"watch": "Наблюдать", "shortlist": "Канди�
 
 
 def score_lines(card: dict[str, Any]) -> dict[str, str]:
-    """Балл, ступень и «Решение платформы», как их видят люди: без них агент ОС не сравнит оценку человека с оценкой
-    платформы и не увидит, что балл занижен или завышен."""
-    from oiltech_digest import signal_scoring
-
-    score = card.get("score")
-    if signal_scoring.unscored(card) or score is None:
-        shown = "без баллов"
-    else:
-        shown = f"{float(score):.0f}"
-        band = signal_scoring.label(float(score), card.get("score_band"))
-        shown += f" ({band.lower()})" if band else ""
-        shown += ", пересчитывается" if card.get("scores_stale_since") is not None else ""
-    lines = {"Балл платформы": shown}
+    """Балл, ступень и «Решение платформы», как их видят люди, и откуда балл: без них агент ОС не сравнит оценку
+    человека с оценкой агента баллов. Строка говорит, чей это балл или почему его нет: расхождение с отклонённой
+    «Отбором», «другим», ещё не оценённой или решённой до «Отбора» карточкой не ошибка агента баллов."""
+    lines = {"Балл платформы": _score_text(card)}
     decision = PLATFORM_DECISION_RU.get(card.get("maturity") or "")
     if decision:
         lines["Решение платформы"] = decision
     return lines
+
+
+def _score_text(card: dict[str, Any]) -> str:
+    from oiltech_digest import signal_scoring
+    from oiltech_digest.feed_window import OTBOR_REJECT
+
+    score = card.get("score")
+    if card.get("otbor_decision") is None and card.get("otbor_failure") is None \
+            and card.get("filter_stage") != "search":
+        if score is None:
+            return "без баллов"
+        return f"{_rounded(score)}, балл прежней цепочки до «Отбора», агент баллов его не ставил"
+    if card.get("otbor_decision") == OTBOR_REJECT:
+        return "без баллов: отклонено «Отбором»"
+    if card.get("signal_category") == "other":
+        return "без баллов: категория «другое»"
+    if card.get("scores_stale_since") is not None:
+        return "пересчитывается"
+    if signal_scoring.unscored(card) or score is None:
+        return "без баллов: ещё не оценена"
+    band = signal_scoring.label(float(score), card.get("score_band"))
+    return f"{_rounded(score)} (ступень «{band.lower()}»)" if band else str(_rounded(score))
+
+
+def _rounded(score: Any) -> int:
+    """Целое, как на экране (Math.round): половина вверх, а не к чётному."""
+    return int(math.floor(float(score) + 0.5))
 
 
 def _mark(mark: dict[str, Any], wanted: list[int], rows: dict[int, dict[str, Any]]) -> dict[str, Any]:
