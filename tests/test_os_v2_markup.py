@@ -13,7 +13,7 @@ from __future__ import annotations
 from oiltech_digest import feedback_markup
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.os_journal_support import business
-from tests.os_v2_support import Models, error, jobs, mark, marks_contour, run_marks  # noqa: F401: фикстура
+from tests.os_v2_support import Models, error, jobs, mark, marks_contour, run_marks, signal_row  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 
 ROUTINE = "Рядовой контракт без новизны"
@@ -152,5 +152,39 @@ def test_score_line_names_whose_score_it_is_or_why_there_is_none():
         ({**accepted, "score": 80.0, "score_band": "strong", "scores_stale_since": "2026-12-02"},
          {"Балл платформы": "пересчитывается"}),
         ({**accepted, "score": None, "score_band": None}, {"Балл платформы": "без баллов: ещё не оценена"}),
+        # Убрано людьми: «Отбор» брал, его балл остаётся; «не брать» здесь решение человека, а не «Отбора».
+        ({"otbor_decision": "reject", "signal_category": "business", "score": 62.0, "score_band": "useful",
+          "maturity": "reject", "card_set_by": {"otbor_decision": "human"},
+          "human_removal": {"previous": {"otbor_decision": "accept", "maturity": "watch"}}},
+         {"Балл платформы": "убрано людьми, «Отбор» брал; 62 (ступень «полезный»)",
+          "Решение платформы": "убрано людьми (до этого: Наблюдать)"}),
+        ({"otbor_decision": "reject", "signal_category": "business", "score": None, "maturity": "reject",
+          "card_set_by": {"otbor_decision": "human"},
+          "human_removal": {"previous": {"otbor_decision": "reject", "maturity": "reject"}}},
+         {"Балл платформы": "без баллов: убрано людьми, «Отбор» тоже не брал",
+          "Решение платформы": "убрано людьми (до этого: Отклонено)"}),
+        ({"otbor_decision": "reject", "signal_category": "business", "score": None, "maturity": "reject",
+          "card_set_by": {"otbor_decision": "human"}},
+         {"Балл платформы": "без баллов: «не брать» решил человек", "Решение платформы": "Отклонено"}),
     ]
     assert [score_lines(card) for card, _ in cases] == [lines for _, lines in cases]
+
+
+def test_a_card_removed_by_an_admin_noise_mark_shows_that_otbor_took_it_so_the_otbor_error_is_not_lost(
+        issue, marks_contour, monkeypatch):
+    """Отметка администратора «Низкая ценность / шум» сразу убирает карточку в «Убрано людьми» и пишет «не брать» в
+    поля «Отбора». Во входе разметки это не «отклонено «Отбором»»: «Отбор» её брал, и его балл виден."""
+    admin, a = issue["admin"], issue["a"]
+    signal_id = business(a["hi"], score=62, score_band="useful", maturity="watch")
+    noise = mark(admin, signal_id, verdict="reject", reason=f"{ROUTINE}, брать не стоило")["event_id"]
+    assert signal_row(signal_id, "otbor_decision")["otbor_decision"] == "reject"
+    models = Models(agent={signal_id: {"errors": [
+        error("otbor", "decision", "взял рядовой контракт", "рядовые не брать", [noise], ROUTINE)]}})
+
+    run_marks(monkeypatch, models)
+
+    [call] = [one for one in models.calls if one["name"] == "feedback_mark"]
+    assert "Балл платформы: убрано людьми, «Отбор» брал; 62 (ступень «полезный»)" in call["input"]
+    assert "Решение платформы: убрано людьми (до этого: Наблюдать)" in call["input"]
+    assert "отклонено «Отбором»" not in call["input"]
+    assert _errors(signal_id) == [("otbor", "decision", False, [noise])]

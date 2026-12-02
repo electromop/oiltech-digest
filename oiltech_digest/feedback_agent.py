@@ -130,7 +130,14 @@ PLATFORM_DECISION_RU = {"watch": "Наблюдать", "shortlist": "Канди�
 def score_lines(card: dict[str, Any]) -> dict[str, str]:
     """Балл, ступень и «Решение платформы», как их видят люди, и откуда балл: без них агент ОС не сравнит оценку
     человека с оценкой агента баллов. Строка говорит, чей это балл или почему его нет: расхождение с отклонённой
-    «Отбором», «другим», ещё не оценённой или решённой до «Отбора» карточкой не ошибка агента баллов."""
+    «Отбором», «другим», ещё не оценённой или решённой до «Отбора» карточкой не ошибка агента баллов. Убранную людьми
+    карточку «Отбор» мог брать: строка называет его прежнее решение, иначе её «не брать» выглядело бы решением «Отбора»
+    и его ошибка терялась бы."""
+    previous = _before_removal(card)
+    if previous is not None:
+        decision = PLATFORM_DECISION_RU.get(previous.get("maturity") or "")
+        return {"Балл платформы": _removed_text(card, previous),
+                "Решение платформы": f"убрано людьми (до этого: {decision})" if decision else "убрано людьми"}
     lines = {"Балл платформы": _score_text(card)}
     decision = PLATFORM_DECISION_RU.get(card.get("maturity") or "")
     if decision:
@@ -138,8 +145,29 @@ def score_lines(card: dict[str, Any]) -> dict[str, str]:
     return lines
 
 
+def _before_removal(card: dict[str, Any]) -> dict[str, Any] | None:
+    """Поля «Отбора» до уборки людьми; карточка не убрана людьми: None."""
+    from oiltech_digest.feed_window import OTBOR_REJECT
+
+    removal = card.get("human_removal")
+    if card.get("otbor_decision") != OTBOR_REJECT or not isinstance(removal, dict):
+        return None
+    previous = removal.get("previous")
+    return previous if isinstance(previous, dict) else {}
+
+
+def _removed_text(card: dict[str, Any], previous: dict[str, Any]) -> str:
+    from oiltech_digest.feed_window import OTBOR_ACCEPT, OTBOR_REJECT
+
+    if previous.get("otbor_decision") == OTBOR_REJECT:
+        return "без баллов: убрано людьми, «Отбор» тоже не брал"
+    if previous.get("otbor_decision") != OTBOR_ACCEPT:
+        return "убрано людьми, «Отбор» не решал"
+    return "убрано людьми, «Отбор» брал; " + _accepted_score(card)
+
+
 def _score_text(card: dict[str, Any]) -> str:
-    from oiltech_digest import signal_scoring
+    from oiltech_digest.db.repository import CARD_SET_BY_HUMAN
     from oiltech_digest.feed_window import OTBOR_REJECT
 
     score = card.get("score")
@@ -149,12 +177,22 @@ def _score_text(card: dict[str, Any]) -> str:
             return "без баллов"
         return f"{_rounded(score)}, балл прежней цепочки до «Отбора», агент баллов его не ставил"
     if card.get("otbor_decision") == OTBOR_REJECT:
+        if (card.get("card_set_by") or {}).get("otbor_decision") == CARD_SET_BY_HUMAN:
+            return "без баллов: «не брать» решил человек"
         return "без баллов: отклонено «Отбором»"
+    return _accepted_score(card)
+
+
+def _accepted_score(card: dict[str, Any]) -> str:
+    """Балл карточки, которую «Отбор» брал: ступень второго вызова, пересчёт или почему баллов нет."""
+    from oiltech_digest import signal_scoring
+
+    score = card.get("score")
     if card.get("signal_category") == "other":
         return "без баллов: категория «другое»"
     if card.get("scores_stale_since") is not None:
         return "пересчитывается"
-    if signal_scoring.unscored(card) or score is None:
+    if card.get("score_band") is None or score is None:
         return "без баллов: ещё не оценена"
     band = signal_scoring.label(float(score), card.get("score_band"))
     return f"{_rounded(score)} (ступень «{band.lower()}»)" if band else str(_rounded(score))
