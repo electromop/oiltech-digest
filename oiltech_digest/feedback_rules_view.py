@@ -94,8 +94,9 @@ def proposal_entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: 
         "rollback": feedback_rules.rollback_preview(applied_set) if is_admin else None,
         "seed": details.get("seed"), "at": _iso(row["created_at"]),
         # Недельный список (ОС v2): на скольких карточках и отметках стоит, цитаты, противоречащие отметки у «снять»,
-        # какое предложение прошлого списка продолжает.
+        # какое предложение прошлого списка продолжает, сколько номеров отметок не из разметок этой ошибки отброшено.
         "cards": len(details.get("signals") or []), "marks": len(row["event_ids"] or []),
+        "dropped_marks": int(details.get("dropped_marks") or 0),
         "quotes": details.get("quotes") or ([row["quote"]] if row["quote"] else []),
         "against": details.get("against") or [], "carries": details.get("carries") or [],
         "list_slice": row["slice_id"],

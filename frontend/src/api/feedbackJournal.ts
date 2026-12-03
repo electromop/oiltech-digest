@@ -250,9 +250,10 @@ export type JournalEntry = {
   proposed_rule?: JournalRule | null;
   rule_kind?: RuleKind;
   // Недельный список правил (ОС v2): на скольких карточках и отметках стоит, цитаты, у «снять» противоречащие отметки,
-  // какое предложение прошлого списка продолжает.
+  // какое предложение прошлого списка продолжает, сколько номеров отметок не из разметок этой ошибки отброшено.
   cards?: number;
   marks?: number;
+  dropped_marks?: number;
   quotes?: string[];
   against?: number[];
   carries?: number[];

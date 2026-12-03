@@ -201,6 +201,15 @@ describe("правила эксперта на вкладке «Обратная
     expect(screen.queryByRole("button", { name: /Откатить/ })).toBeNull();
   });
 
+  it("номера отметок не из разметок этой ошибки сведение отбросило, и предложение говорит сколько", async () => {
+    serve([{ ...rule, dropped_marks: 2 }]);
+    await renderJournal(true);
+
+    const row = await screen.findByRole("article", { name: "Предложение правила №120" });
+    expect(within(row).getByLabelText("Правило")).toHaveTextContent(
+      "на 3 карточках, 4 отметках; номеров отметок не из разметок этой ошибки отброшено: 2");
+  });
+
   it("у группы агента проверка его набора: итог по Макнемару с числами и выборка потока", async () => {
     serve([listCheck, rule]);
     await renderJournal(true);

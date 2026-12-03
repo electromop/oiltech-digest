@@ -132,6 +132,32 @@ def test_weekly_list_keeps_rules_on_three_cards_with_a_new_markup_and_rejects_th
         assert conn.execute("SELECT count(*) FROM rule_checks").fetchone()[0] == 2
 
 
+def test_a_foreign_mark_number_is_dropped_and_does_not_sink_a_rule_that_stands_on_enough_cards(
+        issue, marks_contour, monkeypatch):
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    today_settings(admin)
+    hi, mid, low, other = business(a["hi"]), business(a["mid"]), business(a["low"]), _fourth()
+    otbor = ("otbor", "decision")
+    events = _marked_up(colleague, monkeypatch, {hi: otbor, mid: otbor, low: otbor,
+                                                 other: ("summary", "terms")})
+    otbor_marks = [events[hi], events[mid], events[low]]
+    weekly = {"proposals": [
+        # Модель приложила к правилу «Отбора» и отметку чужой ошибки («Суть и перевод»): номер отбрасывается, правило
+        # на трёх карточках остаётся.
+        proposal("otbor", "decision", RULE, [hi, mid, low], [*otbor_marks, events[other]], ROUTINE),
+        # Все номера чужие: кандидат отклонён.
+        proposal("otbor", "category", "Шаг без разметок.", [hi, mid, low], otbor_marks, ROUTINE),
+    ], "rejected": []}
+
+    _week(monkeypatch, Models(weekly=weekly))
+
+    rule = _pending(admin)[RULE]
+    assert (rule["cards"], rule["marks"], rule["dropped_marks"]) == (3, 3, 1)
+    rejected = _overview(admin)["rule_list"]["rejected"]
+    assert [(one["source"], one["reason"]) for one in rejected] == [
+        ("code", "номера отметок не из разметок с этой ошибкой")]
+
+
 def test_the_list_is_checked_once_per_agent_over_its_whole_set_and_not_per_proposal(
         issue, marks_contour, monkeypatch):
     admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
