@@ -185,13 +185,22 @@ RSS часто отдаёт только анонс: статья ложится
 - Отрицательные отклики потребителя выпуска карточку не меняют: администратор видит их на карточке и во вкладке
   «Предложено потребителями (RAG)» ([`consumer_reactions_journal.py`](../oiltech_digest/consumer_reactions_journal.py))
   и решает своей отметкой.
-- «Разбор ОС» ([`feedback_review.py`](../oiltech_digest/feedback_review.py); недельный срез `feedback-slice`,
-  [`feedback_slice.py`](../oiltech_digest/feedback_slice.py)). Раз в неделю по настройке контура (понедельник, 09:00
-  МСК) предлагает правила эксперта агентам по отметкам окна; правок карточки срез больше не предлагает (их сразу делает
-  отметка администратора), прежние ждущие предложения решаются в журнале ОС
-  ([`feedback_journal.py`](../oiltech_digest/feedback_journal.py), вкладки «Применено автоматически», «Предложено
-  пользователями», «Предложено потребителями (RAG)», «Изменение правил агентов», «История»). Настройки контура в базе ([`feedback_settings.py`](../oiltech_digest/feedback_settings.py)).
-  Правила эксперта агентам и их автопроверка (#190): [`expert_rules.py`](../oiltech_digest/expert_rules.py), [`rule_check.py`](../oiltech_digest/rule_check.py).
+- Правила агентов недельным списком. По каждой отметке агент ОС размечает сигнал: какой агент ошибся, на каком шаге
+  и как надо ([`feedback_markup.py`](../oiltech_digest/feedback_markup.py)). Раз в неделю по настройке контура
+  (понедельник, 09:00 МСК) срез `feedback-slice` ([`feedback_slice.py`](../oiltech_digest/feedback_slice.py)) ставит
+  недельное сведение разметок в список предложений по агентам
+  ([`feedback_weekly.py`](../oiltech_digest/feedback_weekly.py), проверка ответа кодом
+  [`feedback_weekly_check.py`](../oiltech_digest/feedback_weekly_check.py)). Набор правил каждого агента списка один
+  раз проверяется точным тестом Макнемара на эталоне ОС и выборкой решений потока
+  ([`rule_check.py`](../oiltech_digest/rule_check.py)); применяется только то, что согласовал администратор. Сторож
+  решений агента сравнивает доли решений на новой версии набора с прежними и при резком сдвиге предлагает откат
+  ([`agent_watch.py`](../oiltech_digest/agent_watch.py)). Правила эксперта во входе агентов:
+  [`expert_rules.py`](../oiltech_digest/expert_rules.py). Журнал ОС
+  ([`feedback_journal.py`](../oiltech_digest/feedback_journal.py)) из вкладок «Применено автоматически», «Предложено
+  пользователями», «Предложено потребителями (RAG)», «Изменение правил агентов», «История»; настройки контура в базе,
+  меняет их команда `feedback-settings` ([`feedback_settings.py`](../oiltech_digest/feedback_settings.py)). Прежний
+  разбор ОС ([`feedback_review.py`](../oiltech_digest/feedback_review.py)) больше не ставится: его код доводит задачи,
+  выданные до перехода.
 
 Отклонённую публикацию обработка дальше не берёт, ждущую решения «Отбора» тоже. Статья, которую до 08.11 решил гейт
 ленты, живёт по его решению (`article_cards.relevant`); теги и баллы статей (`article_tags`, `article_scores`) с
