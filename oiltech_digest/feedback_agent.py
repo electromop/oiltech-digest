@@ -19,7 +19,8 @@ import math
 from datetime import timedelta
 from typing import Any, Callable
 
-from oiltech_digest import feedback_attributes, feedback_describe, feedback_markup, feedback_settings
+from oiltech_digest import (config, feedback_attributes, feedback_changes, feedback_describe, feedback_markup,
+                            feedback_settings)
 from oiltech_digest.db import feedback_markup_store, feedback_marks_store, feedback_store, repository
 from oiltech_digest.db.feedback_marks_store import AGENT, TRIGGER
 
@@ -105,7 +106,6 @@ def exam_item(signal_id: int, marks: list[dict[str, Any]]) -> dict[str, Any] | N
 def _card_item(signal_id: int, marks: list[dict[str, Any]], wanted: list[int],
                applied: list[dict[str, Any]]) -> dict[str, Any] | None:
     from oiltech_digest.db import signal_card_store
-    from oiltech_digest.feedback_review import card_lines
     from oiltech_digest.signal_card_pack import publication_text
 
     card = feedback_store.review_cards([signal_id]).get(signal_id)
@@ -125,6 +125,23 @@ def _card_item(signal_id: int, marks: list[dict[str, Any]], wanted: list[int],
 
 # Подписи «Решения платформы», как на экране витрины (SignalRadarPage.MATURITY_LABELS).
 PLATFORM_DECISION_RU = {"watch": "Наблюдать", "shortlist": "Кандидат", "proven": "Подтверждено", "reject": "Отклонено"}
+
+
+def card_lines(card: dict[str, Any]) -> dict[str, str]:
+    """Карточка, как её видят люди: подписи полей и значения."""
+    columns = {key: card.get(key) for key in ("event_date", "event_date_precision", "event_countries",
+                                               "participants_json")}
+    values = {
+        "Заголовок": card.get("title_ru") or card.get("title") or "",
+        "Суть": card.get("summary") or "",
+        "Категория": feedback_changes.CATEGORY_RU.get(card.get("signal_category"), card.get("signal_category") or ""),
+    }
+    for field in ("theme", "event_type", "technology_maturity", "event_date", "event_countries", "region",
+                  "technology_class", "participants"):
+        spec = feedback_changes.FIELDS[field]
+        own = {column: card.get(column) for column in spec.columns}
+        values[spec.label] = feedback_describe.display_value(field, {**columns, **own})
+    return {key: str(value) for key, value in values.items()}
 
 
 def score_lines(card: dict[str, Any]) -> dict[str, str]:
@@ -205,13 +222,11 @@ def _rounded(score: Any) -> int:
 
 def _mark(mark: dict[str, Any], wanted: list[int], rows: dict[int, dict[str, Any]]) -> dict[str, Any]:
     """Отметка без имени автора: роль, день, тексты; у переносимой: какие поля уже задала форма."""
-    from oiltech_digest.feedback_review_rules import VERDICT_RU
-
     own = rows.get(int(mark["id"])) or {}
     undone = mark.get("correction_undone_at") is not None
     return {"id": int(mark["id"]), "role": feedback_describe.role_label(mark.get("role"), without="автор материала"),
             "day": feedback_describe.day(mark["created_at"]), "transfer": int(mark["id"]) in wanted,
-            "verdict": VERDICT_RU.get(mark.get("verdict") or "", mark.get("verdict") or ""),
+            "verdict": feedback_describe.VERDICT_RU.get(mark.get("verdict") or "", mark.get("verdict") or ""),
             "reason": _cut(mark.get("reason")), "comment": _cut(mark.get("comment")),
             "title": "" if undone else _cut(mark.get("corrected_title")),
             "summary": "" if undone else _cut(mark.get("corrected_thesis")),
@@ -313,7 +328,6 @@ def apply_result(result: dict[str, Any], *, job_id: int | None, signal_ids: list
     """Сторона ядра: проверить ответ кодом и положить прошедшие атрибуты на карточку; закрыть часть агента ОС у
     отметок, что вошли в задачу; записать разметку сигнала. Сбой модели: часть и разметка ждут следующей попытки."""
     from oiltech_digest import feedback_marks
-    from oiltech_digest.feedback_review import _usage
 
     expected = {str(one) for one in signal_ids or []}
     rows = [row for row in result.get("marks") or [] if isinstance(row, dict) and str(row.get("signal_id")) in expected]
@@ -409,8 +423,7 @@ def _problem(field: str, event_id: int | None, marks: dict[int, dict[str, Any]],
 
 
 def _quoted(quote: str, mark: dict[str, Any]) -> bool:
-    from oiltech_digest.feedback_review_rules import plain
-
+    plain = feedback_describe.plain
     wanted = plain(quote).strip(" .,;:!?\"'")
     if len(wanted) < _QUOTE_MIN:
         return False
@@ -425,3 +438,19 @@ def _refused(field: str, reason: str) -> dict[str, Any]:
     # Причина разбора значения уже начинается с подписи поля: подпись стоит в записи отдельно.
     text = str(reason).removeprefix(f"{label}: ")
     return {"field": field, "label": label, "reason": text[:500], "source": "agent"}
+
+
+def _usage(row: dict[str, Any]) -> dict[str, Any] | None:
+    """Строка расхода по карточке из итога воркера: токены и цена по ставке модели; без токенов: None."""
+    try:
+        tokens_in = max(0, int(row.get("input_tokens") or 0))
+        tokens_out = max(0, int(row.get("output_tokens") or 0))
+        signal_id = int(row["signal_id"])
+    except (TypeError, ValueError, KeyError):
+        return None
+    if not tokens_in + tokens_out:
+        return None
+    model = str(row.get("model") or "")[:100] or None
+    price_in, price_out = config.price_for_model(model)
+    return {"signal_id": signal_id, "model": model, "input_tokens": tokens_in, "output_tokens": tokens_out,
+            "cost_usd": round((tokens_in * price_in + tokens_out * price_out) / 1_000_000, 6)}

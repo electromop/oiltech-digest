@@ -126,20 +126,13 @@ def required_contract(kind: str | None, worker_payload: dict[str, Any]) -> int:
     формы нужен контракт 8: схема ответа со странами у неё всегда (#137). Прогону радара (не офлайн) любой формы нужен
     контракт 11: путь «Отбора» без поля otbor в задаче (снятие старой цепочки 08.11), широкий промпт и модель поиска из
     задачи (#138), сверка находок с лентой в «Дедупе» (04.11). Пакету статей ленты любой формы тоже 11: суть и перевод
-    без гейта, тега и балла (снятие старой цепочки 08.11). Разбору ОС (#189) нужен контракт 12: сборка постарше
-    этого вида задачи не знает. Задаче с правилами эксперта (#190, непустой блок expert_rules) и автопроверке нужен
-    контракт 13, разбору ОС с откликами потребителя выпуска (#200): 14. 0: подойдёт любая сборка, в том числе без
-    заголовка контракта, прежние формы задач номера не требуют."""
+    без гейта, тега и балла (снятие старой цепочки 08.11). Задаче с правилами эксперта (#190, непустой блок
+    expert_rules) и автопроверке нужен контракт 13. Прежний разбор ОС (feedback_review) с ОС v2 не ставится. 0:
+    подойдёт любая сборка, в том числе без заголовка контракта, прежние формы задач номера не требуют."""
     from oiltech_digest import expert_rules
 
     needed = _required(kind, worker_payload)
-    if kind == "feedback_review" and any(isinstance(item, dict) and item.get("reactions")
-                                         for item in worker_payload.get("items") or []):
-        needed = max(needed, 14)
-    # Разбор ОС с вызовом о правилах (#190): сборка 12 поле rules_review молча пропустила бы, и срез прошёл бы без
-    # предложений правил.
-    if (kind == "rule_check" or expert_rules.has_rules(worker_payload.get("expert_rules"))
-            or (kind == "feedback_review" and worker_payload.get("rules_review"))):
+    if kind == "rule_check" or expert_rules.has_rules(worker_payload.get("expert_rules")):
         return max(needed, 13)
     return needed
 
@@ -157,8 +150,6 @@ def _required(kind: str | None, worker_payload: dict[str, Any]) -> int:
         return 16
     if kind == "source_watch_notify":
         return 15
-    if kind == "feedback_review":
-        return 12
     if kind == "process_articles":
         return 11
     if kind == "signal_card":
@@ -192,9 +183,9 @@ _ARTICLE_BATCHES = frozenset({"process_articles", "translate_titles"})
 # Виды, чей частичный итог ядро принимает. Сбор ИИ не зовёт: повторить его дёшево;
 # итог документа: одна карточка на весь файл, половина карточки не нужна никому. Карточки
 # сигналов (#96): по строке на сигнал, как статьи; решения «Отбора» (#130): по строке на публикацию;
-# «Суть и перевод» сигналов (#131), баллы второго вызова «Карточки» (#132) и разбор ОС (#189): по строке на сигнал.
+# «Суть и перевод» сигналов (#131), баллы второго вызова «Карточки» (#132) и агент ОС по отметке: по строке на сигнал.
 PARTIAL_KINDS = _ARTICLE_BATCHES | {"reprint_review", "signal_card", "otbor", "signal_summary", "signal_scores",
-                                    "feedback_review", "feedback_mark"}
+                                    "feedback_mark"}
 
 
 def accepts_partial(kind: str | None, result: dict[str, Any] | None,
@@ -269,20 +260,17 @@ def remaining_after_partial(kind: str | None, payload: dict[str, Any],
     - сигналы карточек, без тех, на которые модель уже ответила (в том числе ответом не по схеме:
       вызов оплачен);
     - публикации «Отбора»: без тех, о которых воркер вернул строку (ответ или сбой модели);
-    - сигналы «Суть и перевод» (#131), баллов (#132) и разбора ОС (#189): без тех, на которые модель уже ответила.
+    - сигналы «Суть и перевод» (#131), баллов (#132) и агента ОС: без тех, на которые модель уже ответила.
     """
     rest = without_reservation(payload)
     if not accepts_partial(kind, result, payload):
         return rest
     kind = str(kind)
-    if kind in ("signal_card", "signal_summary", "signal_scores", "feedback_review", "feedback_mark"):
+    if kind in ("signal_card", "signal_summary", "signal_scores", "feedback_mark"):
         rows = result.get({"signal_card": "cards", "signal_summary": "summaries", "signal_scores": "scores",
-                           "feedback_review": "reviews", "feedback_mark": "marks"}[kind]) or []
+                           "feedback_mark": "marks"}[kind]) or []
         answered = {str(row.get("signal_id")) for row in rows if isinstance(row, dict)}
         left = [signal_id for signal_id in rest.get("signal_ids") or [] if str(signal_id) not in answered]
-        if not left and kind == "feedback_review" and result.get("rules_pending"):
-            # Сигналы разобраны, вызов о правилах эксперта (#190) не сделан: задача возвращается только за ним.
-            return {**rest, "signal_ids": []}
         return {**rest, "signal_ids": left} if left else None
     if kind == "otbor":
         answered = {str(item.get("ref")) for item in result.get("decisions") or [] if isinstance(item, dict)}

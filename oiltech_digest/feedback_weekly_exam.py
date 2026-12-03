@@ -204,7 +204,7 @@ def _listed(proposal: dict[str, Any], reference: list[dict[str, Any]]) -> dict[s
 def _weekly_item(pack: dict[str, Any], markups: dict[int, list[dict[str, Any]]]) -> dict[str, Any]:
     """Вход сведения, как его собирает ядро (feedback_weekly.build): все разметки новые, правил нет."""
     from oiltech_digest import expert_rules, feedback_describe
-    from oiltech_digest.feedback_review_rules import VERDICT_RU
+    from oiltech_digest.feedback_describe import VERDICT_RU
 
     cited = sorted({n for errors in markups.values() for error in errors for n in error["event_ids"]})
     marks = {int(key): value for key, value in pack["marks"].items()}

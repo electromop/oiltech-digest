@@ -15,10 +15,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from oiltech_digest import feedback_markup, feedback_review, feedback_slice, otbor, rule_check, signal_research
+from oiltech_digest import feedback_markup, feedback_slice, otbor, rule_check, signal_research
 from oiltech_digest.db import connection
 from oiltech_digest.feed_window import MSK
-from tests.expert_rules_support import RecordingModel, approved, proposal
+from tests.expert_rules_support import approved, proposal
 from tests.otbor_radar_support import SearchModel, event
 from tests.otbor_support import answer, api_request, api_send, article, decide, reject
 from tests.rule_check_support import (RULE, SEED, CheckModel, DedupJudge, decided_long_ago, list_check, mark,
@@ -237,7 +237,7 @@ def test_search_check_repeats_the_search_for_every_topic_of_the_list_with_hints_
 def test_ceiling_postpones_checks_until_next_month_and_the_admin_sees_a_warning(user, admin, contour, monkeypatch):
     settings(admin, monthly_ceiling_usd=1)
     with connection.get_connection() as conn:
-        conn.execute("INSERT INTO ai_processing_runs (stage, provider, cost_usd, status) VALUES ('feedback_review',"
+        conn.execute("INSERT INTO ai_processing_runs (stage, provider, cost_usd, status) VALUES ('feedback_weekly',"
                      " 'openai', 2, 'ok')")
         conn.commit()
     action_id = proposal("card", "maturity", "PoC не промышленное внедрение.")
@@ -270,9 +270,7 @@ def test_first_monday_checks_the_whole_rule_set_of_each_agent_against_the_bare_i
     monday = datetime(2026, 12, 7, 9, 30, tzinfo=MSK)
 
     monkeypatch.setattr(feedback_slice, "_now", lambda: monday)
-    # Срез этого понедельника тоже идёт (отметка администратора новая): его разбор улучшать нечего.
-    monkeypatch.setattr(feedback_review, "make_client", lambda: RecordingModel(
-        {"feedback_review": {"improvements": []}, "feedback_rules": {"rules": []}}))
+    # Срез этого понедельника тоже идёт: разметок нет, сведение модель не зовёт.
     feedback_slice.scheduler_step(monday)
     feedback_slice.scheduler_step(monday)
     judge = DedupJudge({titles[0]: {False: False, True: True}, titles[1]: {False: False, True: True}}, rule)
@@ -375,11 +373,11 @@ def test_card_and_scores_checks_measure_the_field_and_the_band_against_accepted_
     decided_long_ago()
 
     # Согласованное улучшение карточки: стадия «пилот/ОПИ» вместо «прототип» агента (эталон «Карточки»).
-    from oiltech_digest import feedback_review
+    from oiltech_digest import feedback_card_proposals
 
     card = feedback_store.review_cards([signal_id])[signal_id]
-    change = feedback_review._change("technology_maturity", {"technology_maturity": "пилот/ОПИ"}, card,
-                                     quote="уже пилот", event_ids=[])
+    change = feedback_card_proposals.change("technology_maturity", {"technology_maturity": "пилот/ОПИ"}, card,
+                                            quote="уже пилот", event_ids=[])
     improvement = feedback_store.create_action("signal_proposal", "pending", signal_id=signal_id,
                                                details={"changes": [change]})
     api_send("POST", f"/api/feedback-journal/proposals/{improvement}/decision", admin, {"decision": "approve"})

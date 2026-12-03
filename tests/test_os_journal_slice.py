@@ -10,24 +10,17 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from oiltech_digest import cli, feed_window, feedback_review, feedback_slice
+from oiltech_digest import cli, feed_window, feedback_slice
 from oiltech_digest.db import connection, feedback_store, repository
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk, set_card
-from tests.os_journal_support import business, cards, entry, journal, mark, settings
+from tests.os_journal_support import business, cards, entry, journal, mark, old_proposal, settings
 from tests.otbor_support import contour  # noqa: F401: фикстура
 from tests.signal_card_support import tag
 
 
-def _old_proposal(signal_id: int, field: str, value, event_ids: list[int], quote: str, *, slice_id=None) -> int:
-    """Предложение по карточке, которое срез завёл до ОС v2 и которое ещё ждёт решения: оно решается как раньше."""
-    card = feedback_store.review_cards([signal_id])[signal_id]
-    change = feedback_review._change(field, value, card, quote=quote, event_ids=event_ids)
-    feedback_review._write_proposal(signal_id, [change], slice_id=slice_id, model="gpt-6-sol")
-    with connection.get_connection() as conn:
-        return int(conn.execute("SELECT max(id) FROM feedback_actions WHERE signal_id = %s AND kind = 'signal_proposal'",
-                                (signal_id,)).fetchone()[0])
+_old_proposal = old_proposal
 
 
 def test_tab_closed_to_participants_takes_away_their_menu_item_but_not_the_admins(issue, contour, monkeypatch):

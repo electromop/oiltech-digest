@@ -10,11 +10,11 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
-from oiltech_digest import feedback_marks_exam, feedback_review
+from oiltech_digest import feedback_marks_exam
 from oiltech_digest.db import connection, feedback_store
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
-from tests.os_journal_support import business
+from tests.os_journal_support import business, old_proposal
 from tests.os_v2_support import Models, attribute, error, fitted, mark, marks_contour  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 
@@ -31,10 +31,7 @@ def _agreed_region(admin, signal_id: int) -> int:
         conn.execute("UPDATE signal_feedback_events SET comment = %s WHERE id = %s",
                      ("Регион: Ближний Восток, а не Россия", event_id))
         conn.commit()
-    card = feedback_store.review_cards([signal_id])[signal_id]
-    change = feedback_review._change("region", {"region": "Ближний Восток"}, card, quote="Регион: Ближний Восток",
-                                     event_ids=[event_id])
-    feedback_review._write_proposal(signal_id, [change], slice_id=None, model="gpt-6-sol")
+    old_proposal(signal_id, "region", {"region": "Ближний Восток"}, [event_id], "Регион: Ближний Восток")
     [proposal] = [row for row in admin.get("/api/feedback-journal", params={"kind": "signal_proposal"}).json()["entries"]]
     response = admin.post(f"/api/feedback-journal/proposals/{proposal['id']}/decision", json={"decision": "approve"})
     assert response.status_code == 200, response.text

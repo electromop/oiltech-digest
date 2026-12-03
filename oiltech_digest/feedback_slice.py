@@ -17,17 +17,17 @@ import logging
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
-from oiltech_digest import (agent_watch, feedback_agent, feedback_journal, feedback_review, feedback_settings,
-                            feedback_weekly, rule_check, text_fit)
+from oiltech_digest import (agent_watch, feedback_agent, feedback_journal, feedback_settings, feedback_weekly,
+                            rule_check, text_fit)
 from oiltech_digest.db import feedback_markup_store, feedback_store, repository
 from oiltech_digest.db.feedback_store import PENDING, SAMPLE_TASK
 from oiltech_digest.feed_window import MSK
 
 logger = logging.getLogger(__name__)
 
-# Стадии расхода контура ОС под потолком: недельное сведение (и прежний разбор ОС), автопроверка правил эксперта, агент
-# ОС по отметке и подгонка текста (задачи по отметкам потолок не держит: их держит предохранитель за сутки).
-STAGES = (feedback_weekly.STAGE, feedback_review.STAGE, rule_check.STAGE, feedback_agent.STAGE, text_fit.STAGE)
+# Стадии расхода контура ОС под потолком: недельное сведение, автопроверка правил эксперта, агент ОС по отметке и
+# подгонка текста (задачи по отметкам потолок не держит: их держит предохранитель за сутки).
+STAGES = (feedback_weekly.STAGE, rule_check.STAGE, feedback_agent.STAGE, text_fit.STAGE)
 SLICE_AUTHOR = "Недельный срез"
 _SAMPLE_POOL_DAYS = 31
 

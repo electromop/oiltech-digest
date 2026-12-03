@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 import requests
 
-from oiltech_digest import (admission, config, contract, feedback_agent, feedback_review, feedback_weekly, otbor,
+from oiltech_digest import (admission, config, contract, feedback_agent, feedback_weekly, otbor,
                             rule_check,
                             signal_card, signal_discovery, signal_scores, signal_summary, source_watch,
                             worker_shutdown)
@@ -292,8 +292,7 @@ _JOB_STALL_SECONDS = {
     "otbor": 1200,
     "signal_summary": 1200,
     "signal_scores": 1200,
-    # Разбор ОС (#189): один вызов модели на сигнал; агент ОС по отметке (ОС v2): один вызов на карточку.
-    "feedback_review": 1200,
+    # Агент ОС по отметке (ОС v2): один вызов на карточку.
     "feedback_mark": 1200,
     # Недельное сведение (ОС v2): один вызов модели на срез с рассуждением.
     "feedback_weekly": 1200,
@@ -457,8 +456,6 @@ _HANDLERS: dict[str, tuple[Any, str]] = {
     "signal_summary": (signal_summary, "process_payload"),
     # Второй вызов «Карточки»: баллы по профилю категории (#132, контракт 6).
     "signal_scores": (signal_scores, "process_payload"),
-    # «Разбор ОС» недельного среза контура ОС (#189, контракт 12).
-    "feedback_review": (feedback_review, "process_payload"),
     # Агент ОС по отметке администратора (ОС v2, контракт 16): атрибуты из рекомендаций.
     "feedback_mark": (feedback_agent, "process_payload"),
     # Недельное сведение разметок сигналов в список правил агентам (ОС v2, контракт 17).

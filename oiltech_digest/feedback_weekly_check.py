@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 from oiltech_digest import expert_rules, feedback_markup
-from oiltech_digest.feedback_review_rules import plain
+from oiltech_digest.feedback_describe import plain
 from oiltech_digest.feedback_weekly_prompt import KINDS, REJECT_REASONS
 
 TERMS = ("summary", "terms")

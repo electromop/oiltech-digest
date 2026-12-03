@@ -26,7 +26,7 @@ from typing import Any, Callable
 from oiltech_digest import config, expert_rules, feedback_settings, rule_check_agents, rule_check_count
 from oiltech_digest.db import connection, expert_rules_store, feedback_store, repository, rule_check_store
 from oiltech_digest.db.feedback_store import DONE, LIST_CHECK, PENDING, RULE_PROPOSAL, SET_CHECK
-from oiltech_digest.db.rule_check_store import FAILED, LIST, POSTPONED, QUEUED, RULE, SET
+from oiltech_digest.db.rule_check_store import FAILED, LIST, POSTPONED, QUEUED, SET
 from oiltech_digest.processing.external_ai import InvalidJobPayload, LeaseLost
 from oiltech_digest.processing.pipeline import make_client
 
@@ -205,10 +205,7 @@ def blocks(mode: str, agent: str, spec: dict[str, Any]) -> dict[str, dict[str, A
     current = expert_rules_store.payload_block(agent)
     if mode == SET:
         return {"with": current, "without": expert_rules.block(agent, 0, [], priority=current["priority"])}
-    # Проверка одного предложения (rule) больше не ставится; ветка доводит до итога поставленные раньше.
-    proposals = spec.get("proposals") if mode == LIST else [{
-        "rule": spec.get("rule") or {}, "replaces": spec.get("replaces") or [],
-        "rule_kind": "remove" if spec.get("remove") else "new"}]
+    proposals = spec.get("proposals")
     dropped = {int(one) for proposal in proposals or [] for one in proposal.get("replaces") or []}
     rules = [one for one in current["rules"] if int(one.get("id") or 0) not in dropped]
     added = [{"id": 0, **{key: (proposal.get("rule") or {}).get(key) for key in ("step", "category", "topic", "text")}}
@@ -220,7 +217,7 @@ def blocks(mode: str, agent: str, spec: dict[str, Any]) -> dict[str, dict[str, A
 def _identity(mode: str, side: str, sets: dict[str, dict[str, Any]]) -> int | None:
     """Какой версии набора соответствует прогон: принятый ответ этой версии годится вместо прогона. Набор «с
     предложениями» ни одной принятой версии не соответствует."""
-    if mode in (RULE, LIST) and side == "with":
+    if mode == LIST and side == "with":
         return None
     return expert_rules.version(sets[side])
 
@@ -313,7 +310,7 @@ def apply_result(result: dict[str, Any], *, job_id: int | None, job_payload: dic
         summary = rule_check_count.search(reference, result.get("search") if isinstance(result.get("search"), dict)
                                           else {})
     else:
-        identity = {"with": None if check["mode"] in (RULE, LIST) else _int(versions.get("with")),
+        identity = {"with": None if check["mode"] == LIST else _int(versions.get("with")),
                     "without": _int(versions.get("without"))}
         summary = rule_check_count.reference(check, reference, answers, identity)
     flow_rows = [row for row in rows if row.get("flow")]
