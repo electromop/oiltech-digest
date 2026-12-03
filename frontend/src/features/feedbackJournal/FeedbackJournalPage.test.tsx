@@ -60,8 +60,8 @@ const ruleApplied: JournalEntry = {
   result: "Подборки и страницы разделов: не брать",
   rule: { agent: "otbor", agent_label: "«Отбор»", step: "decision", step_label: "Решение", category: null,
     category_label: null, topic: null, text: "Подборки и страницы разделов: не брать" },
-  rule_kind: "new", replaced: [], check: null, confirm_reasons: [], version: 8, basis: [], path: [],
-  can_decide: false, can_rollback: true, can_recheck: false,
+  rule_kind: "new", replaced: [], check: null, approval: null, version: 8, basis: [], path: [],
+  can_decide: false, can_rollback: true,
   rollback: { agent_label: "«Отбор»", from_version: 8, to_version: 5,
     stops: [{ id: 17, text: "Рядовые работы: не брать" }, { id: 18, text: "Подборки: не брать" }] },
 };

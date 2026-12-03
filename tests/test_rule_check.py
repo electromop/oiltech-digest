@@ -1,165 +1,87 @@
-"""Автопроверка правил эксперта (#190, спека #187, ADR 0007), шов 2: задача автопроверки через настоящий клиент
-воркера NL с подставной моделью.
+"""Автопроверка правил эксперта: задача проверки набора правил агента через настоящий клиент воркера NL с подставной
+моделью.
 
-Каждое предложение правила до решения меряется на эталоне ОС агента и шага (оценки и правки администратора и
-согласованные им улучшения): сколько решений с правилом сдвинулось к эталону, от него и сколько без изменений; совет
-«согласовать», если к эталону больше, чем от него; меньше порога строк: «мало данных: N». Ответ «без правила» берётся из
-принятых решений, если версия инструкции, справочников и набора та же; после смены инструкции считаются оба прогона. У
-«Сути и перевода» числа нет: «было / стало» рядом с текстом эксперта; у поиска: повторный поиск по теме с подсказками и
-без против ТОП-списка темы. Потолок расходов откладывает проверки до следующего месяца, расход идёт своей стадией. В
-первый понедельник месяца весь набор правил каждого агента проверяется против голой инструкции, итог строкой журнала.
+Проверка недельного списка меряет набор агента целиком (действующий против набора со всеми предложениями агента) на
+эталоне ОС агента без карточек, на чьих отметках стоят предложения: сдвиги к эталону и от него, итог по тесту
+Макнемара. Ответ «без» берётся из принятых решений, если версия инструкции, справочников и набора та же; после смены
+инструкции считаются оба прогона. У «Сути и перевода» числа нет: «было / стало» рядом с текстом эксперта; у поиска:
+повторный поиск по теме с подсказками и без против ТОП-списка темы. Прогоны не ответили хотя бы на половину строк:
+проверка не выполнена, согласовать нельзя. Потолок расходов откладывает проверки до следующего месяца, расход идёт своей
+стадией. В первый понедельник месяца весь набор правил каждого агента проверяется против голой инструкции, итог строкой
+журнала. Выборка потока: test_rule_check_flow.py.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from pathlib import Path
 
 from oiltech_digest import feedback_review, feedback_slice, otbor, rule_check, signal_research
 from oiltech_digest.db import connection
 from oiltech_digest.feed_window import MSK
-from oiltech_digest.processing.openai_client import AIResponse
 from tests.expert_rules_support import RecordingModel, approved, proposal
 from tests.otbor_radar_support import SearchModel, event
 from tests.otbor_support import answer, api_request, api_send, article, decide, reject
+from tests.rule_check_support import (RULE, SEED, CheckModel, DedupJudge, decided_long_ago, list_check, mark,
+                                      set_check, settings, signal_of, usage)
 from tests.card_pipeline_support import pipeline  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 from tests.signal_card_support import DRILLING, admin, run_worker, tag, user  # noqa: F401: фикстуры
 
-RULE = "Корпоративный пресс-релиз с объёмом работ брать."
-SEED = Path(__file__).resolve().parents[1] / "scripts" / "signals" / "expert-rules-before-deploy.sql"
-
-
-class CheckModel:
-    """Подставная модель агента в автопроверке: ответ по заголовку публикации или паре, с правилом (текст правила
-    в инструкции) и без. Вызовы запоминает."""
-
-    def __init__(self, answers, *, key="Заголовок:", rule=RULE):
-        self.answers = answers
-        self.key = key
-        self.rule = rule
-        self.calls = []
-
-    def complete_json(self, instructions, user_input, schema, max_output_tokens=900, model=None,
-                      reasoning_effort=None):
-        with_rule = self.rule in instructions
-        self.calls.append({"instructions": instructions, "input": user_input, "with": with_rule})
-        name = next(line.split(":", 1)[1].strip() for line in user_input.splitlines() if line.startswith(self.key))
-        without, with_ = self.answers[name]
-        return AIResponse(data=with_ if with_rule else without, model=f"{model or 'gpt-6-test'}-2026",
-                          input_tokens=3000, output_tokens=200)
-
-
-def _signal(article_id: int) -> int:
-    with connection.get_connection() as conn:
-        return int(conn.execute("SELECT id FROM signals WHERE origin = 'feed' AND origin_article_id = %s",
-                                (article_id,)).fetchone()[0])
-
-
-def _mark(admin, signal_id: int, **fields) -> dict:
-    return api_send("POST", "/api/signals/feedback", admin, {"signal_id": signal_id, "comment": "", **fields})
-
-
-def _settings(admin, **values) -> None:
-    """Настройки контура ОС: с экрана сняты, меняет их команда на сервере."""
-    from oiltech_digest import feedback_settings
-
-    feedback_settings.save(values, author="test")
-
-
-def _entry(admin, action_id: int) -> dict:
-    rows = api_send("GET", "/api/feedback-journal?limit=200", admin, None)["entries"]
-    return next(row for row in rows if row["key"] == f"action:{action_id}")
-
-
-def _check(monkeypatch, model, action_id: int | None = None) -> None:
-    if action_id is not None:
-        rule_check.check_proposal(action_id)
-    monkeypatch.setattr(rule_check, "make_client", lambda: model)
-    run_worker("external-ai")
-
-
-def _usage(stage: str) -> list[tuple]:
-    with connection.get_connection() as conn:
-        return conn.execute("SELECT signal_id, cost_usd, recipe FROM ai_processing_runs WHERE stage = %s ORDER BY id",
-                            (stage,)).fetchall()
-
-
-def test_otbor_rule_check_counts_toward_and_away_and_takes_the_answer_without_the_rule_from_accepted_decisions(
+def test_list_check_counts_shifts_on_the_reference_without_its_basis_and_gives_the_mcnemar_verdict(
         user, admin, contour, monkeypatch):
-    texts = {"Отчёт Weatherford о программе бурения": "Weatherford начнёт бурение 40 скважин в Омане в 2027 году.",
-             "Пресс-релиз ADNOC о контракте": "ADNOC Drilling получила контракт на 40 скважин на месторождении Хаил.",
-             "Итоги квартала SLB": "SLB отчиталась о выручке за третий квартал 2026 года.",
-             "Новый офис Halliburton": "Halliburton открыла офис в Дубае и наняла 40 инженеров."}
+    texts = {"Отчёт Нордвелл о программе бурения": "Нордвелл начнёт бурение 40 скважин в Омане в 2027 году.",
+             "Пресс-релиз Гольфойл о контракте": "Гольфойл Дриллинг получила контракт на 40 скважин на месторождении "
+                                                 "Хаил.",
+             "Итоги квартала Сервис-Альфа": "Сервис-Альфа отчиталась о выручке за третий квартал 2026 года.",
+             "Новый офис Сервис-Гамма": "Сервис-Гамма открыла офис в Дубае и наняла 40 инженеров.",
+             "Тендер Сервис-Дельта": "Сервис-Дельта выиграла тендер на заканчивание 12 скважин в Кувейте.",
+             "Подборка новостей недели": "Подборка новостей нефтесервиса за неделю: пять коротких заметок."}
     ids = {title: article(title, text) for title, text in texts.items()}
-    first, second, third, fourth = texts
-    decide(monkeypatch, {first: answer(), second: answer(), third: answer(), fourth: reject("corporate_promo")})
-    signals = {title: _signal(ids[title]) for title in texts}
-    _mark(admin, signals[first], verdict="wrong_domain")
-    _mark(admin, signals[second], verdict="strong_signal")
-    _mark(admin, signals[third], verdict="approved")
-    _mark(admin, signals[fourth], verdict="strong_signal")
-    _settings(admin, little_data_rows=2)
-    action_id = proposal("otbor", "decision", RULE)
-
+    a, b, c, d, e, basis = texts
     take, drop = answer(), reject("corporate_promo")
-    model = CheckModel({first: (take, drop), second: (take, take), third: (take, drop), fourth: (drop, take)})
-    _check(monkeypatch, model, action_id)
+    decide(monkeypatch, {a: take, b: take, c: drop, d: drop, e: take, basis: take})
+    decided_long_ago()
+    signals = {title: signal_of(ids[title]) for title in texts}
+    for title, verdict in ((a, "wrong_domain"), (b, "wrong_domain"), (c, "strong_signal"), (d, "approved"),
+                           (e, "strong_signal")):
+        mark(admin, signals[title], verdict=verdict)
+    # Предложение выведено из отметки на шестой карточке: её строка в проверку не входит.
+    basis_mark = mark(admin, signals[basis], verdict="wrong_domain")["event_id"]
+    action_id = proposal("otbor", "decision", RULE, event_ids=(basis_mark,))
+    answers = {a: (take, drop), b: (take, drop), c: (drop, take), d: (drop, take), e: (take, take),
+               basis: (take, drop)}
 
-    # «Не релевантно» администратора убрало карточку, а решение «Отбора» до уборки лежит в записи уборки (ОС v2: «Шум»
-    # убирает так же): ответ без правила у всех из принятых, прогон без правила не оплачивается.
-    assert sorted((call["input"].splitlines()[0], call["with"]) for call in model.calls) == sorted(
-        [(f"Заголовок: {first}", True), (f"Заголовок: {second}", True), (f"Заголовок: {third}", True),
-         (f"Заголовок: {fourth}", True)])
-    assert all("Правила эксперта" not in call["instructions"] for call in model.calls if not call["with"])
-    check = _entry(admin, action_id)["check"]
+    model = CheckModel(answers)
+    list_check(monkeypatch, model, "otbor", action_id)
+
+    # Ответ без новых правил у всех из принятых решений той же инструкции: модель зовётся только «с».
+    assert sorted(call["input"].splitlines()[0] for call in model.calls) == sorted(
+        f"Заголовок: {title}" for title in (a, b, c, d, e))
+    assert all(call["with"] for call in model.calls)
+    check = set_check(admin, action_id)["check"]
     assert (check["status"], check["rows"], check["toward"], check["away"], check["unchanged"]) == (
-        "done", 4, 2, 1, 1)
-    assert (check["advice"], check["little_data"], check["baseline"]) == (
-        "согласовать", False, {"accepted": 4, "computed": 0})
-    assert {sample["direction"] for sample in check["samples"]} == {"toward", "away"}
-    assert _entry(admin, action_id)["confirm_reasons"] == []
-    usage = _usage("rule_check")
-    assert {row[0] for row in usage} == set(signals.values())
-    assert all(float(row[1]) > 0 and row[2]["agent"] == "otbor" for row in usage)
+        "done", 5, 4, 0, 1)
+    assert (check["verdict"], check["verdict_label"], check["p"]) == ("better", "лучше", 0.0625)
+    assert check["baseline"] == {"accepted": 5, "computed": 0}
+    assert {row[0] for row in usage("rule_check")} == {signals[title] for title in (a, b, c, d, e)}
 
-    # Инструкция «Отбора» сменилась: принятые решения шли по прежней, считаются оба прогона.
+    # Инструкция «Отбора» сменилась: принятые решения шли по прежней, у нового списка считаются оба прогона.
     monkeypatch.setattr(otbor, "PROMPT_VERSION", "2026-11-13.test")
-    model = CheckModel({first: (take, drop), second: (take, take), third: (take, drop), fourth: (drop, take)})
-    response = api_request("POST", f"/api/feedback-journal/proposals/{action_id}/check", admin, None)
-    assert response.status_code == 200, response.text
-    _check(monkeypatch, model)
-    assert len(model.calls) == 8
-    assert _entry(admin, action_id)["check"]["baseline"] == {"accepted": 0, "computed": 4}
-    approved_rule = api_send("POST", f"/api/feedback-journal/proposals/{action_id}/decision", admin,
-                             {"decision": "approve"})
-    assert approved_rule["version"] == 1
+    model = CheckModel(answers)
+    list_check(monkeypatch, model, "otbor", action_id)
+    assert len(model.calls) == 10
+    assert set_check(admin, action_id)["check"]["baseline"] == {"accepted": 0, "computed": 5}
 
 
-class DedupJudge:
-    """Подставной судья «Дедупа» в автопроверке: одно ли событие у пары (по заголовку карточки A), с правилом и
-    без."""
-
-    def __init__(self, answers, rule):
-        self.answers, self.rule, self.calls = answers, rule, []
-
-    def complete_json(self, instructions, user_input, schema, **kwargs):
-        title = next(line.split(":", 1)[1].strip() for line in user_input.splitlines() if line.startswith("заголовок:"))
-        with_rule = self.rule in instructions
-        self.calls.append(with_rule)
-        return AIResponse(data={"same_event": self.answers[title][with_rule], "reason": "так"}, model="test-dedup",
-                          input_tokens=500, output_tokens=40)
-
-
-def test_dedup_check_on_few_pairs_shows_little_data_and_needs_a_separate_confirmation(user, admin, contour,
-                                                                                    monkeypatch):
-    titles = ["Контракт ADNOC на 40 скважин", "ADNOC Drilling: 40 скважин Хаил", "Пилот SLB в Омане",
-              "Промышленный запуск SLB в Омане"]
+def test_dedup_check_on_fewer_than_four_shifts_shows_no_visible_effect_and_approval_needs_a_reason(
+        user, admin, contour, monkeypatch):
+    titles = ["Контракт Гольфойл на 40 скважин", "Гольфойл Дриллинг: 40 скважин Хаил", "Пилот Сервис-Альфа в Омане",
+              "Промышленный запуск Сервис-Альфа в Омане"]
     ids = {title: article(title, f"{title}. Подробности события.") for title in titles}
     decide(monkeypatch, {title: answer() for title in titles})
-    signals = {title: _signal(ids[title]) for title in titles}
-    _mark(admin, signals[titles[0]], verdict="merge_duplicate", duplicate_of_signal_id=signals[titles[1]])
-    merged = _mark(admin, signals[titles[2]], verdict="merge_duplicate", duplicate_of_signal_id=signals[titles[3]])
+    signals = {title: signal_of(ids[title]) for title in titles}
+    mark(admin, signals[titles[0]], verdict="merge_duplicate", duplicate_of_signal_id=signals[titles[1]])
+    merged = mark(admin, signals[titles[2]], verdict="merge_duplicate", duplicate_of_signal_id=signals[titles[3]])
     undone = api_request("POST", f"/api/feedback-journal/actions/{merged['action_id']}/undo", admin, None)
     assert undone.status_code == 200, undone.text
     rule = "Пилот и промышленный запуск: разные события."
@@ -167,111 +89,152 @@ def test_dedup_check_on_few_pairs_shows_little_data_and_needs_a_separate_confirm
 
     judge = DedupJudge({titles[0]: {False: False, True: True}, titles[1]: {False: False, True: True},
                         titles[2]: {False: False, True: True}, titles[3]: {False: False, True: True}}, rule)
-    _check(monkeypatch, judge, action_id)
+    list_check(monkeypatch, judge, "dedup", action_id)
 
-    check = _entry(admin, action_id)["check"]
-    assert (check["rows"], check["toward"], check["away"], check["advice"], check["little_data"]) == (
-        2, 1, 1, "мало данных: 2", True)
+    check = set_check(admin, action_id)["check"]
+    assert (check["rows"], check["toward"], check["away"], check["verdict"], check["p"]) == (2, 1, 1, "unseen", None)
     assert sorted(judge.calls) == [False, False, True, True]
-    assert _entry(admin, action_id)["confirm_reasons"] == ["мало данных: 2"]
     refused = api_request("POST", f"/api/feedback-journal/proposals/{action_id}/decision", admin,
                           {"decision": "approve"})
-    assert (refused.status_code, refused.json()["detail"]) == (409, "нужно отдельное подтверждение: мало данных: 2")
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409, "Эффект не виден: согласовать можно, написав причину словами")
 
 
 def test_summary_check_shows_before_and_after_next_to_the_expert_text_without_a_count(user, admin, contour,
                                                                                     monkeypatch):
-    titles = {"Weatherford wins Oman contract": "Weatherford won a contract to drill 274 wells in Oman.",
-              "SLB launches digital twin": "SLB launched a digital twin for drilling in October 2026."}
+    titles = {"Northwell wins Oman contract": "Northwell won a contract to drill 274 wells in Oman.",
+              "AlphaServ launches digital twin": "AlphaServ launched a digital twin for drilling in October 2026."}
     ids = {title: article(title, text, language="en") for title, text in titles.items()}
     decide(monkeypatch, {title: answer() for title in titles})
-    expert = {"Weatherford wins Oman contract": "Заказчик: оператор в Омане; Weatherford бурит 274 скважины.",
-              "SLB launches digital twin": "Оператор получил цифровой двойник бурения от SLB."}
+    expert = {"Northwell wins Oman contract": "Заказчик: оператор в Омане; Нордвелл бурит 274 скважины.",
+              "AlphaServ launches digital twin": "Оператор получил цифровой двойник бурения от Сервис-Альфа."}
     for title, text in expert.items():
-        _mark(admin, _signal(ids[title]), verdict="approved", corrected_thesis=text)
+        mark(admin, signal_of(ids[title]), verdict="approved", corrected_thesis=text)
     rule = "Суть начинай с заказчика работ."
     action_id = proposal("summary", "summary", rule)
 
     model = CheckModel({title: ({"summary": f"Было: {title}"}, {"summary": f"Стало: {title}"}) for title in titles},
                        key="title:", rule=rule)
-    _check(monkeypatch, model, action_id)
+    list_check(monkeypatch, model, "summary", action_id)
 
-    check = _entry(admin, action_id)["check"]
+    check = set_check(admin, action_id)["check"]
     assert (check["status"], check["no_count"], check["toward"], check["away"]) == ("done", True, 0, 0)
-    assert check["advice"] == "числа нет: сравните «было / стало» с текстом эксперта"
+    # Числа нет: итог «эффект не виден», согласовать с причиной словами.
+    assert check["verdict"] == "unseen"
     assert sorted((one["expert"], one["before"], one["after"]) for one in check["samples"]) == sorted(
         (expert[title], f"Было: {title}", f"Стало: {title}") for title in titles)
-    assert _entry(admin, action_id)["confirm_reasons"] == []
 
 
-def test_search_check_compares_a_repeated_search_with_hints_and_without_against_the_top_list(user, admin, contour,
-                                                                                            monkeypatch):
-    tag(DRILLING)
-    titles = ["Бурение на обсадной колонне в Омане", "Интеллектуальное заканчивание на шельфе",
-              "Обычная новость о бурении"]
+def test_a_check_whose_runs_did_not_answer_at_least_half_of_the_rows_is_not_done_and_blocks_approval(
+        user, admin, contour, monkeypatch):
+    titles = ["Контракт на бурение 40 скважин", "Испытание долота на шельфе", "Подборка новостей недели"]
     ids = {title: article(title, f"{title}. Подробности события.") for title in titles}
-    decide(monkeypatch, {title: answer(category="technology") for title in titles})
-    signals = {title: _signal(ids[title]) for title in titles}
+    decide(monkeypatch, {title: answer() for title in titles})
+    decided_long_ago()
+    for title in titles:
+        mark(admin, signal_of(ids[title]), verdict="wrong_domain")
+    action_id = proposal("otbor", "decision", RULE)
+
+    class Down(CheckModel):
+        def complete_json(self, instructions, user_input, schema, **kwargs):
+            from oiltech_digest.processing.openai_client import AIClientError
+
+            self.calls.append(user_input)
+            raise AIClientError("модель недоступна")
+
+    model = Down({})
+    list_check(monkeypatch, model, "otbor", action_id)
+
+    # Нули сдвигов без единого ответа не «эффект не виден»: замера нет.
+    assert len(model.calls) == 3
+    check = set_check(admin, action_id)["check"]
+    assert (check["status"], check["verdict"], check["errors"], check["note"]) == (
+        "failed", None, 3, "прогоны не ответили на 3 из 3 строк: замера нет")
+    refused = api_request("POST", f"/api/feedback-journal/proposals/{action_id}/decision", admin,
+                          {"decision": "approve", "reason": "Правило очевидно"})
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409, "Проверка набора не выполнена: предложение пойдёт во вход следующего недельного сведения; повторённое "
+             "сведением проверится заново")
+
+
+def test_search_check_repeats_the_search_for_every_topic_of_the_list_with_hints_and_without_against_the_top_list(
+        user, admin, contour, monkeypatch):
+    digital = "Цифровизация и автоматизация"
+    tag(DRILLING)
+    tag(digital)
+    themes = {"Бурение на обсадной колонне в Омане": DRILLING, "Интеллектуальное заканчивание на шельфе": DRILLING,
+              "Обычная новость о бурении": DRILLING, "Цифровой двойник месторождения": digital}
+    casing, completion, _plain, twin = themes
+    ids = {title: article(title, f"{title}. Подробности события.") for title in themes}
+    decide(monkeypatch, {title: answer(category="technology") for title in themes})
+    signals = {title: signal_of(ids[title]) for title in themes}
     with connection.get_connection() as conn:
-        conn.execute("UPDATE signals SET theme = %s WHERE id = ANY(%s)", (DRILLING, list(signals.values())))
+        for title, theme in themes.items():
+            conn.execute("UPDATE signals SET theme = %s WHERE id = %s", (theme, signals[title]))
         conn.commit()
-    _mark(admin, signals[titles[0]], verdict="strong_signal")
-    _mark(admin, signals[titles[1]], verdict="approved")
-    action_id = proposal("search", "topics", "бурение на обсадной колонне", topic=DRILLING)
+    mark(admin, signals[casing], verdict="strong_signal")
+    mark(admin, signals[completion], verdict="approved")
+    mark(admin, signals[twin], verdict="strong_signal")
+    drilling = proposal("search", "topics", "бурение на обсадной колонне", topic=DRILLING)
+    twins = proposal("search", "topics", "цифровой двойник", topic=digital)
     with connection.get_connection() as conn:
         urls = dict(conn.execute("SELECT s.id, a.url FROM signals s JOIN articles a ON a.id = s.origin_article_id"
                                  " WHERE s.id = ANY(%s)", (list(signals.values()),)).fetchall())
 
     class Search(SearchModel):
         def research_json(self, instructions, user_input, schema, **kwargs):
-            hinted = "бурение на обсадной колонне" in user_input
-            self.events = [event(titles[0], urls[signals[titles[0]]])] if hinted else [
-                event(titles[1], urls[signals[titles[1]]])]
+            found = (twin if "цифровой двойник" in user_input else
+                     casing if "бурение на обсадной колонне" in user_input else completion)
+            self.events = [event(found, urls[signals[found]])]
             return super().research_json(instructions, user_input, schema, **kwargs)
 
     search = Search([])
     monkeypatch.setattr(signal_research, "make_client", lambda offline=False: search)
-    _check(monkeypatch, None, action_id)
+    list_check(monkeypatch, None, "search", drilling, twins)
 
-    assert len(search.calls) == 2
-    check = _entry(admin, action_id)["check"]
-    assert (check["rows"], check["toward"], check["away"], check["unchanged"]) == (2, 1, 1, 0)
-    assert (check["advice"], check["little_data"]) == ("мало данных: 2", True)
+    # Набор агента целиком: повторный поиск по каждой теме предложений списка, с подсказками и без.
+    assert len(search.calls) == 4
+    check = set_check(admin, drilling)["check"]
+    assert (check["rows"], check["toward"], check["away"], check["unchanged"]) == (3, 2, 1, 0)
+    assert check["verdict"] == "unseen"
     assert {(one["label"], one["with"], one["without"]) for one in check["samples"]} == {
-        (titles[0], True, False), (titles[1], False, True)}
-    assert all(row[0] is None and float(row[1]) > 0 for row in _usage("rule_check"))
+        (casing, True, False), (completion, False, True), (twin, True, False)}
+    assert all(row[0] is None and float(row[1]) > 0 for row in usage("rule_check"))
 
 
 def test_ceiling_postpones_checks_until_next_month_and_the_admin_sees_a_warning(user, admin, contour, monkeypatch):
-    _settings(admin, monthly_ceiling_usd=1)
+    settings(admin, monthly_ceiling_usd=1)
     with connection.get_connection() as conn:
         conn.execute("INSERT INTO ai_processing_runs (stage, provider, cost_usd, status) VALUES ('feedback_review',"
                      " 'openai', 2, 'ok')")
         conn.commit()
     action_id = proposal("card", "maturity", "PoC не промышленное внедрение.")
 
-    assert rule_check.check_proposal(action_id)["status"] == "postponed"
-    entry = _entry(admin, action_id)
-    assert entry["check"]["status"] == "postponed" and "потолок расходов контура" in entry["check"]["note"]
-    assert entry["confirm_reasons"] == ["автопроверка отложена потолком расходов"]
+    assert rule_check.check_list("card", [action_id], slice_id=None)["status"] == "postponed"
+    check = set_check(admin, action_id)["check"]
+    assert check["status"] == "postponed" and "потолок расходов контура" in check["note"]
+    [pending] = [row for row in api_send("GET", "/api/feedback-journal?tab=rules&week=all", admin, None)["entries"]
+                 if row["key"] == f"action:{action_id}"]
+    assert pending["approval"]["hint"] == "Проверка набора отложена потолком расходов контура: ждёт следующего месяца"
     assert "Потолок расходов контура ОС" in api_send("GET", "/api/feedback-journal/overview", admin, None)["warning"]
 
-    # Тот же месяц: проверка ждёт; следующий месяц: шаг планировщика ставит её снова.
-    assert rule_check.scheduler_step(datetime.now(MSK), monthly=False)["proposals"] == []
+    # Тот же месяц: проверка ждёт; следующий месяц: шаг планировщика ставит её снова, пока предложение ждёт решения.
+    assert rule_check.scheduler_step(datetime.now(MSK), monthly=False)["lists"] == []
     next_month = (datetime.now(MSK).replace(day=1) + timedelta(days=32)).replace(day=15)
-    [requeued] = rule_check.scheduler_step(next_month, monthly=False)["proposals"]
+    [requeued] = rule_check.scheduler_step(next_month, monthly=False)["lists"]
     assert requeued["status"] in ("queued", "done")
+    assert set_check(admin, action_id)["check"]["status"] in ("queued", "done")
 
 
 def test_first_monday_checks_the_whole_rule_set_of_each_agent_against_the_bare_instruction(user, admin, contour,
                                                                                           monkeypatch):
-    titles = ["Контракт ADNOC на 40 скважин", "ADNOC Drilling: 40 скважин Хаил"]
+    titles = ["Контракт Гольфойл на 40 скважин", "Гольфойл Дриллинг: 40 скважин Хаил"]
     ids = {title: article(title, f"{title}. Подробности события.") for title in titles}
     decide(monkeypatch, {title: answer() for title in titles})
-    _mark(admin, _signal(ids[titles[0]]), verdict="merge_duplicate", duplicate_of_signal_id=_signal(ids[titles[1]]))
+    mark(admin, signal_of(ids[titles[0]]), verdict="merge_duplicate", duplicate_of_signal_id=signal_of(ids[titles[1]]))
     rule = "Один контракт оператора: одно событие."
     approved("dedup", "same_event", rule)
-    _settings(admin, slice_weekday="1", slice_time="09:00")
+    settings(admin, slice_weekday="1", slice_time="09:00")
     monday = datetime(2026, 12, 7, 9, 30, tzinfo=MSK)
 
     monkeypatch.setattr(feedback_slice, "_now", lambda: monday)
@@ -288,10 +251,11 @@ def test_first_monday_checks_the_whole_rule_set_of_each_agent_against_the_bare_i
     [row] = rows
     assert (row["status"], row["set_agent"], row["version"]) == ("done", "dedup", 1)
     assert (row["check"]["mode"], row["check"]["rows"], row["check"]["toward"]) == ("set", 1, 1)
-    assert row["check"]["advice"] == "мало данных: 1"
+    assert row["check"]["verdict"] == "unseen"
 
 
-def test_seeded_stage_hints_proposal_is_first_in_the_journal_and_the_scheduler_checks_it(user, admin, contour):
+def test_a_proposal_outside_a_weekly_list_waits_for_the_next_list_and_the_scheduler_does_not_check_it(
+        user, admin, contour):
     with connection.get_connection() as conn:
         # Схема теста выбрана в открытой транзакции подключения: сначала её закрыть, скрипт сам ставит BEGIN и COMMIT.
         conn.commit()
@@ -303,26 +267,28 @@ def test_seeded_stage_hints_proposal_is_first_in_the_journal_and_the_scheduler_c
     assert (seed["rule"]["agent"], seed["rule"]["step"], seed["status"]) == ("card", "maturity", "pending")
     assert seed["rule"]["text"].startswith("«expected to contribute» значит ожидаемый, не подтверждённый эффект")
     assert seed["seed"].startswith("три подсказки толкования")
-    assert seed["check"] is None
+    assert seed["approval"]["hint"] == ("Проверки набора нет: предложение пойдёт во вход следующего недельного "
+                                        "сведения; согласовать можно, если сведение его повторит")
 
+    # Проверка идёт только при сборке недельного списка: шаг планировщика предложение вне списка не проверяет.
     rule_check.scheduler_step(datetime.now(MSK), monthly=False)
-    assert _entry(admin, seed["id"])["check"]["status"] in ("queued", "done")
-    assert rule_check.scheduler_step(datetime.now(MSK), monthly=False)["proposals"] == []
+    with connection.get_connection() as conn:
+        assert conn.execute("SELECT count(*) FROM rule_checks").fetchone()[0] == 0
 
 
-def test_otbor_check_compares_the_reject_reason_named_in_the_noise_mark(user, admin, contour, monkeypatch):
-    title = "Реклама нового сервиса Halliburton"
-    article_id = article(title, "Halliburton рассказывает о преимуществах своего сервиса без события и цифр.")
+def test_otbor_check_compares_the_reject_reason_named_in_the_noisemark(user, admin, contour, monkeypatch):
+    title = "Реклама нового сервиса Сервис-Гамма"
+    article_id = article(title, "Сервис-Гамма рассказывает о преимуществах своего сервиса без события и цифр.")
     decide(monkeypatch, {title: answer()})
     # «Шум» администратора с причиной справочника: эталон «не брать» с этой причиной («решение и причина», #133).
-    _mark(admin, _signal(article_id), verdict="reject", reason="Корпоративное и реклама, события нет")
-    _settings(admin, little_data_rows=1)
+    mark(admin, signal_of(article_id), verdict="reject", reason="Корпоративное и реклама, события нет")
+    decided_long_ago()
     action_id = proposal("otbor", "decision", RULE)
 
     model = CheckModel({title: (answer(), reject("corporate_promo"))})
-    _check(monkeypatch, model, action_id)
+    list_check(monkeypatch, model, "otbor", action_id)
 
-    check = _entry(admin, action_id)["check"]
+    check = set_check(admin, action_id)["check"]
     assert (check["rows"], check["toward"], check["away"]) == (1, 1, 0)
     [sample] = check["samples"]
     assert (sample["expected"], sample["before"], sample["after"]) == (
@@ -336,11 +302,11 @@ def test_search_run_that_failed_is_not_counted_as_not_found(user, admin, contour
     title = "Бурение на обсадной колонне в Омане"
     article_id = article(title, f"{title}. Подробности события.")
     decide(monkeypatch, {title: answer(category="technology")})
-    signal_id = _signal(article_id)
+    signal_id = signal_of(article_id)
     with connection.get_connection() as conn:
         conn.execute("UPDATE signals SET theme = %s WHERE id = %s", (DRILLING, signal_id))
         conn.commit()
-    _mark(admin, signal_id, verdict="strong_signal")
+    mark(admin, signal_id, verdict="strong_signal")
     action_id = proposal("search", "topics", "бурение на обсадной колонне", topic=DRILLING)
 
     class Broken(SearchModel):
@@ -354,11 +320,13 @@ def test_search_run_that_failed_is_not_counted_as_not_found(user, admin, contour
 
     monkeypatch.setattr(signal_research, "RESEARCH_RETRY_PAUSE_SECONDS", 0)
     monkeypatch.setattr(signal_research, "make_client", lambda offline=False: Broken([event(title, "https://x.ex/a")]))
-    _check(monkeypatch, None, action_id)
+    list_check(monkeypatch, None, "search", action_id)
 
-    check = _entry(admin, action_id)["check"]
-    assert (check["rows"], check["toward"], check["away"], check["little_data"]) == (0, 0, 0, True)
-    assert "поиск не ответил" in check["note"]
+    # Тема, где упал хоть один из двух поисков, в счёт не идёт; других тем нет: замера нет, проверка не выполнена.
+    check = set_check(admin, action_id)["check"]
+    assert (check["status"], check["rows"], check["errors"], check["verdict"]) == ("failed", 0, 1, None)
+    assert check["note"].startswith("прогоны не ответили на 1 из 1 строк: замера нет; ")
+    assert "поиск не ответил (AIClientError: поиск недоступен)" in check["note"]
 
 
 def test_card_and_scores_checks_measure_the_field_and_the_band_against_accepted_answers(
@@ -366,13 +334,13 @@ def test_card_and_scores_checks_measure_the_field_and_the_band_against_accepted_
     from oiltech_digest.db import feedback_store
     from tests.card_pipeline_support import accepted, card_answer, even, fill_cards, run_scores, scores
 
-    title = "Контракт Weatherford в Омане"
-    text = "Weatherford получила контракт на бурение 274 скважин в Омане. SLB подписала контракт 24 сентября 2026."
+    title = "Контракт Нордвелл в Омане"
+    text = "Нордвелл получила контракт на бурение 274 скважин в Омане. Сервис-Альфа подписала контракт 24 сентября 2026."
     ids, _ = accepted(monkeypatch, {title: answer(industry="oilfield_services")}, {title: text})
     fill_cards(monkeypatch, {title: card_answer(maturity="прототип")})
     run_scores(monkeypatch, {title: scores(even("business", 70))})
-    signal_id = _signal(ids[title])
-    _settings(admin, little_data_rows=1)
+    signal_id = signal_of(ids[title])
+    decided_long_ago()
 
     # Согласованное улучшение карточки: стадия «пилот/ОПИ» вместо «прототип» агента (эталон «Карточки»).
     from oiltech_digest import feedback_review
@@ -389,18 +357,18 @@ def test_card_and_scores_checks_measure_the_field_and_the_band_against_accepted_
     from oiltech_digest import signal_card
 
     monkeypatch.setattr(signal_card, "make_client", lambda: card_model)
-    _check(monkeypatch, card_model, stage_rule)
-    check = _entry(admin, stage_rule)["check"]
+    list_check(monkeypatch, card_model, "card", stage_rule)
+    check = set_check(admin, stage_rule)["check"]
     assert (check["rows"], check["toward"], check["away"], check["baseline"]) == (
         1, 1, 0, {"accepted": 1, "computed": 0})
 
     # Оценка администратора «Сильный сигнал» при ступени «полезный»: эталон баллов.
-    _mark(admin, signal_id, verdict="strong_signal")
+    mark(admin, signal_id, verdict="strong_signal")
     band_rule = proposal("scores", "criteria", "Контракт на сотни скважин: сильный сигнал.", category="business")
     scores_model = CheckModel({title: (scores(even("business", 70)), scores(even("business", 96)))},
                               rule="сотни скважин")
-    _check(monkeypatch, scores_model, band_rule)
-    check = _entry(admin, band_rule)["check"]
+    list_check(monkeypatch, scores_model, "scores", band_rule)
+    check = set_check(admin, band_rule)["check"]
     assert (check["rows"], check["toward"], check["away"]) == (1, 1, 0)
     [sample] = check["samples"]
     assert (sample["expected"], sample["before"], sample["after"]) == ("strong", "useful", "strong")

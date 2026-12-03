@@ -27,12 +27,15 @@ IMMEDIATE, PROPOSAL, DECISION, APPLIED, UNDO, SAMPLE_TASK = (
     "immediate", "signal_proposal", "decision", "applied", "undo", "sample_task")
 # Правила эксперта (#190): предложение правила агенту и итог ежемесячной проверки всего набора правил агента.
 RULE_PROPOSAL, SET_CHECK = "rule_proposal", "set_check"
+# Недельный список правил: проверка набора агента целиком при сборке списка (действующий набор и все предложения
+# агента) и тревога сторожа решений агента (доля решений на действующей версии набора сдвинулась против прежней).
+LIST_CHECK, WATCH_ALARM = "list_check", "watch_alarm"
 # Правка участника (ОС v2): что отметка участника поменяла бы в карточке; ждёт решения администратора. Живёт в своей
 # вкладке «Предложено пользователями», в прежний общий вид журнала не идёт.
 PARTICIPANT_EDIT = "participant_edit"
 # Строки журнала верхнего уровня: отметки (из журнала отметок), предложения, задачи выборки и явные действия
 # администратора без отметки («Вернуть» в «Отклонённых»); «сразу» по отметке идёт в её строке.
-TOP_KINDS = (PROPOSAL, SAMPLE_TASK, IMMEDIATE, RULE_PROPOSAL, SET_CHECK)
+TOP_KINDS = (PROPOSAL, SAMPLE_TASK, IMMEDIATE, RULE_PROPOSAL, SET_CHECK, LIST_CHECK, WATCH_ALARM)
 # Статусы.
 DONE, PENDING, APPROVED, MODIFIED, DISMISSED, APPLIED_STATUS, UNDONE, STALE = (
     "done", "pending", "approved", "modified", "dismissed", "applied", "undone", "stale")
@@ -87,6 +90,31 @@ def get_action(action_id: int, *, for_update: bool = False, conn=None) -> dict[s
         return conn.cursor(row_factory=dict_row).execute(sql, (int(action_id),)).fetchone()
     with connection.get_connection() as own:
         return own.cursor(row_factory=dict_row).execute(sql, (int(action_id),)).fetchone()
+
+
+def list_of(proposal_id: int) -> dict[str, Any] | None:
+    """Строка проверки недельного списка, которая назвала предложение правила (последняя); предложение вне списка
+    (возвращённый смысл, засеянное): None."""
+    with connection.get_connection() as conn:
+        return conn.cursor(row_factory=dict_row).execute(
+            "SELECT * FROM feedback_actions WHERE kind = %s AND details->'proposals' @> jsonb_build_array(%s::bigint)"
+            " ORDER BY id DESC LIMIT 1", (LIST_CHECK, int(proposal_id))).fetchone()
+
+
+def pending_proposals(proposal_ids: Sequence[int]) -> list[int]:
+    """Какие из предложений правил ещё ждут решения: пока ждёт хоть одно, проверка набора, которая их мерила, жива."""
+    ids = sorted({int(one) for one in proposal_ids})
+    if not ids:
+        return []
+    with connection.get_connection() as conn:
+        rows = conn.execute("SELECT id FROM feedback_actions WHERE id = ANY(%s) AND kind = %s AND status = %s"
+                            " ORDER BY id", (ids, RULE_PROPOSAL, PENDING)).fetchall()
+    return [int(row[0]) for row in rows]
+
+
+# Строка проверки набора (list_check, алиас fa) жива, пока ждёт решения хоть одно предложение, которое она мерила.
+LIST_CHECK_WAITING_SQL = (f"EXISTS (SELECT 1 FROM feedback_actions p WHERE p.kind = '{RULE_PROPOSAL}'"
+                          f" AND p.status = '{PENDING}' AND fa.details->'proposals' @> jsonb_build_array(p.id))")
 
 
 def set_status(action_id: int, status: str, *, details: dict[str, Any] | None = None, conn) -> None:

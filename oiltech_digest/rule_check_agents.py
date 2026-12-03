@@ -12,15 +12,24 @@ signal_card.card_values, signal_scores.score_values): мерится то, чт�
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from oiltech_digest import config, expert_rules
-from oiltech_digest.db import rule_check_rows
+from oiltech_digest.db import rule_check_flow, rule_check_rows
+from oiltech_digest.feed_window import OTBOR_ACCEPT
 from oiltech_digest.processing.openai_client import output_budget
 
 _CARD_TOKENS, _SCORES_TOKENS, _DEDUP_TOKENS = 1200, 900, 700
 # Текст ответа воркера (недоверенный ввод) в итоге проверки: не длиннее этого.
 TEXT_CHARS = 2000
+# Выборка потока: решения агента за столько последних дней; у «Сути и перевода» последних текстов «было / стало».
+FLOW_DAYS = 7
+SUMMARY_TEXTS = 20
+
+
+def flow_since() -> datetime:
+    return datetime.now(timezone.utc) - timedelta(days=FLOW_DAYS)
 
 
 class CheckSetupError(ValueError):
@@ -34,6 +43,16 @@ class Adapter:
     def rows(self, steps: list[str], category: str | None, spec: dict[str, Any],
              settings: dict[str, Any]) -> list[dict[str, Any]]:
         raise NotImplementedError
+
+    def flow(self, steps: list[str], category: str | None, settings: dict[str, Any], *, seed: int,
+             version: int) -> list[dict[str, Any]]:
+        """Выборка потока: решения агента за последнюю неделю, принятые действующей версией набора (version) той же
+        инструкцией и справочниками: ответ «без» в строке, прогон только «с»."""
+        return []
+
+    def words(self, value: Any) -> str:
+        """Значение ответа словами: в итоге выборки потока («было / стало», куда сдвинулось)."""
+        return str(value)
 
     def shared(self, spec: dict[str, Any]) -> dict[str, Any]:
         return {}
@@ -78,6 +97,22 @@ class Otbor(Adapter):
         reasons = {value["code"]: value["label"] for value in (load_dictionaries().get("reject_reason") or {}).get(
             "values") or []}
         return rule_check_rows.otbor_rows(steps, category, int(settings["autocheck_rows"]), reasons=reasons)
+
+    def flow(self, steps, category, settings, *, seed, version):
+        from oiltech_digest import otbor
+        from oiltech_digest.otbor_pack_format import load_dictionaries
+
+        dictionaries = load_dictionaries().get("version")
+        same = [row for row in rule_check_flow.otbor(flow_since()) if rule_check_rows.accepted_version(
+            row["recipe"], prompt_version=otbor.PROMPT_VERSION, dictionaries_key="dictionaries_version",
+            dictionaries_version=dictionaries) == version]
+        return rule_check_flow.sample(same, int(settings["flow_sample_size"]), seed=seed)
+
+    def words(self, value):
+        decision, _, category = str(value).partition(":")
+        from oiltech_digest.feedback_describe import CATEGORY_RU
+
+        return f"брать, {CATEGORY_RU.get(category, category)}" if decision == OTBOR_ACCEPT else "не брать"
 
     def shared(self, spec):
         from oiltech_digest.otbor_pack_format import load_dictionaries
@@ -134,6 +169,9 @@ class Otbor(Adapter):
     def _decision(row: dict[str, Any], decision: Any, category: Any, reason: Any) -> Any:
         if row["kind"] == "category":
             return category
+        if row["kind"] == "flow":
+            # Решение потока: брать (с категорией) или не брать; причина отказа сдвигом не считается.
+            return f"{decision}:{category or 'other'}" if decision == OTBOR_ACCEPT else decision
         # Эталон называет причину отказа: сверяются решение и причина («решение и причина», как в экзамене #133).
         return f"{decision}:{reason}" if row.get("reason") else decision
 
@@ -143,6 +181,23 @@ class Card(Adapter):
 
     def rows(self, steps, category, spec, settings):
         return rule_check_rows.card_rows(steps, category, int(settings["autocheck_rows"]))
+
+    def flow(self, steps, category, settings, *, seed, version):
+        from oiltech_digest import signal_card
+        from oiltech_digest.signal_card_pack import load_dictionaries
+
+        fields = [field for step in steps for field in rule_check_rows.CARD_STEP_FIELDS.get(step, ())]
+        dictionaries = load_dictionaries().get("version")
+        same = [row for row in rule_check_flow.card(fields, category, flow_since()) if rule_check_rows.accepted_version(
+            row["recipe"], prompt_version=signal_card.PROMPT_VERSION, dictionaries_key="dictionaries_version",
+            dictionaries_version=dictionaries) == version]
+        return rule_check_flow.sample(same, int(settings["flow_sample_size"]), seed=seed)
+
+    def words(self, value):
+        from oiltech_digest import feedback_changes
+
+        return "; ".join(f"{feedback_changes.FIELDS[field].label}: {shown or 'не определено'}"
+                         for field, shown in (value or {}).items())
 
     def shared(self, spec):
         from oiltech_digest import signal_themes
@@ -191,13 +246,20 @@ class Card(Adapter):
         if publication is None:
             return None
         values, _problem = signal_card.card_values(answer, publication, self.dictionaries, self.themes)
-        return None if values is None else rule_check_rows.card_field_value(row["field"], values)
+        if values is None:
+            return None
+        if row.get("flow"):
+            # Решение потока: поля шагов предложений сразу (один вызов на карточку).
+            return {field: rule_check_rows.card_field_value(field, values) for field in row["fields"]}
+        return rule_check_rows.card_field_value(row["field"], values)
 
     def expected(self, row):
         return rule_check_rows.card_field_value(row["field"], row["expected"])
 
     def accepted(self, row):
         found = row.get("accepted")
+        if row.get("flow"):
+            return found
         return None if found is None else rule_check_rows.card_field_value(row["field"], found)
 
 
@@ -206,6 +268,22 @@ class Scores(Adapter):
 
     def rows(self, steps, category, spec, settings):
         return rule_check_rows.scores_rows(category, int(settings["autocheck_rows"]))
+
+    def flow(self, steps, category, settings, *, seed, version):
+        from oiltech_digest import signal_scores
+
+        rubrics = signal_scores.load_rubrics()
+        fingerprints = signal_scores.criteria_fingerprints(rubrics)
+        same = [row for row in rule_check_flow.scores(category, flow_since()) if rule_check_rows.accepted_version(
+            row["recipe"], prompt_version=signal_scores.PROMPT_VERSION, dictionaries_key="rubrics_version",
+            dictionaries_version=rubrics["version"], same={"criteria_fingerprint": fingerprints.get(row["profile"])})
+            == version]
+        return rule_check_flow.sample(same, int(settings["flow_sample_size"]), seed=seed)
+
+    def words(self, value):
+        from oiltech_digest.signal_scoring import BAND_LABELS
+
+        return BAND_LABELS.get(str(value), str(value))
 
     def shared(self, spec):
         from oiltech_digest import signal_scores
@@ -264,6 +342,12 @@ class Summary(Adapter):
     def rows(self, steps, category, spec, settings):
         return rule_check_rows.summary_rows(steps, category, int(settings["summary_check_edits"]))
 
+    def flow(self, steps, category, settings, *, seed, version):
+        # Числа нет («было / стало»): версии набора у текста в сигнале нет, берутся последние тексты.
+        fields = list(dict.fromkeys(field for step in steps
+                                    for field in rule_check_rows.SUMMARY_STEP_FIELDS.get(step, ())))
+        return rule_check_flow.summary(fields, category, SUMMARY_TEXTS)
+
     def inputs(self, rows):
         """Вход тот же, что в задаче агента: у находки и материала signal_summary._item, у сигнала ленты его статья, как
         её видит обработка ленты (суть пересчитывается: прежней сути во входе нет)."""
@@ -298,16 +382,38 @@ class Dedup(Adapter):
     def rows(self, steps, category, spec, settings):
         return rule_check_rows.dedup_rows(int(settings["autocheck_rows"]))
 
-    def inputs(self, rows):
-        from oiltech_digest.db import rule_check_store
+    def flow(self, steps, category, settings, *, seed, version):
+        return rule_check_flow.dedup(flow_since(), version, int(settings["flow_sample_size"]))
 
-        nodes = rule_check_store.pair_nodes([one for row in rows for one in row["pair"]])
-        return {row["key"]: {"a": nodes[row["pair"][0]], "b": nodes[row["pair"][1]]} for row in rows
-                if all(one in nodes for one in row["pair"])}
+    def words(self, value):
+        return "одно событие" if value is True else "разные события"
+
+    def inputs(self, rows):
+        """Пара эталона: карточки, как их видит судья радара; пара выборки потока судьи перепечаток: её статьи, как их
+        видит он (прогон «с» тем же судьёй, что дал записанный ответ «без»)."""
+        from oiltech_digest.db import repository, rule_check_store
+        from oiltech_digest.processing.external_ai import _compact_article_for_reprint
+
+        nodes = rule_check_store.pair_nodes([one for row in rows if row.get("judge") != "reprint"
+                                             for one in row["pair"]])
+        found = {row["key"]: {"a": nodes[row["pair"][0]], "b": nodes[row["pair"][1]]} for row in rows
+                 if row.get("judge") != "reprint" and all(one in nodes for one in row["pair"])}
+        for row in rows:
+            if row.get("judge") == "reprint":
+                left, right = (repository.get_article(int(one)) for one in row["articles"])
+                if left is not None and right is not None:
+                    found[row["key"]] = {"judge": "reprint", "a": _compact_article_for_reprint(left),
+                                         "b": _compact_article_for_reprint(right)}
+        return found
 
     def run(self, client, common, item, rules_block):
         from oiltech_digest import signal_dedup
 
+        if item.get("judge") == "reprint":
+            from oiltech_digest.processing.reprints import judge_pair
+
+            response = judge_pair(item["a"], item["b"], client, rules_block)
+            return {"same_event": (response.data or {}).get("same_event") is True, **_tokens(response)}
         response = client.complete_json(
             signal_dedup.instructions(rules_block), signal_dedup.pair_prompt(item["a"], item["b"]),
             signal_dedup.SIGNAL_DUPLICATE_SCHEMA,

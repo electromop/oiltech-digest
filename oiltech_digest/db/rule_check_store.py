@@ -1,8 +1,11 @@
-"""Хранилище автопроверки правил эксперта (#190, спека #187): прогоны (rule_checks) и выборки для них.
+"""Хранилище автопроверки правил эксперта: прогоны (rule_checks) и выборки для них.
 
-Прогон: правило предложения на эталоне ОС (mode rule) или весь действующий набор агента против голой инструкции
-(mode set, первый понедельник месяца). Статусы: queued (задача поставлена), done, postponed (потолок расходов контура:
-ждёт следующего месяца), failed. Итог: строк эталона, к эталону, от эталона, без изменений, совет и подробности.
+Прогон: набор агента со всеми предложениями недельного списка против действующего (mode list, при сборке списка; его
+строка журнала list_check называет предложения), весь действующий набор агента против голой инструкции (mode set,
+первый понедельник месяца) или, до недельного списка, правило одного предложения (mode rule, только история).
+Статусы: queued (задача поставлена), done, postponed (потолок расходов контура: ждёт следующего месяца), failed.
+Итог: строк эталона, к эталону, от эталона, без изменений и подробности (образцы, выборка потока, разметка
+расхождений администратором).
 
 ВНИМАНИЕ про тесты: соединение: `connection.get_connection()` атрибутом модуля: изоляция тестов держится на подмене
 этого атрибута.
@@ -11,18 +14,24 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from typing import Any
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
 from oiltech_digest.db import connection
+from oiltech_digest.db.feedback_store import DONE as ROW_DONE
+from oiltech_digest.db.feedback_store import LIST_CHECK, LIST_CHECK_WAITING_SQL, PENDING
 
 QUEUED, DONE, POSTPONED, FAILED = "queued", "done", "postponed", "failed"
-RULE, SET = "rule", "set"
+RULE, SET, LIST = "rule", "set", "list"
 # Строки задачи, которая упала или пропала из очереди: прогон не выполнен (как срез, feedback_store).
 _FAILED_SQL = ("(c.status = 'queued' AND (j.status = 'failed' OR (c.job_id IS NULL"
                " AND c.created_at < now() - interval '10 minutes')))")
+# Статус и причина прогона, как их видит экран: у задачи, которая упала или пропала, «не выполнен» (только чтение).
+_SHOWN_SQL = (f"CASE WHEN {_FAILED_SQL} THEN 'failed' ELSE c.status END AS shown,"
+              f" CASE WHEN {_FAILED_SQL} THEN COALESCE(j.error_message, %(lost)s) ELSE c.note END AS shown_note")
 
 
 def create(*, action_id: int | None, mode: str, agent: str, status: str, note: str | None = None,
@@ -59,6 +68,20 @@ def finish(check_id: int, *, status: str, row_count: int = 0, toward: int = 0, a
         conn.commit()
 
 
+def label(check_id: int, answers: dict[str, str], *, author: str | None) -> None:
+    """Разметка расхождений выборки потока администратором: ключ расхождения → ответ (верно новое, верно прежнее, оба
+    неверны). Новая разметка заменяет прежнюю целиком, прежняя остаётся в истории (labels_before): видно, что итог
+    переразмечали."""
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    marked = {key: {"answer": answer, "author": author, "at": at} for key, answer in answers.items()}
+    with connection.get_connection() as conn:
+        conn.execute(
+            "UPDATE rule_checks SET details = jsonb_set(CASE WHEN details ? 'labels' THEN jsonb_set(details,"
+            " '{labels_before}', COALESCE(details->'labels_before', '[]'::jsonb) || jsonb_build_array(details->'labels'))"
+            " ELSE details END, '{labels}', %s::jsonb) WHERE id = %s", (Json(marked), int(check_id)))
+        conn.commit()
+
+
 def latest(action_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
     """Последний прогон по предложению (и набору): у задачи, которая упала, статус «не выполнен» (только чтение)."""
     ids = sorted({int(one) for one in action_ids})
@@ -67,43 +90,66 @@ def latest(action_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
     with connection.get_connection() as conn:
         rows = conn.cursor(row_factory=dict_row).execute(
             f"""
-            SELECT DISTINCT ON (c.action_id) c.*, CASE WHEN {_FAILED_SQL} THEN 'failed' ELSE c.status END AS shown,
-                   CASE WHEN {_FAILED_SQL} THEN COALESCE(j.error_message, %s) ELSE c.note END AS shown_note
+            SELECT DISTINCT ON (c.action_id) c.*, {_SHOWN_SQL}
             FROM rule_checks c LEFT JOIN background_jobs j ON j.id = c.job_id
-            WHERE c.action_id = ANY(%s)
+            WHERE c.action_id = ANY(%(ids)s)
             ORDER BY c.action_id, c.id DESC
-            """, (_LOST, ids)).fetchall()
+            """, {"lost": _LOST, "ids": ids}).fetchall()
     return {int(row["action_id"]): {**row, "status": row["shown"], "note": row["shown_note"]} for row in rows}
 
 
+def for_proposals(proposal_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
+    """Последняя проверка набора, которая мерила предложение: её строка журнала называет его в details.proposals
+    (только чтение; у задачи, которая упала, статус «не выполнен»)."""
+    ids = sorted({int(one) for one in proposal_ids})
+    if not ids:
+        return {}
+    with connection.get_connection() as conn:
+        rows = conn.cursor(row_factory=dict_row).execute(
+            f"""
+            SELECT DISTINCT ON (p.id) p.id AS proposal_id, c.*, {_SHOWN_SQL}
+            FROM unnest(%(ids)s::bigint[]) AS p(id)
+            JOIN feedback_actions fa ON fa.kind = %(list_check)s AND fa.details->'proposals' @> jsonb_build_array(p.id)
+            JOIN rule_checks c ON c.action_id = fa.id
+            LEFT JOIN background_jobs j ON j.id = c.job_id
+            ORDER BY p.id, c.id DESC
+            """, {"lost": _LOST, "ids": ids, "list_check": LIST_CHECK}).fetchall()
+    return {int(row["proposal_id"]): {**row, "status": row["shown"], "note": row["shown_note"]} for row in rows}
+
+
 def settle_failed() -> None:
-    """Прогоны, чья задача упала или пропала: «не выполнен», иначе предложение ждало бы проверки вечно."""
+    """Прогоны, чья задача упала или пропала: «не выполнен», иначе предложение ждало бы проверки вечно. Строка журнала
+    проверки набора (списка или месячной) закрывается, как после итога: иначе она ждала бы вечно."""
     with connection.get_connection() as conn:
         # Целевая строка c и её копия x с задачей j: в условии и причине поля c (той же строки).
         conn.execute(
-            f"UPDATE rule_checks c SET status = 'failed', finished_at = now(), note = COALESCE(j.error_message, %s)"
-            f" FROM rule_checks x LEFT JOIN background_jobs j ON j.id = x.job_id WHERE x.id = c.id AND {_FAILED_SQL}",
-            (_LOST,))
+            f"""
+            WITH failed AS (
+                UPDATE rule_checks c SET status = 'failed', finished_at = now(), note = COALESCE(j.error_message, %s)
+                FROM rule_checks x LEFT JOIN background_jobs j ON j.id = x.job_id WHERE x.id = c.id AND {_FAILED_SQL}
+                RETURNING c.action_id, c.mode)
+            UPDATE feedback_actions fa SET status = %s, updated_at = now()
+            FROM failed WHERE fa.id = failed.action_id AND failed.mode IN (%s, %s) AND fa.status = %s
+            """, (_LOST, ROW_DONE, SET, LIST, PENDING))
         conn.commit()
 
 
 _LOST = "задача автопроверки не поставлена или пропала из очереди"
 
 
-def proposals_waiting_check(*, kind: str, retry_postponed: bool) -> list[int]:
-    """Предложения правил без решения, у которых проверки ещё не было (засеянное SQL предложение, процесс остановился
-    до постановки); retry_postponed: и те, чья проверка ждала потолка расходов (новый месяц). Упавшая проверка сама не
-    повторяется (иначе сбой оплачивался бы каждый цикл): её повторяет администратор кнопкой."""
-    statuses = [POSTPONED] if retry_postponed else []
+def lists_postponed() -> list[int]:
+    """Строки проверок списков, чья последняя проверка отложена потолком расходов, а хоть одно предложение ещё ждёт
+    решения: со следующего месяца их ставят снова. Упавшая проверка сама не повторяется (сбой оплачивался бы каждый
+    цикл): набор проверится в следующем недельном списке."""
     with connection.get_connection() as conn:
         rows = conn.execute(
-            """
+            f"""
             SELECT fa.id FROM feedback_actions fa
-            LEFT JOIN LATERAL (SELECT c.status FROM rule_checks c WHERE c.action_id = fa.id ORDER BY c.id DESC LIMIT 1
-                              ) last ON TRUE
-            WHERE fa.kind = %s AND fa.status = 'pending' AND (last.status IS NULL OR last.status = ANY(%s))
+            JOIN LATERAL (SELECT c.status FROM rule_checks c WHERE c.action_id = fa.id ORDER BY c.id DESC LIMIT 1
+                         ) last ON TRUE
+            WHERE fa.kind = %s AND last.status = %s AND {LIST_CHECK_WAITING_SQL}
             ORDER BY fa.id
-            """, (kind, statuses)).fetchall()
+            """, (LIST_CHECK, POSTPONED)).fetchall()
     return [int(row[0]) for row in rows]
 
 

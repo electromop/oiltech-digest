@@ -180,9 +180,25 @@ def remove_rules(agent: str, rule_ids: Sequence[int], *, action_id: int | None, 
             "removed": sorted({int(one) for one in rule_ids})}
 
 
-def rollback(set_id: int, *, conn) -> dict[str, Any]:
-    """Откат: действующей снова становится версия, которая действовала до этой (у первой: версия 0, правил нет).
-    Откатить можно только действующую версию. Внутри транзакции вызывающего."""
+def lineage(set_id: int, *, conn=None) -> list[dict[str, Any]]:
+    """Версия набора и все, что действовали до неё, по цепочке «прежняя версия»: от этой к первой."""
+    if conn is None:
+        with connection.get_connection() as own:
+            return lineage(set_id, conn=own)
+    return conn.cursor(row_factory=dict_row).execute(
+        """
+        WITH RECURSIVE chain AS (
+            SELECT s.*, 0 AS depth FROM expert_rule_sets s WHERE s.id = %s
+            UNION ALL
+            SELECT p.*, c.depth + 1 FROM expert_rule_sets p JOIN chain c ON p.id = c.previous_id WHERE c.depth < 1000)
+        SELECT * FROM chain ORDER BY depth
+        """, (int(set_id),)).fetchall()
+
+
+def rollback(set_id: int, *, conn, steps: int = 1) -> dict[str, Any]:
+    """Откат: действующей снова становится версия, которая действовала до этой (steps: на столько версий назад по
+    цепочке; дальше первой: версия 0, правил нет). Откатить можно только действующую версию. Снятые версии (номер и
+    предложение, которое каждую выпустило) в итоге. Внутри транзакции вызывающего."""
     row = conn.cursor(row_factory=dict_row).execute("SELECT * FROM expert_rule_sets WHERE id = %s",
                                                     (int(set_id),)).fetchone()
     if row is None:
@@ -194,13 +210,15 @@ def rollback(set_id: int, *, conn) -> dict[str, Any]:
         current = current_set(row["agent"], conn=conn)
         raise RulesRefused(f"откатить можно только действующую версию набора: сейчас действует версия "
                            f"{int(current['version']) if current else 0}, а не {int(row['version'])}")
+    chain = lineage(int(row["id"]), conn=conn)
+    steps = max(1, int(steps))
+    undone, previous = chain[:steps], chain[steps] if len(chain) > steps else None
     conn.execute("UPDATE expert_rule_sets SET current = FALSE WHERE id = %s", (row["id"],))
-    previous = None
-    if row["previous_id"] is not None:
-        previous = conn.cursor(row_factory=dict_row).execute(
-            "UPDATE expert_rule_sets SET current = TRUE WHERE id = %s RETURNING *", (row["previous_id"],)).fetchone()
+    if previous is not None:
+        conn.execute("UPDATE expert_rule_sets SET current = TRUE WHERE id = %s", (previous["id"],))
     return {"agent": row["agent"], "from_version": int(row["version"]),
-            "to_version": int(previous["version"]) if previous else 0}
+            "to_version": int(previous["version"]) if previous else 0,
+            "undone": [{"version": int(one["version"]), "action_id": one["action_id"]} for one in undone]}
 
 
 # --- Вход разбора ОС о правилах ------------------------------------------------------------------

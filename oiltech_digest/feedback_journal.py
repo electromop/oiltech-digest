@@ -17,35 +17,28 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from oiltech_digest import (consumer_reactions_journal, feedback_changes, feedback_describe, feedback_journal_applied,
-                            feedback_review_reactions, feedback_rules, feedback_settings, feedback_undo,
-                            participant_edits_journal)
+                            feedback_review_reactions, feedback_rules, feedback_rules_view, feedback_settings,
+                            feedback_undo, participant_edits_journal)
 from oiltech_digest.db import (connection, feedback_journal_store, feedback_store, participant_edits_store,
                                rule_check_store)
 from oiltech_digest.db.feedback_marks_store import PART_LABELS
 from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DECISION, DISMISSED, DONE, IMMEDIATE,
-                                              MODIFIED, PARTICIPANT_EDIT, PENDING, PROPOSAL, RULE_PROPOSAL, SAMPLE_TASK,
-                                              SET_CHECK, STALE, UNDONE)
+                                              LIST_CHECK, MODIFIED, PARTICIPANT_EDIT, PENDING, PROPOSAL, RULE_PROPOSAL,
+                                              SAMPLE_TASK, SET_CHECK, STALE, WATCH_ALARM)
 from oiltech_digest.feed_window import MSK
+# Отказ, «нет такого», статусы словами и шаг пути живут в базовом модуле: их берут и модули действий журнала.
+from oiltech_digest.feedback_journal_base import STATUS_RU, JournalNotFound, JournalRefused  # noqa: F401
+from oiltech_digest.feedback_journal_base import iso as _iso
+from oiltech_digest.feedback_journal_base import step as _step
 from oiltech_digest.feedback_review import REVIEW_AUTHOR
 
 logger = logging.getLogger(__name__)
 
-STATUS_RU = {DONE: "сделано", PENDING: "ждёт решения", APPROVED: "согласовано", MODIFIED: "изменено",
-             DISMISSED: "отклонено", APPLIED_STATUS: "применено", UNDONE: "отменено", STALE: "устарело",
-             "refused": "не применено"}
 DECISIONS = {"approve": APPROVED, "modify": MODIFIED, "dismiss": DISMISSED}
 _DECISION_RU = {APPROVED: "Согласовано", MODIFIED: "Изменено", DISMISSED: "Отклонено, остаётся в журнале"}
 # Оценки, у которых у администратора есть явное действие (#188): «Не тот блок», «Дубль», «Не релевантно».
 _EXPLICIT_VERDICTS = ("wrong_block", "merge_duplicate", "wrong_domain")
 _AWAITS = "Ждёт недельного среза"
-
-
-class JournalRefused(Exception):
-    """Действие в журнале не выполнено: причина словами для ответа (409)."""
-
-
-class JournalNotFound(Exception):
-    pass
 
 
 # --- Явное действие администратора из формы ОС ---------------------------------------------------
@@ -83,8 +76,11 @@ def _agent_of(field: str) -> str | None:
 TABS = ("applied", "proposed", "consumer", "rules", "history")
 # Вкладка → виды строк прежнего журнала: недельный список правил и проверки наборов; решённые предложения правил,
 # отметки без действия, предложения по карточке и задачи выборки.
-_TAB_KINDS = {"rules": (RULE_PROPOSAL, SET_CHECK), "history": (RULE_PROPOSAL, PROPOSAL, SAMPLE_TASK)}
+_TAB_KINDS = {"rules": (RULE_PROPOSAL, SET_CHECK, LIST_CHECK, WATCH_ALARM),
+              "history": (RULE_PROPOSAL, PROPOSAL, SAMPLE_TASK, WATCH_ALARM)}
 RULE_KIND_FILTER = ("new", "refine", "merge", "remove")
+# Итог проверки набора агента у предложения правила: лучше, хуже, эффект не виден, готовой проверки нет.
+VERDICT_FILTER = ("better", "worse", "unseen", "none")
 
 
 def week_bounds(week: str | None, *, today: date | None = None) -> tuple[datetime | None, datetime | None, date | None]:
@@ -101,7 +97,7 @@ def week_bounds(week: str | None, *, today: date | None = None) -> tuple[datetim
 def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None, showcase: str | None = None,
             agent: str | None = None, author: str | None = None, signal_id: int | None = None, q: str | None = None,
             kind: str | None = None, week: str | None = None, edit: str | None = None, undone: bool = False,
-            reaction: str | None = None, rule_kind: str | None = None, limit: int = 100,
+            reaction: str | None = None, rule_kind: str | None = None, verdict: str | None = None, limit: int = 100,
             offset: int = 0) -> dict[str, Any]:
     """Строки журнала по вкладке и фильтрам, новые сверху. Без вкладки: весь журнал прежнего вида (и без недели, если
     её не назвали)."""
@@ -109,7 +105,7 @@ def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None
     # Варианты фильтра «Автор»: у правок участников их авторы, у остальных вкладок авторы отметок.
     authors = participant_edits_store.authors() if tab == "proposed" else feedback_journal_store.mark_authors()
     found = {"authors": authors,
-             "counts": {"rules": feedback_journal_store.pending_rule_proposals(),
+             "counts": {"rules": feedback_journal_store.rules_waiting(),
                         "proposed": participant_edits_store.pending_count()},
              "week": {"start": monday.isoformat(), "end": (monday + timedelta(days=6)).isoformat()} if monday else None}
     if tab == "applied":
@@ -141,6 +137,8 @@ def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None
         status=status, kinds=kinds, limit=take, rules=rules, rule_kind=rule_kind if tab == "rules" else None, **common)
     rows = sorted([("mark", row) for row in marks] + [("action", row) for row in actions],
                   key=lambda item: (item[1]["created_at"], item[0] == "action", item[1]["id"]), reverse=True)
+    if verdict and tab == "rules":
+        rows = _with_verdict(rows, verdict)
     rows = rows[int(offset):int(offset) + int(limit)]
     mark_rows = [row for kind_, row in rows if kind_ == "mark"]
     action_rows = [row for kind_, row in rows if kind_ == "action"]
@@ -150,10 +148,22 @@ def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None
     basis = feedback_store.marks_by_id([one for row in action_rows for one in row["event_ids"]])
     reaction_basis = feedback_review_reactions.basis([one for row in action_rows
                                                       for one in (row["details"] or {}).get("reaction_ids") or []])
-    checks = rule_check_store.latest([row["id"] for row in action_rows if row["kind"] in (RULE_PROPOSAL, SET_CHECK)])
+    checks = rule_check_store.latest([row["id"] for row in action_rows if row["kind"] in (SET_CHECK, LIST_CHECK)])
+    # У предложения правила: проверка набора его агента, которая его мерила (допуск к согласованию).
+    checks |= rule_check_store.for_proposals([row["id"] for row in action_rows if row["kind"] == RULE_PROPOSAL])
     built = [(_mark_entry(row, steps, proposals, (history_end, slice_end), is_admin) if kind_ == "mark"
               else _action_entry(row, steps, basis, is_admin, checks, reaction_basis)) for kind_, row in rows]
     return {**found, "entries": [_shaped(one) for one in built]}
+
+
+def _with_verdict(rows: list[tuple[str, dict[str, Any]]], verdict: str) -> list[tuple[str, dict[str, Any]]]:
+    """Предложения правил с этим итогом проверки набора их агента («none»: готовой проверки нет); прочие строки
+    вкладки (проверки наборов, тревоги сторожа) остаются."""
+    ids = [int(row["id"]) for kind_, row in rows if kind_ == "action" and row["kind"] == RULE_PROPOSAL]
+    checks = rule_check_store.for_proposals(ids)
+    return [(kind_, row) for kind_, row in rows
+            if kind_ != "action" or row["kind"] != RULE_PROPOSAL
+            or (feedback_rules.approval(checks.get(int(row["id"])))["verdict"] or "none") == verdict]
 
 
 def _shaped(entry: dict[str, Any]) -> dict[str, Any]:
@@ -282,11 +292,10 @@ def _action_entry(row: dict[str, Any], steps: dict[int, list[dict[str, Any]]], b
         "status": row["status"], "quote": row["quote"], "event_ids": [int(one) for one in row["event_ids"] or []],
     }
     own_steps = steps.get(row["id"], [])
-    if row["kind"] == RULE_PROPOSAL:
-        return feedback_rules.entry(row, own_steps, [_basis(basis[one]) for one in entry["event_ids"] if one in basis],
-                                    (checks or {}).get(int(row["id"])), is_admin, entry)
-    if row["kind"] == SET_CHECK:
-        return feedback_rules.set_check_entry(row, (checks or {}).get(int(row["id"])), entry)
+    if row["kind"] in feedback_rules_view.JOURNAL_KINDS:
+        return feedback_rules_view.journal_entry(row, own_steps, [_basis(basis[one]) for one in entry["event_ids"]
+                                                             if one in basis], (checks or {}).get(int(row["id"])),
+                                            is_admin, entry)
     if row["kind"] == IMMEDIATE:
         system = [feedback_describe.describe(change) for change in details.get("changes") or []]
         path = [_step("Сразу: " + "; ".join(system), row["created_at"], row["author"])]
@@ -359,14 +368,6 @@ def _basis(mark: dict[str, Any]) -> dict[str, Any]:
             "duplicate_of_signal_id": mark["duplicate_of_signal_id"]}
 
 
-def _step(label: str, at: Any, author: str | None) -> dict[str, Any]:
-    return {"label": label, "at": _iso(at), "author": author}
-
-
-def _iso(value: Any) -> str | None:
-    return value.isoformat() if hasattr(value, "isoformat") else value
-
-
 # --- Решения администратора ----------------------------------------------------------------------
 
 
@@ -380,11 +381,11 @@ def _decidable(proposal: dict[str, Any], steps: list[dict[str, Any]]) -> bool:
 
 def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int | None,
            changes: list[dict[str, Any]] | None = None, text: str | None = None,
-           confirm: bool = False) -> dict[str, Any]:
+           reason: str | None = None) -> dict[str, Any]:
     """«Согласовать», «изменить» (новая формулировка тех же полей) или «убрать». Согласованное и изменённое система
     применяет к карточке сразу записью журнала с именем администратора; убранное остаётся в журнале. Предложение
-    правила (#190): text: новая формулировка правила, confirm: отдельное подтверждение (feedback_rules.decide). Правка
-    участника (ОС v2): только «Принять» или «Отклонить» (participant_edits.decide)."""
+    правила: text: новая формулировка правила (отказ), reason: причина при «эффект не виден» (feedback_rules.decide).
+    Правка участника: только «Принять» или «Отклонить» (participant_edits.decide)."""
     from oiltech_digest import feedback_review
 
     status = DECISIONS.get(decision)
@@ -393,7 +394,7 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
     found = feedback_store.get_action(proposal_id)
     if found is not None and found["kind"] == RULE_PROPOSAL:
         return feedback_rules.decide(proposal_id, decision, author=author, user_id=user_id, text=text,
-                                     confirm=confirm)
+                                     reason=reason)
     if found is not None and found["kind"] == PARTICIPANT_EDIT:
         from oiltech_digest import participant_edits
 

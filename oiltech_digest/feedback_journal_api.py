@@ -15,8 +15,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from oiltech_digest import (feedback_journal, feedback_journal_applied, feedback_rules, feedback_settings,
-                            feedback_slice, feedback_week, rule_check)
+from oiltech_digest import (agent_watch, feedback_journal, feedback_journal_applied, feedback_rules,
+                            feedback_settings, feedback_slice, feedback_week, rule_check_count, rule_check_verdict)
 from oiltech_digest.api_access import require_admin, require_user
 from oiltech_digest.db import feedback_store
 from oiltech_digest.exchange_reactions import NEGATIVE
@@ -59,17 +59,18 @@ def feedback_journal_entries(
     q: str | None = Query(None, max_length=200),
     edit: str | None = Query(None, max_length=20),
     rule_kind: str | None = Query(None, pattern=f"^({'|'.join(feedback_journal.RULE_KIND_FILTER)})$"),
+    verdict: str | None = Query(None, pattern=f"^({'|'.join(feedback_journal.VERDICT_FILTER)})$"),
     undone: bool = False,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0, le=100_000),
     user: dict[str, Any] = Depends(_reader),
 ) -> dict[str, Any]:
-    """Строки журнала ОС обеих витрин, новые сверху. tab (ОС v2): «Применено автоматически», «Предложено
+    """Строки журнала ОС обеих витрин, новые сверху. tab: «Применено автоматически», «Предложено
     пользователями» (правки участников), «Предложено потребителями (RAG)» (отрицательные отклики потребителя выпуска,
     только администратору), «Изменение правил агентов», «История»; общие фильтры: неделя (любой её день, «all»: без
     недели; по умолчанию текущая), витрина, агент, карточка номером или словами заголовка (q); у первой вкладки вид
     правки (edit) и «показать отменённые», у правок участников статус и автор, у откликов вид отклика (reaction), у
-    списка правил вид предложения (rule_kind)."""
+    списка правил вид предложения (rule_kind) и итог проверки набора его агента (verdict)."""
     if status and status not in feedback_store.STATUSES:
         raise HTTPException(status_code=422, detail=f"Неизвестный статус журнала: {status}")
     if agent and agent not in feedback_store.AGENTS:
@@ -92,7 +93,7 @@ def feedback_journal_entries(
     return feedback_journal.entries(is_admin=_is_admin(user), tab=tab, status=status, showcase=showcase, agent=agent,
                                     author=(author or "").strip() or None, signal_id=signal_id, q=words or None,
                                     kind=kind, week=week, edit=edit, undone=undone, reaction=reaction,
-                                    rule_kind=rule_kind, limit=limit, offset=offset)
+                                    rule_kind=rule_kind, verdict=verdict, limit=limit, offset=offset)
 
 
 @router.get("/api/feedback-journal/overview")
@@ -113,7 +114,8 @@ def feedback_journal_week(week: str | None = Query(None, max_length=10),
 
 @router.post("/api/feedback-journal/meanings/{meaning_id}/return")
 def feedback_journal_return_meaning(meaning_id: int, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    """«Вернуть в предложения»: отклонённый смысл снова предлагается (ждёт решения, автопроверка ставится сразу)."""
+    """«Вернуть в предложения»: отклонённый смысл снова предлагается (ждёт решения; проверку набора получит в
+    следующем недельном списке)."""
     with _refusals():
         return feedback_rules.return_meaning(meaning_id, author=user.get("email"), user_id=int(user["id"]))
 
@@ -128,10 +130,9 @@ class ProposalDecision(BaseModel):
     # «Изменить» прежнего предложения по карточке: новая формулировка полей.
     changes: list[ProposalChange] = Field(default_factory=list, max_length=20)
     # Предложение правила: только «Согласовать» и «Отклонить»; text не принимается (поле для понятного отказа старому
-    # экрану). confirm: отдельное подтверждение согласования без готовой проверки, с «мало данных» или перевесом «от
-    # эталона».
+    # экрану). reason: причина согласования словами, когда проверка набора агента «эффект не виден».
     text: str | None = Field(None, max_length=1000)
-    confirm: bool = False
+    reason: str | None = Field(None, max_length=1000)
 
 
 @router.post("/api/feedback-journal/proposals/{proposal_id}/decision")
@@ -143,7 +144,7 @@ def feedback_journal_decide(proposal_id: int, payload: ProposalDecision,
         return feedback_journal.decide(proposal_id, payload.decision, author=user.get("email"),
                                        user_id=int(user["id"]),
                                        changes=[change.model_dump() for change in payload.changes],
-                                       text=payload.text, confirm=payload.confirm)
+                                       text=payload.text, reason=payload.reason)
 
 
 class RollbackConfirm(BaseModel):
@@ -163,11 +164,36 @@ def feedback_journal_rollback(proposal_id: int, payload: RollbackConfirm | None 
         return feedback_rules.rollback(proposal_id, author=user.get("email"), user_id=int(user["id"]))
 
 
-@router.post("/api/feedback-journal/proposals/{proposal_id}/check")
-def feedback_journal_recheck(proposal_id: int, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    """Автопроверка предложения правила заново: после сбоя, отсрочки или смены инструкции."""
+class DiscrepancyLabel(BaseModel):
+    key: str = Field(max_length=60)
+    # Верно новое решение агента (new), прежнее (old) или оба неверны (neither: в тест не идёт).
+    answer: str = Field(pattern=f"^({'|'.join(rule_check_verdict.ANSWERS)})$")
+
+
+class DiscrepancyLabels(BaseModel):
+    labels: list[DiscrepancyLabel] = Field(min_length=1, max_length=rule_check_count.DISCREPANCIES)
+
+
+@router.post("/api/feedback-journal/checks/{check_id}/labels")
+def feedback_journal_label(check_id: int, payload: DiscrepancyLabels,
+                           user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """Разметка всех показанных расхождений выборки потока (верно новое решение, верно прежнее, оба неверны): ответы
+    идут в тест проверки набора как строки эталона, итог пересчитывает код; модели не зовутся."""
     with _refusals():
-        return rule_check.recheck(proposal_id)
+        return feedback_rules.label_discrepancies(check_id, [one.model_dump() for one in payload.labels],
+                                                  author=user.get("email"))
+
+
+@router.post("/api/feedback-journal/alarms/{alarm_id}/rollback")
+def feedback_journal_alarm_rollback(alarm_id: int, payload: RollbackConfirm | None = None,
+                                    user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """«Откатить» из тревоги сторожа решений: действующей снова становится версия набора до этой. Только с
+    подтверждением: экран называет версию и правила, которые перестанут действовать."""
+    if payload is None or not payload.confirm:
+        raise HTTPException(status_code=409, detail="Откат нужно подтвердить: правила этой версии перестанут "
+                                                    "действовать, вернуть их можно только новым предложением")
+    with _refusals():
+        return agent_watch.rollback(alarm_id, author=user.get("email"), user_id=int(user["id"]))
 
 
 @router.get("/api/feedback-journal/rules")

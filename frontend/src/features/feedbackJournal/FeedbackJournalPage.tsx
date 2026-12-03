@@ -4,10 +4,11 @@ import {
   closeTask,
   decideProposal,
   journalOverview,
+  labelDiscrepancies,
   listExpertRules,
   listJournal,
-  recheckRule,
   returnMeaning,
+  rollbackAlarm,
   rollbackRule,
   undoAction,
   weekSummary,
@@ -30,7 +31,9 @@ import { byAgent, RULE_KIND_LABELS, WeekHistoryPanel, WeeklyListPanel } from "./
 // администратора и принятые правки участников сделали с карточкой сразу, с отменой; «Предложено пользователями»:
 // правки участников, «Принять» и «Отклонить» у администратора; «Предложено потребителями (RAG)»: отрицательные отклики
 // потребителя выпуска к сведению, только администратору; «Изменение правил агентов»: недельный список правил по агентам
-// (только «Согласовать» и «Отклонить»), проверки наборов, свёрнутые отклонённые кандидаты и разметок к следующему срезу;
+// (только «Согласовать» и «Отклонить», допуск по итогу проверки набора агента), проверки наборов с выборкой потока и
+// разметкой расхождений, тревоги сторожа решений с «Откатить», свёрнутые отклонённые кандидаты и разметок к следующему
+// срезу;
 // «История»: итог недели, решённые предложения правил, отклонённые смыслы с возвратом, версии наборов правил с откатом,
 // отметки без действия, прежние предложения по карточке, задачи выборки. Настроек контура на экране нет (их меняет
 // команда на сервере). Общие фильтры над вкладками: неделя (по умолчанию текущая), витрина, агент, карточка. Ссылка со
@@ -44,13 +47,21 @@ type Props = {
 
 // Фильтры вкладки сверх общих (неделя, витрина, карточка): агент, вид правки и «показать отменённые», статус, автор,
 // вид отклика, вид предложения правила.
-type TabFilter = "agent" | "edit" | "status" | "author" | "reaction" | "ruleKind";
+type TabFilter = "agent" | "edit" | "status" | "author" | "reaction" | "ruleKind" | "verdict";
+
+// Итог проверки набора агента у предложения правила (сервер: feedback_journal.VERDICT_FILTER).
+const VERDICT_LABELS: Record<string, string> = {
+  better: "лучше",
+  worse: "хуже",
+  unseen: "эффект не виден",
+  none: "нет проверки",
+};
 
 const TABS: Array<{ key: JournalTab; label: string; filters: TabFilter[]; adminOnly?: boolean }> = [
   { key: "applied", label: "Применено автоматически", filters: ["agent", "edit"] },
   { key: "proposed", label: "Предложено пользователями", filters: ["agent", "status", "author"] },
   { key: "consumer", label: "Предложено потребителями (RAG)", filters: ["reaction"], adminOnly: true },
-  { key: "rules", label: "Изменение правил агентов", filters: ["agent", "status", "ruleKind"] },
+  { key: "rules", label: "Изменение правил агентов", filters: ["agent", "status", "ruleKind", "verdict"] },
   { key: "history", label: "История", filters: ["agent", "status", "author"] },
 ];
 
@@ -85,10 +96,11 @@ type Filters = {
   author: string;
   reaction: string;
   ruleKind: string;
+  verdict: string;
 };
 
 const EMPTY_FILTERS: Filters = { week: "", showcase: "", agent: "", q: "", edit: "", undone: false, status: "",
-  author: "", reaction: "", ruleKind: "" };
+  author: "", reaction: "", ruleKind: "", verdict: "" };
 
 function filtersFromUrl(): Filters {
   const params = new URLSearchParams(window.location.search);
@@ -149,6 +161,7 @@ function emptyText(page: JournalPage | null, filters: Filters, tab: JournalTab):
     has(tab, "author") && filters.author ? filters.author : null,
     has(tab, "reaction") && filters.reaction ? REACTION_LABELS[filters.reaction] : null,
     has(tab, "ruleKind") && filters.ruleKind ? RULE_KIND_LABELS[filters.ruleKind] : null,
+    has(tab, "verdict") && filters.verdict ? `итог: ${VERDICT_LABELS[filters.verdict]}` : null,
   ].filter(Boolean).map((name) => `«${String(name).replace(/^[«"]|[»"]$/g, "")}»`);
   const week = page?.week ? `За неделю с ${dayMonth(page.week.start)} по ${dayMonth(page.week.end)}` : "За все недели";
   return `${week}${names.length ? ` по фильтрам ${names.join(", ")}` : ""} ничего нет.`;
@@ -207,7 +220,8 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
           status: has(tab, "status") ? filters.status || undefined : undefined,
           author: has(tab, "author") ? filters.author || undefined : undefined,
           reaction: has(tab, "reaction") ? filters.reaction || undefined : undefined,
-          rule_kind: has(tab, "ruleKind") ? filters.ruleKind || undefined : undefined, limit: 200,
+          rule_kind: has(tab, "ruleKind") ? filters.ruleKind || undefined : undefined,
+          verdict: has(tab, "verdict") ? filters.verdict || undefined : undefined, limit: 200,
         }),
         journalOverview(),
         listExpertRules(),
@@ -268,6 +282,15 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
 
   function rollback(proposalId: number) {
     void act(() => rollbackRule(proposalId), "Откат: действует прежняя версия набора правил");
+  }
+
+  // Откат из строки: у тревоги сторожа своя точка (версия, о которой тревога), у предложения правила: по предложению.
+  function rollbackEntry(entry: JournalEntry) {
+    if (entry.kind === "watch_alarm") {
+      void act(() => rollbackAlarm(entry.id), "Откат: действует прежняя версия набора правил");
+      return;
+    }
+    rollback(entry.id);
   }
 
   function undo(entry: JournalEntry, change?: number) {
@@ -391,6 +414,15 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
               </select>
             </label>
           ) : null}
+          {has(tab, "verdict") ? (
+            <label className="field">
+              <span>Итог проверки</span>
+              <select value={filters.verdict} onChange={(event) => patch({ verdict: event.target.value })}>
+                <option value="">Все</option>
+                {Object.entries(VERDICT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          ) : null}
           {has(tab, "author") ? (
             <label className="field">
               <span>Автор</span>
@@ -422,8 +454,9 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
               <JournalEntryCard key={entry.key} entry={entry} highlighted={entry.key === highlighted} busy={busy}
                 onDecide={decide} onUndo={undo}
                 onClose={(one) => void act(() => closeTask(one.id), "Задача выборки закрыта")}
-                onRollback={(one) => rollback(one.id)}
-                onRecheck={(one) => void act(() => recheckRule(one.id), "Автопроверка поставлена: итог появится в журнале")} />
+                onRollback={rollbackEntry}
+                onLabel={(checkId, labels) => void act(() => labelDiscrepancies(checkId, labels),
+                  "Разметка сохранена: итог проверки пересчитан")} />
             ))}
           </section>
         ))}

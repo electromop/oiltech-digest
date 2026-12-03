@@ -29,7 +29,6 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from psycopg.rows import dict_row
 
 from oiltech_digest import feedback_changes, feedback_describe
 from oiltech_digest.card_scores_exam_score import EXPERT_BANDS as VERDICT_BAND
@@ -76,13 +75,7 @@ def _reference_mark_sql(*fields: str) -> str:
     return f"({_ADMIN_SQL} OR {_accepted_edit_sql(*fields)})"
 
 
-def _rows(sql: str, params: Any = None) -> list[dict[str, Any]]:
-    with connection.get_connection() as conn:
-        conn.execute("SET LOCAL jit = off")
-        return conn.cursor(row_factory=dict_row).execute(sql, params).fetchall()
-
-
-def _accepted_version(recipe: Any, *, prompt_version: str, dictionaries_key: str | None,
+def accepted_version(recipe: Any, *, prompt_version: str, dictionaries_key: str | None,
                       dictionaries_version: Any, same: dict[str, Any] | None = None) -> int | None:
     """Версия набора правил, по которой принят ответ агента, если его инструкция и справочники те же, что сейчас
     (рецепт до #190 без версии набора: принят без правил, версия 0); иначе None: принятый ответ не годится. same:
@@ -110,7 +103,7 @@ def otbor_rows(steps: list[str], category: str | None, limit: int, *, reasons: d
     from oiltech_digest.otbor_pack_format import load_dictionaries
 
     dictionaries = load_dictionaries()
-    found = _rows(
+    found = connection.select_rows(
         f"""
         SELECT DISTINCT ON (sfe.signal_id) sfe.id AS event_id, sfe.signal_id, sfe.verdict, sfe.reason, sfe.comment,
                sfe.created_at AS at, s.origin, s.origin_article_id, s.otbor_decision, s.signal_category, s.card_set_by,
@@ -121,7 +114,7 @@ def otbor_rows(steps: list[str], category: str | None, limit: int, *, reasons: d
           AND {_reference_mark_sql("removed", "signal_category")}
         ORDER BY sfe.signal_id, sfe.created_at DESC, sfe.id DESC
         """, ([*_GOOD, "reject", "wrong_domain"],))
-    found += _rows(
+    found += connection.select_rows(
         f"""
         SELECT DISTINCT ON (fa.signal_id) NULL::bigint AS event_id, fa.signal_id, CASE
                  WHEN fa.details->'changes' @> '[{{"field": "removed"}}]' THEN 'removed' ELSE 'category' END AS verdict,
@@ -147,7 +140,7 @@ def otbor_rows(steps: list[str], category: str | None, limit: int, *, reasons: d
         kind, expected, reason = _otbor_expected(row, steps, reasons, human_category)
         if expected is None:
             continue
-        version = _accepted_version(row["otbor_recipe"], prompt_version=otbor.PROMPT_VERSION,
+        version = accepted_version(row["otbor_recipe"], prompt_version=otbor.PROMPT_VERSION,
                                     dictionaries_key="dictionaries_version",
                                     dictionaries_version=dictionaries.get("version"))
         # ОС v2: «Шум» и «Не релевантно» администратора убирают карточку в «Убрано людьми»; решение «Отбора», каким оно
@@ -205,7 +198,7 @@ def scores_rows(category: str | None, limit: int) -> list[dict[str, Any]]:
 
     rubrics = signal_scores.load_rubrics()
     fingerprints = signal_scores.criteria_fingerprints(rubrics)
-    found = _rows(
+    found = connection.select_rows(
         f"""
         SELECT * FROM (
           SELECT DISTINCT ON (sfe.signal_id) sfe.id AS event_id, sfe.signal_id, sfe.verdict, sfe.created_at AS at,
@@ -229,7 +222,7 @@ def scores_rows(category: str | None, limit: int) -> list[dict[str, Any]]:
             expected = VERDICT_BAND[row["verdict"]]
         if expected is None:
             continue
-        version = _accepted_version(row["scores_recipe"], prompt_version=signal_scores.PROMPT_VERSION,
+        version = accepted_version(row["scores_recipe"], prompt_version=signal_scores.PROMPT_VERSION,
                                     dictionaries_key="rubrics_version", dictionaries_version=rubrics["version"],
                                     same={"criteria_fingerprint": fingerprints.get(row["score_profile"])})
         rows.append({"key": f"scores:{int(row['signal_id'])}", "signal_id": int(row["signal_id"]), "kind": "band",
@@ -253,7 +246,7 @@ def card_rows(steps: list[str], category: str | None, limit: int) -> list[dict[s
     if not fields:
         return []
     version_now = load_dictionaries().get("version")
-    found = _rows(
+    found = connection.select_rows(
         f"""
         SELECT fa.id AS action_id, fa.signal_id, fa.created_at AS at, change, s.card_recipe, s.signal_category,
                COALESCE(s.title_ru, s.title) AS label
@@ -274,7 +267,7 @@ def card_rows(steps: list[str], category: str | None, limit: int) -> list[dict[s
             continue
         seen.add(key)
         before = change.get("before") or {}
-        version = _accepted_version(row["card_recipe"], prompt_version=signal_card.PROMPT_VERSION,
+        version = accepted_version(row["card_recipe"], prompt_version=signal_card.PROMPT_VERSION,
                                     dictionaries_key="dictionaries_version", dictionaries_version=version_now)
         machine = before.get("set_by") == CARD_SET_BY_AGENT and version is not None
         rows.append({"key": key, "signal_id": int(row["signal_id"]), "kind": "field", "field": change.get("field"),
@@ -288,7 +281,7 @@ def card_rows(steps: list[str], category: str | None, limit: int) -> list[dict[s
 
 def feed_articles(signal_ids: list[int]) -> dict[int, int]:
     """Сигналы ленты → их статьи: вход «Сути и перевода» у сигнала ленты: его статья."""
-    found = _rows("SELECT id, origin_article_id FROM signals WHERE id = ANY(%s) AND origin = 'feed'"
+    found = connection.select_rows("SELECT id, origin_article_id FROM signals WHERE id = ANY(%s) AND origin = 'feed'"
                   " AND origin_article_id IS NOT NULL", ([int(one) for one in signal_ids],))
     return {int(row["id"]): int(row["origin_article_id"]) for row in found}
 
@@ -299,7 +292,7 @@ def feed_articles(signal_ids: list[int]) -> dict[int, int]:
 def dedup_rows(limit: int) -> list[dict[str, Any]]:
     """Пары «одно ли событие»: «Дубль» администратора с номером и согласованная склейка (одно), отмена склейки (не
     одно). По паре: последнее слово."""
-    found = _rows(
+    found = connection.select_rows(
         f"""
         SELECT sfe.signal_id AS a, sfe.duplicate_of_signal_id AS b, TRUE AS same, sfe.created_at AS at
         FROM signal_feedback_events sfe
@@ -333,7 +326,7 @@ def summary_rows(steps: list[str], category: str | None, limit: int) -> list[dic
     текста и тексты принятых правок участников, неотменённые: текст эксперта рядом с «было / стало». Итог подгонки
     (text_fit, ОС v2) текст модели, а не эксперта: эталоном служит текст самой отметки."""
     fields = {field for step in steps for field in SUMMARY_STEP_FIELDS.get(step, ())}
-    found = _rows(
+    found = connection.select_rows(
         f"""
         SELECT sfe.id AS event_id, sfe.signal_id, sfe.created_at AS at, sfe.corrected_title, sfe.corrected_thesis,
                s.signal_category, COALESCE(s.title_ru, s.title) AS label
@@ -368,7 +361,7 @@ def search_rows(topic: str, days: int) -> list[dict[str, Any]]:
     """ТОП-список темы за days дней (решение владельца 13.11): карточки темы, поступившие за окно, с оценкой
     администратора «Сильный сигнал» или «Полезный сигнал» или выбранные «в дайджест»; ссылки и заголовок каждой."""
     since = datetime.now(timezone.utc) - timedelta(days=int(days))
-    found = _rows(
+    found = connection.select_rows(
         f"""
         SELECT s.id AS signal_id, COALESCE(s.title_ru, s.title) AS label, s.title,
                ARRAY(SELECT e.source_url FROM signal_evidence e WHERE e.signal_id = s.id AND e.source_url IS NOT NULL

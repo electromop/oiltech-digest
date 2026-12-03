@@ -7,19 +7,23 @@
 постановкой сведения сверяется потолок расходов контура в месяц: расход стадий контура с начала месяца не меньше
 потолка, и срез откладывает сведение до следующего месяца, а администратор видит предупреждение. В первый день среза в
 месяце (первый понедельник) в журнале появляется задача: случайные отклонённые «Отбором» публикации по темам на
-просмотр эксперту. Каждый шаг заодно переводит в «устарело» предложения без решения дольше срока жизни.
+просмотр эксперту. Каждый шаг заодно переводит в «устарело» предложения без решения дольше срока жизни, ставит снова
+проверки списков, отложенные потолком в прошлом месяце, и раз в сутки зовёт сторожа решений агента (agent_watch).
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
-from oiltech_digest import (feedback_agent, feedback_journal, feedback_review, feedback_settings, feedback_weekly,
-                            rule_check, text_fit)
+from oiltech_digest import (agent_watch, feedback_agent, feedback_journal, feedback_review, feedback_settings,
+                            feedback_weekly, rule_check, text_fit)
 from oiltech_digest.db import feedback_markup_store, feedback_store, repository
 from oiltech_digest.db.feedback_store import PENDING, SAMPLE_TASK
 from oiltech_digest.feed_window import MSK
+
+logger = logging.getLogger(__name__)
 
 # Стадии расхода контура ОС под потолком: недельное сведение (и прежний разбор ОС), автопроверка правил эксперта, агент
 # ОС по отметке и подгонка текста (задачи по отметкам потолок не держит: их держит предохранитель за сутки).
@@ -46,9 +50,15 @@ def scheduler_step(now: datetime | None = None) -> dict[str, Any]:
             result["slice"] = run(trigger="schedule", author=None, now=now, week_start=week, settings=settings)
         if local.day <= 7:
             result["sample"] = sample_task(now, settings)
-    # Автопроверки правил эксперта: каждый цикл: предложения без проверки; в первый срез месяца: проверка
-    # всего набора правил каждого агента против голой инструкции.
+    # Автопроверки правил эксперта: каждый цикл: проверки списков, отложенные потолком; в первый срез месяца:
+    # проверка всего набора правил каждого агента против голой инструкции.
     result["checks"] = rule_check.scheduler_step(now, monthly=due and local.day <= 7)
+    # Сторож решений агента: раз в сутки с утра, только код; его сбой срез и проверки не держит.
+    try:
+        result["watch"] = agent_watch.scheduler_step(now)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("agent_watch_step_failed")
+        result["watch"] = {"error": str(exc)[:300]}
     return result
 
 
