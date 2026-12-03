@@ -1803,7 +1803,7 @@ def _feedback_block(event_id: Any, payload: SignalFeedbackCreate, user: dict[str
     return {"id": event_id, "author": user.get("email"), "verdict": verdict, "reason": reason, "comment": comment,
             "proposed_title": title, "proposed_thesis": thesis, "duplicate_of_signal_id": duplicate_of,
             "proposed_attributes": attributes, "applied": applied, "edit_status": (edit or {}).get("status"),
-            "created_at": datetime.now(timezone.utc).isoformat()}
+            "in_rules": [], "created_at": datetime.now(timezone.utc).isoformat()}
 
 
 def _block_attributes(raw: dict[str, str] | None) -> dict[str, str] | None:

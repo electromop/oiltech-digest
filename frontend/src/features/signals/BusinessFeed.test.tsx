@@ -299,6 +299,19 @@ describe("технологический радар", () => {
       "Правка устарела: администратор не решил в срок"]);
   });
 
+  it("под отметкой видно, в каком действующем правиле агента она учтена (ОС v2)", async () => {
+    const block = { id: 12, author: "colleague@example.test", verdict: "reject", reason: "Рядовой этап работ",
+      comment: null, created_at: "2026-11-12T09:00:00Z", applied: false, in_rules: ["«Отбор»", "Баллы"] };
+    serve([{ ...contract, feedback_count: 2, feedback_blocks: [block, { ...block, id: 13, in_rules: [] }] }]);
+    renderFeed();
+
+    const card = await cardOf("SLB получила контракт Saudi Aramco на бурение");
+    fireEvent.click(within(card).getByRole("button", { name: "Раскрыть сигнал" }));
+    const blocks = await within(card).findByRole("list", { name: "Оценки людей" });
+    expect(within(blocks).getAllByText(/^Учтена в правиле/).map((one) => one.textContent)).toEqual([
+      "Учтена в правиле: «Отбор», Баллы"]);
+  });
+
   it("отклики потребителя выпуска на карточке видит только администратор: в работе у N групп и остальные кнопки (#200)",
     async () => {
       const counts = { work: 2, save: 1, not_oilfield: 1 };

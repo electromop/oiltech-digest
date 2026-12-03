@@ -16,7 +16,7 @@ from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from oiltech_digest import auth, config, contract, feed_window, lanes, word_forms
+from oiltech_digest import auth, config, contract, expert_rules, feed_window, lanes, word_forms
 from oiltech_digest.ingestion import normalize, verdicts
 from oiltech_digest.db import article_tail_store, collection_methods, marks, showcase_cards
 from oiltech_digest.db.connection import get_connection
@@ -1765,7 +1765,8 @@ _FEEDBACK_IS_BLOCK_SQL = (
 # учётки (другого имени у неё нет); у оценки автора материала коллеги (#131) учётки нет: его имя в Telegram. У
 # отметки участника без прав администратора (#188) её неприменённые правки и «Дубль»: proposed_title,
 # proposed_thesis, duplicate_of_signal_id; applied: применены ли явные действия отметки; edit_status (ОС v2): что
-# стало с правкой участника по этой отметке (ждёт администратора, принято, отклонено, устарело).
+# стало с правкой участника по этой отметке (ждёт администратора, принято, отклонено, устарело); rule_agents: агенты,
+# в чьих действующих правилах отметка стоит в основании (list_signals отдаёт их подписями в in_rules).
 _FEEDBACK_BLOCKS_SQL = f"""(
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
            'id', sfe.id, 'author', COALESCE(u.email, sfe.author), 'verdict', NULLIF(sfe.verdict, ''),
@@ -1776,6 +1777,9 @@ _FEEDBACK_BLOCKS_SQL = f"""(
            'proposed_attributes', CASE WHEN NOT sfe.applied THEN sfe.attributes_json END,
            'edit_status', (SELECT pe.status FROM feedback_actions pe WHERE pe.kind = 'participant_edit'
                              AND pe.event_ids @> ARRAY[sfe.id] ORDER BY pe.id DESC LIMIT 1),
+           'rule_agents', (SELECT COALESCE(jsonb_agg(DISTINCT er.agent), '[]'::jsonb) FROM expert_rules er
+                             JOIN expert_rule_sets ers ON ers.current AND er.id = ANY(ers.rule_ids)
+                             WHERE er.event_ids @> ARRAY[sfe.id]),
            'applied', sfe.applied, 'created_at', sfe.created_at) ORDER BY sfe.created_at, sfe.id),
          '[]'::jsonb)
   FROM signal_feedback_events sfe
@@ -2002,6 +2006,9 @@ def list_signals(*, maturity: str | None = None, theme: str | None = None, limit
     # «Обратная связь: N»: число записей в списке «Оценки людей» (решение владельца 03.11): «В дайджест» не ОС.
     for row in rows:
         row["feedback_count"] = len(row["feedback_blocks"])
+        # Учтена ли отметка в действующем правиле агента: подписи агентов под отметкой.
+        for block in row["feedback_blocks"]:
+            block["in_rules"] = expert_rules.agent_labels(block.pop("rule_agents", None) or [])
     return rows
 
 
