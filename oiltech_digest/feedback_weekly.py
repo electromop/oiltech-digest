@@ -109,7 +109,7 @@ def _pending_proposals() -> list[dict[str, Any]]:
 def _marks(event_ids: list[int], window_from: datetime) -> list[dict[str, Any]]:
     """Отметки разметок без имён авторов: роль, день, тексты (из них цитата), новая ли (с прошлого среза)."""
     from oiltech_digest import feedback_describe
-    from oiltech_digest.feedback_review_rules import VERDICT_RU
+    from oiltech_digest.feedback_describe import VERDICT_RU
 
     rows = feedback_store.marks_by_id(event_ids)
     found = []

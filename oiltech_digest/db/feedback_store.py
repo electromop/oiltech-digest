@@ -155,12 +155,6 @@ def proposals_for_events(event_ids: Sequence[int]) -> dict[int, list[dict[str, A
     return found
 
 
-def pending_proposal(signal_id: int, *, conn) -> dict[str, Any] | None:
-    return conn.cursor(row_factory=dict_row).execute(
-        f"SELECT * FROM feedback_actions WHERE signal_id = %s AND kind = '{PROPOSAL}' AND status = '{PENDING}'"
-        " ORDER BY id DESC LIMIT 1 FOR UPDATE", (int(signal_id),)).fetchone()
-
-
 def latest_with_change(signal_id: int, field: str) -> dict[str, Any] | None:
     """Последнее неотменённое явное действие или применение улучшения с изменением поля (например, «Убрано
     людьми»)."""
@@ -303,17 +297,6 @@ def month_spend(stages: Sequence[str], since: datetime) -> float:
 
 
 # --- Отметки для разбора ОС ----------------------------------------------------------------------
-
-
-def signals_with_new_marks(window_from: datetime, window_to: datetime) -> list[int]:
-    """Сигналы с новыми записями блока ОС в окне среза (оценка, причина, комментарий, неприменённая правка или
-    «Дубль»): склеенные дубли и отметки без карточки мимо."""
-    with connection.get_connection() as conn:
-        rows = conn.execute(
-            f"SELECT DISTINCT sfe.signal_id FROM signal_feedback_events sfe JOIN signals s ON s.id = sfe.signal_id"
-            f" WHERE sfe.created_at > %s AND sfe.created_at <= %s AND {_FEEDBACK_IS_BLOCK_SQL}"
-            " AND s.merged_into_signal_id IS NULL ORDER BY 1", (window_from, window_to)).fetchall()
-    return [int(row[0]) for row in rows]
 
 
 def signal_marks(signal_ids: Sequence[int], since: datetime, until: datetime) -> dict[int, list[dict[str, Any]]]:

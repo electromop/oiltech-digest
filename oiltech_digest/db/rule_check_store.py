@@ -25,6 +25,8 @@ from oiltech_digest.db.feedback_store import DONE as ROW_DONE
 from oiltech_digest.db.feedback_store import LIST_CHECK, LIST_CHECK_WAITING_SQL, PENDING
 
 QUEUED, DONE, POSTPONED, FAILED = "queued", "done", "postponed", "failed"
+# Режим проверки: set: весь набор агента против голой инструкции раз в месяц; list: набор агента с предложениями
+# недельного списка; rule: одно предложение до проверки набора (история: новые не ставятся, их строки только читаются).
 RULE, SET, LIST = "rule", "set", "list"
 # Строки задачи, которая упала или пропала из очереди: прогон не выполнен (как срез, feedback_store).
 _FAILED_SQL = ("(c.status = 'queued' AND (j.status = 'failed' OR (c.job_id IS NULL"

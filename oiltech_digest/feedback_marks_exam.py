@@ -78,7 +78,7 @@ def _agent_rows(since: datetime) -> list[dict[str, Any]]:
 
     from oiltech_digest import feedback_changes, feedback_describe
     from oiltech_digest.db import connection, feedback_store
-    from oiltech_digest.feedback_review import card_lines
+    from oiltech_digest.feedback_agent import card_lines
 
     with connection.get_connection() as conn:
         applied = conn.cursor(row_factory=dict_row).execute(

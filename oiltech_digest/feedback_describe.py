@@ -10,9 +10,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from oiltech_digest.colleague_materials import VERDICTS
 from oiltech_digest.db.removed_by_people import CAUSE_LABELS
 
 CATEGORY_RU = {"business": "бизнес", "technology": "технология", "other": "другое"}
+# Оценка шкалы отметки коротко («Наблюдать», «Не тот блок»): во входе агента ОС, в тексте отметки для цитаты.
+VERDICT_RU = {code: short for code, short, _full in VERDICTS}
 REMOVAL_CAUSE_RU = {cause: label.lower() for cause, label in CAUSE_LABELS.items()}
 ROLE_RU = {"admin": "администратор", "user": "участник"}
 _UNDO_LABELS = {
@@ -122,3 +125,10 @@ def day(moment: Any) -> str:
     from oiltech_digest.feed_window import MSK
 
     return moment.astimezone(MSK).date().isoformat() if hasattr(moment, "astimezone") else str(moment)[:10]
+
+
+def plain(value: Any) -> str:
+    """Текст для сравнения цитаты с текстом отметки: без регистра, «ё» как «е», кавычки-ёлочки как прямые, пробелы
+    схлопнуты."""
+    return " ".join(str(value or "").replace("ё", "е").replace("Ё", "Е").replace("«", "\"").replace("»", "\"")
+                    .casefold().split())

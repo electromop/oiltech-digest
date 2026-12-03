@@ -164,7 +164,7 @@ def _error(one: dict[str, Any], by_id: dict[int, dict[str, Any]],
 
 def mark_text(mark: dict[str, Any]) -> str:
     """Текст отметки, из которого берётся цитата: оценка, обоснование, рекомендации, правки (отменённая не в счёт)."""
-    from oiltech_digest.feedback_review_rules import VERDICT_RU
+    from oiltech_digest.feedback_describe import VERDICT_RU
 
     undone = mark.get("correction_undone_at") is not None
     return "\n".join(str(part) for part in (
@@ -173,7 +173,7 @@ def mark_text(mark: dict[str, Any]) -> str:
 
 
 def quoted(quote: str, texts: list[str]) -> bool:
-    from oiltech_digest.feedback_review_rules import plain
+    from oiltech_digest.feedback_describe import plain
 
     wanted = plain(quote).strip(" .,;:!?\"'")
     return len(wanted) >= _QUOTE_MIN and any(wanted in plain(text) for text in texts if text)

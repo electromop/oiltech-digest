@@ -1,54 +1,14 @@
-"""Общее для тестов журнала ОС (#189, спека #187): подставная модель «Разбора ОС», срез и прогон воркера NL против
-тестового ядра, отметки людей и карточки обеих витрин. Сами тесты: test_os_journal_api.py (шов 1: HTTP API на тестовой
-базе) и test_os_journal_slice.py (шов 2: срез и разбор ОС через внешний воркер с подставной моделью).
+"""Общее для тестов журнала ОС (#189, спека #187): отметки людей, карточки обеих витрин, журнал, настройки контура и
+прежнее предложение по карточке, как его заводил недельный разбор ОС до ОС v2. Сами тесты: test_os_journal_api.py
+(шов 1: HTTP API на тестовой базе) и test_os_journal_slice.py (шов 2: срез через внешний воркер).
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from oiltech_digest import feedback_review
 from oiltech_digest.feed_window import MSK
-from oiltech_digest.processing.openai_client import AIResponse
 from tests.digest_user_path_support import feed_signal, set_card
-from tests.signal_card_support import run_worker
-
-MODEL = "gpt-6-sol"
-
-
-class ReviewModel:
-    """Подставная модель разбора ОС: ответ по номеру карточки из первой строки входа («Карточка №N»); нет заготовки:
-    улучшать нечего. Вызов о правилах эксперта (#190, после сигналов): правил нет. Вызовы по сигналам запоминает в
-    calls, о правилах: в rules_calls."""
-
-    def __init__(self, answers):
-        self.answers = answers
-        self.calls = []
-        self.rules_calls = []
-
-    def complete_json(self, instructions, user_input, schema, max_output_tokens=900, model=None,
-                      reasoning_effort=None):
-        if schema["name"] == "feedback_rules":
-            self.rules_calls.append({"input": user_input, "model": model})
-            return AIResponse(data={"rules": []}, model=f"{model}-2026-11-01", input_tokens=4000, output_tokens=50)
-        self.calls.append({"instructions": instructions, "input": user_input, "schema": schema, "model": model})
-        number = int(user_input.splitlines()[0].split("№", 1)[1])
-        reply = self.answers.get(number, {"improvements": []})
-        if isinstance(reply, Exception):
-            raise reply
-        return AIResponse(data=reply, model=f"{model}-2026-11-01", input_tokens=4000, output_tokens=500)
-
-
-def improvement(field: str, value: str, marks: list[int], quote: str) -> dict:
-    return {"field": field, "value": value, "marks": marks, "quote": quote}
-
-
-def review(monkeypatch, answers) -> ReviewModel:
-    """Воркер NL с подставной моделью разбора: задачи разбора ОС в очереди дня."""
-    model = ReviewModel(answers)
-    monkeypatch.setattr(feedback_review, "make_client", lambda: model)
-    run_worker("external-ai")
-    return model
 
 
 def mark(person, signal_id: int, **fields) -> dict:
@@ -98,3 +58,22 @@ def settings(person, **values) -> dict:
 def today_settings(person) -> dict:
     """Срез по расписанию сегодня с полуночи по Москве: шаг планировщика возьмёт его на этом же цикле."""
     return settings(person, slice_weekday=str(datetime.now(MSK).isoweekday()), slice_time="00:00")
+
+
+def old_proposal(signal_id: int, field: str, value, event_ids: list[int], quote: str, *, slice_id=None) -> int:
+    """Предложение по карточке, которое недельный разбор ОС заводил до ОС v2 и которое ещё ждёт решения (решается как
+    раньше), записанное так, как его писал разбор; номер."""
+    from oiltech_digest import feedback_card_proposals, feedback_changes
+    from oiltech_digest.db import connection, feedback_store
+
+    card = feedback_store.review_cards([signal_id])[signal_id]
+    change = feedback_card_proposals.change(field, value, card, quote=quote, event_ids=event_ids)
+    with connection.get_connection() as conn:
+        action_id = feedback_store.create_action(
+            feedback_store.PROPOSAL, feedback_store.PENDING, signal_id=signal_id, slice_id=slice_id,
+            event_ids=event_ids, quote=quote, agents=[feedback_changes.FIELDS[field].agent],
+            author=feedback_card_proposals.AUTHOR, details={"changes": [change], "model": "gpt-6-sol"}, conn=conn)
+        if slice_id is not None:
+            feedback_store.add_proposals(int(slice_id), 1, conn=conn)
+        conn.commit()
+    return action_id

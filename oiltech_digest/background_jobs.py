@@ -463,17 +463,6 @@ def _run_signal_scores(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
     return {"signal_scores": True, "applied": applied}
 
 
-def _run_feedback_review(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
-    """«Разбор ОС» недельного среза (#189) в местном контуре: как баллы «Карточки»."""
-    from oiltech_digest import feedback_review
-
-    repository.update_background_job_progress(job_id, 20)
-    result = feedback_review.process_payload(feedback_review.build_payload(payload))
-    applied = feedback_review.apply_result(result, job_id=job_id, job_payload=payload)
-    repository.update_background_job_progress(job_id, 95)
-    return {"feedback_review": True, "applied": applied}
-
-
 def _run_feedback_weekly(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
     """Недельное сведение в местном контуре: пакет, вызов модели и запись списка в одном процессе."""
     from oiltech_digest import feedback_weekly
@@ -521,7 +510,6 @@ _HANDLERS: dict[str, Callable[[dict[str, Any], int], dict[str, Any]]] = {
     "otbor": _run_otbor,
     "signal_summary": _run_signal_summary,
     "signal_scores": _run_signal_scores,
-    "feedback_review": _run_feedback_review,
     "feedback_mark": _run_feedback_mark,
     "feedback_weekly": _run_feedback_weekly,
     "rule_check": _run_rule_check,

@@ -30,7 +30,7 @@ from oiltech_digest.feed_window import MSK
 from oiltech_digest.feedback_journal_base import STATUS_RU, JournalNotFound, JournalRefused  # noqa: F401
 from oiltech_digest.feedback_journal_base import iso as _iso
 from oiltech_digest.feedback_journal_base import step as _step
-from oiltech_digest.feedback_review import REVIEW_AUTHOR
+from oiltech_digest.feedback_card_proposals import AUTHOR as REVIEW_AUTHOR
 
 logger = logging.getLogger(__name__)
 
@@ -386,7 +386,7 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
     применяет к карточке сразу записью журнала с именем администратора; убранное остаётся в журнале. Предложение
     правила: text: новая формулировка правила (отказ), reason: причина при «эффект не виден» (feedback_rules.decide).
     Правка участника: только «Принять» или «Отклонить» (participant_edits.decide)."""
-    from oiltech_digest import feedback_review
+    from oiltech_digest import feedback_card_proposals
 
     status = DECISIONS.get(decision)
     if status is None:
@@ -408,7 +408,7 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
         proposed = (proposal["details"] or {}).get("changes") or []
         final = proposed
         if status == MODIFIED:
-            final = feedback_review.admin_changes(proposal["signal_id"], proposed, changes or [])
+            final = feedback_card_proposals.admin_changes(proposal["signal_id"], proposed, changes or [])
         feedback_store.set_status(proposal["id"], status, conn=conn)
         feedback_store.create_action(DECISION, status, signal_id=proposal["signal_id"], parent_id=proposal["id"],
                                      details={"changes": final} if status == MODIFIED else {}, author=author,
