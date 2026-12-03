@@ -236,6 +236,8 @@ export type SignalFeedbackBlock = {
   proposed_attributes?: Record<string, string> | null;
   // ОС v2: что стало с правкой участника по этой отметке; нет правки (отметка ничего бы не поменяла): нет статуса.
   edit_status?: "pending" | "approved" | "dismissed" | "stale" | null;
+  // ОС v2: агенты, в чьих действующих правилах отметка стоит в основании (подписями); пусто: ни в одном.
+  in_rules?: string[];
   applied?: boolean;
 };
 

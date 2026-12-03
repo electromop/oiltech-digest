@@ -81,7 +81,7 @@ export function RuleSummary({ rule, ruleKind, replaced, proposed, basis }: {
   ruleKind?: string;
   replaced?: Array<JournalRule & { id: number }>;
   proposed?: JournalRule | null;
-  basis?: Pick<JournalEntry, "cards" | "marks" | "quotes" | "against">;
+  basis?: Pick<JournalEntry, "cards" | "marks" | "quotes" | "against" | "dropped_marks">;
 }) {
   const where = ruleWhere(rule);
   const removing = ruleKind === "remove";
@@ -90,6 +90,7 @@ export function RuleSummary({ rule, ruleKind, replaced, proposed, basis }: {
       <p className="metaText">
         {RULE_KINDS[ruleKind ?? "new"] ?? ruleKind} для агента {rule.agent_label}: {where}
         {basis?.cards ? ` · ${basisLine(basis.cards, basis.marks ?? 0)}` : ""}
+        {basis?.dropped_marks ? `; номеров отметок не из разметок этой ошибки отброшено: ${basis.dropped_marks}` : ""}
       </p>
       {removing ? <p className="metaText">Перестанет действовать:</p> : null}
       <p className="ruleText">{rule.text}</p>

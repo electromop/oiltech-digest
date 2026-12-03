@@ -204,7 +204,8 @@ def _write(slice_id: int, proposals: list[dict[str, Any]], *, model: str | None)
             proposal["rule"], rule_kind=proposal["kind"], replaces=proposal["replaces"],
             event_ids=proposal["marks"], quote=proposal["quote"], slice_id=slice_id, author=AUTHOR, conn=conn,
             details={"model": model, "prompt_version": PROMPT_VERSION, "signals": proposal["signals"],
-                     "against": proposal["against"], "quotes": proposal["quotes"], "carries": proposal["carries"]})
+                     "against": proposal["against"], "quotes": proposal["quotes"], "carries": proposal["carries"],
+                     "dropped_marks": proposal["dropped_marks"]})
             for proposal in proposals]
         conn.commit()
     return {"ids": ids, "carried": len(old)}

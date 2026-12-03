@@ -64,6 +64,12 @@ def agent_label(agent: str) -> str:
     return AGENTS[agent].label if agent in AGENTS else agent
 
 
+def agent_labels(agents: Iterable[str]) -> list[str]:
+    """Подписи агентов в порядке списка агентов, без повторов; незнакомый код не подписывается."""
+    wanted = set(agents)
+    return [spec.label for code, spec in AGENTS.items() if code in wanted]
+
+
 def step_label(agent: str, step: str) -> str:
     return AGENTS[agent].steps.get(step, step) if agent in AGENTS else step
 

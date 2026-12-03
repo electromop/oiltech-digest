@@ -18,6 +18,7 @@ from oiltech_digest import cli, feed_window
 from oiltech_digest.db import connection
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk
+from tests.expert_rules_support import approve, checked, proposal, rollback
 from tests.os_journal_support import business, card, cards, settings
 from tests.os_v2_support import applied_entry, mark, marks_contour  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
@@ -365,3 +366,25 @@ def test_admin_value_set_after_an_accepted_participant_edit_is_the_card_referenc
     rows = {row["signal_id"]: row["expected"] for row in rule_check_rows.card_rows(["region"], None, 100)}
 
     assert rows == {signal_id: {"region": "Ближний Восток"}}
+
+
+def test_participant_sees_under_the_mark_whether_an_acting_rule_took_it_into_account(issue, marks_contour):
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    signal_id = business(a["hi"])
+    saved = mark(colleague, signal_id, verdict="reject", reason="Рядовой этап работ без нового результата")
+
+    def under_mark() -> list[str]:
+        [block] = [one for one in cards(colleague)[signal_id]["feedback_blocks"] if one["id"] == saved["event_id"]]
+        return block["in_rules"]
+
+    assert under_mark() == []
+    action_id = proposal("otbor", "decision", "Рядовой этап работ без нового результата: не брать.",
+                         event_ids=(saved["event_id"],), quote="Рядовой этап работ")
+    # Предложение ещё не согласовано: отметка ни в одном действующем правиле.
+    assert under_mark() == []
+    checked(action_id, "otbor")
+    approve(admin, action_id)
+    assert under_mark() == ["«Отбор»"]
+    # Набор откатили: правило больше не действует, отметка в действующем правиле не учтена.
+    assert rollback(admin, action_id).status_code == 200
+    assert under_mark() == []

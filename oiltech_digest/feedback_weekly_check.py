@@ -4,7 +4,8 @@
 (уточнить: одно действующее правило этого агента, свести: два и больше, снять: одно, добавить: без номеров); агент, шаг,
 категория и тема поиска из списков (правило поиска только подсказками по теме); оно стоит на разметках не меньше
 порога разных карточек (у перевода термина порог свой) с ошибкой того же агента и шага, хотя бы одна разметка новая (с
-прошлого среза); номера отметок из этих разметок; у «снять»: номера отметок, которые правилу противоречат; цитата
+прошлого среза); номера отметок из этих разметок (номер не из них отбрасывается, их число в предложении; не осталось ни
+одного: кандидат отклонён); у «снять»: номера отметок, которые правилу противоречат; цитата
 дословно из текста отметок; текст не тот же, что у действующего правила или отклонённого смысла этого агента; у агента
 не станет больше LIMIT правил. Не прошедшее ложится в отклонённых кандидатов с причиной словами.
 """
@@ -96,7 +97,7 @@ def _proposal(one: dict[str, Any], item: dict[str, Any], current: dict[str, dict
         if not against or any(n not in allowed or n not in marks for n in against):
             raise expert_rules.RuleProblem("снять можно только с номерами отметок, которые правилу противоречат")
         signals = sorted({int(marks[n]["signal_id"]) for n in against})
-        cited = against
+        cited, dropped = against, 0
         errors = [error for error in same if set(error.get("event_ids") or []) & set(against)]
     else:
         against = []
@@ -107,8 +108,12 @@ def _proposal(one: dict[str, Any], item: dict[str, Any], current: dict[str, dict
             error["agent"] == rule["agent"] and error["step"] == rule["step"]
             for error in markups[n].get("errors") or [])})
         allowed = {int(e) for error in errors for e in error.get("event_ids") or []}
-        cited = sorted({int(n) for n in one.get("marks") or [] if isinstance(n, int)})
-        if not cited or any(n not in allowed for n in cited):
+        named = {int(n) for n in one.get("marks") or [] if isinstance(n, int)}
+        # Номер отметки не из разметок с этой ошибкой отбрасывается: один лишний номер не топит правило, которое
+        # стоит на остальных.
+        cited = sorted(named & allowed)
+        dropped = len(named) - len(cited)
+        if not cited:
             raise expert_rules.RuleProblem("номера отметок не из разметок с этой ошибкой")
     threshold = int(item.get("terms_threshold") or 1) if (rule["agent"], rule["step"]) == TERMS else int(
         item.get("threshold") or 3)
@@ -121,7 +126,7 @@ def _proposal(one: dict[str, Any], item: dict[str, Any], current: dict[str, dict
         raise expert_rules.RuleProblem("цитаты нет в тексте отметок")
     quotes = list(dict.fromkeys([quote, *(error.get("quote") for error in errors if error.get("quote"))]))[:_QUOTES]
     return {"rule": rule, "kind": kind, "replaces": replaces, "signals": signals, "marks": cited, "against": against,
-            "quote": quote, "quotes": quotes,
+            "dropped_marks": dropped, "quote": quote, "quotes": quotes,
             "carries": sorted({int(n) for n in one.get("carries") or [] if isinstance(n, int) and n in pending})}
 
 
