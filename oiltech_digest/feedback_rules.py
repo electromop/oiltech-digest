@@ -1,30 +1,34 @@
 """Правила эксперта в журнале ОС: предложение правила агенту, решение
 администратора, применение системой новой версией набора и откат.
 
-Предложение правила (rule_proposal) приходит из недельного списка (feedback_weekly: добавить, уточнить, свести, снять),
-от прежнего разбора ОС или из отклонённых смыслов («Вернуть в предложения»); до решения его меряет автопроверка
-(rule_check). У предложения только «Согласовать» и «Отклонить». Согласованное система сразу применяет: новая версия
-набора правил агента (expert_rules_store.apply_rule, у «снять»: remove_rules). «Отклонить» запоминает смысл навсегда
-(rejected_meanings_store): недельное сведение его больше не предлагает, пока его не вернут из «Истории». Не нажато:
-не применено, через неделю предложение снова идёт в сравнение. Согласование без готовой проверки, с пометкой «мало
-данных» или с перевесом «от эталона» требует отдельного подтверждения (confirm). Больше LIMIT действующих правил у
-агента согласовать нельзя. Откат делает действующей прежнюю версию набора. Прошлые решения агентов не пересчитываются
-ни при согласовании, ни при откате: новая версия действует для новых вызовов.
+Предложение правила (rule_proposal) приходит из недельного списка (feedback_weekly: добавить, уточнить, свести, снять)
+или из отклонённых смыслов («Вернуть в предложения»). Набор агента целиком (действующий и все предложения списка)
+один раз меряет проверка при сборке списка (rule_check, строка list_check); после неё модели не зовутся. У предложения
+только «Согласовать» и «Отклонить». Допуск по итогу проверки (rule_check_verdict.admission): «лучше» можно, «хуже»
+нельзя, «эффект не виден» с причиной словами, а при большом сдвиге потока сначала разметка расхождений. Согласованное
+система сразу применяет: новая версия набора правил агента (expert_rules_store.apply_rule, у «снять»: remove_rules).
+«Отклонить» запоминает смысл навсегда (rejected_meanings_store): недельное сведение его больше не предлагает, пока его
+не вернут из «Истории». Не нажато: не применено, через неделю предложение снова идёт в сравнение. Больше LIMIT
+действующих правил у агента согласовать нельзя. Откат делает действующей прежнюю версию набора. Прошлые решения агентов
+не пересчитываются ни при согласовании, ни при откате: новая версия действует для новых вызовов.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from oiltech_digest import expert_rules
+from oiltech_digest import expert_rules, rule_check_verdict
 from oiltech_digest.db import (connection, expert_rules_store, feedback_store, rejected_meanings_store,
                                rule_check_store)
 from oiltech_digest.db.expert_rules_store import RulesRefused
-from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DECISION, DISMISSED, MODIFIED, PENDING,
-                                              RULE_PROPOSAL, STALE, UNDO, UNDONE)
+from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DECISION, DISMISSED, LIST_CHECK,
+                                              MODIFIED, PENDING, RULE_PROPOSAL, SET_CHECK, STALE, UNDO, UNDONE,
+                                              WATCH_ALARM)
 
 RULE_KINDS = {"new": "новое правило", "refine": "уточнение правила", "merge": "сведение правил",
               "remove": "снятие правила"}
+# Строки журнала о правилах агентов: их собирает этот модуль (тревогу сторожа: agent_watch).
+JOURNAL_KINDS = (RULE_PROPOSAL, SET_CHECK, LIST_CHECK, WATCH_ALARM)
 # У предложения правила только два решения (ОС v2): без «Изменить».
 RULE_DECISIONS = {"approve": APPROVED, "dismiss": DISMISSED}
 WEEKLY_AUTHOR = "Недельное сведение"
@@ -66,37 +70,15 @@ def create_proposal(rule: dict[str, Any], *, rule_kind: str, replaces: list[int]
     return action_id
 
 
-# --- Отдельное подтверждение ---------------------------------------------------------------------
-
-
-def confirmation(check: dict[str, Any] | None) -> list[str]:
-    """Почему согласование требует отдельного подтверждения: проверки нет или не готова, «мало данных», перевес «от
-    эталона». У «Сути и перевода» числа нет («было / стало»): готовой проверки достаточно."""
-    if check is None:
-        return ["автопроверки ещё не было"]
-    if check["status"] != rule_check_store.DONE:
-        state = {"queued": "ещё идёт", "postponed": "отложена потолком расходов",
-                 "failed": "не выполнена"}.get(check["status"], check["status"])
-        return [f"автопроверка {state}"]
-    details = check.get("details") or {}
-    if details.get("little_data"):
-        return [f"мало данных: {int(check['row_count'])}"] + (
-            [f"от эталона {int(check['away'])}, к эталону {int(check['toward'])}"]
-            if int(check["away"]) > int(check["toward"]) else [])
-    if details.get("no_count"):
-        return []
-    return ([f"от эталона {int(check['away'])}, к эталону {int(check['toward'])}"]
-            if int(check["away"]) > int(check["toward"]) else [])
-
-
 # --- Решение администратора ----------------------------------------------------------------------
 
 
 def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int | None, text: str | None = None,
-           confirm: bool = False) -> dict[str, Any]:
+           reason: str | None = None) -> dict[str, Any]:
     """«Согласовать» или «Отклонить». Согласованное система сразу применяет: новая версия набора агента; отклонённое
-    запоминается отклонённым смыслом. Отказ (JournalRefused): решение не записано, предложение ждёт. text: не
-    принимается (формулировку правила администратор не меняет)."""
+    запоминается отклонённым смыслом. Согласовать можно по итогу проверки набора агента (approval); reason: причина
+    словами, если эффект не виден. Отказ (JournalRefused): решение не записано, предложение ждёт. text: не принимается
+    (формулировку правила администратор не меняет)."""
     from oiltech_digest.feedback_journal import STATUS_RU, JournalNotFound, JournalRefused
 
     status = RULE_DECISIONS.get(decision)
@@ -120,10 +102,10 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
                                          author=author, user_id=user_id, details={"meaning_id": meaning_id}, conn=conn)
             conn.commit()
             return {"status": DISMISSED, "meaning_id": meaning_id}
-        check = rule_check_store.latest([proposal["id"]]).get(int(proposal["id"]))
-        reasons = confirmation(check)
-        if reasons and not confirm:
-            raise JournalRefused("нужно отдельное подтверждение: " + "; ".join(reasons))
+        allowed = approval(rule_check_store.for_proposals([proposal["id"]]).get(int(proposal["id"])))
+        reason = " ".join(str(reason or "").split())
+        if not allowed["allowed"] or (allowed["needs_reason"] and not reason):
+            raise JournalRefused(allowed["hint"] or "согласовать сейчас нельзя")
         try:
             if details.get("rule_kind") == "remove":
                 applied = expert_rules_store.remove_rules(rule["agent"], details.get("replaces") or [],
@@ -138,7 +120,8 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
             raise JournalRefused(str(exc)) from exc
         feedback_store.create_action(
             DECISION, status, parent_id=proposal["id"], agents=proposal["agents"], author=author, user_id=user_id,
-            details={"confirmed": reasons} if reasons else {}, conn=conn)
+            details={"verdict": allowed["verdict"], **({"reason": reason} if allowed["needs_reason"] else {})},
+            conn=conn)
         feedback_store.create_action(APPLIED, APPLIED_STATUS, parent_id=proposal["id"], agents=proposal["agents"],
                                      author=author, user_id=user_id, details=applied, conn=conn)
         feedback_store.set_status(proposal["id"], APPLIED_STATUS, details={"applied_rule": rule}, conn=conn)
@@ -146,10 +129,44 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
     return {"status": APPLIED_STATUS, **applied}
 
 
+def approval(check: dict[str, Any] | None) -> dict[str, Any]:
+    """Допуск согласования по проверке набора агента, которая мерила предложение (порог сдвига потока: настройка)."""
+    return rule_check_verdict.admission(check, shift_pct=_shift_pct())
+
+
+def label_discrepancies(check_id: int, labels: list[dict[str, Any]], *, author: str | None) -> dict[str, Any]:
+    """Разметка расхождений выборки потока администратором («новое решение верно?»): ответы идут в тест как строки
+    эталона, итог пересчитывает код; модели не зовутся. Только у проверки списка, где разметка нужна (по прогонам
+    «эффект не виден», сдвиг потока больше порога), пока её предложения ждут решения."""
+    from oiltech_digest.feedback_journal import JournalNotFound, JournalRefused
+
+    check = rule_check_store.get(check_id)
+    if check is None or check["mode"] != rule_check_store.LIST:
+        raise JournalNotFound(f"проверки набора №{int(check_id)} нет")
+    action = feedback_store.get_action(int(check["action_id"])) if check["action_id"] else None
+    waiting = [one for one in ((action or {}).get("details") or {}).get("proposals") or []
+               if (found := feedback_store.get_action(int(one))) is not None and found["status"] == PENDING]
+    if not waiting:
+        raise JournalRefused("предложения этой проверки уже решены: размечать нечего")
+    shift = _shift_pct()
+    details = check["details"] or {}
+    if check["status"] != rule_check_store.DONE or (
+            not rule_check_verdict.labels_needed(check, shift_pct=shift) and not details.get("labels")):
+        raise JournalRefused("разметка нужна только при «эффект не виден» и сдвиге потока больше "
+                             f"{rule_check_verdict.percent(shift)}%")
+    shown = {one["key"] for one in (details.get("flow") or {}).get("discrepancies") or []}
+    alien = [str(one.get("key")) for one in labels if one.get("key") not in shown]
+    if alien:
+        raise JournalRefused(f"расхождения {', '.join(alien[:3])} в выборке потока этой проверки нет")
+    rule_check_store.label(int(check["id"]), {str(one["key"]): bool(one["correct"]) for one in labels},
+                           author=author)
+    return {"check_id": int(check["id"]),
+            **(rule_check_verdict.of_check(rule_check_store.get(int(check["id"]))) or {})}
+
+
 def return_meaning(meaning_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
-    """«Вернуть в предложения» из «Истории»: смысл больше не «не предлагать», предложение по нему заводится снова (ждёт
-    решения, автопроверка ставится сразу)."""
-    from oiltech_digest import rule_check
+    """«Вернуть в предложения» из «Истории»: смысл больше не «не предлагать», предложение по нему заводится снова и
+    ждёт решения; проверку набора оно получит в следующем недельном списке (модели здесь не зовутся)."""
     from oiltech_digest.feedback_journal import JournalNotFound, JournalRefused
 
     with connection.get_connection() as conn:
@@ -166,12 +183,6 @@ def return_meaning(meaning_id: int, *, author: str | None, user_id: int | None) 
             conn=conn)
         rejected_meanings_store.mark_returned(meaning["id"], proposal_id=action_id, author=author, conn=conn)
         conn.commit()
-    try:
-        rule_check.check_proposal(action_id)
-    except Exception:  # noqa: BLE001 - проверку возьмёт шаг планировщика
-        import logging
-
-        logging.getLogger(__name__).exception("rule_check_enqueue_failed action=%s", action_id)
     return {"proposal_id": action_id}
 
 
@@ -191,22 +202,34 @@ def rollback(proposal_id: int, *, author: str | None, user_id: int | None) -> di
     Откатить можно только действующую версию; прошлые решения агентов не пересчитываются."""
     from oiltech_digest.feedback_journal import STATUS_RU, JournalNotFound, JournalRefused
 
+    proposal = feedback_store.get_action(proposal_id)
+    if proposal is None or proposal["kind"] != RULE_PROPOSAL:
+        raise JournalNotFound(f"предложения правила №{int(proposal_id)} нет")
+    if proposal["status"] != APPLIED_STATUS:
+        raise JournalRefused(f"откатить можно только применённое правило: сейчас {STATUS_RU.get(proposal['status'])}")
+    applied = expert_rules_store.set_of_action(proposal["id"])
+    if applied is None:
+        raise JournalRefused("у предложения нет версии набора, откатывать нечего")
+    return rollback_set(int(applied["id"]), author=author, user_id=user_id)
+
+
+def rollback_set(set_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
+    """Откатить действующую версию набора (из предложения или из тревоги сторожа): действует прежняя; предложение,
+    которое её выпустило, «отменено» с шагом отката в пути."""
+    from oiltech_digest.feedback_journal import JournalRefused
+
     with connection.get_connection() as conn:
-        proposal = feedback_store.get_action(proposal_id, for_update=True, conn=conn)
-        if proposal is None or proposal["kind"] != RULE_PROPOSAL:
-            raise JournalNotFound(f"предложения правила №{int(proposal_id)} нет")
-        if proposal["status"] != APPLIED_STATUS:
-            raise JournalRefused(f"откатить можно только применённое правило: сейчас {STATUS_RU.get(proposal['status'])}")
-        applied = expert_rules_store.set_of_action(proposal["id"], conn=conn)
-        if applied is None:
-            raise JournalRefused("у предложения нет версии набора, откатывать нечего")
         try:
-            done = expert_rules_store.rollback(applied["id"], conn=conn)
+            done = expert_rules_store.rollback(set_id, conn=conn)
         except RulesRefused as exc:
             raise JournalRefused(str(exc)) from exc
-        feedback_store.set_status(proposal["id"], UNDONE, conn=conn)
-        feedback_store.create_action(UNDO, APPLIED_STATUS, parent_id=proposal["id"], agents=proposal["agents"],
-                                     author=author, user_id=user_id, details={"rollback": done}, conn=conn)
+        applied = conn.execute("SELECT action_id FROM expert_rule_sets WHERE id = %s", (int(set_id),)).fetchone()
+        proposal = feedback_store.get_action(int(applied[0]), for_update=True, conn=conn) if applied and applied[0] \
+            else None
+        if proposal is not None and proposal["kind"] == RULE_PROPOSAL and proposal["status"] == APPLIED_STATUS:
+            feedback_store.set_status(proposal["id"], UNDONE, conn=conn)
+            feedback_store.create_action(UNDO, APPLIED_STATUS, parent_id=proposal["id"], agents=proposal["agents"],
+                                         author=author, user_id=user_id, details={"rollback": done}, conn=conn)
         conn.commit()
     return {"status": UNDONE, **done}
 
@@ -214,9 +237,40 @@ def rollback(proposal_id: int, *, author: str | None, user_id: int | None) -> di
 # --- Строки журнала ------------------------------------------------------------------------------
 
 
+def journal_entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: list[dict[str, Any]],
+                  check: dict[str, Any] | None, is_admin: bool, base: dict[str, Any]) -> dict[str, Any]:
+    """Строка журнала о правилах агента: предложение, проверка набора списка, ежемесячная проверка набора или тревога
+    сторожа решений."""
+    if row["kind"] == RULE_PROPOSAL:
+        return entry(row, own_steps, basis, check, is_admin, base)
+    if row["kind"] == LIST_CHECK:
+        return list_check_entry(row, check, base)
+    if row["kind"] == WATCH_ALARM:
+        from oiltech_digest import agent_watch
+
+        return agent_watch.entry(row, is_admin, base)
+    return set_check_entry(row, check, base)
+
+
+def list_check_entry(row: dict[str, Any], check: dict[str, Any] | None, base: dict[str, Any]) -> dict[str, Any]:
+    """Проверка набора агента при сборке недельного списка: действующий набор против набора со всеми предложениями
+    агента; итог решает, какие решения по ним доступны."""
+    from oiltech_digest.feedback_journal import _step
+
+    details = row["details"] or {}
+    agent = details.get("agent") or ""
+    label = (f"Проверка набора правил агента {expert_rules.agent_label(agent)}: версия {details.get('version')} и "
+             "все предложения списка против неё")
+    return {**base, "rule": None, "check": check_view(check), "version": details.get("version"),
+            "set_agent": agent, "set_agent_label": expert_rules.agent_label(agent),
+            "proposals": [int(one) for one in details.get("proposals") or []],
+            "path": [_step(label, row["created_at"], None)]}
+
+
 def entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: list[dict[str, Any]],
           check: dict[str, Any] | None, is_admin: bool, base: dict[str, Any]) -> dict[str, Any]:
-    """Предложение правила: правило, на чём основано, что показала автопроверка, путь и решения."""
+    """Предложение правила: правило, на чём основано, путь и решения; допуск согласования по проверке набора агента,
+    которая его мерила (check)."""
     from oiltech_digest.feedback_journal import _iso, _step
 
     details = row["details"] or {}
@@ -229,7 +283,10 @@ def entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: list[dict
                      DISMISSED: "Отклонено: смысл запомнен, недельное сведение его больше не предложит"}.get(
                 step["status"], step["status"])
             if step_details.get("confirmed"):
+                # До проверки набора (история): согласование с отдельным подтверждением.
                 label += " с отдельным подтверждением (" + "; ".join(step_details["confirmed"]) + ")"
+            if step_details.get("reason"):
+                label += f" при «эффект не виден»: «{step_details['reason']}»"
             path.append(_step(label, step["created_at"], step["author"]))
         elif step["kind"] == APPLIED:
             removed = " без правила №" + ", №".join(map(str, step_details["removed"])) if step_details.get(
@@ -249,13 +306,11 @@ def entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: list[dict
     return {
         **base, "rule": describe(modified or rule), "proposed_rule": describe(rule) if modified else None,
         "rule_kind": details.get("rule_kind") or "new", "replaced": details.get("replaced") or [],
-        "check": check_view(check), "confirm_reasons": confirmation(check) if row["status"] == PENDING else [],
+        "approval": approval(check) if row["status"] == PENDING else None,
         "version": int(applied_set["version"]) if applied_set else None, "basis": basis, "path": path,
         "can_decide": is_admin and row["status"] == PENDING,
         "can_rollback": is_admin and applied_set is not None and bool(applied_set["current"]),
         "rollback": rollback_preview(applied_set) if is_admin else None,
-        "can_recheck": is_admin and row["status"] == PENDING and (check is None or check["status"] in (
-            rule_check_store.FAILED, rule_check_store.POSTPONED, rule_check_store.DONE)),
         "seed": details.get("seed"), "at": _iso(row["created_at"]),
         # Недельный список (ОС v2): на скольких карточках и отметках стоит, цитаты, противоречащие отметки у «снять»,
         # какое предложение прошлого списка продолжает.
@@ -283,17 +338,33 @@ def set_check_entry(row: dict[str, Any], check: dict[str, Any] | None, base: dic
 
 
 def check_view(check: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Проверка набора для экрана: статус, сдвиги эталона и итог по Макнемару (с разметкой расхождений), образцы,
+    выборка потока с примерами и что разметил администратор."""
     if check is None:
         return None
     details = check.get("details") or {}
+    verdict = rule_check_verdict.of_check(check) or {}
+    labels = details.get("labels") or {}
     return {"id": int(check["id"]), "status": check["status"], "mode": check["mode"], "rows": int(check["row_count"]),
+            "verdict": verdict.get("verdict"), "p": verdict.get("p"),
+            "verdict_label": rule_check_verdict.LABELS.get(verdict.get("verdict") or ""),
             "toward": int(check["toward"]), "away": int(check["away"]), "unchanged": int(check["unchanged"]),
-            "advice": check.get("advice"), "note": check.get("note"),
-            "advises_approval": check["status"] == rule_check_store.DONE and check.get("advice") == "согласовать",
-            "little_data": bool(details.get("little_data")), "no_count": bool(details.get("no_count")),
+            "note": check.get("note"), "no_count": bool(details.get("no_count")),
             "baseline": details.get("baseline"), "samples": details.get("samples") or [],
+            # Выборка потока: что поменяется и куда; примеры «было / стало»: первые расхождения.
+            "flow": {**details["flow"], "examples": (details["flow"].get("discrepancies") or [])[:5]}
+            if details.get("flow") else None,
+            "labels": {key: bool(one.get("correct")) for key, one in labels.items()},
+            "labels_needed": rule_check_verdict.labels_needed(check, shift_pct=_shift_pct())
+            if check["status"] == rule_check_store.DONE else 0,
             "search": details.get("search"), "finished_at": check["finished_at"].isoformat()
             if check.get("finished_at") else None}
+
+
+def _shift_pct() -> float:
+    from oiltech_digest import feedback_settings
+
+    return float(feedback_settings.current()["flow_shift_pct"])
 
 
 def _origin(row: dict[str, Any]) -> str:

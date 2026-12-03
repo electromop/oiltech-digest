@@ -19,8 +19,8 @@ from psycopg.rows import dict_row
 
 from oiltech_digest.db import connection
 from oiltech_digest.db.feedback_store import (_AUTHOR_SQL, _MARK_FIELDS, DONE, IMMEDIATE, JOURNAL_MARK_SQL,
-                                              MARK_AGENTS_SQL, PARTICIPANT_EDIT, PENDING, PROPOSAL, RULE_PROPOSAL,
-                                              UNDONE)
+                                              LIST_CHECK, MARK_AGENTS_SQL, PARTICIPANT_EDIT, PENDING, PROPOSAL,
+                                              RULE_PROPOSAL, UNDONE)
 from oiltech_digest.db.repository import _FEEDBACK_IS_BLOCK_SQL, _like_contains
 
 # Витрина карточки так, как её видят экраны: находка поиска без категории живёт на радаре (_radar_quality_sql).
@@ -152,7 +152,11 @@ def journal_actions(*, status: str | None, showcase: str | None, agent: str | No
                               else until, showcase=showcase, signal_id=signal_id, q=q, params=params,
                               signal_column="fa.signal_id")]
     if rules == "list" and since is not None:
-        clauses.append(f"(fa.status = '{PENDING}' OR (fa.created_at >= %(since)s AND fa.created_at < %(until)s))")
+        # Проверка набора видна, пока ждёт решения хоть одно её предложение (список мог собраться на прошлой неделе).
+        clauses.append(f"(fa.status = '{PENDING}' OR (fa.created_at >= %(since)s AND fa.created_at < %(until)s)"
+                       f" OR (fa.kind = '{LIST_CHECK}' AND EXISTS (SELECT 1 FROM feedback_actions p"
+                       f" WHERE p.kind = '{RULE_PROPOSAL}' AND p.status = '{PENDING}'"
+                       " AND fa.details->'proposals' @> jsonb_build_array(p.id))))")
         params.update(since=since, until=until)
     if rules == "history":
         clauses.append(f"(fa.kind <> '{RULE_PROPOSAL}' OR fa.status <> '{PENDING}')")

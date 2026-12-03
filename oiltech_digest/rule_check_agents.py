@@ -12,15 +12,26 @@ signal_card.card_values, signal_scores.score_values): мерится то, чт�
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from oiltech_digest import config, expert_rules
-from oiltech_digest.db import rule_check_rows
+from oiltech_digest.db import rule_check_flow, rule_check_rows
+from oiltech_digest.feed_window import OTBOR_ACCEPT
 from oiltech_digest.processing.openai_client import output_budget
 
 _CARD_TOKENS, _SCORES_TOKENS, _DEDUP_TOKENS = 1200, 900, 700
 # Текст ответа воркера (недоверенный ввод) в итоге проверки: не длиннее этого.
 TEXT_CHARS = 2000
+# Выборка потока: решения агента за столько последних дней; у «Сути и перевода» последних текстов «было / стало».
+FLOW_DAYS = 7
+SUMMARY_TEXTS = 20
+_CATEGORY_LABELS = {"business": "бизнес", "technology": "технология", "other": "другое"}
+_BAND_LABELS = {"strong": "сильный", "useful": "полезный", "watch": "наблюдать", "weak": "слабый"}
+
+
+def flow_since() -> datetime:
+    return datetime.now(timezone.utc) - timedelta(days=FLOW_DAYS)
 
 
 class CheckSetupError(ValueError):
@@ -34,6 +45,15 @@ class Adapter:
     def rows(self, steps: list[str], category: str | None, spec: dict[str, Any],
              settings: dict[str, Any]) -> list[dict[str, Any]]:
         raise NotImplementedError
+
+    def flow(self, steps: list[str], category: str | None, settings: dict[str, Any], *,
+             seed: int) -> list[dict[str, Any]]:
+        """Выборка потока: решения агента за последнюю неделю (ответ «без» в строке, прогон только «с»)."""
+        return []
+
+    def label(self, value: Any) -> str:
+        """Значение ответа словами: в итоге выборки потока («было / стало», куда сдвинулось)."""
+        return str(value)
 
     def shared(self, spec: dict[str, Any]) -> dict[str, Any]:
         return {}
@@ -78,6 +98,13 @@ class Otbor(Adapter):
         reasons = {value["code"]: value["label"] for value in (load_dictionaries().get("reject_reason") or {}).get(
             "values") or []}
         return rule_check_rows.otbor_rows(steps, category, int(settings["autocheck_rows"]), reasons=reasons)
+
+    def flow(self, steps, category, settings, *, seed):
+        return rule_check_flow.otbor(flow_since(), int(settings["flow_sample_size"]), seed=seed)
+
+    def label(self, value):
+        decision, _, category = str(value).partition(":")
+        return f"брать, {_CATEGORY_LABELS.get(category, category)}" if decision == OTBOR_ACCEPT else "не брать"
 
     def shared(self, spec):
         from oiltech_digest.otbor_pack_format import load_dictionaries
@@ -134,6 +161,9 @@ class Otbor(Adapter):
     def _decision(row: dict[str, Any], decision: Any, category: Any, reason: Any) -> Any:
         if row["kind"] == "category":
             return category
+        if row["kind"] == "flow":
+            # Решение потока: брать (с категорией) или не брать; причина отказа сдвигом не считается.
+            return f"{decision}:{category or 'other'}" if decision == OTBOR_ACCEPT else decision
         # Эталон называет причину отказа: сверяются решение и причина («решение и причина», как в экзамене #133).
         return f"{decision}:{reason}" if row.get("reason") else decision
 
@@ -143,6 +173,16 @@ class Card(Adapter):
 
     def rows(self, steps, category, spec, settings):
         return rule_check_rows.card_rows(steps, category, int(settings["autocheck_rows"]))
+
+    def flow(self, steps, category, settings, *, seed):
+        fields = [field for step in steps for field in rule_check_rows.CARD_STEP_FIELDS.get(step, ())]
+        return rule_check_flow.card(fields, category, flow_since(), int(settings["flow_sample_size"]), seed=seed)
+
+    def label(self, value):
+        from oiltech_digest import feedback_changes
+
+        return "; ".join(f"{feedback_changes.FIELDS[field].label}: {shown or 'не определено'}"
+                         for field, shown in (value or {}).items())
 
     def shared(self, spec):
         from oiltech_digest import signal_themes
@@ -191,13 +231,20 @@ class Card(Adapter):
         if publication is None:
             return None
         values, _problem = signal_card.card_values(answer, publication, self.dictionaries, self.themes)
-        return None if values is None else rule_check_rows.card_field_value(row["field"], values)
+        if values is None:
+            return None
+        if row.get("flow"):
+            # Решение потока: поля шагов предложений сразу (один вызов на карточку).
+            return {field: rule_check_rows.card_field_value(field, values) for field in row["fields"]}
+        return rule_check_rows.card_field_value(row["field"], values)
 
     def expected(self, row):
         return rule_check_rows.card_field_value(row["field"], row["expected"])
 
     def accepted(self, row):
         found = row.get("accepted")
+        if row.get("flow"):
+            return found
         return None if found is None else rule_check_rows.card_field_value(row["field"], found)
 
 
@@ -206,6 +253,12 @@ class Scores(Adapter):
 
     def rows(self, steps, category, spec, settings):
         return rule_check_rows.scores_rows(category, int(settings["autocheck_rows"]))
+
+    def flow(self, steps, category, settings, *, seed):
+        return rule_check_flow.scores(category, flow_since(), int(settings["flow_sample_size"]), seed=seed)
+
+    def label(self, value):
+        return _BAND_LABELS.get(str(value), str(value))
 
     def shared(self, spec):
         from oiltech_digest import signal_scores
@@ -264,6 +317,11 @@ class Summary(Adapter):
     def rows(self, steps, category, spec, settings):
         return rule_check_rows.summary_rows(steps, category, int(settings["summary_check_edits"]))
 
+    def flow(self, steps, category, settings, *, seed):
+        fields = list(dict.fromkeys(field for step in steps
+                                    for field in rule_check_rows.SUMMARY_STEP_FIELDS.get(step, ())))
+        return rule_check_flow.summary(fields, category, SUMMARY_TEXTS)
+
     def inputs(self, rows):
         """Вход тот же, что в задаче агента: у находки и материала signal_summary._item, у сигнала ленты его статья, как
         её видит обработка ленты (суть пересчитывается: прежней сути во входе нет)."""
@@ -297,6 +355,12 @@ class Dedup(Adapter):
 
     def rows(self, steps, category, spec, settings):
         return rule_check_rows.dedup_rows(int(settings["autocheck_rows"]))
+
+    def flow(self, steps, category, settings, *, seed):
+        return rule_check_flow.dedup(flow_since(), int(settings["flow_sample_size"]))
+
+    def label(self, value):
+        return "одно событие" if value is True else "разные события"
 
     def inputs(self, rows):
         from oiltech_digest.db import rule_check_store

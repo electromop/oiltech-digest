@@ -1541,6 +1541,13 @@ CREATE TABLE IF NOT EXISTS rejected_rule_meanings (
 );
 -- Итог недельного сведения у среза: кандидаты, отклонённые агентом ОС и кодом, с причиной; сколько разметок взято.
 ALTER TABLE feedback_slices ADD COLUMN IF NOT EXISTS details JSONB NOT NULL DEFAULT '{}'::jsonb;
+-- Сторож решений агента: день по Москве, когда он смотрел (раз в сутки), и что увидел по агентам (решений в окнах,
+-- доли, почему молчал). Тревоги: строки журнала ОС watch_alarm.
+CREATE TABLE IF NOT EXISTS agent_watch_runs (
+  day         DATE PRIMARY KEY,
+  details     JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
 -- =========================================================================
 -- Обмен с потребителем выпуска (#198, спека #197; формат: docs/exchange-format.md)

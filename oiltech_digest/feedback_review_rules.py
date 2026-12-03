@@ -244,8 +244,8 @@ def apply_result(rules: dict[str, Any], *, job_id: int | None, job_payload: dict
 
 
 def apply(answer: Any, item: dict[str, Any], *, slice_id: int | None, model: str | None) -> dict[str, Any]:
-    """Проверить предложенные правила кодом и записать прошедшие предложениями в журнал ОС; поставить их автопроверку.
-    item: вход вызова, каким он ушёл воркеру (отметки окна и действующие правила)."""
+    """Проверить предложенные правила кодом и записать прошедшие предложениями в журнал ОС; поставить проверку набора
+    каждого их агента. item: вход вызова, каким он ушёл воркеру (отметки окна и действующие правила)."""
     from oiltech_digest import rule_check
 
     proposals, problems = checked(answer, item)
@@ -257,11 +257,14 @@ def apply(answer: Any, item: dict[str, Any], *, slice_id: int | None, model: str
                 event_ids=proposal["marks"], quote=proposal["quote"], slice_id=slice_id,
                 author="Разбор ОС", details={"model": model, "prompt_version": PROMPT_VERSION}, conn=conn))
         conn.commit()
-    for action_id in written:
+    by_agent: dict[str, list[int]] = {}
+    for action_id, proposal in zip(written, proposals):
+        by_agent.setdefault(proposal["rule"]["agent"], []).append(action_id)
+    for agent, ids in by_agent.items():
         try:
-            rule_check.check_proposal(action_id)
-        except Exception:  # noqa: BLE001 - проверку возьмёт шаг планировщика
-            logger.exception("rule_check_enqueue_failed action=%s", action_id)
+            rule_check.check_list(agent, ids, slice_id=slice_id)
+        except Exception:  # noqa: BLE001 - один агент не держит проверку остальных
+            logger.exception("rule_check_enqueue_failed agent=%s", agent)
     return {"rule_proposals": len(written), "rule_errors": problems}
 
 

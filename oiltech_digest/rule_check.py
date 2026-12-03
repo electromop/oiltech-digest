@@ -1,18 +1,20 @@
-"""Автопроверка правил эксперта (#190, спека #187, ADR 0007): правило до согласования меряется на эталоне ОС.
+"""Автопроверка правил эксперта: набор правил агента меряется на эталоне ОС и на выборке потока.
 
-Новый вид задачи на внешнем воркере (rule_check, контракт 13, полоса пересчётов). Постановка (ядро): потолок расходов
-контура в месяц (при превышении проверка ждёт следующего месяца, администратор видит предупреждение), снимок строк
-эталона ОС агента и шага (rule_check_rows, до N последних). Пакет при выдаче: два набора правил агента («с правилом» и
-«без правила»: у проверки предложения: действующий набор с правилом и без; у ежемесячной проверки набора: весь набор и
-голая инструкция) и вход каждой строки. Ответ «без правила» берётся из принятых решений, если версия инструкции,
-справочников и набора правил, по которой решение принято, та же, что у прогона; иначе воркер считает оба прогона. У
-«Дедупа», «Сути и перевода» и поиска принятых ответов с версией нет, поэтому у них всегда оба прогона.
+Вид задачи на внешнем воркере (rule_check, полоса пересчётов). Проверка списка (list): один раз при сборке недельного
+списка, по набору агента целиком: действующий набор против набора со всеми предложениями агента (добавить ставит
+правило, уточнить и свести заменяют прежние, снять убирает); после неё модели не зовутся, остаются решения
+администратора. Ежемесячная проверка набора (set, первый срез месяца): весь действующий набор против голой инструкции.
 
-Счёт (ядро): у строки ответ без правила и с ним против эталона: к эталону (было неверно, стало верно), от эталона
-(наоборот), без изменений; совет «согласовать» по настройке (к эталону больше, чем от него); меньше порога строк: «мало
-данных: N». У «Сути и перевода» числа нет: «было / стало» рядом с текстом эксперта на последних правках. У поиска:
-повторный поиск по теме правила за N дней с подсказками и без против ТОП-списка темы (решение владельца 13.11).
-Расход: своей стадией в учёте расхода ИИ.
+Постановка (ядро): потолок расходов контура в месяц (при превышении проверка ждёт следующего месяца, администратор видит
+предупреждение; со следующего месяца шаг планировщика ставит её снова, пока предложения ждут решения), строки эталона
+ОС шагов предложений без карточек, на чьих отметках предложения стоят, и у проверки списка выборка потока: случайные
+решения агента за неделю (rule_check_agents). Пакет при выдаче: два набора правил («с» и «без») и вход строк. Ответ
+«без» у строки эталона берётся из принятых решений, если версия инструкции, справочников и набора та же, что у
+прогона, иначе воркер считает оба прогона; у выборки потока ответ «без» это записанное решение, прогон только «с».
+
+Счёт (ядро, rule_check_count): сдвиги к эталону и от него, итог по тесту Макнемара (rule_check_verdict); у «Сути и
+перевода» числа нет: «было / стало»; у поиска: повторный поиск по теме с подсказками и без против ТОП-списка темы.
+Выборка потока: сколько решений поменяется и куда. Расход: своей стадией в учёте расхода ИИ.
 """
 
 from __future__ import annotations
@@ -21,10 +23,10 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Callable
 
-from oiltech_digest import config, expert_rules, feedback_settings, rule_check_agents
+from oiltech_digest import config, expert_rules, feedback_settings, rule_check_agents, rule_check_count
 from oiltech_digest.db import connection, expert_rules_store, feedback_store, repository, rule_check_store
-from oiltech_digest.db.feedback_store import DONE, PENDING, RULE_PROPOSAL, SET_CHECK
-from oiltech_digest.db.rule_check_store import FAILED, POSTPONED, QUEUED, RULE, SET
+from oiltech_digest.db.feedback_store import DONE, LIST_CHECK, PENDING, RULE_PROPOSAL, SET_CHECK
+from oiltech_digest.db.rule_check_store import FAILED, LIST, POSTPONED, QUEUED, RULE, SET
 from oiltech_digest.processing.external_ai import InvalidJobPayload, LeaseLost
 from oiltech_digest.processing.pipeline import make_client
 
@@ -33,11 +35,6 @@ logger = logging.getLogger(__name__)
 KIND = "rule_check"
 STAGE = KIND
 AUTHOR = "Автопроверка"
-_SAMPLES = 20
-
-
-class CheckRefused(Exception):
-    """Проверку не поставить: причина словами (409)."""
 
 
 def _now() -> datetime:
@@ -47,33 +44,53 @@ def _now() -> datetime:
 # --- Постановка (ядро) ---------------------------------------------------------------------------
 
 
-def check_proposal(action_id: int, *, now: datetime | None = None) -> dict[str, Any]:
-    """Поставить автопроверку предложения правила (сразу после предложения, по шагу планировщика или кнопкой)."""
-    proposal = feedback_store.get_action(action_id)
-    if proposal is None or proposal["kind"] != RULE_PROPOSAL:
-        raise CheckRefused(f"предложения правила №{int(action_id)} нет")
-    details = proposal["details"] or {}
-    rule = details.get("rule") or {}
-    # «Снять правило» (ОС v2): набор «с предложением» это действующий без снимаемого правила.
-    return _enqueue(RULE, rule.get("agent"), int(proposal["id"]),
-                    {"rule": rule, "replaces": details.get("replaces") or [],
-                     **({"remove": True} if details.get("rule_kind") == "remove" else {})}, now=now)
+def check_list(agent: str, proposal_ids: list[int], *, slice_id: int | None,
+               now: datetime | None = None) -> dict[str, Any]:
+    """Проверка набора агента при сборке недельного списка: действующий набор против набора со всеми предложениями
+    агента. Строка журнала «Проверка набора» называет предложения: по ней решения по ним знают свой итог."""
+    proposals = _proposals(proposal_ids, agent)
+    current = expert_rules_store.current_set(agent)
+    action_id = feedback_store.create_action(
+        LIST_CHECK, PENDING, slice_id=slice_id, agents=[agent], author=AUTHOR,
+        details={"agent": agent, "proposals": [int(one["id"]) for one in proposals],
+                 "version": int(current["version"]) if current else 0})
+    return _enqueue(LIST, agent, action_id, _list_spec(proposals), now=now)
 
 
-def recheck(action_id: int) -> dict[str, Any]:
-    """Кнопка «проверить снова» у администратора: предложение ждёт решения, проверка не идёт."""
-    from oiltech_digest.feedback_journal import JournalNotFound, JournalRefused
+def requeue_list(action_id: int, *, now: datetime | None = None) -> dict[str, Any] | None:
+    """Проверка списка, отложенная потолком расходов, заново: по предложениям, которые ещё ждут решения; все решены:
+    проверять нечего."""
+    action = feedback_store.get_action(action_id)
+    details = (action or {}).get("details") or {}
+    agent = details.get("agent")
+    proposals = [one for one in _proposals(details.get("proposals") or [], agent) if one["status"] == PENDING]
+    if not proposals:
+        return None
+    return _enqueue(LIST, agent, int(action_id), _list_spec(proposals), now=now)
 
-    proposal = feedback_store.get_action(action_id)
-    if proposal is None or proposal["kind"] != RULE_PROPOSAL:
-        raise JournalNotFound(f"предложения правила №{int(action_id)} нет")
-    if proposal["status"] != PENDING:
-        raise JournalRefused("проверить можно только предложение, которое ждёт решения")
-    rule_check_store.settle_failed()
-    last = rule_check_store.latest([action_id]).get(int(action_id))
-    if last is not None and last["status"] == QUEUED:
-        raise JournalRefused("автопроверка этого предложения уже идёт")
-    return check_proposal(action_id)
+
+def _proposals(proposal_ids: list[int], agent: Any) -> list[dict[str, Any]]:
+    return [found for one in proposal_ids if (found := feedback_store.get_action(int(one))) is not None
+            and found["kind"] == RULE_PROPOSAL and ((found["details"] or {}).get("rule") or {}).get("agent") == agent]
+
+
+def _list_spec(proposals: list[dict[str, Any]]) -> dict[str, Any]:
+    """Что меряет проверка списка: правила предложений (вид и какие правила заменяют) и их основание."""
+    marks = [int(mark) for one in proposals
+             for mark in [*(one["event_ids"] or []), *((one["details"] or {}).get("against") or [])]]
+    cards = [int(card) for one in proposals for card in (one["details"] or {}).get("signals") or []]
+    return {"proposals": [{"id": int(one["id"]), "rule": (one["details"] or {}).get("rule") or {},
+                           "rule_kind": (one["details"] or {}).get("rule_kind") or "new",
+                           "replaces": (one["details"] or {}).get("replaces") or []} for one in proposals],
+            "basis": _basis(marks, cards)}
+
+
+def _basis(event_ids: list[int], signal_ids: list[int]) -> dict[str, list[int]]:
+    """Основание: отметки и карточки этих отметок. Строки эталона этих карточек в проверку не входят: иначе набор
+    проверялся бы на своих же ответах и получал «к эталону» даром."""
+    marks = feedback_store.marks_by_id(event_ids)
+    cards = {int(one) for one in signal_ids} | {int(mark["signal_id"]) for mark in marks.values()}
+    return {"event_ids": sorted({int(one) for one in event_ids}), "signal_ids": sorted(cards)}
 
 
 def check_set(agent: str, *, month: str, now: datetime | None = None) -> dict[str, Any] | None:
@@ -85,7 +102,9 @@ def check_set(agent: str, *, month: str, now: datetime | None = None) -> dict[st
     action_id = feedback_store.create_action(
         SET_CHECK, PENDING, agents=[agent], author=AUTHOR,
         details={"agent": agent, "version": int(current["version"]), "month": month})
-    return _enqueue(SET, agent, action_id, {"version": int(current["version"])}, now=now)
+    # Отметки, из которых выведены правила набора, в его проверку не входят.
+    basis = _basis([int(mark) for rule in current["rules"] for mark in rule.get("event_ids") or []], [])
+    return _enqueue(SET, agent, action_id, {"version": int(current["version"]), "basis": basis}, now=now)
 
 
 def _enqueue(mode: str, agent: Any, action_id: int, spec: dict[str, Any], *, now: datetime | None) -> dict[str, Any]:
@@ -102,24 +121,31 @@ def _enqueue(mode: str, agent: Any, action_id: int, spec: dict[str, Any], *, now
                 "следующего месяца")
         check_id = rule_check_store.create(action_id=action_id, mode=mode, agent=agent, status=POSTPONED, note=note)
         return {"check_id": check_id, "status": POSTPONED, "note": note}
+    rules = [proposal.get("rule") or {} for proposal in spec.get("proposals") or []] if mode == LIST else []
     if agent == "search":
-        # Повторный поиск: тема правила; у проверки набора: темы его правил, не больше настройки (поиск платный).
-        topics = ([(spec.get("rule") or {}).get("topic")] if mode == RULE
+        # Повторный поиск: темы правил списка; у проверки набора: темы его правил; не больше настройки (поиск платный).
+        topics = ([rule.get("topic") for rule in rules] if mode != SET
                   else _rule_topics(int(settings["search_check_topics"])))
-        spec = {**spec, "topics": [topic for topic in topics if topic], "days": int(settings["search_check_days"])}
-    rule = spec.get("rule") or {}
-    steps = [rule["step"]] if mode == RULE else list(expert_rules.AGENTS[agent].steps)
-    rows = rule_check_agents.adapter(agent).rows(steps, rule.get("category") if mode == RULE else None, spec, settings)
-    # У «Сути и перевода» числа нет («было / стало»): и у проверки правила, и у проверки набора.
-    details = {"spec": spec, "rows": rows, "little_data_rows": int(settings["little_data_rows"]),
-               "advice_rule": settings["autocheck_advice"], "no_count": agent == "summary"}
+        spec = {**spec, "topics": list(dict.fromkeys(topic for topic in topics if topic))[
+            :max(1, int(settings["search_check_topics"]))], "days": int(settings["search_check_days"])}
+    steps = (list(dict.fromkeys(rule["step"] for rule in rules if rule.get("step"))) if mode != SET
+             else list(expert_rules.AGENTS[agent].steps))
+    categories = {rule.get("category") for rule in rules}
+    category = next(iter(categories)) if len(categories) == 1 else None
+    basis = spec.get("basis") or {}
+    adapter = rule_check_agents.adapter(agent)
+    rows = [row for row in adapter.rows(steps, category, spec, settings) if not _in_basis(row, basis)]
+    if mode == LIST:
+        # Выборка потока: решения агента за неделю, ответ «без» записан в сигнале, модель зовётся только «с».
+        rows += adapter.flow(steps, category, settings, seed=action_id)
+    # У «Сути и перевода» числа нет («было / стало»).
+    details = {"spec": spec, "rows": rows, "no_count": agent == "summary"}
     check_id = rule_check_store.create(action_id=action_id, mode=mode, agent=agent, status=QUEUED, details=details)
     if not rows:
         # Сверять не с чем (у поиска: ТОП-список темы пуст): итог сразу, без оплаченных вызовов.
-        rule_check_store.finish(check_id, status=DONE, advice=_little(0),
-                                note="ТОП-список темы пуст" if agent == "search" else "строк эталона ОС нет",
-                                details={"little_data": True})
-        if mode == SET:
+        rule_check_store.finish(check_id, status=DONE,
+                                note="ТОП-список темы пуст" if agent == "search" else "строк эталона ОС нет")
+        if mode in (SET, LIST):
             _close_set_check(action_id)
         return {"check_id": check_id, "status": DONE, "rows": 0}
     from oiltech_digest import network_policy
@@ -135,6 +161,14 @@ def _enqueue(mode: str, agent: Any, action_id: int, spec: dict[str, Any], *, now
     return {"check_id": check_id, "status": QUEUED, "rows": len(rows), "job_id": int(job["id"])}
 
 
+def _in_basis(row: dict[str, Any], basis: dict[str, Any]) -> bool:
+    """Строка эталона стоит на основании предложений: её отметка или карточка (у «Дедупа»: любая карточка пары)."""
+    if row.get("event_id") is not None and int(row["event_id"]) in set(basis.get("event_ids") or []):
+        return True
+    cards = set(basis.get("signal_ids") or [])
+    return any(int(one) in cards for one in row.get("pair") or [row["signal_id"]])
+
+
 def _rule_topics(limit: int) -> list[str]:
     """Темы действующих правил поиска, начиная с последнего согласованного: проверке набора не больше limit тем."""
     found = expert_rules_store.current_set("search")
@@ -146,26 +180,27 @@ def _rule_topics(limit: int) -> list[str]:
 
 
 def blocks(mode: str, agent: str, spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Два набора правил агента: «с правилом» и «без правила». Проверка предложения: действующий набор без правил,
-    которые предложение уточняет или сводит, и с новым правилом (версия: следующая) против действующего. Проверка
-    набора: действующий против голой инструкции (версия 0)."""
+    """Два набора правил агента: «с» и «без». Проверка списка: действующий набор без правил, которые предложения
+    уточняют, сводят или снимают, и с правилами предложений (версия: следующая) против действующего. Проверка набора:
+    действующий против голой инструкции (версия 0)."""
     current = expert_rules_store.payload_block(agent)
     if mode == SET:
         return {"with": current, "without": expert_rules.block(agent, 0, [], priority=current["priority"])}
-    rule = spec.get("rule") or {}
-    replaced = {int(one) for one in spec.get("replaces") or []}
-    rules = [one for one in current["rules"] if int(one.get("id") or 0) not in replaced]
-    candidate = [] if spec.get("remove") else [{"id": 0, **{key: rule.get(key) for key in ("step", "category", "topic",
-                                                                                            "text")}}]
-    return {"with": expert_rules.block(agent, current["version"] + 1, [*rules, *candidate],
-                                       priority=current["priority"]),
+    proposals = spec.get("proposals") if mode == LIST else [{
+        "rule": spec.get("rule") or {}, "replaces": spec.get("replaces") or [],
+        "rule_kind": "remove" if spec.get("remove") else "new"}]
+    dropped = {int(one) for proposal in proposals or [] for one in proposal.get("replaces") or []}
+    rules = [one for one in current["rules"] if int(one.get("id") or 0) not in dropped]
+    added = [{"id": 0, **{key: (proposal.get("rule") or {}).get(key) for key in ("step", "category", "topic", "text")}}
+             for proposal in proposals or [] if proposal.get("rule_kind") != "remove"]
+    return {"with": expert_rules.block(agent, current["version"] + 1, [*rules, *added], priority=current["priority"]),
             "without": current}
 
 
 def _identity(mode: str, side: str, sets: dict[str, dict[str, Any]]) -> int | None:
     """Какой версии набора соответствует прогон: принятый ответ этой версии годится вместо прогона. Набор «с
-    предлагаемым правилом» ни одной принятой версии не соответствует."""
-    if mode == RULE and side == "with":
+    предложениями» ни одной принятой версии не соответствует."""
+    if mode in (RULE, LIST) and side == "with":
         return None
     return expert_rules.version(sets[side])
 
@@ -193,8 +228,9 @@ def build_payload(job_payload: dict[str, Any]) -> dict[str, Any]:
     for row in rows:
         if row["key"] not in found:
             continue
-        need = [side for side in ("with", "without")
-                if row.get("accepted") is None or row.get("accepted_version") != _identity(mode, side, sets)]
+        need = ["with"] if row.get("flow") else [
+            side for side in ("with", "without")
+            if row.get("accepted") is None or row.get("accepted_version") != _identity(mode, side, sets)]
         if need:
             items.append({"key": row["key"], "need": need, "input": found[row["key"]]})
     return {"kind": KIND, "check_id": int(check["id"]), "mode": mode, "agent": agent, "blocks": sets,
@@ -242,168 +278,42 @@ def _safe(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 
 def apply_result(result: dict[str, Any], *, job_id: int | None, job_payload: dict[str, Any]) -> dict[str, Any]:
-    """Сторона ядра: ответы прогонов против эталона: к эталону, от эталона, без изменений; совет; расход своей стадией.
-    Итог чужой проверки не пишется."""
+    """Сторона ядра: ответы прогонов против эталона (к эталону, от эталона, без изменений) и выборки потока (что
+    поменяется и куда); расход своей стадией. Итог чужой проверки не пишется."""
     check = rule_check_store.get(int(job_payload.get("check_id") or 0))
     if check is None or str(result.get("check_id")) != str(check["id"]):
         return {"error": "итог не этой проверки"}
     details = check["details"] or {}
     rows = details.get("rows") or []
+    answers = result.get("answers") or []
     versions = result.get("versions") if isinstance(result.get("versions"), dict) else {}
     _record_usage(job_id, check, result)
+    reference = [row for row in rows if not row.get("flow")]
     if check["agent"] == "search":
-        search = result.get("search") if isinstance(result.get("search"), dict) else {}
-        summary = _search_summary(check, rows, search)
+        summary = rule_check_count.search(reference, result.get("search") if isinstance(result.get("search"), dict)
+                                          else {})
     else:
-        summary = _count(check, rows, result.get("answers") or [], versions)
+        identity = {"with": None if check["mode"] in (RULE, LIST) else _int(versions.get("with")),
+                    "without": _int(versions.get("without"))}
+        summary = rule_check_count.reference(check, reference, answers, identity)
+    flow_rows = [row for row in rows if row.get("flow")]
+    if flow_rows:
+        summary["flow"] = rule_check_count.flow(check["agent"], flow_rows, answers,
+                                                no_count=bool(details.get("no_count")))
+    counts = ("rows", "toward", "away", "unchanged")
     rule_check_store.finish(int(check["id"]), status=DONE, row_count=summary["rows"], toward=summary["toward"],
-                            away=summary["away"], unchanged=summary["unchanged"], advice=summary["advice"],
-                            note=summary.get("note"), details={key: value for key, value in summary.items()
-                                                               if key not in ("rows", "toward", "away", "unchanged",
-                                                                              "advice", "note")})
-    if check["mode"] == SET and check["action_id"]:
+                            away=summary["away"], unchanged=summary["unchanged"], note=summary.get("note"),
+                            details={key: value for key, value in summary.items() if key not in (*counts, "note")})
+    if check["mode"] in (SET, LIST) and check["action_id"]:
         _close_set_check(int(check["action_id"]))
-    return {"check_id": int(check["id"]), **{key: summary[key] for key in ("rows", "toward", "away", "unchanged")}}
+    return {"check_id": int(check["id"]), **{key: summary[key] for key in counts}}
 
 
 def _close_set_check(action_id: int) -> None:
-    """Строка журнала ежемесячной проверки набора: «сделано», итог в её прогоне."""
+    """Строка журнала проверки набора: «сделано», итог в её прогоне."""
     with connection.get_connection() as conn:
         feedback_store.set_status(int(action_id), DONE, conn=conn)
         conn.commit()
-
-
-def _count(check: dict[str, Any], rows: list[dict[str, Any]], answers: list[dict[str, Any]],
-           versions: dict[str, Any]) -> dict[str, Any]:
-    details = check["details"] or {}
-    mode, agent = check["mode"], check["agent"]
-    by_key = {str(one.get("key")): one for one in answers if isinstance(one, dict)}
-    judge = rule_check_agents.adapter(agent)
-    judge.prepare(rows)
-    identity = {"with": None if mode == RULE else _int(versions.get("with")), "without": _int(versions.get("without"))}
-    toward = away = unchanged = errors = 0
-    samples, baseline = [], {"accepted": 0, "computed": 0}
-    for row in rows:
-        answer = by_key.get(row["key"]) or {}
-        values = {}
-        for side in ("with", "without"):
-            if side in answer:
-                given = answer[side]
-                values[side] = judge.value(row, given) if isinstance(given, dict) and not given.get("error") else None
-            elif row.get("accepted") is not None and identity[side] is not None \
-                    and row.get("accepted_version") == identity[side]:
-                values[side] = judge.accepted(row)
-            else:
-                values[side] = None
-        if "without" not in answer and values["without"] is not None:
-            baseline["accepted"] += 1
-        elif "without" in answer:
-            baseline["computed"] += 1
-        before, after = values["without"], values["with"]
-        if details.get("no_count"):
-            if before is not None or after is not None:
-                samples.append({"signal_id": row["signal_id"], "label": row.get("label"), "field": row.get("field"),
-                                "expert": row["expected"], "before": before, "after": after})
-            else:
-                errors += 1
-            continue
-        if before is None or after is None:
-            errors += 1
-            continue
-        expected = judge.expected(row)
-        good_before, good_after = before == expected, after == expected
-        direction = "toward" if good_after and not good_before else "away" if good_before and not good_after else None
-        if direction == "toward":
-            toward += 1
-        elif direction == "away":
-            away += 1
-        else:
-            unchanged += 1
-        if (direction or before != after) and len(samples) < _SAMPLES:
-            samples.append({"signal_id": row["signal_id"], "label": row.get("label"), "field": row.get("field"),
-                            "kind": row.get("kind"), "expected": expected, "before": before, "after": after,
-                            "direction": direction})
-    counted = toward + away + unchanged
-    if details.get("no_count"):
-        return {"rows": len(samples), "toward": 0, "away": 0, "unchanged": 0, "no_count": True, "samples": samples,
-                "advice": "числа нет: сравните «было / стало» с текстом эксперта", "errors": errors,
-                "baseline": baseline, "little_data": False}
-    little = counted < int(details.get("little_data_rows") or 30)
-    return {"rows": counted, "toward": toward, "away": away, "unchanged": unchanged, "samples": samples,
-            "errors": errors, "baseline": baseline, "little_data": little,
-            "advice": _advice(mode, toward, away, counted, little, str(details.get("advice_rule") or "more_toward"))}
-
-
-def _advice(mode: str, toward: int, away: int, counted: int, little: bool, rule: str) -> str:
-    if little:
-        return _little(counted)
-    if mode == SET:
-        return ("набор помогает: решений к эталону больше" if toward > away else
-                f"набор перестал помогать: от эталона {away}, к эталону {toward}")
-    good = toward > away if rule == "more_toward" else (away == 0 and toward > 0)
-    if good:
-        return "согласовать"
-    if toward == away == 0:
-        return "не согласовывать: правило не меняет решений"
-    return "не согласовывать: к эталону не больше, чем от него" if rule == "more_toward" else \
-        "не согласовывать: есть решения, сдвинутые от эталона"
-
-
-def _little(rows: int) -> str:
-    return f"мало данных: {int(rows)}"
-
-
-def _search_summary(check: dict[str, Any], rows: list[dict[str, Any]], search: dict[str, Any]) -> dict[str, Any]:
-    """Сверка повторного поиска с ТОП-списком темы: элемент ТОП найден, если ссылка совпала (ключ адреса) или
-    заголовок одного события (основы слов). Тема, у которой упал хоть один из двух поисков, в счёт не идёт: «не
-    найдено» там не ответ, а сбой."""
-    details = check["details"] or {}
-    by_topic = {topic: {side: (runs.get(side) if isinstance(runs.get(side), dict) else {})
-                        for side in ("with", "without")}
-                for topic, runs in search.items() if isinstance(runs, dict)}
-    failed = {topic for topic, runs in by_topic.items()
-              if any(one.get("error") or one.get("status") == "error" or not one for one in runs.values())}
-    toward = away = unchanged = errors = 0
-    samples = []
-    for row in rows:
-        if row.get("topic") in failed or row.get("topic") not in by_topic:
-            errors += 1
-            continue
-        hit = {side: _found(row, one.get("items") if isinstance(one.get("items"), list) else [])
-               for side, one in by_topic[row["topic"]].items()}
-        direction = ("toward" if hit["with"] and not hit["without"] else "away" if hit["without"] and not hit["with"]
-                     else None)
-        toward += direction == "toward"
-        away += direction == "away"
-        unchanged += direction is None
-        samples.append({"signal_id": row["signal_id"], "label": row.get("label"), "with": hit["with"],
-                        "without": hit["without"], "direction": direction})
-    counted = toward + away + unchanged
-    little = counted < int(details.get("little_data_rows") or 30)
-    note = "; ".join(f"{topic}: поиск не ответил ({str(one.get('error') or 'ошибка')[:200]})"
-                     for topic in sorted(failed) for one in by_topic[topic].values() if one.get("error") or not one)
-    return {"rows": counted, "toward": toward, "away": away, "unchanged": unchanged, "samples": samples[:_SAMPLES],
-            "errors": errors, "little_data": little,
-            "advice": _advice(check["mode"], toward, away, counted, little, str(details.get("advice_rule") or
-                                                                                "more_toward")),
-            "search": {f"{topic}: {side}": {"found": len(one.get("items") or []), "error": str(one.get("error") or "")[:200]
-                                            or None} for topic, runs in by_topic.items() for side, one in runs.items()},
-            "note": note or None}
-
-
-def _found(row: dict[str, Any], items: list[dict[str, Any]]) -> bool:
-    from oiltech_digest import word_forms
-    from oiltech_digest.ingestion.normalize import url_key
-
-    keys = {url_key(url) for url in row.get("urls") or [] if url}
-    stems = word_forms.title_stems(str(row.get("title") or row.get("label") or ""))
-    for item in items:
-        if item.get("url") and url_key(str(item["url"])) in keys:
-            return True
-        other = word_forms.title_stems(str(item.get("title") or ""))
-        if stems and other and len(stems & other) / max(1, min(len(stems), len(other))) >= 0.6:
-            return True
-    return False
 
 
 def _record_usage(job_id: int | None, check: dict[str, Any], result: dict[str, Any]) -> None:
@@ -454,17 +364,21 @@ def _int(value: Any) -> int | None:
 
 
 def scheduler_step(now: datetime, *, monthly: bool) -> dict[str, Any]:
-    """Каждый цикл: проверки, чья задача пропала, не выполнены; предложения правил без проверки (засеянное, отложенное
-    потолком в прошлом месяце) ставятся; monthly (первый срез месяца): проверка всего набора правил каждого агента."""
+    """Каждый цикл: проверки, чья задача пропала, не выполнены; проверки списков, отложенные потолком в прошлом
+    месяце, ставятся снова (пока их предложения ждут решения); monthly (первый срез месяца): проверка всего набора
+    правил каждого агента против голой инструкции. Предложения вне недельного списка шаг не проверяет."""
     rule_check_store.settle_failed()
     month = now.astimezone(_msk()).strftime("%Y-%m")
-    done: dict[str, Any] = {"proposals": [], "sets": []}
-    for action_id in rule_check_store.proposals_waiting_check(kind=RULE_PROPOSAL,
-                                                              retry_postponed=_under_ceiling(now)):
-        try:
-            done["proposals"].append(check_proposal(action_id, now=now))
-        except Exception:  # noqa: BLE001 - одна проверка не держит остальные
-            logger.exception("rule_check_enqueue_failed action=%s", action_id)
+    done: dict[str, Any] = {"lists": [], "sets": []}
+    if _under_ceiling(now):
+        for action_id in rule_check_store.lists_postponed():
+            try:
+                started = requeue_list(action_id, now=now)
+            except Exception:  # noqa: BLE001 - одна проверка не держит остальные
+                logger.exception("rule_check_requeue_failed action=%s", action_id)
+                continue
+            if started is not None:
+                done["lists"].append(started)
     settings = feedback_settings.current()
     if monthly and settings["set_check_monthly"] and not feedback_store.task_in_month(SET_CHECK, month):
         for agent in expert_rules.AGENTS:

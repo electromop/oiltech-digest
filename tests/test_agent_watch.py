@@ -1,0 +1,159 @@
+"""Сторож решений агента: раз в сутки, только код. Доли решений агента на действующей версии набора правил против 14
+дней до её выпуска; доля изменилась больше чем в 1,5 раза: строка «Тревога сторожа» во вкладке «Изменение правил
+агентов» с версией, долями до и после и «Откатить» (с подтверждением); по той же версии строка не повторяется; меньше
+20 решений в любом окне: сторож молчит."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from oiltech_digest import agent_watch
+from oiltech_digest.db import connection
+from oiltech_digest.feed_window import MSK
+from tests.digest_user_path_support import issue  # noqa: F401: фикстура
+from tests.expert_rules_support import agent_rules, approved
+from tests.os_journal_support import entry, journal
+
+RULE = "Рядовой контракт на сервис без новизны: не брать."
+
+
+def _morning(days: int = 0) -> datetime:
+    """09:00 по Москве через days дней: сторож смотрит раз в сутки с утра."""
+    today = datetime.now(MSK).replace(hour=9, minute=0, second=0, microsecond=0)
+    return today + timedelta(days=days)
+
+
+def _decisions(count: int, *, decision: str, category: str | None, version: int, days_ago: float) -> None:
+    """Решения «Отбора» одной задачи: решение, категория, версия набора правил и когда задача их записала."""
+    with connection.get_connection() as conn:
+        job = conn.execute("INSERT INTO background_jobs (kind, status, finished_at)"
+                           " VALUES ('otbor', 'ok', now() - %s * interval '1 day') RETURNING id",
+                           (days_ago,)).fetchone()[0]
+        conn.execute(
+            "INSERT INTO signals (signal_key, title, theme, origin, otbor_decision, signal_category, otbor_recipe)"
+            " SELECT 'watch-' || %s || '-' || n, 'Решение ' || n, 'Бурение', 'radar', %s, %s,"
+            "        jsonb_build_object('job_id', %s::bigint, 'expert_rules_version', %s::int)"
+            " FROM generate_series(1, %s) n", (job, decision, category, job, version, count))
+        conn.commit()
+
+
+def _alarms(person) -> list[dict]:
+    return [row for row in journal(person, tab="rules", week="all") if row["kind"] == "watch_alarm"]
+
+
+def test_a_shift_of_the_otbor_share_after_a_new_rule_version_raises_one_alarm_with_a_rollback(issue):
+    admin, colleague = issue["admin"], issue["colleague"]
+    version = approved("otbor", "decision", RULE)
+    # 14 дней до версии: технологий принято 10 из 40 (25%); на версии: 2 из 40 (5%). Бизнес без изменений.
+    _decisions(10, decision="accept", category="technology", version=0, days_ago=3)
+    _decisions(10, decision="accept", category="business", version=0, days_ago=3)
+    _decisions(20, decision="reject", category=None, version=0, days_ago=3)
+    _decisions(2, decision="accept", category="technology", version=version, days_ago=0)
+    _decisions(10, decision="accept", category="business", version=version, days_ago=0)
+    _decisions(28, decision="reject", category=None, version=version, days_ago=0)
+
+    agent_watch.scheduler_step(_morning())
+
+    [alarm] = _alarms(admin)
+    assert (alarm["set_agent"], alarm["version"], alarm["status"]) == ("otbor", version, "pending")
+    assert [(one["label"], one["before"], one["after"]) for one in alarm["shifts"]] == [
+        ("принято «технология»", 25.0, 5.0)]
+    assert (alarm["windows"]["before"], alarm["windows"]["after"]) == (40, 40)
+    assert alarm["can_rollback"] is True and alarm["rollback"]["to_version"] == 0
+
+    # Тот же день: сторож уже смотрел; на следующий день сдвиг тот же, но по той же версии строка не повторяется.
+    agent_watch.scheduler_step(_morning())
+    agent_watch.scheduler_step(_morning(1))
+    assert len(_alarms(admin)) == 1
+
+    # Откат опасен (правила версии перестанут действовать): только администратору и только с подтверждением.
+    path = f"/api/feedback-journal/alarms/{alarm['id']}/rollback"
+    assert colleague.post(path, json={"confirm": True}).status_code == 403
+    assert admin.post(path, json={"confirm": False}).status_code == 409
+    done = admin.post(path, json={"confirm": True})
+    assert done.status_code == 200, done.text
+    assert (done.json()["from_version"], done.json()["to_version"]) == (version, 0)
+    assert agent_rules(admin, "otbor")["version"] == 0
+    rolled = entry(admin, f"action:{alarm['id']}")
+    assert (rolled["status"], rolled["can_rollback"]) == ("done", False)
+
+
+def _scored(count: int, band: str, *, version: int, days_ago: float, theme: str = "Бурение",
+            event_type: str = "contract") -> None:
+    """Карточки с баллами: ступень, тема и тип события, версия набора у «Карточки» и баллов, когда заполнены."""
+    with connection.get_connection() as conn:
+        conn.execute(
+            "INSERT INTO signals (signal_key, title, theme, event_type, score_band, card_recipe, scores_recipe)"
+            " SELECT 'scored-' || md5(random()::text) || n, 'Карточка ' || n, %(theme)s, %(type)s, %(band)s, r, r"
+            " FROM generate_series(1, %(count)s) n, LATERAL (SELECT jsonb_build_object('expert_rules_version',"
+            "      %(version)s::int, 'filled_at', to_char(now() - %(days)s * interval '1 day',"
+            "      'YYYY-MM-DD\"T\"HH24:MI:SSOF')) AS r) recipe",
+            {"theme": theme, "type": event_type, "band": band, "count": count, "version": version,
+             "days": days_ago})
+        conn.commit()
+
+
+def _run(kind: str, result: dict, *, stage: str, version: int, days_ago: float) -> None:
+    """Прогон судьи «Дедупа» или поиска радара: итог задачи и запись расхода с версией набора."""
+    from psycopg.types.json import Json
+
+    with connection.get_connection() as conn:
+        job = conn.execute("INSERT INTO background_jobs (kind, status, result_json, finished_at)"
+                           " VALUES (%s, 'ok', %s, now() - %s * interval '1 day') RETURNING id",
+                           (kind, Json(result), days_ago)).fetchone()[0]
+        conn.execute("INSERT INTO ai_processing_runs (job_id, stage, provider, cost_usd, status, recipe)"
+                     " VALUES (%s, %s, 'openai', 0.01, 'ok', %s)",
+                     (job, stage, Json({"expert_rules_version": version})))
+        conn.commit()
+
+
+def test_scores_card_dedup_and_search_shifts_raise_their_alarms(issue):
+    admin = issue["admin"]
+    versions = {agent: approved(agent, step, text, topic=topic) for agent, step, text, topic in (
+        ("scores", "criteria", "Контракт на сотни скважин: сильный сигнал.", None),
+        ("card", "theme", "Обзор рынка одной технологии: тема рынка.", None),
+        ("dedup", "same_event", "Пересказы одного контракта: одно событие.", None),
+        ("search", "topics", "бурение на обсадной колонне", "Бурение"))}
+    # Баллы и «Карточка»: до версии полезные, бурение, контракты; на версии сильные, рынок, обзоры.
+    _scored(30, "useful", version=0, days_ago=2)
+    _scored(30, "strong", version=versions["scores"], days_ago=0, theme="Рынок", event_type="market_review")
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE signals SET card_recipe = jsonb_set(card_recipe, '{expert_rules_version}', %s)"
+                     " WHERE theme = 'Рынок'", (str(versions["card"]),))
+        conn.commit()
+    # «Дедуп»: до версии «одно событие» у 2 пар из 20, на версии у 12 из 20 (судья перепечаток).
+    pairs = lambda same: [{"a_id": n, "b_id": n + 100, "same_event": n < same} for n in range(20)]  # noqa: E731
+    _run("reprint_review", {"verdicts": pairs(2)}, stage="reprint_review", version=0, days_ago=2)
+    _run("reprint_review", {"verdicts": pairs(12)}, stage="reprint_review", version=versions["dedup"], days_ago=0)
+    # Поиск: до версии 10 новых находок на тему за прогон, на версии 5.
+    topics = lambda each, count: [{"topic": f"Тема {n}", "signal_ids": list(range(each))}  # noqa: E731
+                                  for n in range(count)]
+    _run("signal_discovery", {"topics": topics(10, 2)}, stage="radar_research", version=0, days_ago=2)
+    _run("signal_discovery", {"topics": topics(5, 4)}, stage="radar_research", version=versions["search"], days_ago=0)
+
+    seen = agent_watch.scheduler_step(_morning())
+
+    alarms = {row["set_agent"]: row for row in _alarms(admin)}
+    assert sorted(alarms) == ["card", "dedup", "scores", "search"], seen
+    assert {(one["label"], one["before"], one["after"]) for one in alarms["scores"]["shifts"]} == {
+        ("ступень «полезный»", 100.0, 0.0), ("ступень «сильный»", 0.0, 100.0)}
+    assert {one["label"] for one in alarms["card"]["shifts"]} == {
+        "тема «Бурение»", "тема «Рынок»", "тип события «contract»", "тип события «market_review»"}
+    assert [(one["before"], one["after"]) for one in alarms["dedup"]["shifts"]] == [(10.0, 60.0)]
+    assert [(one["label"], one["before"], one["after"]) for one in alarms["search"]["shifts"]] == [
+        ("новых находок на тему за прогон", 10.0, 5.0)]
+
+
+def test_the_watch_is_silent_with_fewer_than_twenty_decisions_in_a_window(issue):
+    admin = issue["admin"]
+    version = approved("otbor", "decision", RULE)
+    _decisions(10, decision="accept", category="technology", version=0, days_ago=3)
+    _decisions(30, decision="reject", category=None, version=0, days_ago=3)
+    # На версии пока 15 решений: технологий 1 из 15, но решений мало для вывода.
+    _decisions(1, decision="accept", category="technology", version=version, days_ago=0)
+    _decisions(14, decision="reject", category=None, version=version, days_ago=0)
+
+    seen = agent_watch.scheduler_step(_morning())
+
+    assert _alarms(admin) == []
+    assert seen["agents"]["otbor"]["quiet"] == f"решений на версии {version}: 15, нужно не меньше 20"

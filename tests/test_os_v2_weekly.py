@@ -70,6 +70,13 @@ def _overview(person) -> dict:
     return response.json()
 
 
+def _checks() -> int:
+    """Проверок наборов и их задач всего: решения администратора их не прибавляют."""
+    with connection.get_connection() as conn:
+        return int(conn.execute("SELECT (SELECT count(*) FROM rule_checks)"
+                                " + (SELECT count(*) FROM background_jobs WHERE kind = 'rule_check')").fetchone()[0])
+
+
 def _stages() -> dict[str, int]:
     with connection.get_connection() as conn:
         rows = conn.execute("SELECT stage, count(*) FROM ai_processing_runs GROUP BY stage").fetchall()
@@ -120,9 +127,31 @@ def test_weekly_list_keeps_rules_on_three_cards_with_a_new_markup_and_rejects_th
     assert f"Отметка №{events[hi]} (участник" in call["input"] and "новая" in call["input"]
     assert call["reasoning"] == "medium" and call["model"] == "gpt-6-sol"
     assert _stages()["feedback_weekly"] == 1
-    # Каждое предложение списка сразу получает автопроверку.
+    # Каждый агент списка получает одну проверку своего набора (здесь «Отбор» и «Суть и перевод»).
     with connection.get_connection() as conn:
         assert conn.execute("SELECT count(*) FROM rule_checks").fetchone()[0] == 2
+
+
+def test_the_list_is_checked_once_per_agent_over_its_whole_set_and_not_per_proposal(
+        issue, marks_contour, monkeypatch):
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    today_settings(admin)
+    cards = [business(a["hi"]), business(a["mid"]), business(a["low"])]
+    events = _marked_up(colleague, monkeypatch, {one: ("otbor", "decision") for one in cards})
+    marks = [events[one] for one in cards]
+
+    _week(monkeypatch, Models(weekly={"proposals": [
+        proposal("otbor", "decision", RULE, cards, marks, ROUTINE),
+        proposal("otbor", "decision", "Подборки новостей не брать.", cards, marks, ROUTINE)], "rejected": []}))
+
+    pending = _pending(admin)
+    rows = journal(admin, tab="rules", week="all")
+    [check] = [row for row in rows if row["kind"] == "list_check"]
+    assert (check["set_agent"], check["set_agent_label"]) == ("otbor", "«Отбор»")
+    assert sorted(check["proposals"]) == sorted(one["id"] for one in pending.values())
+    assert check["check"]["status"] == "done"
+    with connection.get_connection() as conn:
+        assert conn.execute("SELECT count(*) FROM rule_checks").fetchone()[0] == 1
 
 
 def test_new_list_replaces_the_previous_dismissed_meaning_is_never_proposed_again_and_can_be_returned(
@@ -168,9 +197,13 @@ def test_new_list_replaces_the_previous_dismissed_meaning_is_never_proposed_agai
     assert (meaning["rule"]["text"], meaning["can_return"], week["decisions"]["dismissed"]) == (
         "Подборки новостей не брать.", True, 1)
     assert colleague.post(f"/api/feedback-journal/meanings/{meaning['id']}/return").status_code == 403
+    checks_before = _checks()
     returned = admin.post(f"/api/feedback-journal/meanings/{meaning['id']}/return")
     assert returned.status_code == 200, returned.text
     assert "Подборки новостей не брать." in _pending(admin)
+    # После сборки списка модели не зовутся: возвращённое ждёт проверки набора в следующем недельном списке.
+    assert _checks() == checks_before
+    assert _pending(admin)["Подборки новостей не брать."]["approval"]["allowed"] is False
     again = admin.post(f"/api/feedback-journal/meanings/{meaning['id']}/return")
     assert again.status_code == 409
 
@@ -212,7 +245,7 @@ def test_remove_needs_contradicting_marks_and_its_approval_drops_the_rule_from_a
     assert admin.post(f"/api/feedback-journal/meanings/{returned[0]['id']}/return").status_code == 200
     [removal] = _pending(admin).values()
     checked(removal["id"], "otbor")
-    approve(admin, removal["id"], confirm=True)
+    approve(admin, removal["id"])
     after = agent_rules(admin, "otbor")
     assert (after["version"], after["rules"]) == (2, [])
 

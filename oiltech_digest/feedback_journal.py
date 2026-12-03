@@ -23,8 +23,8 @@ from oiltech_digest.db import (connection, feedback_journal_store, feedback_stor
                                rule_check_store)
 from oiltech_digest.db.feedback_marks_store import PART_LABELS
 from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DECISION, DISMISSED, DONE, IMMEDIATE,
-                                              MODIFIED, PARTICIPANT_EDIT, PENDING, PROPOSAL, RULE_PROPOSAL, SAMPLE_TASK,
-                                              SET_CHECK, STALE, UNDONE)
+                                              LIST_CHECK, MODIFIED, PARTICIPANT_EDIT, PENDING, PROPOSAL, RULE_PROPOSAL,
+                                              SAMPLE_TASK, SET_CHECK, STALE, UNDONE, WATCH_ALARM)
 from oiltech_digest.feed_window import MSK
 from oiltech_digest.feedback_review import REVIEW_AUTHOR
 
@@ -83,7 +83,8 @@ def _agent_of(field: str) -> str | None:
 TABS = ("applied", "proposed", "consumer", "rules", "history")
 # Вкладка → виды строк прежнего журнала: недельный список правил и проверки наборов; решённые предложения правил,
 # отметки без действия, предложения по карточке и задачи выборки.
-_TAB_KINDS = {"rules": (RULE_PROPOSAL, SET_CHECK), "history": (RULE_PROPOSAL, PROPOSAL, SAMPLE_TASK)}
+_TAB_KINDS = {"rules": (RULE_PROPOSAL, SET_CHECK, LIST_CHECK, WATCH_ALARM),
+              "history": (RULE_PROPOSAL, PROPOSAL, SAMPLE_TASK, WATCH_ALARM)}
 RULE_KIND_FILTER = ("new", "refine", "merge", "remove")
 
 
@@ -150,7 +151,9 @@ def entries(*, is_admin: bool, tab: str | None = None, status: str | None = None
     basis = feedback_store.marks_by_id([one for row in action_rows for one in row["event_ids"]])
     reaction_basis = feedback_review_reactions.basis([one for row in action_rows
                                                       for one in (row["details"] or {}).get("reaction_ids") or []])
-    checks = rule_check_store.latest([row["id"] for row in action_rows if row["kind"] in (RULE_PROPOSAL, SET_CHECK)])
+    checks = rule_check_store.latest([row["id"] for row in action_rows if row["kind"] in (SET_CHECK, LIST_CHECK)])
+    # У предложения правила: проверка набора его агента, которая его мерила (допуск к согласованию).
+    checks |= rule_check_store.for_proposals([row["id"] for row in action_rows if row["kind"] == RULE_PROPOSAL])
     built = [(_mark_entry(row, steps, proposals, (history_end, slice_end), is_admin) if kind_ == "mark"
               else _action_entry(row, steps, basis, is_admin, checks, reaction_basis)) for kind_, row in rows]
     return {**found, "entries": [_shaped(one) for one in built]}
@@ -282,11 +285,10 @@ def _action_entry(row: dict[str, Any], steps: dict[int, list[dict[str, Any]]], b
         "status": row["status"], "quote": row["quote"], "event_ids": [int(one) for one in row["event_ids"] or []],
     }
     own_steps = steps.get(row["id"], [])
-    if row["kind"] == RULE_PROPOSAL:
-        return feedback_rules.entry(row, own_steps, [_basis(basis[one]) for one in entry["event_ids"] if one in basis],
-                                    (checks or {}).get(int(row["id"])), is_admin, entry)
-    if row["kind"] == SET_CHECK:
-        return feedback_rules.set_check_entry(row, (checks or {}).get(int(row["id"])), entry)
+    if row["kind"] in feedback_rules.JOURNAL_KINDS:
+        return feedback_rules.journal_entry(row, own_steps, [_basis(basis[one]) for one in entry["event_ids"]
+                                                             if one in basis], (checks or {}).get(int(row["id"])),
+                                            is_admin, entry)
     if row["kind"] == IMMEDIATE:
         system = [feedback_describe.describe(change) for change in details.get("changes") or []]
         path = [_step("Сразу: " + "; ".join(system), row["created_at"], row["author"])]
@@ -380,11 +382,11 @@ def _decidable(proposal: dict[str, Any], steps: list[dict[str, Any]]) -> bool:
 
 def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int | None,
            changes: list[dict[str, Any]] | None = None, text: str | None = None,
-           confirm: bool = False) -> dict[str, Any]:
+           reason: str | None = None) -> dict[str, Any]:
     """«Согласовать», «изменить» (новая формулировка тех же полей) или «убрать». Согласованное и изменённое система
     применяет к карточке сразу записью журнала с именем администратора; убранное остаётся в журнале. Предложение
-    правила (#190): text: новая формулировка правила, confirm: отдельное подтверждение (feedback_rules.decide). Правка
-    участника (ОС v2): только «Принять» или «Отклонить» (participant_edits.decide)."""
+    правила (#190): text: новая формулировка правила (отказ), reason: причина при «эффект не виден»
+    (feedback_rules.decide). Правка участника (ОС v2): только «Принять» или «Отклонить» (participant_edits.decide)."""
     from oiltech_digest import feedback_review
 
     status = DECISIONS.get(decision)
@@ -393,7 +395,7 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
     found = feedback_store.get_action(proposal_id)
     if found is not None and found["kind"] == RULE_PROPOSAL:
         return feedback_rules.decide(proposal_id, decision, author=author, user_id=user_id, text=text,
-                                     confirm=confirm)
+                                     reason=reason)
     if found is not None and found["kind"] == PARTICIPANT_EDIT:
         from oiltech_digest import participant_edits
 

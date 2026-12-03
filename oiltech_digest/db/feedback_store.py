@@ -27,12 +27,15 @@ IMMEDIATE, PROPOSAL, DECISION, APPLIED, UNDO, SAMPLE_TASK = (
     "immediate", "signal_proposal", "decision", "applied", "undo", "sample_task")
 # Правила эксперта (#190): предложение правила агенту и итог ежемесячной проверки всего набора правил агента.
 RULE_PROPOSAL, SET_CHECK = "rule_proposal", "set_check"
+# Недельный список правил: проверка набора агента целиком при сборке списка (действующий набор и все предложения
+# агента) и тревога сторожа решений агента (доля решений на действующей версии набора сдвинулась против прежней).
+LIST_CHECK, WATCH_ALARM = "list_check", "watch_alarm"
 # Правка участника (ОС v2): что отметка участника поменяла бы в карточке; ждёт решения администратора. Живёт в своей
 # вкладке «Предложено пользователями», в прежний общий вид журнала не идёт.
 PARTICIPANT_EDIT = "participant_edit"
 # Строки журнала верхнего уровня: отметки (из журнала отметок), предложения, задачи выборки и явные действия
 # администратора без отметки («Вернуть» в «Отклонённых»); «сразу» по отметке идёт в её строке.
-TOP_KINDS = (PROPOSAL, SAMPLE_TASK, IMMEDIATE, RULE_PROPOSAL, SET_CHECK)
+TOP_KINDS = (PROPOSAL, SAMPLE_TASK, IMMEDIATE, RULE_PROPOSAL, SET_CHECK, LIST_CHECK, WATCH_ALARM)
 # Статусы.
 DONE, PENDING, APPROVED, MODIFIED, DISMISSED, APPLIED_STATUS, UNDONE, STALE = (
     "done", "pending", "approved", "modified", "dismissed", "applied", "undone", "stale")
