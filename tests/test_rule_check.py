@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from oiltech_digest import feedback_review, feedback_slice, otbor, rule_check, signal_research
+from oiltech_digest import feedback_markup, feedback_review, feedback_slice, otbor, rule_check, signal_research
 from oiltech_digest.db import connection
 from oiltech_digest.feed_window import MSK
 from tests.expert_rules_support import RecordingModel, approved, proposal
@@ -123,6 +123,38 @@ def test_summary_check_shows_before_and_after_next_to_the_expert_text_without_a_
     assert check["verdict"] == "unseen"
     assert sorted((one["expert"], one["before"], one["after"]) for one in check["samples"]) == sorted(
         (expert[title], f"Было: {title}", f"Стало: {title}") for title in titles)
+
+
+def test_summary_check_shows_a_remark_from_the_admin_recommendations_next_to_before_and_after(user, admin, contour,
+                                                                                           monkeypatch):
+    titles = {"Northwell drills lateral sections": "Northwell drilled 12 lateral sections in Oman in 2026.",
+              "AlphaServ launches digital twin": "AlphaServ launched a digital twin for drilling in October 2026."}
+    ids = {title: article(title, text, language="en") for title, text in titles.items()}
+    decide(monkeypatch, {title: answer() for title in titles})
+    expert = "Оператор получил цифровой двойник бурения от Сервис-Альфа."
+    mark(admin, signal_of(ids["AlphaServ launches digital twin"]), verdict="approved", corrected_thesis=expert)
+    lateral = signal_of(ids["Northwell drills lateral sections"])
+    remark = "lateral в сути это горизонтальный участок, а не боковой ствол"
+    event_id = mark(admin, lateral, verdict="approved", comment=f"Замечание к переводу: {remark}.")["event_id"]
+    # Разметка агента ОС по этой отметке: ошибка «Сути и перевода» с цитатой из рекомендаций администратора.
+    assert feedback_markup.record(lateral, {"markup_to": event_id, "model": "gpt-6-test", "answer": {"errors": [
+        {"agent": "summary", "step": "summary", "category": "", "what": "lateral переведён как боковой ствол",
+         "how": "горизонтальный участок", "only_this_card": False, "marks": [event_id], "reactions": [],
+         "quote": remark}]}}, job_id=None, prompt_version="test")
+    rule = "Lateral в сути переводи как горизонтальный участок."
+    action_id = proposal("summary", "summary", rule)
+
+    model = CheckModel({title: ({"summary": f"Было: {title}"}, {"summary": f"Стало: {title}"}) for title in titles},
+                       key="title:", rule=rule)
+    list_check(monkeypatch, model, "summary", action_id)
+
+    check = set_check(admin, action_id)["check"]
+    assert (check["status"], check["no_count"]) == ("done", True)
+    # Рядом с «было / стало» и текст эксперта, и его замечание из рекомендаций.
+    assert sorted((one["expert"], one["before"], one["after"]) for one in check["samples"]) == sorted([
+        (expert, "Было: AlphaServ launches digital twin", "Стало: AlphaServ launches digital twin"),
+        (f"Замечание: {remark}", "Было: Northwell drills lateral sections",
+         "Стало: Northwell drills lateral sections")])
 
 
 def test_a_check_whose_runs_did_not_answer_at_least_half_of_the_rows_is_not_done_and_blocks_approval(

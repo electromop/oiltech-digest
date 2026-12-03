@@ -13,7 +13,8 @@
   «Низкая ценность / шум» и «Не релевантно» → «слабый», «Оценка завышена» → ступенью ниже посчитанной;
 - «Карточка»: значения полей согласованных улучшений;
 - «Дедуп»: «Дубль» с номером и согласованная склейка → «одно событие», отмена склейки → «не одно»;
-- «Суть и перевод»: правки заголовка и сути администратора и согласованные (последние N, «было / стало»);
+- «Суть и перевод»: правки заголовка и сути администратора и согласованные, замечания администратора к тексту и
+  переводу из рекомендаций (ошибки «Сути и перевода» в разметке сигнала; последние N, «было / стало»);
 - поиск: ТОП-список темы за N дней: оценки администратора «Сильный» и «Полезный» и выбранные «в дайджест» (решение
   владельца 13.11).
 
@@ -324,8 +325,18 @@ def dedup_rows(limit: int) -> list[dict[str, Any]]:
 def summary_rows(steps: list[str], category: str | None, limit: int) -> list[dict[str, Any]]:
     """Последние правки заголовка и сути администратора (форма ОС, «Дайджест», «Материалы»), согласованные улучшения
     текста и тексты принятых правок участников, неотменённые: текст эксперта рядом с «было / стало». Итог подгонки
-    (text_fit, ОС v2) текст модели, а не эксперта: эталоном служит текст самой отметки."""
+    (text_fit, ОС v2) текст модели, а не эксперта: эталоном служит текст самой отметки. Замечания к тексту и переводу
+    из рекомендаций администратора: ошибки «Сути и перевода» в разметке сигнала, у которых все отметки
+    администратора, строкой «Замечание: цитата»; у поля, которое администратор сам переписал, остаётся его текст."""
     fields = {field for step in steps for field in SUMMARY_STEP_FIELDS.get(step, ())}
+    texts = _summary_texts(fields, category, limit)
+    seen = {row["key"] for _at, row in texts}
+    remarks = [(at, row) for at, row in _summary_remarks(steps, fields, category, limit) if row["key"] not in seen]
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    return [row for _at, row in sorted(texts + remarks, key=lambda one: one[0] or oldest, reverse=True)][:limit]
+
+
+def _summary_texts(fields: set[str], category: str | None, limit: int) -> list[tuple[Any, dict[str, Any]]]:
     found = connection.select_rows(
         f"""
         SELECT sfe.id AS event_id, sfe.signal_id, sfe.created_at AS at, sfe.corrected_title, sfe.corrected_thesis,
@@ -348,10 +359,47 @@ def summary_rows(steps: list[str], category: str | None, limit: int) -> list[dic
             if field not in fields or not (text or "").strip() or key in seen:
                 continue
             seen.add(key)
-            rows.append({"key": key, "signal_id": int(row["signal_id"]), "kind": "text", "field": field,
-                         "expected": " ".join(text.split()), "accepted": None, "accepted_version": None,
-                         "label": row["label"] or ""})
+            rows.append((row["at"], _summary_row(row, key, field, "text", " ".join(text.split()))))
     return rows[:limit]
+
+
+def _summary_remarks(steps: list[str], fields: set[str], category: str | None,
+                     limit: int) -> list[tuple[Any, dict[str, Any]]]:
+    """Замечания администратора к тексту и переводу: ошибки «Сути и перевода» шагов проверки в действующих разметках
+    сигналов, у которых все отметки администратора (цитата дословно из его отметки, это проверил код при записи
+    разметки); строка на поле шага, по карточке и полю последняя."""
+    found = connection.select_rows(
+        f"""
+        SELECT m.signal_id, m.marked_at AS at, err->>'step' AS step, err->>'quote' AS quote, s.signal_category,
+               COALESCE(s.title_ru, s.title) AS label
+        FROM signal_markups m
+        JOIN signals s ON s.id = m.signal_id
+        CROSS JOIN LATERAL jsonb_array_elements(m.errors) err
+        WHERE err->>'agent' = 'summary' AND err->>'step' = ANY(%s) AND s.merged_into_signal_id IS NULL
+          AND btrim(COALESCE(err->>'quote', '')) <> ''
+          AND jsonb_array_length(COALESCE(err->'event_ids', '[]'::jsonb)) > 0
+          AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(err->'event_ids') cited(id)
+                          JOIN signal_feedback_events sfe ON sfe.id = cited.id::bigint WHERE NOT {_ADMIN_SQL})
+        ORDER BY m.marked_at DESC NULLS LAST, m.signal_id DESC
+        LIMIT %s
+        """, (list(steps), int(limit) * 4))
+    rows, seen = [], set()
+    for row in found:
+        if category and row["signal_category"] != category:
+            continue
+        for field in SUMMARY_STEP_FIELDS.get(row["step"], ()):
+            key = f"text:{int(row['signal_id'])}:{field}"
+            if field not in fields or key in seen:
+                continue
+            seen.add(key)
+            remark = "Замечание: " + " ".join(str(row["quote"]).split())
+            rows.append((row["at"], _summary_row(row, key, field, "remark", remark)))
+    return rows[:limit]
+
+
+def _summary_row(row: dict[str, Any], key: str, field: str, kind: str, expected: str) -> dict[str, Any]:
+    return {"key": key, "signal_id": int(row["signal_id"]), "kind": kind, "field": field, "expected": expected,
+            "accepted": None, "accepted_version": None, "label": row["label"] or ""}
 
 
 # --- Поиск радара --------------------------------------------------------------------------------
