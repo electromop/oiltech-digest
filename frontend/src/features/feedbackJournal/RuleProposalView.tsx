@@ -1,8 +1,11 @@
-import type { JournalCheck, JournalCheckSample, JournalEntry, JournalRule } from "../../api/feedbackJournal";
+import { useState } from "react";
+import type { JournalCheck, JournalCheckSample, JournalEntry, JournalFlow, JournalRule } from "../../api/feedbackJournal";
 
-// Правило эксперта и его автопроверка в строке журнала ОС: что предлагается какому агенту и шагу,
-// что уточняет или сводит, и что показала проверка на эталоне ОС: к эталону, от эталона, без изменений и совет; у
-// «Сути и перевода» «было / стало» рядом с текстом эксперта, у поиска сверка повторного поиска с ТОП-списком темы.
+// Правило эксперта и проверка набора агента в строке журнала ОС: что предлагается какому агенту и шагу, что уточняет,
+// сводит или снимает; что показала проверка набора на эталоне ОС (сдвиги к эталону и от него, итог по тесту Макнемара
+// и вероятность такого перевеса случайно) и на выборке потока (сколько решений агента за неделю поменяется и куда); у
+// «Сути и перевода» «было / стало» без числа, у поиска сверка повторного поиска с ТОП-списком темы. Расхождения потока
+// администратор размечает («новое решение верно?»): ответы идут в тест, итог пересчитывает сервер без моделей.
 
 const RULE_KINDS: Record<string, string> = {
   new: "Добавить правило",
@@ -37,10 +40,17 @@ const VALUE_LABELS: Record<string, string> = {
 };
 
 const CHECK_STATE: Record<string, string> = {
-  queued: "Автопроверка идёт: итог появится в журнале.",
-  postponed: "Автопроверка отложена.",
-  failed: "Автопроверка не выполнена.",
+  queued: "Проверка набора идёт: итог появится в журнале.",
+  postponed: "Проверка набора отложена.",
+  failed: "Проверка набора не выполнена.",
 };
+
+const VERDICT_TONE: Record<string, string> = { better: "ok", worse: "warn", unseen: "info" };
+
+// Доля в процентах по-русски: 7, 6,3.
+export function percent(value: number): string {
+  return String(Math.round(value * 10) / 10).replace(".", ",");
+}
 
 export function valueLabel(value: unknown): string {
   if (value === null || value === undefined || value === "") return "нет ответа";
@@ -92,7 +102,7 @@ export function RuleSummary({ rule, ruleKind, replaced, proposed, basis }: {
 }
 
 export function CheckSummary({ check }: { check: JournalCheck | null | undefined }) {
-  if (!check) return <p className="metaText">Автопроверки ещё не было.</p>;
+  if (!check) return <p className="metaText">Проверки набора ещё не было.</p>;
   if (check.status !== "done") {
     return (
       <p className="metaText" aria-label="Автопроверка">
@@ -100,27 +110,121 @@ export function CheckSummary({ check }: { check: JournalCheck | null | undefined
       </p>
     );
   }
+  const labels = Object.values(check.labels ?? {});
+  const right = labels.filter(Boolean).length;
   return (
     <div className="ruleCheck" aria-label="Автопроверка">
       <p>
-        <span className={`miniPill ${check.advises_approval ? "ok" : "warn"}`}>
-          {check.advice ?? "совета нет"}
+        <span className={`miniPill ${VERDICT_TONE[check.verdict ?? "unseen"] ?? "info"}`}>
+          {check.verdict_label ?? "эффект не виден"}
         </span>
-        {check.no_count ? null : (
+        {check.no_count ? (
+          <span className="metaText"> Числа нет: сравните «было / стало» с текстом эксперта.</span>
+        ) : (
           <span className="metaText">
-            {" "}Строк эталона ОС: {check.rows} · к эталону: {check.toward} · от эталона: {check.away} · без
-            изменений: {check.unchanged}
+            {" "}к эталону: {check.toward} · от эталона: {check.away} · без изменений: {check.unchanged} · строк
+            эталона ОС: {check.rows}
           </span>
         )}
       </p>
+      {!check.no_count ? (
+        <p className="metaText">
+          {check.p !== null
+            ? `Вероятность получить случайно такой перевес: ${percent(check.p * 100)}% (итог «лучше» или «хуже» при 10% и меньше).`
+            : "Сдвигов меньше четырёх: вывода нет."}
+        </p>
+      ) : null}
+      {labels.length ? (
+        <p className="metaText">
+          С разметкой расхождений потока (верно {right}, неверно {labels.length - right}) в тесте: к эталону{" "}
+          {check.toward + right}, от эталона {check.away + labels.length - right}.
+        </p>
+      ) : null}
       {check.baseline && !check.no_count && !check.search ? (
         <p className="metaText">
-          Ответ без правила: из принятых решений {check.baseline.accepted}, посчитан заново {check.baseline.computed}.
+          Ответ без новых правил: из принятых решений {check.baseline.accepted}, посчитан заново {check.baseline.computed}.
         </p>
       ) : null}
       {check.note ? <p className="metaText">{check.note}</p> : null}
       <Samples check={check} />
     </div>
+  );
+}
+
+export function FlowSummary({ flow }: { flow: JournalFlow | null | undefined }) {
+  if (!flow) return null;
+  if (flow.no_count) {
+    return (
+      <div className="ruleCheck" aria-label="Выборка потока">
+        <p className="metaText">Последние тексты агента с новым набором правил (числа нет):</p>
+        <ul className="journalLines" aria-label="Тексты потока: было и стало">
+          {(flow.texts ?? []).map((one) => (
+            <li key={`${one.signal_id}-${one.field}`}>
+              <span className="metaText">№{one.signal_id} {one.label}</span>
+              <br />Было: {one.before}
+              <br />Стало: {one.after}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  const examples = flow.examples ?? [];
+  return (
+    <div className="ruleCheck" aria-label="Выборка потока">
+      <p>
+        Поменяется {flow.changed ?? 0} из {flow.total ?? 0} решений агента за неделю ({percent(flow.pct ?? 0)}%)
+      </p>
+      {flow.moves?.length ? (
+        <ul className="journalLines" aria-label="Куда сдвинутся решения">
+          {flow.moves.map((move) => <li key={`${move.before}-${move.after}`}>{move.before} → {move.after}: {move.count}</li>)}
+        </ul>
+      ) : null}
+      {examples.length ? <p className="metaText">Примеры «было / стало»:</p> : null}
+      {examples.length ? (
+        <ul className="journalLines" aria-label="Было и стало в потоке">
+          {examples.map((one) => (
+            <li key={one.key}>№{one.signal_id} {one.label}: {one.before} → {one.after}</li>
+          ))}
+        </ul>
+      ) : null}
+      {flow.errors ? <p className="metaText">Не посчитано из-за сбоя прогона: {flow.errors}</p> : null}
+    </div>
+  );
+}
+
+// Разметка расхождений выборки потока: у каждого «новое решение верно?»; сохранить можно, когда отмечены все.
+export function DiscrepancyLabels({ check, busy, onLabel }: {
+  check: JournalCheck;
+  busy: boolean;
+  onLabel: (checkId: number, labels: Array<{ key: string; correct: boolean }>) => void;
+}) {
+  const shown = check.flow?.discrepancies ?? [];
+  const [answers, setAnswers] = useState<Record<string, boolean>>(check.labels ?? {});
+  if (!shown.length) return null;
+  const complete = shown.every((one) => one.key in answers);
+  return (
+    <fieldset className="ruleLabels" aria-label="Разметка расхождений">
+      <legend className="journalLabel">
+        Сдвиг потока большой: отметьте, верно ли новое решение. Ответы пойдут в тест как строки эталона.
+      </legend>
+      {shown.map((one) => (
+        <div key={one.key} className="ruleLabel">
+          <span>{one.label}: {one.before} → {one.after}. Новое решение верно?</span>
+          {([[true, "Верно"], [false, "Неверно"]] as const).map(([value, label]) => (
+            <label key={label} className="checkboxRow">
+              <input type="radio" name={`label-${check.id}-${one.key}`} checked={answers[one.key] === value}
+                onChange={() => setAnswers({ ...answers, [one.key]: value })} />
+              <span>{label}</span>
+            </label>
+          ))}
+        </div>
+      ))}
+      <button type="button" className="primaryButton compactButton" disabled={busy || !complete}
+        onClick={() => onLabel(check.id, shown.map((one) => ({ key: one.key, correct: answers[one.key] })))}>
+        Сохранить разметку
+      </button>
+    </fieldset>
   );
 }
 

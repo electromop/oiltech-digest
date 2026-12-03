@@ -75,7 +75,26 @@ def test_a_shift_of_the_otbor_share_after_a_new_rule_version_raises_one_alarm_wi
     assert (done.json()["from_version"], done.json()["to_version"]) == (version, 0)
     assert agent_rules(admin, "otbor")["version"] == 0
     rolled = entry(admin, f"action:{alarm['id']}")
-    assert (rolled["status"], rolled["can_rollback"]) == ("done", False)
+    assert (rolled["status"], rolled["status_label"], rolled["can_rollback"]) == ("done", "откачено к версии 0", False)
+
+
+def test_an_alarm_whose_version_changed_past_it_says_so_and_the_next_watch_marks_it_stale(issue):
+    admin = issue["admin"]
+    version = approved("otbor", "decision", RULE)
+    _decisions(10, decision="accept", category="technology", version=0, days_ago=3)
+    _decisions(30, decision="reject", category=None, version=0, days_ago=3)
+    _decisions(1, decision="accept", category="technology", version=version, days_ago=0)
+    _decisions(29, decision="reject", category=None, version=version, days_ago=0)
+    agent_watch.scheduler_step(_morning())
+    [alarm] = _alarms(admin)
+
+    # Новое согласование выпустило следующую версию: откатывать из тревоги уже нечего.
+    approved("otbor", "decision", "Подборки новостей не брать.")
+    row = entry(admin, f"action:{alarm['id']}")
+    assert (row["status"], row["status_label"], row["can_rollback"]) == (
+        "pending", f"версия {version} больше не действует", False)
+    agent_watch.scheduler_step(_morning(1))
+    assert entry(admin, f"action:{alarm['id']}")["status"] == "stale"
 
 
 def _scored(count: int, band: str, *, version: int, days_ago: float, theme: str = "Бурение",
@@ -87,7 +106,7 @@ def _scored(count: int, band: str, *, version: int, days_ago: float, theme: str 
             " SELECT 'scored-' || md5(random()::text) || n, 'Карточка ' || n, %(theme)s, %(type)s, %(band)s, r, r"
             " FROM generate_series(1, %(count)s) n, LATERAL (SELECT jsonb_build_object('expert_rules_version',"
             "      %(version)s::int, 'filled_at', to_char(now() - %(days)s * interval '1 day',"
-            "      'YYYY-MM-DD\"T\"HH24:MI:SSOF')) AS r) recipe",
+            "      'YYYY-MM-DD\"T\"HH24:MI:SS.USOF')) AS r) recipe",
             {"theme": theme, "type": event_type, "band": band, "count": count, "version": version,
              "days": days_ago})
         conn.commit()

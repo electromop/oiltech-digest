@@ -2572,6 +2572,36 @@
   margin-top: var(--ot-space-03);
 }
 
+/* Разметка расхождений выборки потока: строка на расхождение, «Верно» и «Неверно» в одну линию под текстом. */
+.ruleLabels {
+  min-width: 0;
+  margin: var(--ot-space-03) 0 0;
+  padding: var(--ot-space-03) var(--ot-space-04);
+  border: 1px solid var(--ot-border-subtle);
+}
+
+.ruleLabels legend {
+  padding: 0 var(--ot-space-02);
+}
+
+.ruleLabel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--ot-space-05);
+  padding: var(--ot-space-02) 0;
+  border-bottom: 1px solid var(--ot-border-subtle);
+}
+
+.ruleLabel > span {
+  flex: 1 0 100%;
+  overflow-wrap: anywhere;
+}
+
+.ruleLabels > button {
+  margin-top: var(--ot-space-03);
+}
+
 .ruleAgent {
   margin-top: var(--ot-space-04);
 }

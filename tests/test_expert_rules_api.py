@@ -142,6 +142,10 @@ def test_a_big_flow_shift_without_visible_effect_is_labelled_first_and_the_label
 
     found = entry(admin, f"action:{action_id}")["approval"]
     assert (found["allowed"], found["labels_needed"]) == (False, 3)
+    [set_check] = [row for row in journal(admin, tab="rules", week="all") if row["kind"] == "list_check"]
+    assert (set_check["can_label"], set_check["check"]["labels_needed"]) == (True, 3)
+    assert [row["can_label"] for row in journal(colleague, tab="rules", week="all") if row["kind"] == "list_check"] == [
+        False]
     assert found["hint"] == "Сдвиг потока 6% больше 5%: сначала разметьте расхождения, осталось 3 из 3"
     assert decide(admin, action_id, reason="Рядовое не сигнал").status_code == 409
     labels = {"labels": [{"key": one["key"], "correct": True} for one in moved]}

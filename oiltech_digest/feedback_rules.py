@@ -244,7 +244,7 @@ def journal_entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: l
     if row["kind"] == RULE_PROPOSAL:
         return entry(row, own_steps, basis, check, is_admin, base)
     if row["kind"] == LIST_CHECK:
-        return list_check_entry(row, check, base)
+        return list_check_entry(row, check, base, is_admin=is_admin)
     if row["kind"] == WATCH_ALARM:
         from oiltech_digest import agent_watch
 
@@ -252,19 +252,26 @@ def journal_entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: l
     return set_check_entry(row, check, base)
 
 
-def list_check_entry(row: dict[str, Any], check: dict[str, Any] | None, base: dict[str, Any]) -> dict[str, Any]:
+def list_check_entry(row: dict[str, Any], check: dict[str, Any] | None, base: dict[str, Any], *,
+                     is_admin: bool) -> dict[str, Any]:
     """Проверка набора агента при сборке недельного списка: действующий набор против набора со всеми предложениями
-    агента; итог решает, какие решения по ним доступны."""
+    агента; итог решает, какие решения по ним доступны. Разметить расхождения потока может администратор, пока её
+    предложения ждут решения и разметка нужна (или уже начата)."""
     from oiltech_digest.feedback_journal import _step
 
     details = row["details"] or {}
     agent = details.get("agent") or ""
+    proposals = [int(one) for one in details.get("proposals") or []]
     label = (f"Проверка набора правил агента {expert_rules.agent_label(agent)}: версия {details.get('version')} и "
              "все предложения списка против неё")
-    return {**base, "rule": None, "check": check_view(check), "version": details.get("version"),
-            "set_agent": agent, "set_agent_label": expert_rules.agent_label(agent),
-            "proposals": [int(one) for one in details.get("proposals") or []],
-            "path": [_step(label, row["created_at"], None)]}
+    view = check_view(check)
+    can_label = bool(is_admin and view and view["status"] == rule_check_store.DONE
+                     and (view["labels_needed"] or view["labels"])
+                     and any((found := feedback_store.get_action(one)) is not None and found["status"] == PENDING
+                             for one in proposals))
+    return {**base, "rule": None, "check": view, "version": details.get("version"),
+            "set_agent": agent, "set_agent_label": expert_rules.agent_label(agent), "checked_proposals": proposals,
+            "can_label": can_label, "path": [_step(label, row["created_at"], None)]}
 
 
 def entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: list[dict[str, Any]],

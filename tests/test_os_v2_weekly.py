@@ -148,7 +148,7 @@ def test_the_list_is_checked_once_per_agent_over_its_whole_set_and_not_per_propo
     rows = journal(admin, tab="rules", week="all")
     [check] = [row for row in rows if row["kind"] == "list_check"]
     assert (check["set_agent"], check["set_agent_label"]) == ("otbor", "«Отбор»")
-    assert sorted(check["proposals"]) == sorted(one["id"] for one in pending.values())
+    assert sorted(check["checked_proposals"]) == sorted(one["id"] for one in pending.values())
     assert check["check"]["status"] == "done"
     with connection.get_connection() as conn:
         assert conn.execute("SELECT count(*) FROM rule_checks").fetchone()[0] == 1

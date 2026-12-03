@@ -2,13 +2,15 @@ import { useState } from "react";
 import type { JournalEntry, ProposalDecision, RuleDecisionExtra } from "../../api/feedbackJournal";
 import { verdictName } from "../signals/SignalFeedbackForm";
 import { DETAIL_LABELS, Details, Wording } from "./JournalEntryDetails";
-import { CheckSummary, RuleSummary } from "./RuleProposalView";
+import { CheckSummary, DiscrepancyLabels, FlowSummary, percent, RuleSummary } from "./RuleProposalView";
 
 // Строка журнала ОС: первым заголовок карточки ссылкой в витрину, под ним
 // мета (время, кто, витрина), одна строка итога, статус по тому, что произошло; тексты отметки свёрнуты под
 // «Обоснование и рекомендации» с превью. Кнопки решений, отмены и закрытия задачи сервер разрешает только
-// администратору: экран показывает их по флагам строки (can_decide, undo, can_close, can_rollback). У правки участника
-// только «Принять» и «Отклонить» и словами поля, которые администратор уже менял после отметки участника.
+// администратору: экран показывает их по флагам строки (can_decide, undo, can_close, can_rollback, can_label). У правки
+// участника только «Принять» и «Отклонить» и словами поля, которые администратор уже менял после отметки участника. У
+// предложения правила «Согласовать» по итогу проверки набора агента (approval): при «хуже» недоступно, при «эффект не
+// виден» с причиной словами; подсказка словами под строкой.
 
 export const STATUS_LABELS: Record<string, string> = {
   done: "сделано",
@@ -44,6 +46,8 @@ const KIND_LABELS: Record<string, string> = {
   immediate: "Действие администратора",
   rule_proposal: "Предложение правила",
   set_check: "Проверка набора правил",
+  list_check: "Проверка набора",
+  watch_alarm: "Тревога сторожа",
   participant_edit: "Правка участника",
   consumer_reactions: "Отклики потребителя",
 };
@@ -70,7 +74,7 @@ type Props = {
   onUndo: (entry: JournalEntry, change?: number) => void;
   onClose: (entry: JournalEntry) => void;
   onRollback?: (entry: JournalEntry) => void;
-  onRecheck?: (entry: JournalEntry) => void;
+  onLabel?: (checkId: number, labels: Array<{ key: string; correct: boolean }>) => void;
 };
 
 // Время по Москве, как на соседних экранах: срез и расписание считаются по МСК.
@@ -96,18 +100,19 @@ function statusLabel(entry: JournalEntry): string {
   return entry.status_label || STATUS_LABELS[entry.status] || entry.status;
 }
 
-export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, onClose, onRollback, onRecheck }: Props) {
+export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, onClose, onRollback, onLabel }: Props) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [wording, setWording] = useState<Record<string, string>>({});
-  // Предложение правила: шаг отдельного подтверждения согласования (мало данных, перевес «от эталона»). Формулировку
-  // правила администратор не меняет (ОС v2): только «Согласовать» и «Отклонить».
-  const [confirming, setConfirming] = useState(false);
+  // Предложение правила при «эффект не виден»: согласование с причиной словами. Формулировку правила администратор
+  // не меняет (ОС v2): только «Согласовать» и «Отклонить».
+  const [askReason, setAskReason] = useState(false);
+  const [reason, setReason] = useState("");
   const [askRollback, setAskRollback] = useState(false);
   const isRule = entry.kind === "rule_proposal";
   const isEdit = entry.kind === "participant_edit";
+  const approval = isRule ? entry.approval : null;
   const touched = (entry.changes ?? []).filter((change) => change.admin_changed).map((change) => change.label);
-  const reasons = entry.confirm_reasons ?? [];
   const meta = [formatMoment(entry.at), [entry.role_label, entry.author].filter(Boolean).join(" "),
     entry.showcase ? SHOWCASE_LABELS[entry.showcase] ?? entry.showcase : null,
     // У откликов потребителя номер строки: номер карточки, он уже в ссылке заголовка.
@@ -129,19 +134,19 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
     setEditing(false);
   }
 
-  // Согласование правила без готовой проверки, с «мало данных» или с перевесом «от эталона»: сначала отдельное
-  // подтверждение (сервер без него отказывает).
+  // Согласование правила по итогу проверки набора: при «эффект не виден» сначала причина словами (сервер без неё
+  // отказывает), при «хуже» кнопка недоступна.
   function approveRule() {
-    if (reasons.length) {
-      setConfirming(true);
+    if (approval?.needs_reason) {
+      setAskReason(true);
       return;
     }
     onDecide(entry, "approve");
   }
 
-  function confirm() {
-    onDecide(entry, "approve", [], { confirm: true });
-    setConfirming(false);
+  function approveWithReason() {
+    onDecide(entry, "approve", [], { reason: reason.trim() });
+    setAskReason(false);
   }
 
   return (
@@ -168,7 +173,8 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
       {isEdit && touched.length ? (
         <p className="journalTouched" role="note">Поле уже менял администратор: {touched.join(", ")}</p>
       ) : null}
-      <Body entry={entry} editing={editing} wording={wording} onWording={setWording} />
+      <Body entry={entry} editing={editing} wording={wording} onWording={setWording} busy={busy} onLabel={onLabel} />
+      {approval?.hint && entry.status === "pending" ? <p className="journalTouched" role="note">{approval.hint}</p> : null}
       {hasDetails ? (
         <div className="journalDetails">
           <button type="button" className="ghostButton compactButton" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -189,14 +195,20 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
           ))}
         </ol>
       ) : null}
-      {confirming ? (
-        <div className="documentAlert warn" role="alert">
-          Нужно отдельное подтверждение: {reasons.join("; ")}.
+      {askReason ? (
+        <div className="journalConfirm">
+          <label className="field">
+            <span>Причина согласования</span>
+            <textarea aria-label="Причина согласования" value={reason} maxLength={1000}
+              placeholder="Почему согласовать, хотя эффект на эталоне не виден"
+              onChange={(event) => setReason(event.target.value)} />
+          </label>
           <div className="journalActions">
-            <button type="button" className="primaryButton compactButton" disabled={busy} onClick={confirm}>
-              Подтверждаю, согласовать
+            <button type="button" className="primaryButton compactButton" disabled={busy || !reason.trim()}
+              onClick={approveWithReason}>
+              Согласовать с причиной
             </button>
-            <button type="button" className="ghostButton compactButton" onClick={() => setConfirming(false)}>Отмена</button>
+            <button type="button" className="ghostButton compactButton" onClick={() => setAskReason(false)}>Отмена</button>
           </div>
         </div>
       ) : null}
@@ -215,9 +227,10 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
               onClick={() => onDecide(entry, "dismiss")}>Отклонить</button>
           </>
         ) : null}
-        {entry.can_decide && !isEdit && !editing && !confirming ? (
+        {entry.can_decide && !isEdit && !editing && !askReason ? (
           <>
-            <button type="button" className="primaryButton compactButton" disabled={busy}
+            <button type="button" className="primaryButton compactButton"
+              disabled={busy || (isRule && !approval?.allowed)}
               onClick={() => (isRule ? approveRule() : onDecide(entry, "approve"))}>Согласовать</button>
             {isRule ? null : (
               <button type="button" className="ghostButton compactButton" disabled={busy} onClick={startEdit}>Изменить</button>
@@ -248,11 +261,6 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
         {entry.can_close ? (
           <button type="button" className="ghostButton compactButton" disabled={busy} onClick={() => onClose(entry)}>
             Просмотрено
-          </button>
-        ) : null}
-        {entry.can_recheck && onRecheck && !editing && !confirming ? (
-          <button type="button" className="ghostButton compactButton" disabled={busy} onClick={() => onRecheck(entry)}>
-            Проверить снова
           </button>
         ) : null}
         {entry.can_rollback && onRollback && !askRollback ? (
@@ -297,11 +305,13 @@ export function RollbackConfirm({ preview, busy, onConfirm, onCancel }: {
   );
 }
 
-function Body({ entry, editing, wording, onWording }: {
+function Body({ entry, editing, wording, onWording, busy, onLabel }: {
   entry: JournalEntry;
   editing: boolean;
   wording: Record<string, string>;
   onWording: (next: Record<string, string>) => void;
+  busy: boolean;
+  onLabel?: (checkId: number, labels: Array<{ key: string; correct: boolean }>) => void;
 }) {
   if (editing) return <Wording changes={entry.changes ?? []} wording={wording} onChange={onWording} />;
   if (entry.kind === "rule_proposal" && entry.rule) {
@@ -310,8 +320,36 @@ function Body({ entry, editing, wording, onWording }: {
         {entry.seed ? <p className="metaText">{entry.seed}</p> : null}
         <RuleSummary rule={entry.rule} ruleKind={entry.rule_kind} replaced={entry.replaced} proposed={entry.proposed_rule}
           basis={entry} />
-        <CheckSummary check={entry.check} />
       </>
+    );
+  }
+  if (entry.kind === "list_check") {
+    return (
+      <>
+        <p className="metaText">Набор правил агента {entry.set_agent_label}: версия {entry.version ?? 0} и все
+          предложения списка против неё.</p>
+        <CheckSummary check={entry.check} />
+        <FlowSummary flow={entry.check?.flow} />
+        {entry.can_label && entry.check && onLabel ? (
+          <DiscrepancyLabels check={entry.check} busy={busy} onLabel={onLabel} />
+        ) : null}
+      </>
+    );
+  }
+  if (entry.kind === "watch_alarm") {
+    return (
+      <div aria-label="Сдвиг решений">
+        <p className="metaText">Решений за {entry.windows?.days ?? 14} дней до версии: {entry.windows?.before ?? 0}, на
+          версии: {entry.windows?.after ?? 0}</p>
+        <ul className="journalLines">
+          {(entry.shifts ?? []).map((one) => (
+            <li key={one.key}>
+              {one.label}: {percent(one.before)}{one.unit} → {percent(one.after)}{one.unit} (решений {one.before_count} →
+              {" "}{one.after_count})
+            </li>
+          ))}
+        </ul>
+      </div>
     );
   }
   if (entry.kind === "set_check") {

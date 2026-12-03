@@ -11,10 +11,11 @@ export type JournalStatus = "done" | "pending" | "approved" | "modified" | "dism
   | "refused" | "info";
 export type JournalTab = "applied" | "proposed" | "consumer" | "rules" | "history";
 // immediate: явное действие администратора без отметки (кнопка «Вернуть» в «Отклонённых»). rule_proposal: предложение
-// правила эксперта агенту, set_check: ежемесячная проверка всего набора правил агента (#190). participant_edit: правка
-// участника, ждёт «Принять» или «Отклонить» администратора; consumer_reactions: отклики потребителя по карточке (ОС v2).
+// правила эксперта агенту, set_check: ежемесячная проверка всего набора правил агента, list_check: проверка набора
+// агента при сборке недельного списка, watch_alarm: тревога сторожа решений агента. participant_edit: правка участника,
+// ждёт «Принять» или «Отклонить» администратора; consumer_reactions: отклики потребителя по карточке (ОС v2).
 export type JournalKind = "mark" | "signal_proposal" | "sample_task" | "immediate" | "rule_proposal" | "set_check"
-  | "participant_edit" | "consumer_reactions";
+  | "list_check" | "watch_alarm" | "participant_edit" | "consumer_reactions";
 
 export type JournalStep = { label: string; at: string | null; author: string | null };
 
@@ -102,25 +103,67 @@ export type JournalCheckSample = {
   without?: boolean;
 };
 
-// Итог автопроверки правила на эталоне ОС: к эталону, от эталона, без изменений, совет; «мало данных» при малом числе строк.
+// Расхождение выборки потока: решение агента сейчас и с новым набором словами (его размечает администратор).
+export type FlowDiscrepancy = { key: string; signal_id: number; label: string; before: string; after: string };
+
+// Выборка потока: решения агента за неделю с новым набором; у «Сути и перевода» тексты «было / стало» без числа.
+export type JournalFlow = {
+  total?: number;
+  changed?: number;
+  pct?: number;
+  errors: number;
+  moves?: Array<{ before: string; after: string; count: number }>;
+  discrepancies?: FlowDiscrepancy[];
+  examples?: FlowDiscrepancy[];
+  no_count?: boolean;
+  texts?: Array<{ signal_id: number; label: string | null; field: string | null; before: string; after: string }>;
+};
+
+export type CheckVerdict = "better" | "worse" | "unseen";
+
+// Итог проверки набора правил агента: сдвиги к эталону и от него, итог по тесту Макнемара («лучше», «хуже», «эффект
+// не виден») и вероятность такого перевеса случайно; выборка потока; разметка расхождений администратором.
 export type JournalCheck = {
   id: number;
   status: "queued" | "done" | "postponed" | "failed";
-  mode: "rule" | "set";
+  mode: "rule" | "set" | "list";
   rows: number;
   toward: number;
   away: number;
   unchanged: number;
-  advice: string | null;
+  verdict: CheckVerdict | null;
+  verdict_label: string | null;
+  p: number | null;
   note: string | null;
-  // Совет «согласовать» (по нему цвет совета на экране, а не по тексту).
-  advises_approval: boolean;
-  little_data: boolean;
   no_count: boolean;
   baseline: { accepted: number; computed: number } | null;
   samples: JournalCheckSample[];
+  flow: JournalFlow | null;
+  // Разметка расхождений: ключ → новое решение верно; сколько ещё ждут разметки.
+  labels: Record<string, boolean>;
+  labels_needed: number;
   search: Record<string, { found: number; error: string | null }> | null;
   finished_at: string | null;
+};
+
+// Можно ли согласовать предложение по итогу проверки набора его агента; hint: почему нельзя или что нужно.
+export type RuleApproval = {
+  verdict: CheckVerdict | null;
+  allowed: boolean;
+  needs_reason: boolean;
+  labels_needed: number;
+  hint: string | null;
+};
+
+// Доля решений агента, которая сдвинулась после новой версии набора (тревога сторожа).
+export type WatchShift = {
+  key: string;
+  label: string;
+  before: number;
+  after: number;
+  before_count: number;
+  after_count: number;
+  unit: string;
 };
 
 export type JournalEntry = {
@@ -198,14 +241,19 @@ export type JournalEntry = {
   list_slice?: number | null;
   replaced?: Array<JournalRule & { id: number }>;
   check?: JournalCheck | null;
-  // Почему согласование требует отдельного подтверждения (мало данных, перевес «от эталона», проверки нет).
-  confirm_reasons?: string[];
+  // Допуск согласования по итогу проверки набора агента (у ждущего решения предложения).
+  approval?: RuleApproval | null;
   version?: number | null;
   can_rollback?: boolean;
-  can_recheck?: boolean;
   seed?: string | null;
   set_agent?: string;
   set_agent_label?: string;
+  // Проверка набора списка: какие предложения она мерила; разметить расхождения потока может администратор.
+  checked_proposals?: number[];
+  can_label?: boolean;
+  // Тревога сторожа: какие доли сдвинулись и сколько решений в окнах до версии и на ней.
+  shifts?: WatchShift[];
+  windows?: { before: number; after: number; days?: number | null };
 };
 
 export type JournalFilters = {
@@ -345,9 +393,9 @@ export function returnMeaning(meaningId: number) {
 
 export type ProposalDecision = "approve" | "modify" | "dismiss";
 
-// Решение по предложению. У предложения правила только «Согласовать» и «Отклонить»; confirm: отдельное подтверждение
-// согласования без готовой проверки, с «мало данных» или с перевесом «от эталона».
-export type RuleDecisionExtra = { confirm?: boolean };
+// Решение по предложению. У предложения правила только «Согласовать» и «Отклонить»; reason: причина согласования
+// словами, когда проверка набора агента «эффект не виден».
+export type RuleDecisionExtra = { reason?: string };
 
 // Итог решения. У принятой правки участника (ОС v2) ещё то, что сделала с карточкой отметка администратора: что
 // легло (removed, recategorized, merged, attributes), что ждёт модели и что не применено.
@@ -376,9 +424,16 @@ export function rollbackRule(proposalId: number) {
     `/api/feedback-journal/proposals/${proposalId}/rollback`, { method: "POST", body: JSON.stringify({ confirm: true }) });
 }
 
-export function recheckRule(proposalId: number) {
-  return apiFetch<{ check_id: number; status: string }>(`/api/feedback-journal/proposals/${proposalId}/check`,
-    { method: "POST" });
+// Откат версии из тревоги сторожа: тоже только с подтверждением.
+export function rollbackAlarm(alarmId: number) {
+  return apiFetch<{ status: JournalStatus; from_version: number; to_version: number }>(
+    `/api/feedback-journal/alarms/${alarmId}/rollback`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+}
+
+// Разметка расхождений выборки потока («новое решение верно?»): ответы идут в тест, итог пересчитывает код.
+export function labelDiscrepancies(checkId: number, labels: Array<{ key: string; correct: boolean }>) {
+  return apiFetch<{ check_id: number; verdict: CheckVerdict }>(`/api/feedback-journal/checks/${checkId}/labels`,
+    { method: "POST", body: JSON.stringify({ labels }) });
 }
 
 // Правила эксперта по агентам (#190): действующая версия набора, её правила и прежние версии.

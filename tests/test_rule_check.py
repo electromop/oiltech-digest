@@ -91,7 +91,7 @@ def _decided_long_ago() -> None:
 def _set_check(admin, action_id: int) -> dict:
     """Строка журнала «Проверка набора», которая мерила предложение (последняя)."""
     rows = api_send("GET", "/api/feedback-journal?limit=200&tab=rules&week=all", admin, None)["entries"]
-    return next(row for row in rows if row["kind"] == "list_check" and action_id in row["proposals"])
+    return next(row for row in rows if row["kind"] == "list_check" and action_id in row["checked_proposals"])
 
 
 def _usage(stage: str) -> list[tuple]:

@@ -188,8 +188,10 @@ def entry(row: dict[str, Any], is_admin: bool, base: dict[str, Any]) -> dict[str
     result = "; ".join(f"{one['label']}: {_number(one['before'])}{one['unit']} → {_number(one['after'])}{one['unit']}"
                        for one in shifts)
     back = details.get("rolled_back") or {}
+    # Версию сменили мимо тревоги (откат, новое согласование): «устарело» шаг сторожа запишет утром, а слова уже сейчас.
     status_label = (f"откачено к версии {back.get('to_version')}" if row["status"] == DONE else
-                    f"устарело: {details.get('stale_reason')}" if row["status"] == STALE else "ждёт решения")
+                    f"устарело: {details.get('stale_reason')}" if row["status"] == STALE else
+                    "ждёт решения" if live else f"версия {details.get('version')} больше не действует")
     return {**base, "rule": None, "set_agent": agent, "set_agent_label": expert_rules.agent_label(agent),
             "version": details.get("version"), "shifts": shifts, "windows": {
                 **(details.get("windows") or {}), "days": details.get("days")},
