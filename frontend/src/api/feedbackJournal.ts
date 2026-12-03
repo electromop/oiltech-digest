@@ -13,7 +13,7 @@ export type JournalTab = "applied" | "proposed" | "consumer" | "rules" | "histor
 // immediate: явное действие администратора без отметки (кнопка «Вернуть» в «Отклонённых»). rule_proposal: предложение
 // правила эксперта агенту, set_check: ежемесячная проверка всего набора правил агента, list_check: проверка набора
 // агента при сборке недельного списка, watch_alarm: тревога сторожа решений агента. participant_edit: правка участника,
-// ждёт «Принять» или «Отклонить» администратора; consumer_reactions: отклики потребителя по карточке (ОС v2).
+// ждёт «Принять» или «Отклонить» администратора; consumer_reactions: отклики потребителя по карточке.
 export type JournalKind = "mark" | "signal_proposal" | "sample_task" | "immediate" | "rule_proposal" | "set_check"
   | "list_check" | "watch_alarm" | "participant_edit" | "consumer_reactions";
 
@@ -43,12 +43,15 @@ export type JournalChange = {
 // Что не применено и почему; что ждёт модели.
 export type JournalRefusal = { field: string; label: string; reason: string };
 export type JournalPending = { part: string; label: string };
-// Откат действующей версии набора правил: к какой версии и какие правила перестанут действовать.
+// Откат действующей версии набора правил: какие версии снимутся (из тревоги сторожа: всё согласованное подряд из того
+// же недельного списка), к какой версии, какие правила перестанут действовать и какие снова будут действовать.
 export type RollbackPreview = {
   agent_label: string;
   from_version: number;
   to_version: number;
+  versions?: number[];
   stops: Array<{ id: number; text: string }>;
+  returns?: Array<{ id: number; text: string }>;
 };
 
 // Отклик потребителя выпуска в основании предложения (#200): без автора, роль, подпись кнопки, день.
@@ -107,10 +110,13 @@ export type JournalCheckSample = {
 export type FlowDiscrepancy = { key: string; signal_id: number; label: string; before: string; after: string };
 
 // Выборка потока: решения агента за неделю с новым набором; у «Сути и перевода» тексты «было / стало» без числа.
+// pct: доля решений всего потока недели, которые поменяются (у выборки «поровну по группам» группа весит своим
+// размером), sample_pct: доля в самой выборке.
 export type JournalFlow = {
   total?: number;
   changed?: number;
   pct?: number;
+  sample_pct?: number;
   errors: number;
   moves?: Array<{ before: string; after: string; count: number }>;
   discrepancies?: FlowDiscrepancy[];
@@ -120,6 +126,8 @@ export type JournalFlow = {
 };
 
 export type CheckVerdict = "better" | "worse" | "unseen";
+// Ответ администратора на расхождение выборки потока: верно новое решение, верно прежнее, оба неверны (не сдвиг).
+export type DiscrepancyAnswer = "new" | "old" | "neither";
 
 // Итог проверки набора правил агента: сдвиги к эталону и от него, итог по тесту Макнемара («лучше», «хуже», «эффект
 // не виден») и вероятность такого перевеса случайно; выборка потока; разметка расхождений администратором.
@@ -133,15 +141,25 @@ export type JournalCheck = {
   unchanged: number;
   verdict: CheckVerdict | null;
   verdict_label: string | null;
+  // Вероятность получить случайно больший перевес (p_side: к эталону или от него); уровень итога и порог сдвигов.
   p: number | null;
+  p_side?: "toward" | "away" | null;
+  level_pct?: number;
+  min_shifts?: number;
+  // Сдвиги в тесте вместе с разметкой расхождений потока; сбои прогонов эталона.
+  toward_total?: number;
+  away_total?: number;
+  labeled?: Record<DiscrepancyAnswer, number>;
+  errors?: number;
   note: string | null;
   no_count: boolean;
   baseline: { accepted: number; computed: number } | null;
   samples: JournalCheckSample[];
   flow: JournalFlow | null;
-  // Разметка расхождений: ключ → новое решение верно; сколько ещё ждут разметки.
-  labels: Record<string, boolean>;
+  // Разметка расхождений: ключ → ответ; сколько ещё ждут разметки; сколько раз разметку меняли.
+  labels: Record<string, DiscrepancyAnswer>;
   labels_needed: number;
+  relabeled?: number;
   search: Record<string, { found: number; error: string | null }> | null;
   finished_at: string | null;
 };
@@ -275,6 +293,7 @@ export type JournalFilters = {
   reaction?: string;
   // Вид предложения у вкладки «Изменение правил агентов».
   rule_kind?: string;
+  verdict?: string;
   limit?: number;
 };
 
@@ -367,7 +386,7 @@ export type WeekSummary = {
 export function listJournal(filters: JournalFilters = {}) {
   const params = new URLSearchParams();
   for (const key of ["tab", "status", "showcase", "agent", "author", "kind", "week", "q", "edit", "reaction",
-    "rule_kind"] as const) {
+    "rule_kind", "verdict"] as const) {
     const value = filters[key];
     if (value) params.set(key, value);
   }
@@ -431,7 +450,7 @@ export function rollbackAlarm(alarmId: number) {
 }
 
 // Разметка расхождений выборки потока («новое решение верно?»): ответы идут в тест, итог пересчитывает код.
-export function labelDiscrepancies(checkId: number, labels: Array<{ key: string; correct: boolean }>) {
+export function labelDiscrepancies(checkId: number, labels: Array<{ key: string; answer: DiscrepancyAnswer }>) {
   return apiFetch<{ check_id: number; verdict: CheckVerdict }>(`/api/feedback-journal/checks/${checkId}/labels`,
     { method: "POST", body: JSON.stringify({ labels }) });
 }

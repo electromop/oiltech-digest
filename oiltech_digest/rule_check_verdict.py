@@ -18,6 +18,9 @@ LEVEL = Fraction(1, 10)
 MIN_SHIFTS = 4
 BETTER, WORSE, UNSEEN = "better", "worse", "unseen"
 LABELS = {BETTER: "лучше", WORSE: "хуже", UNSEEN: "эффект не виден"}
+# Ответ администратора на расхождение выборки потока: верно новое решение (к эталону), верно прежнее (от эталона),
+# оба неверны (не сдвиг: в тест не идёт).
+ANSWERS = ("new", "old", "neither")
 
 
 def _tail(hits: int, shifts: int) -> Fraction:
@@ -25,18 +28,22 @@ def _tail(hits: int, shifts: int) -> Fraction:
     return Fraction(sum(comb(shifts, count) for count in range(hits, shifts + 1)), 2 ** shifts)
 
 
+def labeled(check: dict[str, Any]) -> dict[str, int]:
+    """Разметка расхождений потока по ответам: сколько «верно новое», «верно прежнее», «оба неверны»."""
+    marked = [one.get("answer") for one in ((check.get("details") or {}).get("labels") or {}).values()]
+    return {answer: marked.count(answer) for answer in ANSWERS}
+
+
 def of_check(check: dict[str, Any], *, labels: bool = True) -> dict[str, Any] | None:
-    """Итог готовой проверки по её сдвигам и разметке расхождений потока администратором («новое решение верно?»:
-    да: к эталону, нет: от него, прежнее решение считается верным); labels=False: только по прогонам. У «Сути и
-    перевода» числа нет: «эффект не виден». Проверка не готова: None."""
+    """Итог готовой проверки по её сдвигам и разметке расхождений потока администратором: «верно новое» к эталону,
+    «верно прежнее» от него, «оба неверны» не сдвиг; labels=False: только по прогонам. У «Сути и перевода» числа нет:
+    «эффект не виден». Проверка не готова: None."""
     if check.get("status") != "done":
         return None
-    details = check.get("details") or {}
-    if details.get("no_count"):
-        return {"verdict": UNSEEN, "p": None, "toward": 0, "away": 0}
-    marked = list((details.get("labels") or {}).values()) if labels else []
-    right = sum(1 for one in marked if one.get("correct") is True)
-    return mcnemar(int(check.get("toward") or 0) + right, int(check.get("away") or 0) + len(marked) - right)
+    if (check.get("details") or {}).get("no_count"):
+        return {"verdict": UNSEEN, "p": None, "side": None, "toward": 0, "away": 0}
+    marked = labeled(check) if labels else {answer: 0 for answer in ANSWERS}
+    return mcnemar(int(check.get("toward") or 0) + marked["new"], int(check.get("away") or 0) + marked["old"])
 
 
 def labels_needed(check: dict[str, Any], *, shift_pct: float) -> int:
@@ -55,13 +62,15 @@ def admission(check: dict[str, Any] | None, *, shift_pct: float) -> dict[str, An
     виден» с причиной словами, а при сдвиге потока больше порога сначала разметка расхождений. Нет готовой проверки:
     нельзя, причина словами."""
     if check is None:
-        return _shut(None, "Проверки набора нет: предложение проверится в следующем недельном списке")
+        return _shut(None, "Проверки набора нет: предложение пойдёт во вход следующего недельного сведения; "
+                           "согласовать можно, если сведение его повторит")
     if check.get("status") != "done":
         return _shut(None, {
             "queued": "Проверка набора агента ещё идёт: решение после её итога",
             "postponed": "Проверка набора отложена потолком расходов контура: ждёт следующего месяца",
         }.get(check.get("status"),
-              "Проверка набора не выполнена: набор проверится заново в следующем недельном списке"))
+              "Проверка набора не выполнена: предложение пойдёт во вход следующего недельного сведения; "
+              "повторённое сведением проверится заново"))
     verdict = (of_check(check) or {}).get("verdict")
     if verdict == BETTER:
         return {"verdict": BETTER, "allowed": True, "needs_reason": False, "labels_needed": 0, "hint": None}
@@ -88,17 +97,13 @@ def percent(value: Any) -> str:
 
 
 def mcnemar(toward: int, away: int) -> dict[str, Any]:
-    """Итог по сдвигам к эталону и от него: вердикт (better, worse, unseen) и вероятность перевеса случайно (у
-    «эффект не виден»: вероятность перевеса к эталону; меньше четырёх сдвигов: None)."""
+    """Итог по сдвигам к эталону и от него: вердикт (better, worse, unseen), сторона большего перевеса (toward, away)
+    и вероятность получить его случайно (меньше четырёх сдвигов: вывода нет, вероятности тоже)."""
     toward, away = max(0, int(toward)), max(0, int(away))
     shifts = toward + away
     if shifts < MIN_SHIFTS:
-        return {"verdict": UNSEEN, "p": None, "toward": toward, "away": away}
+        return {"verdict": UNSEEN, "p": None, "side": None, "toward": toward, "away": away}
     better, worse = _tail(toward, shifts), _tail(away, shifts)
-    if better <= LEVEL:
-        verdict, p = BETTER, better
-    elif worse <= LEVEL:
-        verdict, p = WORSE, worse
-    else:
-        verdict, p = UNSEEN, better
-    return {"verdict": verdict, "p": round(float(p), 4), "toward": toward, "away": away}
+    side, p = ("toward", better) if better <= worse else ("away", worse)
+    verdict = UNSEEN if p > LEVEL else BETTER if side == "toward" else WORSE
+    return {"verdict": verdict, "p": round(float(p), 4), "side": side, "toward": toward, "away": away}

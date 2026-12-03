@@ -20,6 +20,15 @@ def get_connection() -> psycopg.Connection:
     return psycopg.connect(DATABASE_URL)
 
 
+def select_rows(sql: str, params=None) -> list[dict]:
+    """Строки выборки словарями, без JIT: тяжёлым выборкам по сигналам JIT добавлял секунды компиляции."""
+    from psycopg.rows import dict_row
+
+    with get_connection() as conn:
+        conn.execute("SET LOCAL jit = off")
+        return conn.cursor(row_factory=dict_row).execute(sql, params).fetchall()
+
+
 @contextmanager
 def read_only_connection():
     """Соединение только для чтения: каждый запрос: своя транзакция READ ONLY.

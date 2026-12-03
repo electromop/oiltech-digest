@@ -47,13 +47,21 @@ type Props = {
 
 // Фильтры вкладки сверх общих (неделя, витрина, карточка): агент, вид правки и «показать отменённые», статус, автор,
 // вид отклика, вид предложения правила.
-type TabFilter = "agent" | "edit" | "status" | "author" | "reaction" | "ruleKind";
+type TabFilter = "agent" | "edit" | "status" | "author" | "reaction" | "ruleKind" | "verdict";
+
+// Итог проверки набора агента у предложения правила (сервер: feedback_journal.VERDICT_FILTER).
+const VERDICT_LABELS: Record<string, string> = {
+  better: "лучше",
+  worse: "хуже",
+  unseen: "эффект не виден",
+  none: "нет проверки",
+};
 
 const TABS: Array<{ key: JournalTab; label: string; filters: TabFilter[]; adminOnly?: boolean }> = [
   { key: "applied", label: "Применено автоматически", filters: ["agent", "edit"] },
   { key: "proposed", label: "Предложено пользователями", filters: ["agent", "status", "author"] },
   { key: "consumer", label: "Предложено потребителями (RAG)", filters: ["reaction"], adminOnly: true },
-  { key: "rules", label: "Изменение правил агентов", filters: ["agent", "status", "ruleKind"] },
+  { key: "rules", label: "Изменение правил агентов", filters: ["agent", "status", "ruleKind", "verdict"] },
   { key: "history", label: "История", filters: ["agent", "status", "author"] },
 ];
 
@@ -88,10 +96,11 @@ type Filters = {
   author: string;
   reaction: string;
   ruleKind: string;
+  verdict: string;
 };
 
 const EMPTY_FILTERS: Filters = { week: "", showcase: "", agent: "", q: "", edit: "", undone: false, status: "",
-  author: "", reaction: "", ruleKind: "" };
+  author: "", reaction: "", ruleKind: "", verdict: "" };
 
 function filtersFromUrl(): Filters {
   const params = new URLSearchParams(window.location.search);
@@ -152,6 +161,7 @@ function emptyText(page: JournalPage | null, filters: Filters, tab: JournalTab):
     has(tab, "author") && filters.author ? filters.author : null,
     has(tab, "reaction") && filters.reaction ? REACTION_LABELS[filters.reaction] : null,
     has(tab, "ruleKind") && filters.ruleKind ? RULE_KIND_LABELS[filters.ruleKind] : null,
+    has(tab, "verdict") && filters.verdict ? `итог: ${VERDICT_LABELS[filters.verdict]}` : null,
   ].filter(Boolean).map((name) => `«${String(name).replace(/^[«"]|[»"]$/g, "")}»`);
   const week = page?.week ? `За неделю с ${dayMonth(page.week.start)} по ${dayMonth(page.week.end)}` : "За все недели";
   return `${week}${names.length ? ` по фильтрам ${names.join(", ")}` : ""} ничего нет.`;
@@ -210,7 +220,8 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
           status: has(tab, "status") ? filters.status || undefined : undefined,
           author: has(tab, "author") ? filters.author || undefined : undefined,
           reaction: has(tab, "reaction") ? filters.reaction || undefined : undefined,
-          rule_kind: has(tab, "ruleKind") ? filters.ruleKind || undefined : undefined, limit: 200,
+          rule_kind: has(tab, "ruleKind") ? filters.ruleKind || undefined : undefined,
+          verdict: has(tab, "verdict") ? filters.verdict || undefined : undefined, limit: 200,
         }),
         journalOverview(),
         listExpertRules(),
@@ -400,6 +411,15 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
               <select value={filters.ruleKind} onChange={(event) => patch({ ruleKind: event.target.value })}>
                 <option value="">Все</option>
                 {Object.entries(RULE_KIND_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          ) : null}
+          {has(tab, "verdict") ? (
+            <label className="field">
+              <span>Итог проверки</span>
+              <select value={filters.verdict} onChange={(event) => patch({ verdict: event.target.value })}>
+                <option value="">Все</option>
+                {Object.entries(VERDICT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
           ) : null}

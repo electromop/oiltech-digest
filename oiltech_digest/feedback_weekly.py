@@ -7,13 +7,13 @@
 стоят, без имён авторов, действующие правила агентов, отклонённые смыслы («не предлагать»), предложения прошлого списка
 без решения, темы поиска. Воркер без базы зовёт модель один раз и возвращает ответ как есть. Ядро проверяет его кодом
 (feedback_weekly_check) и пишет прошедшее предложениями правил в журнал ОС; набор каждого агента списка (действующий
-и все его предложения) сразу получает одну проверку (rule_check.check_list). Новый список заменяет прошлый: предложения прошлого списка без решения получают «перенесено в список среза №N».
+и все его предложения) сразу получает одну проверку (rule_check.check_lists). Новый список заменяет прошлый:
+предложения прошлого списка без решения получают «перенесено в список среза №N».
 Отклонённые кандидаты (агентом ОС и кодом) с причиной лежат в итоге среза. Расход: своей стадией.
 """
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
@@ -22,8 +22,6 @@ from oiltech_digest.db import (connection, expert_rules_store, feedback_markup_s
                                rejected_meanings_store, rule_check_store)
 from oiltech_digest.db.feedback_store import PENDING, RULE_PROPOSAL, STALE
 from oiltech_digest.feedback_weekly_prompt import OUTPUT_TOKENS, answer_schema, instructions, model_input
-
-logger = logging.getLogger(__name__)
 
 KIND = "feedback_weekly"
 STAGE = KIND
@@ -186,17 +184,11 @@ def apply_result(result: dict[str, Any], *, job_id: int | None, job_payload: dic
                "new_markups": sum(1 for one in item["markups"] if one["new"]), "carried": written["carried"]}
     feedback_store.finish_slice(slice_id, status="done", details=details,
                                 note=f"предложений {len(written['ids'])}, отклонено кандидатов {len(candidates)}")
-    by_agent: dict[str, list[int]] = {}
-    for action_id, proposal in zip(written["ids"], proposals):
-        by_agent.setdefault(proposal["rule"]["agent"], []).append(action_id)
-    for agent, ids in by_agent.items():
-        # Набор агента целиком проверяется один раз, при сборке списка; дальше только решения администратора.
-        try:
-            from oiltech_digest import rule_check
+    from oiltech_digest import rule_check
 
-            rule_check.check_list(agent, ids, slice_id=slice_id)
-        except Exception:  # noqa: BLE001 - один агент не держит проверку остальных
-            logger.exception("rule_check_enqueue_failed agent=%s slice=%s", agent, slice_id)
+    rule_check.check_lists({action_id: proposal["rule"]["agent"] for action_id, proposal in zip(written["ids"],
+                                                                                               proposals)},
+                           slice_id=slice_id)
     return {"proposals": len(written["ids"]), "rejected": len(candidates), "carried": written["carried"]}
 
 

@@ -12,7 +12,6 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from datetime import datetime
 from typing import Any
@@ -21,8 +20,7 @@ from oiltech_digest import expert_rules, feedback_rules, feedback_settings
 from oiltech_digest.colleague_materials import VERDICTS
 from oiltech_digest.db import connection, expert_rules_store
 from oiltech_digest.db.feedback_store import RULE_PROPOSAL
-
-logger = logging.getLogger(__name__)
+from oiltech_digest.signal_scoring import BAND_LABELS
 
 PROMPT_VERSION = "2026-11-13.1"
 OUTPUT_TOKENS = 3000
@@ -34,7 +32,6 @@ VERDICT_RU = {code: short for code, short, _full in VERDICTS}
 # указания («всегда…», «переводить X как Y», «не путать»), а не любые формы глаголов («относится», «называется»).
 _EXPLICIT = re.compile(r"(?<!\w)(всегда|никогда|переводить|переводи|не\s+переводить|не\s+переводи|называть|называй"
                        r"|не\s+путать|не\s+путай|считать|считай|писать|пиши|относить|относи)(?!\w)", re.IGNORECASE)
-_BAND_RU = {"strong": "сильный", "useful": "полезный", "watch": "наблюдать", "weak": "слабый"}
 _DECISION_RU = {"accept": "брать", "reject": "не брать"}
 
 
@@ -92,7 +89,7 @@ def _mark(row: dict[str, Any], window_from: datetime | None, bands: dict[str, st
         "card": {"title": _cut(row["card_title"]), "category": expert_rules.CATEGORIES.get(row["signal_category"] or "",
                                                                                           row["signal_category"] or ""),
                  "theme": row["theme"] or "", "stage": row["technology_maturity"] or "",
-                 "band": _BAND_RU.get(row["score_band"] or "", ""),
+                 "band": BAND_LABELS.get(row["score_band"] or "", ""),
                  "decision": _DECISION_RU.get(row["otbor_decision"] or "", "")},
         # Расхождение оценки администратора с баллом платформы: материал правила для баллов (решение 6 гриля);
         # «Оценка завышена» само и есть расхождение.
@@ -257,14 +254,8 @@ def apply(answer: Any, item: dict[str, Any], *, slice_id: int | None, model: str
                 event_ids=proposal["marks"], quote=proposal["quote"], slice_id=slice_id,
                 author="Разбор ОС", details={"model": model, "prompt_version": PROMPT_VERSION}, conn=conn))
         conn.commit()
-    by_agent: dict[str, list[int]] = {}
-    for action_id, proposal in zip(written, proposals):
-        by_agent.setdefault(proposal["rule"]["agent"], []).append(action_id)
-    for agent, ids in by_agent.items():
-        try:
-            rule_check.check_list(agent, ids, slice_id=slice_id)
-        except Exception:  # noqa: BLE001 - один агент не держит проверку остальных
-            logger.exception("rule_check_enqueue_failed agent=%s", agent)
+    rule_check.check_lists({action_id: proposal["rule"]["agent"] for action_id, proposal in zip(written, proposals)},
+                           slice_id=slice_id)
     return {"rule_proposals": len(written), "rule_errors": problems}
 
 

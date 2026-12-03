@@ -1,5 +1,5 @@
-"""Общее для тестов автопроверки правил эксперта (шов 2: задача проверки через настоящий клиент воркера NL с
-подставной моделью): подставные модели агента и судьи «Дедупа», проверка набора, как её ставит сборка недельного
+"""Общее для тестов автопроверки правил эксперта (задача проверки через настоящий клиент воркера NL с подставной
+моделью): подставные модели агента и судьи «Дедупа», проверка набора, как её ставит сборка недельного
 списка, строка журнала «Проверка набора», решения старше недели и расход своей стадией. Сами тесты: test_rule_check.py
 (эталон ОС, итог, потолок, месячная проверка) и test_rule_check_flow.py (выборка потока)."""
 
@@ -90,11 +90,12 @@ class DedupJudge:
     без."""
 
     def __init__(self, answers, rule):
-        self.answers, self.rule, self.calls = answers, rule, []
+        self.answers, self.rule, self.calls, self.inputs = answers, rule, [], []
 
     def complete_json(self, instructions, user_input, schema, **kwargs):
         title = next(line.split(":", 1)[1].strip() for line in user_input.splitlines() if line.startswith("заголовок:"))
         with_rule = self.rule in instructions
         self.calls.append(with_rule)
+        self.inputs.append(user_input)
         return AIResponse(data={"same_event": self.answers[title][with_rule], "reason": "так"}, model="test-dedup",
                           input_tokens=500, output_tokens=40)

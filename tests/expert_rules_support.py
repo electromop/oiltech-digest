@@ -24,11 +24,12 @@ def proposal(agent: str, step: str, text: str, *, category: str | None = None, t
 
 
 def checked(action_id: int, agent: str = "card", *, rows: int = 40, toward: int = 6, away: int = 1,
-            flow: dict | None = None, status: str = "done") -> int:
-    """Готовая проверка набора агента, которая мерила предложение, как её пишет сборка недельного списка: счёт к
-    эталону и от него (по умолчанию 6 к 1: «лучше») и выборка потока; номер проверки."""
+            flow: dict | None = None, status: str = "done", also: tuple[int, ...] = ()) -> int:
+    """Готовая проверка набора агента, которая мерила предложение (и also: прочие предложения агента того же
+    недельного списка), как её пишет сборка списка: счёт к эталону и от него (по умолчанию 6 к 1: «лучше») и выборка
+    потока; номер проверки."""
     list_check = feedback_store.create_action("list_check", "done", agents=[agent], author="Автопроверка",
-                                              details={"agent": agent, "proposals": [action_id], "version": 0})
+                                              details={"agent": agent, "proposals": [action_id, *also], "version": 0})
     check_id = rule_check_store.create(action_id=list_check, mode="list", agent=agent, status="queued")
     if status == "done":
         rule_check_store.finish(check_id, status="done", row_count=rows, toward=toward, away=away,

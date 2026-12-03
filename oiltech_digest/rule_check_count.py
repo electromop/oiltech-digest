@@ -5,8 +5,9 @@
 считает тест Макнемара (rule_check_verdict). У «Сути и перевода» числа нет: «было / стало» рядом с текстом эксперта.
 Поиск: повторный поиск по теме с подсказками и без против ТОП-списка темы.
 
-Выборка потока: ответ «без» это записанное решение агента, «с» из прогона; итог: сколько решений поменяется, доля,
-куда (было → стало словами), расхождения для разметки администратором (первые 20) и из них примеры.
+Выборка потока: ответ «без» это записанное решение агента, «с» из прогона; итог: сколько решений поменяется, доля в
+выборке и доля по потоку (у выборки «поровну по группам» каждая группа весит своим размером в потоке), куда (было →
+стало словами), расхождения для разметки администратором (первые 20) и из них примеры.
 """
 
 from __future__ import annotations
@@ -58,8 +59,7 @@ def reference(check: dict[str, Any], rows: list[dict[str, Any]], answers: list[d
             errors += 1
             continue
         expected = judge.expected(row)
-        good_before, good_after = before == expected, after == expected
-        direction = "toward" if good_after and not good_before else "away" if good_before and not good_after else None
+        direction = _direction(before == expected, after == expected)
         toward += direction == "toward"
         away += direction == "away"
         unchanged += direction is None
@@ -81,6 +81,7 @@ def flow(agent: str, rows: list[dict[str, Any]], answers: list[dict[str, Any]], 
     judge = rule_check_agents.adapter(agent)
     judge.prepare(rows)
     total = changed = errors = 0
+    groups: dict[str, list[int]] = {}
     moves: Counter[tuple[str, str]] = Counter()
     discrepancies, texts = [], []
     for row in rows:
@@ -94,20 +95,51 @@ def flow(agent: str, rows: list[dict[str, Any]], answers: list[dict[str, Any]], 
                           "before": before, "after": after})
             continue
         total += 1
+        group = groups.setdefault(str(row.get("stratum") or "all"), [0, 0, int(row.get("stratum_size") or 0)])
+        group[0] += 1
         if after == before:
             continue
         changed += 1
-        was, now = judge.label(before), judge.label(after)
-        moves[(was, now)] += 1
+        group[1] += 1
+        was, became = judge.words(before), judge.words(after)
+        moves[(was, became)] += 1
         if len(discrepancies) < DISCREPANCIES:
             discrepancies.append({"key": row["key"], "signal_id": row["signal_id"], "label": row.get("label") or "",
-                                  "before": was, "after": now})
+                                  "before": was, "after": became})
     if no_count:
         return {"no_count": True, "texts": texts, "errors": errors}
-    return {"total": total, "changed": changed, "pct": round(100 * changed / total, 1) if total else 0.0,
-            "errors": errors, "moves": [{"before": was, "after": now, "count": count}
-                                        for (was, now), count in moves.most_common()],
+    sample_pct = round(100 * changed / total, 1) if total else 0.0
+    return {"total": total, "changed": changed, "sample_pct": sample_pct, "pct": _stream_pct(groups, sample_pct),
+            "errors": errors, "moves": [{"before": was, "after": became, "count": count}
+                                        for (was, became), count in moves.most_common()],
             "discrepancies": discrepancies}
+
+
+def failure(summary: dict[str, Any]) -> str | None:
+    """Прогоны не ответили хотя бы на половину строк (эталона и выборки потока вместе): такой замер о наборе ничего не
+    говорит, и проверка не выполнена (иначе нули сдвигов выглядели бы как «эффект не виден»). Причина словами; замер
+    состоялся: None."""
+    flow = summary.get("flow") or {}
+    failed = int(summary.get("errors") or 0) + int(flow.get("errors") or 0)
+    counted = int(summary.get("rows") or 0) + int(flow.get("total") or len(flow.get("texts") or []))
+    if not failed or failed < counted:
+        return None
+    return f"прогоны не ответили на {failed} из {failed + counted} строк: замера нет"
+
+
+def _stream_pct(groups: dict[str, list[int]], sample_pct: float) -> float:
+    """Доля решений потока, которые поменяются: доля сдвигов каждой группы выборки весит размером группы в потоке.
+    Размеров групп нет (строки без размера): доля в выборке."""
+    sized = {name: (counted, moved, size) for name, (counted, moved, size) in groups.items() if counted and size}
+    population = sum(size for _counted, _moved, size in sized.values())
+    if not sized or population <= 0 or len(sized) != len(groups):
+        return sample_pct
+    return round(100 * sum(moved / counted * size for counted, moved, size in sized.values()) / population, 1)
+
+
+def _direction(good_before: bool, good_after: bool) -> str | None:
+    """Сдвиг строки: к эталону (было неверно, стало верно), от эталона (наоборот) или без изменений (None)."""
+    return "toward" if good_after and not good_before else "away" if good_before and not good_after else None
 
 
 def search(rows: list[dict[str, Any]], found: dict[str, Any]) -> dict[str, Any]:
@@ -127,8 +159,7 @@ def search(rows: list[dict[str, Any]], found: dict[str, Any]) -> dict[str, Any]:
             continue
         hit = {side: hits(row, one.get("items") if isinstance(one.get("items"), list) else [])
                for side, one in by_topic[row["topic"]].items()}
-        direction = ("toward" if hit["with"] and not hit["without"] else "away" if hit["without"] and not hit["with"]
-                     else None)
+        direction = _direction(hit["without"], hit["with"])
         toward += direction == "toward"
         away += direction == "away"
         unchanged += direction is None

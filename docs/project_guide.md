@@ -212,17 +212,20 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
 - Журнал ОС (вкладка «Обратная связь»): `GET /api/feedback-journal` (вкладка `tab`: applied, proposed, consumer,
   rules, history; неделя `week`, по умолчанию текущая, `all` без недели; витрина, агент, карточка `q`: номер или
   слова; у «Применено автоматически» вид правки `edit` и `undone`: показывать отменённое; у правок участников
-  (`proposed`) статус и автор; у откликов потребителя (`consumer`, только админ) вид отклика `reaction`; без вкладки
-  прежние фильтры статус, автор), решение по правке участника тем же `POST
-  /api/feedback-journal/proposals/{id}/decision` (`approve` или `dismiss`, админ),
-  `GET /api/feedback-journal/overview` (срезы, расход, потолок, предупреждение предохранителя отметок), `POST
-  /api/feedback-journal/slices` («собрать сейчас», админ), `POST /api/feedback-journal/proposals/{id}/decision`, `POST
-  /api/feedback-journal/actions/{id}/undo` (`change`: номер одного изменения строки), `POST
-  /api/feedback-journal/tasks/{id}/close` (админ), `GET`/`PUT /api/feedback-journal/settings` (правит админ).
+  (`proposed`) статус и автор; у откликов потребителя (`consumer`, только админ) вид отклика `reaction`; у правил вид
+  предложения `rule_kind` и итог проверки набора `verdict`: better, worse, unseen, none; без вкладки прежние фильтры
+  статус, автор), решение по правке участника тем же `POST /api/feedback-journal/proposals/{id}/decision` (`approve`
+  или `dismiss`, админ), `GET /api/feedback-journal/overview` (срезы, расход, потолок, предупреждение предохранителя
+  отметок), `GET /api/feedback-journal/week` (итог недели), `POST /api/feedback-journal/actions/{id}/undo` (`change`:
+  номер одного изменения строки), `POST /api/feedback-journal/tasks/{id}/close` (админ). Срез собирает только
+  расписание; настройки контура меняет команда `cli feedback-settings` на сервере.
 - Правила эксперта: `GET /api/feedback-journal/rules` (наборы правил агентов и версии), решение по предложению правила
-  тем же `POST /api/feedback-journal/proposals/{id}/decision` (`text`: новая формулировка, `confirm`: отдельное
-  подтверждение), `POST /api/feedback-journal/proposals/{id}/rollback` (откат версии, только с `confirm: true`), `POST
-  /api/feedback-journal/proposals/{id}/check` (автопроверка заново), всё кроме чтения: админ.
+  тем же `POST /api/feedback-journal/proposals/{id}/decision` (`approve` по итогу проверки набора агента, `reason`:
+  причина словами при «эффект не виден»; `dismiss`), `POST /api/feedback-journal/checks/{id}/labels` (разметка всех
+  показанных расхождений выборки потока: `new`, `old` или `neither`), `POST /api/feedback-journal/proposals/{id}/rollback`
+  (откат версии, только с `confirm: true`), `POST /api/feedback-journal/alarms/{id}/rollback` (откат из тревоги сторожа:
+  всё согласованное подряд из того же недельного списка, только с `confirm: true`), `POST
+  /api/feedback-journal/meanings/{id}/return` (отклонённый смысл снова в предложения); всё кроме чтения: админ.
 - Выпуск: `GET /api/digest-content`, `GET /api/digest-preview.pdf`, `GET /api/digest-email`,
   `POST /api/jobs/digest-export`, `/api/monthly-digests`, `PUT /api/issue-highlights/{month}`,
   `PATCH /api/signals/{id}/issue-material`, `/api/digest-branding`.

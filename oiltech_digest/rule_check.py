@@ -57,6 +57,20 @@ def check_list(agent: str, proposal_ids: list[int], *, slice_id: int | None,
     return _enqueue(LIST, agent, action_id, _list_spec(proposals), now=now)
 
 
+def check_lists(agents: dict[int, str], *, slice_id: int | None) -> None:
+    """Сборка недельного списка (предложение → его агент): набор каждого агента списка, действующий и все его
+    предложения, проверяется один раз; дальше только решения администратора. Сбой постановки у одного агента не
+    держит проверку остальных."""
+    by_agent: dict[str, list[int]] = {}
+    for action_id, agent in agents.items():
+        by_agent.setdefault(agent, []).append(int(action_id))
+    for agent, ids in by_agent.items():
+        try:
+            check_list(agent, ids, slice_id=slice_id)
+        except Exception:  # noqa: BLE001 - один агент не держит проверку остальных
+            logger.exception("rule_check_enqueue_failed agent=%s slice=%s", agent, slice_id)
+
+
 def requeue_list(action_id: int, *, now: datetime | None = None) -> dict[str, Any] | None:
     """Проверка списка, отложенная потолком расходов, заново: по предложениям, которые ещё ждут решения; все решены:
     проверять нечего."""
@@ -123,21 +137,26 @@ def _enqueue(mode: str, agent: Any, action_id: int, spec: dict[str, Any], *, now
         return {"check_id": check_id, "status": POSTPONED, "note": note}
     rules = [proposal.get("rule") or {} for proposal in spec.get("proposals") or []] if mode == LIST else []
     if agent == "search":
-        # Повторный поиск: темы правил списка; у проверки набора: темы его правил; не больше настройки (поиск платный).
+        # Повторный поиск: все темы правил списка (набор агента целиком); у месячной проверки набора: темы его правил,
+        # не больше настройки (поиск платный).
         topics = ([rule.get("topic") for rule in rules] if mode != SET
                   else _rule_topics(int(settings["search_check_topics"])))
-        spec = {**spec, "topics": list(dict.fromkeys(topic for topic in topics if topic))[
-            :max(1, int(settings["search_check_topics"]))], "days": int(settings["search_check_days"])}
+        spec = {**spec, "topics": list(dict.fromkeys(topic for topic in topics if topic)),
+                "days": int(settings["search_check_days"])}
     steps = (list(dict.fromkeys(rule["step"] for rule in rules if rule.get("step"))) if mode != SET
              else list(expert_rules.AGENTS[agent].steps))
     categories = {rule.get("category") for rule in rules}
     category = next(iter(categories)) if len(categories) == 1 else None
     basis = spec.get("basis") or {}
     adapter = rule_check_agents.adapter(agent)
-    rows = [row for row in adapter.rows(steps, category, spec, settings) if not _in_basis(row, basis)]
+    rows = adapter.rows(steps, category, spec, settings)
     if mode == LIST:
-        # Выборка потока: решения агента за неделю, ответ «без» записан в сигнале, модель зовётся только «с».
-        rows += adapter.flow(steps, category, settings, seed=action_id)
+        # Выборка потока: решения агента за неделю действующей версией набора, ответ «без» записан в сигнале.
+        current = expert_rules_store.current_set(agent)
+        rows += adapter.flow(steps, category, settings, seed=action_id,
+                             version=int(current["version"]) if current else 0)
+    # Карточки основания не меряются ни на эталоне, ни в выборке потока.
+    rows = [row for row in rows if not _in_basis(row, basis)]
     # У «Сути и перевода» числа нет («было / стало»).
     details = {"spec": spec, "rows": rows, "no_count": agent == "summary"}
     check_id = rule_check_store.create(action_id=action_id, mode=mode, agent=agent, status=QUEUED, details=details)
@@ -146,7 +165,7 @@ def _enqueue(mode: str, agent: Any, action_id: int, spec: dict[str, Any], *, now
         rule_check_store.finish(check_id, status=DONE,
                                 note="ТОП-список темы пуст" if agent == "search" else "строк эталона ОС нет")
         if mode in (SET, LIST):
-            _close_set_check(action_id)
+            _close_check_row(action_id)
         return {"check_id": check_id, "status": DONE, "rows": 0}
     from oiltech_digest import network_policy
 
@@ -186,6 +205,7 @@ def blocks(mode: str, agent: str, spec: dict[str, Any]) -> dict[str, dict[str, A
     current = expert_rules_store.payload_block(agent)
     if mode == SET:
         return {"with": current, "without": expert_rules.block(agent, 0, [], priority=current["priority"])}
+    # Проверка одного предложения (rule) больше не ставится; ветка доводит до итога поставленные раньше.
     proposals = spec.get("proposals") if mode == LIST else [{
         "rule": spec.get("rule") or {}, "replaces": spec.get("replaces") or [],
         "rule_kind": "remove" if spec.get("remove") else "new"}]
@@ -301,16 +321,19 @@ def apply_result(result: dict[str, Any], *, job_id: int | None, job_payload: dic
         summary["flow"] = rule_check_count.flow(check["agent"], flow_rows, answers,
                                                 no_count=bool(details.get("no_count")))
     counts = ("rows", "toward", "away", "unchanged")
-    rule_check_store.finish(int(check["id"]), status=DONE, row_count=summary["rows"], toward=summary["toward"],
-                            away=summary["away"], unchanged=summary["unchanged"], note=summary.get("note"),
+    broken = rule_check_count.failure(summary)
+    rule_check_store.finish(int(check["id"]), status=FAILED if broken else DONE, row_count=summary["rows"],
+                            toward=summary["toward"], away=summary["away"], unchanged=summary["unchanged"],
+                            note="; ".join(one for one in (broken, summary.get("note")) if one) or None,
                             details={key: value for key, value in summary.items() if key not in (*counts, "note")})
     if check["mode"] in (SET, LIST) and check["action_id"]:
-        _close_set_check(int(check["action_id"]))
-    return {"check_id": int(check["id"]), **{key: summary[key] for key in counts}}
+        _close_check_row(int(check["action_id"]))
+    return {"check_id": int(check["id"]), "status": FAILED if broken else DONE,
+            **{key: summary[key] for key in counts}}
 
 
-def _close_set_check(action_id: int) -> None:
-    """Строка журнала проверки набора: «сделано», итог в её прогоне."""
+def _close_check_row(action_id: int) -> None:
+    """Строка журнала проверки набора (недельного списка или месячной): «сделано», итог в её прогоне."""
     with connection.get_connection() as conn:
         feedback_store.set_status(int(action_id), DONE, conn=conn)
         conn.commit()

@@ -1,5 +1,5 @@
 """Итог проверки набора правил агента: точный тест Макнемара по сдвигам к эталону и от него (односторонний, уровень
-10%). Пороги и вероятности: примеры из разбора метода проверки (правила 25.11 и ориентир «что ещё проходит»)."""
+10%). Пороги и вероятности: известные примеры на границах уровня 10% и биномиальные хвосты, посчитанные отдельно."""
 
 from __future__ import annotations
 
@@ -29,9 +29,12 @@ def test_fewer_than_four_shifts_never_give_a_verdict(toward, away):
     assert (found["verdict"], found["p"]) == ("unseen", None)
 
 
-@pytest.mark.parametrize("toward, away, p", [(0, 12, 0.0002), (0, 5, 0.031), (25, 8, 0.002), (19, 11, 0.1002)])
-def test_the_probability_of_the_majority_by_chance_is_shown(toward, away, p):
-    assert rule_check_verdict.mcnemar(toward, away)["p"] == pytest.approx(p, abs=0.0005)
+@pytest.mark.parametrize("toward, away, p, side", [(0, 12, 0.0002, "away"), (0, 5, 0.031, "away"),
+                                                   (25, 8, 0.002, "toward"), (19, 11, 0.1002, "toward"),
+                                                   (3, 6, 0.2539, "away"), (1, 5, 0.1094, "away")])
+def test_the_probability_of_the_bigger_side_by_chance_is_shown(toward, away, p, side):
+    found = rule_check_verdict.mcnemar(toward, away)
+    assert (found["p"], found["side"]) == (pytest.approx(p, abs=0.0005), side)
 
 
 def test_the_verdict_is_named_in_words():

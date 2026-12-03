@@ -1,10 +1,10 @@
-"""Правила эксперта, шов 1: HTTP API платформы на тестовой базе.
+"""Правила эксперта: HTTP API платформы на тестовой базе.
 
 Предложение правила ждёт решения администратора в журнале ОС. «Согласовать» выпускает новую версию набора правил агента
 сразу, откат делает действующей прежнюю; больше 20 действующих правил у агента согласовать нельзя. Согласовать можно по
 итогу проверки набора агента: «лучше» сразу, «хуже» нельзя, «эффект не виден» с причиной словами, а при сдвиге потока
-больше порога сначала разметка расхождений. Решения, разметка и откат только у администратора. Прошлые сигналы при
-согласовании и откате не пересчитываются, модели после сборки списка не зовутся.
+больше порога сначала разметка расхождений. Вкладку можно отобрать по итогу проверки. Решения, разметка и откат только
+у администратора. Прошлые сигналы при согласовании и откате не пересчитываются, модели после сборки списка не зовутся.
 """
 
 from __future__ import annotations
@@ -50,9 +50,11 @@ def test_approval_issues_a_new_rule_set_version_and_rollback_makes_the_previous_
     # Без подтверждения откат не идёт: правила версии перестали бы действовать, вернуть их можно только новым
     # предложением.
     assert rollback(admin, second, confirm=False).status_code == 409
-    assert applied["rollback"] == {"agent_label": "«Карточка»", "from_version": 2, "to_version": 1,
+    # Откат из предложения снимает только его версию.
+    assert applied["rollback"] == {"agent_label": "«Карточка»", "from_version": 2, "to_version": 1, "versions": [2],
                                    "stops": [{"id": applied["rollback"]["stops"][0]["id"],
-                                              "text": "Обзор рынка одной технологии относится к теме рынка."}]}
+                                              "text": "Обзор рынка одной технологии относится к теме рынка."}],
+                                   "returns": []}
 
     response = rollback(admin, second)
     assert response.status_code == 200, response.text
@@ -97,7 +99,8 @@ def test_more_than_twenty_active_rules_of_an_agent_cannot_be_approved_but_a_merg
 
 
 WORSE = "Набор правил агента на эталоне хуже: отклоните лишнее, через неделю набор проверится заново"
-NO_CHECK = "Проверки набора нет: предложение проверится в следующем недельном списке"
+NO_CHECK = ("Проверки набора нет: предложение пойдёт во вход следующего недельного сведения; согласовать можно, "
+            "если сведение его повторит")
 REASON = "Эффект не виден: согласовать можно, написав причину словами"
 
 
@@ -114,6 +117,11 @@ def test_approval_follows_the_verdict_of_the_check_of_the_agent_set(issue):
 
     assert entry(admin, f"action:{better}")["approval"] == {
         "verdict": "better", "allowed": True, "needs_reason": False, "labels_needed": 0, "hint": None}
+    # Фильтр вкладки «итог проверки»: предложения по итогу проверки набора их агента, «none»: проверки нет.
+    for verdict, wanted in (("better", better), ("worse", worse), ("unseen", unseen), ("none", outside)):
+        found = journal(admin, tab="rules", week="all", verdict=verdict)
+        assert [row["key"] for row in found if row["kind"] == "rule_proposal"] == [f"action:{wanted}"]
+    assert admin.get("/api/feedback-journal", params={"tab": "rules", "verdict": "maybe"}).status_code == 422
     assert entry(admin, f"action:{worse}")["approval"]["allowed"] is False
     assert entry(admin, f"action:{unseen}")["approval"]["needs_reason"] is True
     for action_id, refusal in ((worse, WORSE), (outside, NO_CHECK), (unseen, REASON)):
@@ -129,39 +137,64 @@ def test_approval_follows_the_verdict_of_the_check_of_the_agent_set(issue):
 
 
 def test_a_big_flow_shift_without_visible_effect_is_labelled_first_and_the_labels_go_into_the_test(issue):
-    """«Эффект не виден» и сдвиг больше 5% решений потока: сначала администратор размечает расхождения («новое
-    решение верно?»); разметка идёт в тест как строки эталона, итог пересчитывает код, модели не зовутся."""
+    """«Эффект не виден» и сдвиг больше 5% решений потока: сначала администратор размечает все показанные расхождения
+    («верно новое решение», «верно прежнее», «оба неверны»); разметка идёт в тест как строки эталона («оба неверны» не
+    сдвиг), итог пересчитывает код, модели не зовутся."""
     admin, colleague = issue["admin"], issue["colleague"]
     action_id = proposal("otbor", "decision", "Рядовой контракт на сервис без новизны: не брать.")
     moved = [{"key": f"flow:{number}", "signal_id": number, "label": f"Контракт №{number}",
               "before": "брать, бизнес", "after": "не брать"} for number in (101, 102, 103)]
     check_id = checked(action_id, "otbor", toward=2, away=0, flow={
-        "total": 50, "changed": 3, "pct": 6.0, "moves": [{"before": "брать, бизнес", "after": "не брать", "count": 3}],
-        "discrepancies": moved})
+        "total": 50, "changed": 3, "sample_pct": 6.0, "pct": 6.0,
+        "moves": [{"before": "брать, бизнес", "after": "не брать", "count": 3}], "discrepancies": moved})
     jobs_before = _jobs()
 
     found = entry(admin, f"action:{action_id}")["approval"]
     assert (found["allowed"], found["labels_needed"]) == (False, 3)
+    assert found["hint"] == "Сдвиг потока 6% больше 5%: сначала разметьте расхождения, осталось 3 из 3"
     [set_check] = [row for row in journal(admin, tab="rules", week="all") if row["kind"] == "list_check"]
     assert (set_check["can_label"], set_check["check"]["labels_needed"]) == (True, 3)
     assert [row["can_label"] for row in journal(colleague, tab="rules", week="all") if row["kind"] == "list_check"] == [
         False]
-    assert found["hint"] == "Сдвиг потока 6% больше 5%: сначала разметьте расхождения, осталось 3 из 3"
     assert decide(admin, action_id, reason="Рядовое не сигнал").status_code == 409
-    labels = {"labels": [{"key": one["key"], "correct": True} for one in moved]}
-    assert colleague.post(f"/api/feedback-journal/checks/{check_id}/labels", json=labels).status_code == 403
-    alien = admin.post(f"/api/feedback-journal/checks/{check_id}/labels",
-                       json={"labels": [{"key": "flow:999", "correct": True}]})
-    assert alien.status_code == 409
+    answers = {"labels": [{"key": "flow:101", "answer": "new"}, {"key": "flow:102", "answer": "new"},
+                          {"key": "flow:103", "answer": "neither"}]}
+    path = f"/api/feedback-journal/checks/{check_id}/labels"
+    assert colleague.post(path, json=answers).status_code == 403
+    for body in ({"labels": [{"key": "flow:999", "answer": "new"}]}, {"labels": answers["labels"][:2]}):
+        assert admin.post(path, json=body).status_code == 409
+    assert admin.post(path, json={"labels": [{"key": "flow:101", "answer": "maybe"}]}).status_code == 422
 
-    labelled = admin.post(f"/api/feedback-journal/checks/{check_id}/labels", json=labels)
+    # Первая разметка: «верно прежнее» у третьего расхождения: 4 к 1, эффект по-прежнему не виден.
+    first = {"labels": [*answers["labels"][:2], {"key": "flow:103", "answer": "old"}]}
+    labelled = admin.post(path, json=first)
+    assert labelled.status_code == 200, labelled.text
+    assert entry(admin, f"action:{action_id}")["approval"]["verdict"] == "unseen"
+
+    # Разметку поправили: новая заменяет прежнюю целиком, прежняя остаётся в истории.
+    labelled = admin.post(path, json=answers)
     assert labelled.status_code == 200, labelled.text
 
-    # 2 к 0 по эталону и 3 верных новых решения потока: 5 к 0, «лучше» без причины.
+    # 2 к 0 по эталону и два верных новых решения потока: 4 к 0, «лучше» без причины; «оба неверны» не сдвиг.
+    [set_check] = [row for row in journal(admin, tab="rules", week="all") if row["kind"] == "list_check"]
+    view = set_check["check"]
+    assert (view["toward_total"], view["away_total"], view["labeled"]) == (4, 0, {"new": 2, "old": 0, "neither": 1})
+    assert view["relabeled"] == 1
     found = entry(admin, f"action:{action_id}")["approval"]
     assert (found["verdict"], found["allowed"], found["needs_reason"]) == ("better", True, False)
     assert approve(admin, action_id)["version"] == 1
     assert _jobs() == jobs_before
+
+
+def test_decision_and_label_bodies_have_size_limits(issue):
+    admin = issue["admin"]
+    action_id = proposal("otbor", "decision", "Рядовой контракт на сервис без новизны: не брать.")
+    check_id = checked(action_id, "otbor")
+    too_many = {"labels": [{"key": f"flow:{number}", "answer": "new"} for number in range(21)]}
+    assert admin.post(f"/api/feedback-journal/checks/{check_id}/labels", json=too_many).status_code == 422
+    assert admin.post(f"/api/feedback-journal/checks/{check_id}/labels",
+                      json={"labels": [{"key": "x" * 61, "answer": "new"}]}).status_code == 422
+    assert decide(admin, action_id, reason="п" * 1001).status_code == 422
 
 
 def test_rule_proposal_has_only_approve_and_dismiss_and_dismiss_remembers_the_meaning(issue):
@@ -196,7 +229,7 @@ def test_rule_decisions_labels_and_rollback_are_admin_only_and_the_rules_are_vis
     assert decide(colleague, action_id).status_code == 403
     assert rollback(colleague, action_id).status_code == 403
     assert colleague.post(f"/api/feedback-journal/checks/{check_id}/labels",
-                          json={"labels": [{"key": "flow:1", "correct": True}]}).status_code == 403
+                          json={"labels": [{"key": "flow:1", "answer": "new"}]}).status_code == 403
     # Проверки заново по кнопке нет: после сборки списка модели не зовутся.
     assert admin.post(f"/api/feedback-journal/proposals/{action_id}/check").status_code == 404
     approve(admin, action_id, reason="Пилот и запуск эксперт считает разными событиями.")

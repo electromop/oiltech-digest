@@ -3,8 +3,8 @@
 Шаг планировщика раз в сутки (с 08:00 по Москве, после ночного радара), только код, моделей не зовёт. У каждого агента
 с действующей версией набора правил доли его решений на этой версии сравниваются с долями за 14 дней до её выпуска:
 «Отбор»: доли принятых бизнеса, технологий и «другого» среди всех решений; баллы: доли ступеней; «Карточка»: доли тем и
-типов события; «Дедуп»: доля «одно событие» среди рассуженных пар обоих судей (решение владельца 02.12: прогоны разного
-размера); поиск радара: новых находок на тему за прогон. Меньше 20 решений в любом окне: сторож молчит. Доля изменилась
+типов события; «Дедуп»: доля «одно событие» среди решённых пар обоих судей (доля, а не число: прогоны разного размера);
+поиск радара: новых находок на тему за прогон. Меньше 20 решений в любом окне: сторож молчит. Доля изменилась
 больше чем в 1,5 раза (в том числе была и пропала или появилась): строка «Тревога сторожа» во вкладке «Изменение правил
 агентов» с версией, долями до и после и кнопкой «Откатить» (подтверждение как у отката версии). По той же версии
 строка не повторяется; версия больше не действует: тревога «устарело». Пороги: настройки контура ОС.
@@ -15,49 +15,58 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
-from oiltech_digest import expert_rules, feedback_settings
+from oiltech_digest import feedback_rules, feedback_settings
 from oiltech_digest.db import agent_watch_store, connection, expert_rules_store, feedback_store
 from oiltech_digest.db.feedback_store import DONE, PENDING, STALE, WATCH_ALARM
 from oiltech_digest.feed_window import MSK
+from oiltech_digest.feedback_describe import CATEGORY_RU
+from oiltech_digest.feedback_journal_base import STATUS_RU, JournalNotFound, JournalRefused
+from oiltech_digest.signal_scoring import BAND_LABELS
 
 logger = logging.getLogger(__name__)
 
 WATCH_HOUR = 8
 AUTHOR = "Сторож решений"
-_CATEGORY = {"business": "бизнес", "technology": "технология", "other": "другое"}
-_BANDS = {"strong": "сильный", "useful": "полезный", "watch": "наблюдать", "weak": "слабый"}
+_CARD_FIELDS = {"theme": "тема", "event_type": "тип события"}
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-# --- Метрики агентов: (решений, {доля: (подпись, значение)}) --------------------------------------
+# --- Метрики агентов: решений в окне и доли по ключам ---------------------------------------------
 
 
-def _shares(total: int, counts: Counter, labels: dict[str, str]) -> tuple[int, dict[str, tuple[str, float, int]]]:
-    """Доли в процентах от всех решений окна: ключ → (подпись, доля, решений)."""
-    return total, {key: (label, round(100 * counts.get(key, 0) / total, 1) if total else 0.0, counts.get(key, 0))
+class Share(NamedTuple):
+    """Доля решений окна: подпись, значение (процент; у поиска: среднее на прогон) и решений за ним."""
+    label: str
+    value: float
+    count: int
+
+
+def _shares(total: int, counts: Counter, labels: dict[str, str]) -> tuple[int, dict[str, Share]]:
+    """Доли в процентах от всех решений окна по ключам labels."""
+    return total, {key: Share(label, round(100 * counts.get(key, 0) / total, 1) if total else 0.0, counts.get(key, 0))
                    for key, label in labels.items()}
 
 
 def _otbor(**window: Any):
     counts = agent_watch_store.otbor(**window)
-    return _shares(sum(counts.values()), counts, {key: f"принято «{label}»" for key, label in _CATEGORY.items()})
+    return _shares(sum(counts.values()), counts, {key: f"принято «{label}»" for key, label in CATEGORY_RU.items()})
 
 
 def _scores(**window: Any):
     counts = agent_watch_store.scores(**window)
-    return _shares(sum(counts.values()), counts, {key: f"ступень «{label}»" for key, label in _BANDS.items()})
+    return _shares(sum(counts.values()), counts, {key: f"ступень «{label}»" for key, label in BAND_LABELS.items()})
 
 
 def _card(**window: Any):
     total, counts = agent_watch_store.card(**window)
-    return _shares(total, counts, {key: (f"тема «{key.split(':', 1)[1] or 'не определено'}»" if key.startswith("theme:")
-                                         else f"тип события «{key.split(':', 1)[1] or 'не определено'}»")
-                                   for key in counts})
+    keys = {(field, value): f"{field}:{value}" for field, value in counts}
+    return _shares(total, Counter({keys[pair]: count for pair, count in counts.items()}),
+                   {key: f"{_CARD_FIELDS[field]} «{value or 'не определено'}»" for (field, value), key in keys.items()})
 
 
 def _dedup(**window: Any):
@@ -67,11 +76,11 @@ def _dedup(**window: Any):
 
 def _search(**window: Any):
     findings, runs = agent_watch_store.search(**window)
-    return findings, {"mean": ("новых находок на тему за прогон", round(findings / runs, 1) if runs else 0.0,
-                               findings)}
+    return findings, {"mean": Share("новых находок на тему за прогон", round(findings / runs, 1) if runs else 0.0,
+                                    findings)}
 
 
-METRICS: dict[str, Callable[..., tuple[int, dict[str, tuple[str, float, int]]]]] = {
+METRICS: dict[str, Callable[..., tuple[int, dict[str, Share]]]] = {
     "otbor": _otbor, "scores": _scores, "card": _card, "dedup": _dedup, "search": _search}
 
 
@@ -127,11 +136,11 @@ def watch(agent: str, found: dict[str, Any], settings: dict[str, Any]) -> dict[s
     shifts = []
     for key in sorted(set(before) | set(after)):
         # Доля, которой в одном из окон нет (новая тема или пропавшая): там 0.
-        label = (after.get(key) or before[key])[0]
-        was, now = before.get(key, (label, 0.0, 0)), after.get(key, (label, 0.0, 0))
-        if shifted(was[1], now[1], float(settings["watch_ratio"])):
-            shifts.append({"key": key, "label": label, "before": was[1], "after": now[1], "before_count": was[2],
-                           "after_count": now[2], "unit": unit})
+        label = (after.get(key) or before[key]).label
+        was, became = before.get(key, Share(label, 0.0, 0)), after.get(key, Share(label, 0.0, 0))
+        if shifted(was.value, became.value, float(settings["watch_ratio"])):
+            shifts.append({"key": key, "label": label, "before": was.value, "after": became.value,
+                           "before_count": was.count, "after_count": became.count, "unit": unit})
     seen["shifts"] = shifts
     if shifts and not agent_watch_store.alarm_exists(int(found["id"])):
         seen["alarm_id"] = feedback_store.create_action(
@@ -155,50 +164,20 @@ def _settle(current: dict[str, dict[str, Any]]) -> int:
     return len(gone)
 
 
-# --- Откат и строка журнала ----------------------------------------------------------------------
+# --- Откат из тревоги ----------------------------------------------------------------------------
 
 
 def rollback(alarm_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
-    """«Откатить» из тревоги: действующей снова становится версия до этой (как откат версии из предложения)."""
-    from oiltech_digest import feedback_rules
-    from oiltech_digest.feedback_journal import STATUS_RU, JournalNotFound, JournalRefused
-
+    """«Откатить» из тревоги: сдвиг дал набор целиком, поэтому снимается всё согласованное подряд из того же недельного
+    списка, что и эта версия; действующей снова становится версия до них."""
     alarm = feedback_store.get_action(alarm_id)
     if alarm is None or alarm["kind"] != WATCH_ALARM:
         raise JournalNotFound(f"тревоги сторожа №{int(alarm_id)} нет")
     if alarm["status"] != PENDING:
         raise JournalRefused(f"тревога уже не ждёт решения: {STATUS_RU.get(alarm['status'])}")
     done = feedback_rules.rollback_set(int((alarm["details"] or {}).get("set_id") or 0), author=author,
-                                       user_id=user_id)
+                                       user_id=user_id, whole_list=True)
     with connection.get_connection() as conn:
         feedback_store.set_status(int(alarm["id"]), DONE, conn=conn, details={"rolled_back": done, "by": author})
         conn.commit()
     return done
-
-
-def entry(row: dict[str, Any], is_admin: bool, base: dict[str, Any]) -> dict[str, Any]:
-    """Тревога сторожа: агент, версия, какие доли сдвинулись (до и после, решений в окнах), «Откатить»."""
-    from oiltech_digest import feedback_rules
-
-    details = row["details"] or {}
-    agent = details.get("agent") or ""
-    applied = expert_rules_store.set_by_id(int(details["set_id"])) if details.get("set_id") else None
-    live = bool(applied and applied["current"])
-    shifts = details.get("shifts") or []
-    result = "; ".join(f"{one['label']}: {_number(one['before'])}{one['unit']} → {_number(one['after'])}{one['unit']}"
-                       for one in shifts)
-    back = details.get("rolled_back") or {}
-    # Версию сменили мимо тревоги (откат, новое согласование): «устарело» шаг сторожа запишет утром, а слова уже сейчас.
-    status_label = (f"откачено к версии {back.get('to_version')}" if row["status"] == DONE else
-                    f"устарело: {details.get('stale_reason')}" if row["status"] == STALE else
-                    "ждёт решения" if live else f"версия {details.get('version')} больше не действует")
-    return {**base, "rule": None, "set_agent": agent, "set_agent_label": expert_rules.agent_label(agent),
-            "version": details.get("version"), "shifts": shifts, "windows": {
-                **(details.get("windows") or {}), "days": details.get("days")},
-            "result": f"Версия {details.get('version')}: {result}", "status_label": status_label,
-            "can_rollback": is_admin and row["status"] == PENDING and live,
-            "rollback": feedback_rules.rollback_preview(applied) if is_admin and live else None, "path": []}
-
-
-def _number(value: Any) -> str:
-    return f"{float(value or 0):g}".replace(".", ",")

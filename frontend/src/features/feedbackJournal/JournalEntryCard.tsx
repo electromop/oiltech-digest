@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { JournalEntry, ProposalDecision, RuleDecisionExtra } from "../../api/feedbackJournal";
 import { verdictName } from "../signals/SignalFeedbackForm";
 import { DETAIL_LABELS, Details, Wording } from "./JournalEntryDetails";
-import { CheckSummary, DiscrepancyLabels, FlowSummary, percent, RuleSummary } from "./RuleProposalView";
+import { CheckSummary, type DiscrepancyLabel, DiscrepancyLabels, FlowSummary, percent, RuleSummary } from "./RuleProposalView";
 
 // Строка журнала ОС: первым заголовок карточки ссылкой в витрину, под ним
 // мета (время, кто, витрина), одна строка итога, статус по тому, что произошло; тексты отметки свёрнуты под
@@ -45,8 +45,8 @@ const KIND_LABELS: Record<string, string> = {
   sample_task: "Задача выборки",
   immediate: "Действие администратора",
   rule_proposal: "Предложение правила",
-  set_check: "Проверка набора правил",
-  list_check: "Проверка набора",
+  set_check: "Проверка набора: раз в месяц",
+  list_check: "Проверка набора: недельный список",
   watch_alarm: "Тревога сторожа",
   participant_edit: "Правка участника",
   consumer_reactions: "Отклики потребителя",
@@ -74,7 +74,7 @@ type Props = {
   onUndo: (entry: JournalEntry, change?: number) => void;
   onClose: (entry: JournalEntry) => void;
   onRollback?: (entry: JournalEntry) => void;
-  onLabel?: (checkId: number, labels: Array<{ key: string; correct: boolean }>) => void;
+  onLabel?: (checkId: number, labels: DiscrepancyLabel[]) => void;
 };
 
 // Время по Москве, как на соседних экранах: срез и расписание считаются по МСК.
@@ -105,7 +105,7 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
   const [editing, setEditing] = useState(false);
   const [wording, setWording] = useState<Record<string, string>>({});
   // Предложение правила при «эффект не виден»: согласование с причиной словами. Формулировку правила администратор
-  // не меняет (ОС v2): только «Согласовать» и «Отклонить».
+  // не меняет: только «Согласовать» и «Отклонить».
   const [askReason, setAskReason] = useState(false);
   const [reason, setReason] = useState("");
   const [askRollback, setAskRollback] = useState(false);
@@ -174,7 +174,7 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
         <p className="journalTouched" role="note">Поле уже менял администратор: {touched.join(", ")}</p>
       ) : null}
       <Body entry={entry} editing={editing} wording={wording} onWording={setWording} busy={busy} onLabel={onLabel} />
-      {approval?.hint && entry.status === "pending" ? <p className="journalTouched" role="note">{approval.hint}</p> : null}
+      {approval?.hint && entry.status === "pending" ? <p className="journalHint" role="note">{approval.hint}</p> : null}
       {hasDetails ? (
         <div className="journalDetails">
           <button type="button" className="ghostButton compactButton" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -274,8 +274,9 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
   );
 }
 
-// Подтверждение отката версии набора правил: версия и правила, которые перестанут действовать; вернуть их можно
-// только новым предложением, поэтому кнопка опасного вида.
+// Подтверждение отката версии набора правил: какие версии снимутся (из тревоги сторожа: всё согласованное подряд из
+// того же недельного списка), правила, которые перестанут действовать, и те, что снова будут действовать; вернуть
+// снятые можно только новым предложением, поэтому кнопка опасного вида.
 export function RollbackConfirm({ preview, busy, onConfirm, onCancel }: {
   preview: NonNullable<JournalEntry["rollback"]>;
   busy: boolean;
@@ -283,17 +284,29 @@ export function RollbackConfirm({ preview, busy, onConfirm, onCancel }: {
   onCancel: () => void;
 }) {
   const rules = preview.stops.map((rule) => `№${rule.id}`).join(", ");
+  const versions = preview.versions ?? [];
+  const returns = preview.returns ?? [];
   return (
     <div className="documentAlert warn journalConfirm" role="alertdialog" aria-label="Подтверждение отката">
       <p>
         Откатить {preview.agent_label} к версии {preview.to_version}?{" "}
+        {versions.length > 1
+          ? `Снимутся версии ${versions.join(", ")}: всё согласованное подряд из того же недельного списка. ` : ""}
         {rules ? `Правила ${rules} перестанут действовать для новых решений, вернуть их можно только новым предложением.`
           : "Новые решения пойдут по прежней версии набора."}
       </p>
       {preview.stops.length ? (
-        <ul className="journalLines">
+        <ul className="journalLines" aria-label="Перестанут действовать">
           {preview.stops.map((rule) => <li key={rule.id}>№{rule.id}: {rule.text}</li>)}
         </ul>
+      ) : null}
+      {returns.length ? (
+        <>
+          <p className="metaText">Снова будут действовать:</p>
+          <ul className="journalLines" aria-label="Снова будут действовать">
+            {returns.map((rule) => <li key={rule.id}>№{rule.id}: {rule.text}</li>)}
+          </ul>
+        </>
       ) : null}
       <div className="journalActions">
         <button type="button" className="ghostButton compactButton dangerButton" disabled={busy} onClick={onConfirm}>
@@ -311,7 +324,7 @@ function Body({ entry, editing, wording, onWording, busy, onLabel }: {
   wording: Record<string, string>;
   onWording: (next: Record<string, string>) => void;
   busy: boolean;
-  onLabel?: (checkId: number, labels: Array<{ key: string; correct: boolean }>) => void;
+  onLabel?: (checkId: number, labels: DiscrepancyLabel[]) => void;
 }) {
   if (editing) return <Wording changes={entry.changes ?? []} wording={wording} onChange={onWording} />;
   if (entry.kind === "rule_proposal" && entry.rule) {
@@ -339,8 +352,8 @@ function Body({ entry, editing, wording, onWording, busy, onLabel }: {
   if (entry.kind === "watch_alarm") {
     return (
       <div aria-label="Сдвиг решений">
-        <p className="metaText">Решений за {entry.windows?.days ?? 14} дней до версии: {entry.windows?.before ?? 0}, на
-          версии: {entry.windows?.after ?? 0}</p>
+        <p className="metaText">Решений {entry.windows?.days ? `за ${entry.windows.days} дней ` : ""}до версии:{" "}
+          {entry.windows?.before ?? 0}, на версии: {entry.windows?.after ?? 0}</p>
         <ul className="journalLines">
           {(entry.shifts ?? []).map((one) => (
             <li key={one.key}>

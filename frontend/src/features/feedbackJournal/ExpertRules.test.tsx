@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExpertRulesOverview, JournalCheck, JournalEntry, JournalOverview, WeekSummary } from "../../api/feedbackJournal";
 import { FeedbackJournalPage } from "./FeedbackJournalPage";
 
-// Правила эксперта (ОС v2, недельный список), шов 3: вкладка «Обратная связь» на подставном API. Недельный список по
+// Правила эксперта: вкладка «Обратная связь» на подставном API. Недельный список по
 // агентам: у группы агента проверка его набора (итог по тесту Макнемара с числами, выборка потока, разметка расхождений)
 // и тревоги сторожа решений с «Откатить»; у предложения вид, новый и прежний текст, на скольких карточках и отметках
 // стоит, цитаты; только «Согласовать» и «Отклонить»: при «хуже» согласовать нельзя, при «эффект не виден» с причиной
@@ -18,15 +18,17 @@ const REASON = "Эффект не виден: согласовать можно,
 
 const check: JournalCheck = {
   id: 5, status: "done", mode: "list", rows: 42, toward: 6, away: 1, unchanged: 35, verdict: "better",
-  verdict_label: "лучше", p: 0.0625, note: null, no_count: false, baseline: { accepted: 40, computed: 2 },
+  verdict_label: "лучше", p: 0.0625, p_side: "toward", level_pct: 10, min_shifts: 4, toward_total: 6, away_total: 1,
+  labeled: { new: 0, old: 0, neither: 0 }, errors: 0, note: null, no_count: false,
+  baseline: { accepted: 40, computed: 2 },
   search: null, finished_at: "2026-11-16T07:00:00+00:00", labels: {}, labels_needed: 0,
   samples: [{ signal_id: 610, label: "Пилот робота на НПЗ", field: "technology_maturity", kind: "field",
     expected: "пилот/ОПИ", before: "внедрение", after: "пилот/ОПИ", direction: "toward" }],
-  flow: { total: 100, changed: 7, pct: 7, errors: 0,
+  flow: { total: 100, changed: 7, pct: 7, sample_pct: 7, errors: 0,
     moves: [{ before: "брать, технология", after: "не брать", count: 7 }],
-    discrepancies: [{ key: "flow:701", signal_id: 701, label: "Пилот SLB по ГРП", before: "брать, технология",
+    discrepancies: [{ key: "flow:701", signal_id: 701, label: "Пилот Сервис-Альфа по ГРП", before: "брать, технология",
       after: "не брать" }],
-    examples: [{ key: "flow:701", signal_id: 701, label: "Пилот SLB по ГРП", before: "брать, технология",
+    examples: [{ key: "flow:701", signal_id: 701, label: "Пилот Сервис-Альфа по ГРП", before: "брать, технология",
       after: "не брать" }] },
 };
 
@@ -75,7 +77,7 @@ const summaryCheck: JournalEntry = {
   check: { ...check, id: 7, no_count: true, rows: 1, toward: 0, away: 0, unchanged: 0, verdict: "unseen",
     verdict_label: "эффект не виден", p: null,
     samples: [{ signal_id: 611, label: "Контракт в Омане", field: "summary", expert: "Заказчик: оператор в Омане.",
-      before: "Weatherford получила контракт.", after: "Оператор в Омане заказал бурение у Weatherford." }],
+      before: "Нордвелл получила контракт.", after: "Оператор в Омане заказал бурение у Нордвелл." }],
     flow: { no_count: true, errors: 0, texts: [{ signal_id: 612, label: "Пилот в Кувейте", field: "summary",
       before: "Пилот прошёл успешно.", after: "Оператор в Кувейте завершил пилот." }] } },
 };
@@ -97,7 +99,9 @@ const alarm: JournalEntry = {
     after_count: 6, unit: "%" }],
   windows: { before: 400, after: 190, days: 14 }, result: "Версия 6: принято «технология»: 12,5% → 3,1%",
   status_label: "ждёт решения", can_rollback: true,
-  rollback: { agent_label: "«Отбор»", from_version: 6, to_version: 5, stops: [{ id: 31, text: "Рядовые этапы не брать." }] },
+  rollback: { agent_label: "«Отбор»", from_version: 6, to_version: 4, versions: [6, 5],
+    stops: [{ id: 31, text: "Рядовые этапы не брать." }, { id: 32, text: "Подборки и дайджесты не брать." }],
+    returns: [{ id: 30, text: "Подборки новостей не брать." }] },
   path: [],
 };
 
@@ -156,7 +160,7 @@ function asParticipant(entry: JournalEntry): JournalEntry {
 }
 
 // Предложения правил, проверки наборов, тревоги сторожа и наборы правил агентов живут во вкладке «Изменение правил
-// агентов» (ОС v2).
+// агентов».
 async function renderJournal(isAdmin: boolean, tab: RegExp = /Изменение правил агентов/) {
   render(<FeedbackJournalPage onUnauthorized={() => undefined} showToast={() => undefined} isAdmin={isAdmin} />);
   fireEvent.click(await screen.findByRole("tab", { name: tab }));
@@ -202,17 +206,18 @@ describe("правила эксперта на вкладке «Обратная
     await renderJournal(true);
 
     const card = await screen.findByRole("region", { name: "Агент «Карточка»" });
-    const set = within(card).getByRole("article", { name: "Проверка набора №125" });
+    const set = within(card).getByRole("article", { name: "Проверка набора: недельный список №125" });
     const checked = within(set).getByLabelText("Автопроверка");
     expect(within(checked).getByText("лучше")).toBeInTheDocument();
     expect(checked).toHaveTextContent("к эталону: 6 · от эталона: 1 · без изменений: 35 · строк эталона ОС: 42");
-    expect(checked).toHaveTextContent("случайно такой перевес: 6,3%");
+    expect(checked).toHaveTextContent(
+      "Перевес к эталону: случайно такой получается с вероятностью 6,3% (итог «лучше» или «хуже» при 10% и меньше)");
     expect(checked).toHaveTextContent("из принятых решений 40, посчитан заново 2");
     const flow = within(set).getByLabelText("Выборка потока");
     expect(flow).toHaveTextContent("Поменяется 7 из 100 решений агента за неделю (7%)");
     expect(flow).toHaveTextContent("брать, технология → не брать: 7");
     expect(within(flow).getByRole("list", { name: "Было и стало в потоке" })).toHaveTextContent(
-      "№701 Пилот SLB по ГРП: брать, технология → не брать");
+      "№701 Пилот Сервис-Альфа по ГРП: брать, технология → не брать");
     expect(within(card).getByRole("article", { name: "Предложение правила №120" })).toBeInTheDocument();
   });
 
@@ -245,28 +250,34 @@ describe("правила эксперта на вкладке «Обратная
       { decision: "approve", changes: [], reason: "Правило из выпуска эксперта" }]));
   });
 
-  it("большой сдвиг потока: администратор сначала размечает расхождения, ответы уходят в тест", async () => {
+  it("большой сдвиг потока: администратор сначала размечает расхождения в три ответа, ответы уходят в тест", async () => {
     const waiting: JournalEntry = { ...listCheck, can_label: true, check: { ...check, verdict: "unseen",
-      verdict_label: "эффект не виден", toward: 2, away: 1, p: 0.5, labels_needed: 1 } };
+      verdict_label: "эффект не виден", toward: 2, away: 1, toward_total: 2, away_total: 1, p: 0.5, p_side: "toward",
+      labels_needed: 1 } };
     const blocked: JournalEntry = { ...rule, approval: { verdict: "unseen", allowed: false, needs_reason: false,
       labels_needed: 1, hint: "Сдвиг потока 7% больше 5%: сначала разметьте расхождения, осталось 1 из 1" } };
     serve([waiting, blocked]);
     await renderJournal(true);
 
-    const set = await screen.findByRole("article", { name: "Проверка набора №125" });
+    const set = await screen.findByRole("article", { name: "Проверка набора: недельный список №125" });
+    expect(within(set).getByLabelText("Автопроверка")).toHaveTextContent(
+      "Перевес к эталону: случайно такой получается с вероятностью 50%");
     const labels = within(set).getByRole("group", { name: "Разметка расхождений" });
-    expect(labels).toHaveTextContent("Пилот SLB по ГРП: брать, технология → не брать. Новое решение верно?");
+    const one = within(labels).getByRole("radiogroup", { name: "№701 Пилот Сервис-Альфа по ГРП" });
+    expect(one).toHaveTextContent("№701 Пилот Сервис-Альфа по ГРП: брать, технология → не брать");
+    expect(within(one).getAllByRole("radio").map((radio) => radio.closest("label")?.textContent)).toEqual([
+      "Верно новое", "Верно прежнее", "Оба неверны"]);
     const save = within(labels).getByRole("button", { name: "Сохранить разметку" });
     expect(save).toBeDisabled();
-    fireEvent.click(within(labels).getByRole("radio", { name: "Неверно" }));
+    fireEvent.click(within(one).getByRole("radio", { name: "Оба неверны" }));
     fireEvent.click(save);
     await waitFor(() => expect(posted("/api/feedback-journal/checks/5/labels")).toEqual([
-      { labels: [{ key: "flow:701", correct: false }] }]));
+      { labels: [{ key: "flow:701", answer: "neither" }] }]));
     const row = screen.getByRole("article", { name: "Предложение правила №120" });
     expect(within(row).getByRole("button", { name: "Согласовать" })).toBeDisabled();
   });
 
-  it("тревога сторожа: доли до и после, «Откатить» только после подтверждения", async () => {
+  it("тревога сторожа: доли до и после, «Откатить» снимает весь список только после подтверждения", async () => {
     serve([alarm]);
     await renderJournal(true);
 
@@ -274,11 +285,15 @@ describe("правила эксперта на вкладке «Обратная
     const row = within(otbor).getByRole("article", { name: "Тревога сторожа №140" });
     expect(row).toHaveTextContent("Версия 6: принято «технология»: 12,5% → 3,1%");
     expect(row).toHaveTextContent("Решений за 14 дней до версии: 400, на версии: 190");
-    fireEvent.click(within(row).getByRole("button", { name: "Откатить к версии 5" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Откатить к версии 4" }));
     expect(posted("/api/feedback-journal/alarms/140/rollback")).toHaveLength(0);
     const dialog = within(row).getByRole("alertdialog");
-    expect(dialog).toHaveTextContent("№31: Рядовые этапы не брать.");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Откатить к версии 5" }));
+    expect(dialog).toHaveTextContent("Снимутся версии 6, 5: всё согласованное подряд из того же недельного списка.");
+    expect(within(dialog).getByRole("list", { name: "Перестанут действовать" })).toHaveTextContent(
+      "№31: Рядовые этапы не брать.№32: Подборки и дайджесты не брать.");
+    expect(within(dialog).getByRole("list", { name: "Снова будут действовать" })).toHaveTextContent(
+      "№30: Подборки новостей не брать.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Откатить к версии 4" }));
     await waitFor(() => expect(posted("/api/feedback-journal/alarms/140/rollback")).toEqual([{ confirm: true }]));
   });
 
@@ -325,6 +340,29 @@ describe("правила эксперта на вкладке «Обратная
     fireEvent.change(screen.getByRole("combobox", { name: "Вид предложения" }), { target: { value: "remove" } });
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("rule_kind=remove")))
       .toBe(true));
+    // Итог проверки набора агента: «нет проверки» тоже вариант.
+    const verdict = screen.getByRole("combobox", { name: "Итог проверки" });
+    expect(within(verdict).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Все", "лучше", "хуже", "эффект не виден", "нет проверки"]);
+    fireEvent.change(verdict, { target: { value: "worse" } });
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("verdict=worse")))
+      .toBe(true));
+  });
+
+  it("проверка без замера не выполнена; выборка «поровну по группам» показывает и долю по всему потоку", async () => {
+    const failed: JournalEntry = { ...listCheck, check: { ...check, status: "failed", verdict: null,
+      verdict_label: null, note: "прогоны не ответили на 3 из 3 строк: замера нет" } };
+    const weighted: JournalEntry = { ...listCheck, key: "action:128", id: 128, check: { ...check, id: 9,
+      flow: { ...check.flow!, total: 100, changed: 2, sample_pct: 2, pct: 6.8 } } };
+    serve([failed, weighted]);
+    await renderJournal(true);
+
+    const broken = await screen.findByRole("article", { name: "Проверка набора: недельный список №125" });
+    expect(within(broken).getByLabelText("Автопроверка")).toHaveTextContent(
+      "Проверка набора не выполнена. Причина: прогоны не ответили на 3 из 3 строк: замера нет.");
+    const flow = within(screen.getByRole("article", { name: "Проверка набора: недельный список №128" }))
+      .getByLabelText("Выборка потока");
+    expect(flow).toHaveTextContent("Поменяется 2 из 100 решений выборки за неделю (2%), по всему потоку недели около 6,8%");
   });
 
   it("«История»: итог недели, отклонённые смыслы с «Вернуть в предложения», настроек контура нет", async () => {
@@ -346,14 +384,14 @@ describe("правила эксперта на вкладке «Обратная
     serve([summaryCheck, setCheck]);
     await renderJournal(false);
 
-    const text = await screen.findByRole("article", { name: "Проверка набора №127" });
+    const text = await screen.findByRole("article", { name: "Проверка набора: недельный список №127" });
     const table = within(text).getByRole("table", { name: "Было и стало" });
     expect(table).toHaveTextContent("Заказчик: оператор в Омане.");
-    expect(table).toHaveTextContent("Оператор в Омане заказал бурение у Weatherford.");
+    expect(table).toHaveTextContent("Оператор в Омане заказал бурение у Нордвелл.");
     expect(within(text).getByLabelText("Автопроверка")).not.toHaveTextContent("строк эталона ОС");
     expect(within(text).getByLabelText("Выборка потока")).toHaveTextContent("Оператор в Кувейте завершил пилот.");
 
-    const set = screen.getByRole("article", { name: "Проверка набора правил №130" });
+    const set = screen.getByRole("article", { name: "Проверка набора: раз в месяц №130" });
     expect(set).toHaveTextContent("весь набор правил агента «Дедуп» против голой инструкции");
     expect(within(within(set).getByLabelText("Автопроверка")).getByText("эффект не виден")).toBeInTheDocument();
   });

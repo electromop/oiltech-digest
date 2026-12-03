@@ -1,13 +1,14 @@
-"""Автопроверка правил эксперта (#190, спека #187, ADR 0007), шов 2: задача автопроверки через настоящий клиент
-воркера NL с подставной моделью.
+"""Автопроверка правил эксперта: задача проверки набора правил агента через настоящий клиент воркера NL с подставной
+моделью.
 
-Каждое предложение правила до решения меряется на эталоне ОС агента и шага (оценки и правки администратора и
-согласованные им улучшения): сколько решений с правилом сдвинулось к эталону, от него и сколько без изменений; совет
-«согласовать», если к эталону больше, чем от него; меньше порога строк: «мало данных: N». Ответ «без правила» берётся из
-принятых решений, если версия инструкции, справочников и набора та же; после смены инструкции считаются оба прогона. У
-«Сути и перевода» числа нет: «было / стало» рядом с текстом эксперта; у поиска: повторный поиск по теме с подсказками и
-без против ТОП-списка темы. Потолок расходов откладывает проверки до следующего месяца, расход идёт своей стадией. В
-первый понедельник месяца весь набор правил каждого агента проверяется против голой инструкции, итог строкой журнала.
+Проверка недельного списка меряет набор агента целиком (действующий против набора со всеми предложениями агента) на
+эталоне ОС агента без карточек, на чьих отметках стоят предложения: сдвиги к эталону и от него, итог по тесту
+Макнемара. Ответ «без» берётся из принятых решений, если версия инструкции, справочников и набора та же; после смены
+инструкции считаются оба прогона. У «Сути и перевода» числа нет: «было / стало» рядом с текстом эксперта; у поиска:
+повторный поиск по теме с подсказками и без против ТОП-списка темы. Прогоны не ответили хотя бы на половину строк:
+проверка не выполнена, согласовать нельзя. Потолок расходов откладывает проверки до следующего месяца, расход идёт своей
+стадией. В первый понедельник месяца весь набор правил каждого агента проверяется против голой инструкции, итог строкой
+журнала. Выборка потока: test_rule_check_flow.py.
 """
 
 from __future__ import annotations
@@ -28,11 +29,12 @@ from tests.signal_card_support import DRILLING, admin, run_worker, tag, user  # 
 
 def test_list_check_counts_shifts_on_the_reference_without_its_basis_and_gives_the_mcnemar_verdict(
         user, admin, contour, monkeypatch):
-    texts = {"Отчёт Weatherford о программе бурения": "Weatherford начнёт бурение 40 скважин в Омане в 2027 году.",
-             "Пресс-релиз ADNOC о контракте": "ADNOC Drilling получила контракт на 40 скважин на месторождении Хаил.",
-             "Итоги квартала SLB": "SLB отчиталась о выручке за третий квартал 2026 года.",
-             "Новый офис Halliburton": "Halliburton открыла офис в Дубае и наняла 40 инженеров.",
-             "Тендер Baker Hughes": "Baker Hughes выиграла тендер на заканчивание 12 скважин в Кувейте.",
+    texts = {"Отчёт Нордвелл о программе бурения": "Нордвелл начнёт бурение 40 скважин в Омане в 2027 году.",
+             "Пресс-релиз Гольфойл о контракте": "Гольфойл Дриллинг получила контракт на 40 скважин на месторождении "
+                                                 "Хаил.",
+             "Итоги квартала Сервис-Альфа": "Сервис-Альфа отчиталась о выручке за третий квартал 2026 года.",
+             "Новый офис Сервис-Гамма": "Сервис-Гамма открыла офис в Дубае и наняла 40 инженеров.",
+             "Тендер Сервис-Дельта": "Сервис-Дельта выиграла тендер на заканчивание 12 скважин в Кувейте.",
              "Подборка новостей недели": "Подборка новостей нефтесервиса за неделю: пять коротких заметок."}
     ids = {title: article(title, text) for title, text in texts.items()}
     a, b, c, d, e, basis = texts
@@ -73,8 +75,8 @@ def test_list_check_counts_shifts_on_the_reference_without_its_basis_and_gives_t
 
 def test_dedup_check_on_fewer_than_four_shifts_shows_no_visible_effect_and_approval_needs_a_reason(
         user, admin, contour, monkeypatch):
-    titles = ["Контракт ADNOC на 40 скважин", "ADNOC Drilling: 40 скважин Хаил", "Пилот SLB в Омане",
-              "Промышленный запуск SLB в Омане"]
+    titles = ["Контракт Гольфойл на 40 скважин", "Гольфойл Дриллинг: 40 скважин Хаил", "Пилот Сервис-Альфа в Омане",
+              "Промышленный запуск Сервис-Альфа в Омане"]
     ids = {title: article(title, f"{title}. Подробности события.") for title in titles}
     decide(monkeypatch, {title: answer() for title in titles})
     signals = {title: signal_of(ids[title]) for title in titles}
@@ -100,12 +102,12 @@ def test_dedup_check_on_fewer_than_four_shifts_shows_no_visible_effect_and_appro
 
 def test_summary_check_shows_before_and_after_next_to_the_expert_text_without_a_count(user, admin, contour,
                                                                                     monkeypatch):
-    titles = {"Weatherford wins Oman contract": "Weatherford won a contract to drill 274 wells in Oman.",
-              "SLB launches digital twin": "SLB launched a digital twin for drilling in October 2026."}
+    titles = {"Northwell wins Oman contract": "Northwell won a contract to drill 274 wells in Oman.",
+              "AlphaServ launches digital twin": "AlphaServ launched a digital twin for drilling in October 2026."}
     ids = {title: article(title, text, language="en") for title, text in titles.items()}
     decide(monkeypatch, {title: answer() for title in titles})
-    expert = {"Weatherford wins Oman contract": "Заказчик: оператор в Омане; Weatherford бурит 274 скважины.",
-              "SLB launches digital twin": "Оператор получил цифровой двойник бурения от SLB."}
+    expert = {"Northwell wins Oman contract": "Заказчик: оператор в Омане; Нордвелл бурит 274 скважины.",
+              "AlphaServ launches digital twin": "Оператор получил цифровой двойник бурения от Сервис-Альфа."}
     for title, text in expert.items():
         mark(admin, signal_of(ids[title]), verdict="approved", corrected_thesis=text)
     rule = "Суть начинай с заказчика работ."
@@ -123,41 +125,80 @@ def test_summary_check_shows_before_and_after_next_to_the_expert_text_without_a_
         (expert[title], f"Было: {title}", f"Стало: {title}") for title in titles)
 
 
-def test_search_check_compares_a_repeated_search_with_hints_and_without_against_the_top_list(user, admin, contour,
-                                                                                            monkeypatch):
-    tag(DRILLING)
-    titles = ["Бурение на обсадной колонне в Омане", "Интеллектуальное заканчивание на шельфе",
-              "Обычная новость о бурении"]
+def test_a_check_whose_runs_did_not_answer_at_least_half_of_the_rows_is_not_done_and_blocks_approval(
+        user, admin, contour, monkeypatch):
+    titles = ["Контракт на бурение 40 скважин", "Испытание долота на шельфе", "Подборка новостей недели"]
     ids = {title: article(title, f"{title}. Подробности события.") for title in titles}
-    decide(monkeypatch, {title: answer(category="technology") for title in titles})
-    signals = {title: signal_of(ids[title]) for title in titles}
+    decide(monkeypatch, {title: answer() for title in titles})
+    decided_long_ago()
+    for title in titles:
+        mark(admin, signal_of(ids[title]), verdict="wrong_domain")
+    action_id = proposal("otbor", "decision", RULE)
+
+    class Down(CheckModel):
+        def complete_json(self, instructions, user_input, schema, **kwargs):
+            from oiltech_digest.processing.openai_client import AIClientError
+
+            self.calls.append(user_input)
+            raise AIClientError("модель недоступна")
+
+    model = Down({})
+    list_check(monkeypatch, model, "otbor", action_id)
+
+    # Нули сдвигов без единого ответа не «эффект не виден»: замера нет.
+    assert len(model.calls) == 3
+    check = set_check(admin, action_id)["check"]
+    assert (check["status"], check["verdict"], check["errors"], check["note"]) == (
+        "failed", None, 3, "прогоны не ответили на 3 из 3 строк: замера нет")
+    refused = api_request("POST", f"/api/feedback-journal/proposals/{action_id}/decision", admin,
+                          {"decision": "approve", "reason": "Правило очевидно"})
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409, "Проверка набора не выполнена: предложение пойдёт во вход следующего недельного сведения; повторённое "
+             "сведением проверится заново")
+
+
+def test_search_check_repeats_the_search_for_every_topic_of_the_list_with_hints_and_without_against_the_top_list(
+        user, admin, contour, monkeypatch):
+    digital = "Цифровизация и автоматизация"
+    tag(DRILLING)
+    tag(digital)
+    themes = {"Бурение на обсадной колонне в Омане": DRILLING, "Интеллектуальное заканчивание на шельфе": DRILLING,
+              "Обычная новость о бурении": DRILLING, "Цифровой двойник месторождения": digital}
+    casing, completion, _plain, twin = themes
+    ids = {title: article(title, f"{title}. Подробности события.") for title in themes}
+    decide(monkeypatch, {title: answer(category="technology") for title in themes})
+    signals = {title: signal_of(ids[title]) for title in themes}
     with connection.get_connection() as conn:
-        conn.execute("UPDATE signals SET theme = %s WHERE id = ANY(%s)", (DRILLING, list(signals.values())))
+        for title, theme in themes.items():
+            conn.execute("UPDATE signals SET theme = %s WHERE id = %s", (theme, signals[title]))
         conn.commit()
-    mark(admin, signals[titles[0]], verdict="strong_signal")
-    mark(admin, signals[titles[1]], verdict="approved")
-    action_id = proposal("search", "topics", "бурение на обсадной колонне", topic=DRILLING)
+    mark(admin, signals[casing], verdict="strong_signal")
+    mark(admin, signals[completion], verdict="approved")
+    mark(admin, signals[twin], verdict="strong_signal")
+    drilling = proposal("search", "topics", "бурение на обсадной колонне", topic=DRILLING)
+    twins = proposal("search", "topics", "цифровой двойник", topic=digital)
     with connection.get_connection() as conn:
         urls = dict(conn.execute("SELECT s.id, a.url FROM signals s JOIN articles a ON a.id = s.origin_article_id"
                                  " WHERE s.id = ANY(%s)", (list(signals.values()),)).fetchall())
 
     class Search(SearchModel):
         def research_json(self, instructions, user_input, schema, **kwargs):
-            hinted = "бурение на обсадной колонне" in user_input
-            self.events = [event(titles[0], urls[signals[titles[0]]])] if hinted else [
-                event(titles[1], urls[signals[titles[1]]])]
+            found = (twin if "цифровой двойник" in user_input else
+                     casing if "бурение на обсадной колонне" in user_input else completion)
+            self.events = [event(found, urls[signals[found]])]
             return super().research_json(instructions, user_input, schema, **kwargs)
 
     search = Search([])
     monkeypatch.setattr(signal_research, "make_client", lambda offline=False: search)
-    list_check(monkeypatch, None, "search", action_id)
+    list_check(monkeypatch, None, "search", drilling, twins)
 
-    assert len(search.calls) == 2
-    check = set_check(admin, action_id)["check"]
-    assert (check["rows"], check["toward"], check["away"], check["unchanged"]) == (2, 1, 1, 0)
+    # Набор агента целиком: повторный поиск по каждой теме предложений списка, с подсказками и без.
+    assert len(search.calls) == 4
+    check = set_check(admin, drilling)["check"]
+    assert (check["rows"], check["toward"], check["away"], check["unchanged"]) == (3, 2, 1, 0)
     assert check["verdict"] == "unseen"
     assert {(one["label"], one["with"], one["without"]) for one in check["samples"]} == {
-        (titles[0], True, False), (titles[1], False, True)}
+        (casing, True, False), (completion, False, True), (twin, True, False)}
     assert all(row[0] is None and float(row[1]) > 0 for row in usage("rule_check"))
 
 
@@ -187,7 +228,7 @@ def test_ceiling_postpones_checks_until_next_month_and_the_admin_sees_a_warning(
 
 def test_first_monday_checks_the_whole_rule_set_of_each_agent_against_the_bare_instruction(user, admin, contour,
                                                                                           monkeypatch):
-    titles = ["Контракт ADNOC на 40 скважин", "ADNOC Drilling: 40 скважин Хаил"]
+    titles = ["Контракт Гольфойл на 40 скважин", "Гольфойл Дриллинг: 40 скважин Хаил"]
     ids = {title: article(title, f"{title}. Подробности события.") for title in titles}
     decide(monkeypatch, {title: answer() for title in titles})
     mark(admin, signal_of(ids[titles[0]]), verdict="merge_duplicate", duplicate_of_signal_id=signal_of(ids[titles[1]]))
@@ -226,7 +267,8 @@ def test_a_proposal_outside_a_weekly_list_waits_for_the_next_list_and_the_schedu
     assert (seed["rule"]["agent"], seed["rule"]["step"], seed["status"]) == ("card", "maturity", "pending")
     assert seed["rule"]["text"].startswith("«expected to contribute» значит ожидаемый, не подтверждённый эффект")
     assert seed["seed"].startswith("три подсказки толкования")
-    assert seed["approval"]["hint"] == "Проверки набора нет: предложение проверится в следующем недельном списке"
+    assert seed["approval"]["hint"] == ("Проверки набора нет: предложение пойдёт во вход следующего недельного "
+                                        "сведения; согласовать можно, если сведение его повторит")
 
     # Проверка идёт только при сборке недельного списка: шаг планировщика предложение вне списка не проверяет.
     rule_check.scheduler_step(datetime.now(MSK), monthly=False)
@@ -235,8 +277,8 @@ def test_a_proposal_outside_a_weekly_list_waits_for_the_next_list_and_the_schedu
 
 
 def test_otbor_check_compares_the_reject_reason_named_in_the_noisemark(user, admin, contour, monkeypatch):
-    title = "Реклама нового сервиса Halliburton"
-    article_id = article(title, "Halliburton рассказывает о преимуществах своего сервиса без события и цифр.")
+    title = "Реклама нового сервиса Сервис-Гамма"
+    article_id = article(title, "Сервис-Гамма рассказывает о преимуществах своего сервиса без события и цифр.")
     decide(monkeypatch, {title: answer()})
     # «Шум» администратора с причиной справочника: эталон «не брать» с этой причиной («решение и причина», #133).
     mark(admin, signal_of(article_id), verdict="reject", reason="Корпоративное и реклама, события нет")
@@ -280,9 +322,11 @@ def test_search_run_that_failed_is_not_counted_as_not_found(user, admin, contour
     monkeypatch.setattr(signal_research, "make_client", lambda offline=False: Broken([event(title, "https://x.ex/a")]))
     list_check(monkeypatch, None, "search", action_id)
 
+    # Тема, где упал хоть один из двух поисков, в счёт не идёт; других тем нет: замера нет, проверка не выполнена.
     check = set_check(admin, action_id)["check"]
-    assert (check["rows"], check["toward"], check["away"], check["verdict"]) == (0, 0, 0, "unseen")
-    assert "поиск не ответил" in check["note"]
+    assert (check["status"], check["rows"], check["errors"], check["verdict"]) == ("failed", 0, 1, None)
+    assert check["note"].startswith("прогоны не ответили на 1 из 1 строк: замера нет; ")
+    assert "поиск не ответил (AIClientError: поиск недоступен)" in check["note"]
 
 
 def test_card_and_scores_checks_measure_the_field_and_the_band_against_accepted_answers(
@@ -290,8 +334,8 @@ def test_card_and_scores_checks_measure_the_field_and_the_band_against_accepted_
     from oiltech_digest.db import feedback_store
     from tests.card_pipeline_support import accepted, card_answer, even, fill_cards, run_scores, scores
 
-    title = "Контракт Weatherford в Омане"
-    text = "Weatherford получила контракт на бурение 274 скважин в Омане. SLB подписала контракт 24 сентября 2026."
+    title = "Контракт Нордвелл в Омане"
+    text = "Нордвелл получила контракт на бурение 274 скважин в Омане. Сервис-Альфа подписала контракт 24 сентября 2026."
     ids, _ = accepted(monkeypatch, {title: answer(industry="oilfield_services")}, {title: text})
     fill_cards(monkeypatch, {title: card_answer(maturity="прототип")})
     run_scores(monkeypatch, {title: scores(even("business", 70))})

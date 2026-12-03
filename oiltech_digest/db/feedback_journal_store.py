@@ -19,8 +19,8 @@ from psycopg.rows import dict_row
 
 from oiltech_digest.db import connection
 from oiltech_digest.db.feedback_store import (_AUTHOR_SQL, _MARK_FIELDS, DONE, IMMEDIATE, JOURNAL_MARK_SQL,
-                                              LIST_CHECK, MARK_AGENTS_SQL, PARTICIPANT_EDIT, PENDING, PROPOSAL,
-                                              RULE_PROPOSAL, UNDONE)
+                                              LIST_CHECK, LIST_CHECK_WAITING_SQL, MARK_AGENTS_SQL, PARTICIPANT_EDIT,
+                                              PENDING, PROPOSAL, RULE_PROPOSAL, UNDONE, WATCH_ALARM)
 from oiltech_digest.db.repository import _FEEDBACK_IS_BLOCK_SQL, _like_contains
 
 # Витрина карточки так, как её видят экраны: находка поиска без категории живёт на радаре (_radar_quality_sql).
@@ -154,9 +154,7 @@ def journal_actions(*, status: str | None, showcase: str | None, agent: str | No
     if rules == "list" and since is not None:
         # Проверка набора видна, пока ждёт решения хоть одно её предложение (список мог собраться на прошлой неделе).
         clauses.append(f"(fa.status = '{PENDING}' OR (fa.created_at >= %(since)s AND fa.created_at < %(until)s)"
-                       f" OR (fa.kind = '{LIST_CHECK}' AND EXISTS (SELECT 1 FROM feedback_actions p"
-                       f" WHERE p.kind = '{RULE_PROPOSAL}' AND p.status = '{PENDING}'"
-                       " AND fa.details->'proposals' @> jsonb_build_array(p.id))))")
+                       f" OR (fa.kind = '{LIST_CHECK}' AND {LIST_CHECK_WAITING_SQL}))")
         params.update(since=since, until=until)
     if rules == "history":
         clauses.append(f"(fa.kind <> '{RULE_PROPOSAL}' OR fa.status <> '{PENDING}')")
@@ -229,9 +227,12 @@ def mark_authors() -> list[str]:
     return [str(row[0]) for row in rows]
 
 
-def pending_rule_proposals() -> int:
-    """Предложений правил, ждущих решения: число на вкладке «Изменение правил агентов»."""
+def rules_waiting() -> int:
+    """Ждут решения администратора: предложения правил и тревоги сторожа по действующей версии набора (по прежней
+    версии тревога уже не о чём). Число на вкладке «Изменение правил агентов»."""
     with connection.get_connection() as conn:
-        row = conn.execute(f"SELECT count(*) FROM feedback_actions WHERE kind = '{RULE_PROPOSAL}'"
-                           f" AND status = '{PENDING}'").fetchone()
+        row = conn.execute(
+            f"SELECT count(*) FROM feedback_actions fa WHERE fa.status = '{PENDING}' AND (fa.kind = '{RULE_PROPOSAL}'"
+            f" OR (fa.kind = '{WATCH_ALARM}' AND EXISTS (SELECT 1 FROM expert_rule_sets e"
+            " WHERE e.id = (fa.details->>'set_id')::bigint AND e.current)))").fetchone()
     return int(row[0] or 0)

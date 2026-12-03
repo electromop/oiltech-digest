@@ -11,7 +11,7 @@ from oiltech_digest import agent_watch
 from oiltech_digest.db import connection
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
-from tests.expert_rules_support import agent_rules, approved
+from tests.expert_rules_support import agent_rules, approve, approved, checked, proposal
 from tests.os_journal_support import entry, journal
 
 RULE = "Рядовой контракт на сервис без новизны: не брать."
@@ -41,6 +41,13 @@ def _alarms(person) -> list[dict]:
     return [row for row in journal(person, tab="rules", week="all") if row["kind"] == "watch_alarm"]
 
 
+def _waiting(person) -> int:
+    """Число ждущих решения на вкладке «Изменение правил агентов»."""
+    response = person.get("/api/feedback-journal", params={"tab": "rules", "week": "all"})
+    assert response.status_code == 200, response.text
+    return response.json()["counts"]["rules"]
+
+
 def test_a_shift_of_the_otbor_share_after_a_new_rule_version_raises_one_alarm_with_a_rollback(issue):
     admin, colleague = issue["admin"], issue["colleague"]
     version = approved("otbor", "decision", RULE)
@@ -60,6 +67,8 @@ def test_a_shift_of_the_otbor_share_after_a_new_rule_version_raises_one_alarm_wi
         ("принято «технология»", 25.0, 5.0)]
     assert (alarm["windows"]["before"], alarm["windows"]["after"]) == (40, 40)
     assert alarm["can_rollback"] is True and alarm["rollback"]["to_version"] == 0
+    # Ждущая тревога в числе вкладки, как предложения правил.
+    assert _waiting(admin) == 1
 
     # Тот же день: сторож уже смотрел; на следующий день сдвиг тот же, но по той же версии строка не повторяется.
     agent_watch.scheduler_step(_morning())
@@ -76,6 +85,40 @@ def test_a_shift_of_the_otbor_share_after_a_new_rule_version_raises_one_alarm_wi
     assert agent_rules(admin, "otbor")["version"] == 0
     rolled = entry(admin, f"action:{alarm['id']}")
     assert (rolled["status"], rolled["status_label"], rolled["can_rollback"]) == ("done", "откачено к версии 0", False)
+    assert _waiting(admin) == 0
+
+
+def test_rollback_from_an_alarm_takes_back_everything_approved_in_a_row_from_the_same_weekly_list(issue):
+    """Сдвиг дал набор целиком: «Откатить» снимает все версии, которые подряд выпустили согласования предложений того
+    же недельного списка; в подтверждении все правила, которые перестанут действовать, и те, что вернутся."""
+    admin = issue["admin"]
+    earlier_text = "Подборки новостей не брать."
+    assert approved("otbor", "decision", earlier_text) == 1
+    [earlier] = agent_rules(admin, "otbor")["rules"]
+    refined_text = "Подборки и дайджесты новостей не брать."
+    first = proposal("otbor", "decision", RULE)
+    second = proposal("otbor", "decision", refined_text, kind="refine", replaces=(int(earlier["id"]),))
+    checked(first, "otbor", also=(second,))
+    assert (approve(admin, first)["version"], approve(admin, second)["version"]) == (2, 3)
+    _decisions(10, decision="accept", category="technology", version=0, days_ago=3)
+    _decisions(30, decision="reject", category=None, version=0, days_ago=3)
+    _decisions(1, decision="accept", category="technology", version=3, days_ago=0)
+    _decisions(29, decision="reject", category=None, version=3, days_ago=0)
+
+    agent_watch.scheduler_step(_morning())
+
+    [alarm] = _alarms(admin)
+    preview = alarm["rollback"]
+    assert (alarm["version"], preview["versions"], preview["to_version"]) == (3, [3, 2], 1)
+    assert [one["text"] for one in preview["stops"]] == [RULE, refined_text]
+    assert [one["text"] for one in preview["returns"]] == [earlier_text]
+    done = admin.post(f"/api/feedback-journal/alarms/{alarm['id']}/rollback", json={"confirm": True})
+    assert done.status_code == 200, done.text
+    assert (done.json()["from_version"], done.json()["to_version"]) == (3, 1)
+    assert [rule["text"] for rule in agent_rules(admin, "otbor")["rules"]] == [earlier_text]
+    # Оба предложения списка отменены, каждое с шагом отката в пути; согласованное раньше списка действует.
+    for action_id in (first, second):
+        assert entry(admin, f"action:{action_id}")["status"] == "undone"
 
 
 def test_an_alarm_whose_version_changed_past_it_says_so_and_the_next_watch_marks_it_stale(issue):
@@ -93,6 +136,8 @@ def test_an_alarm_whose_version_changed_past_it_says_so_and_the_next_watch_marks
     row = entry(admin, f"action:{alarm['id']}")
     assert (row["status"], row["status_label"], row["can_rollback"]) == (
         "pending", f"версия {version} больше не действует", False)
+    # Тревога по прежней версии ни о чём: в число ждущих решения она не входит.
+    assert _waiting(admin) == 0
     agent_watch.scheduler_step(_morning(1))
     assert entry(admin, f"action:{alarm['id']}")["status"] == "stale"
 
@@ -161,6 +206,25 @@ def test_scores_card_dedup_and_search_shifts_raise_their_alarms(issue):
     assert [(one["before"], one["after"]) for one in alarms["dedup"]["shifts"]] == [(10.0, 60.0)]
     assert [(one["label"], one["before"], one["after"]) for one in alarms["search"]["shifts"]] == [
         ("новых находок на тему за прогон", 10.0, 5.0)]
+
+
+def test_card_fields_set_by_people_are_not_the_agent_decisions(issue):
+    admin = issue["admin"]
+    version = approved("card", "theme", "Обзор рынка одной технологии: тема рынка.")
+    _scored(30, "useful", version=0, days_ago=2)
+    _scored(25, "useful", version=version, days_ago=0)
+    # Ещё 25 карточкам версии тему и тип события поставил администратор («Атрибуты сигнала»): решения людей.
+    _scored(25, "useful", version=version, days_ago=0, theme="Рынок", event_type="market_review")
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE signals SET card_set_by = jsonb_build_object('theme', 'human', 'event_type', 'human')"
+                     " WHERE theme = 'Рынок'")
+        conn.commit()
+
+    seen = agent_watch.scheduler_step(_morning())
+
+    # Решения агента на версии: 25 карточек, «Бурение» и контракты, как до версии: сдвига нет.
+    assert [row for row in _alarms(admin) if row["set_agent"] == "card"] == [], seen
+    assert seen["agents"]["card"]["after"] == 25
 
 
 def test_the_watch_is_silent_with_fewer_than_twenty_decisions_in_a_window(issue):

@@ -92,6 +92,31 @@ def get_action(action_id: int, *, for_update: bool = False, conn=None) -> dict[s
         return own.cursor(row_factory=dict_row).execute(sql, (int(action_id),)).fetchone()
 
 
+def list_of(proposal_id: int) -> dict[str, Any] | None:
+    """Строка проверки недельного списка, которая назвала предложение правила (последняя); предложение вне списка
+    (возвращённый смысл, засеянное): None."""
+    with connection.get_connection() as conn:
+        return conn.cursor(row_factory=dict_row).execute(
+            "SELECT * FROM feedback_actions WHERE kind = %s AND details->'proposals' @> jsonb_build_array(%s::bigint)"
+            " ORDER BY id DESC LIMIT 1", (LIST_CHECK, int(proposal_id))).fetchone()
+
+
+def pending_proposals(proposal_ids: Sequence[int]) -> list[int]:
+    """Какие из предложений правил ещё ждут решения: пока ждёт хоть одно, проверка набора, которая их мерила, жива."""
+    ids = sorted({int(one) for one in proposal_ids})
+    if not ids:
+        return []
+    with connection.get_connection() as conn:
+        rows = conn.execute("SELECT id FROM feedback_actions WHERE id = ANY(%s) AND kind = %s AND status = %s"
+                            " ORDER BY id", (ids, RULE_PROPOSAL, PENDING)).fetchall()
+    return [int(row[0]) for row in rows]
+
+
+# Строка проверки набора (list_check, алиас fa) жива, пока ждёт решения хоть одно предложение, которое она мерила.
+LIST_CHECK_WAITING_SQL = (f"EXISTS (SELECT 1 FROM feedback_actions p WHERE p.kind = '{RULE_PROPOSAL}'"
+                          f" AND p.status = '{PENDING}' AND fa.details->'proposals' @> jsonb_build_array(p.id))")
+
+
 def set_status(action_id: int, status: str, *, details: dict[str, Any] | None = None, conn) -> None:
     """Сменить статус действия; details дописываются поверх прежних."""
     conn.execute("UPDATE feedback_actions SET status = %s, details = details || %s::jsonb, updated_at = now()"

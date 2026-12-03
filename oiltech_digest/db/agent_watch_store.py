@@ -3,7 +3,8 @@
 
 Окно до версии: решения, записанные с since до until (время задачи или отметка «заполнено» в рецепте). Окно версии:
 решения, в рецепте которых эта версия набора (ни одно решение до выпуска версии её номера не несёт). Решение, которое
-поставил или заменил человек, и пробный прогон поиска решением агента не считаются.
+поставил или заменил человек, и пробный прогон поиска решением агента не считаются: условие одно с выборкой потока
+проверки набора (db/agent_decisions).
 
 ВНИМАНИЕ про тесты: соединение: `connection.get_connection()` атрибутом модуля.
 """
@@ -17,13 +18,9 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from oiltech_digest.db import connection
-
-
-def _rows(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
-    with connection.get_connection() as conn:
-        conn.execute("SET LOCAL jit = off")
-        return conn.cursor(row_factory=dict_row).execute(sql, params).fetchall()
+from oiltech_digest.db import agent_decisions, connection
+from oiltech_digest.db.feedback_store import PENDING, WATCH_ALARM
+from oiltech_digest.feed_window import OTBOR_ACCEPT
 
 
 def _window(recipe_sql: str, time_sql: str, *, version: int | None, since: datetime | None,
@@ -37,17 +34,16 @@ def _window(recipe_sql: str, time_sql: str, *, version: int | None, since: datet
 def otbor(*, version: int | None = None, since: datetime | None = None, until: datetime | None = None) -> Counter:
     """Решения «Отбора»: принятые по категориям (business, technology, other) и «не брать» (reject)."""
     where, params = _window("s.otbor_recipe", "j.finished_at", version=version, since=since, until=until)
-    found = _rows(
+    found = connection.select_rows(
         f"""
-        SELECT CASE WHEN s.otbor_decision = 'accept' THEN COALESCE(NULLIF(s.signal_category, ''), 'other')
+        SELECT CASE WHEN s.otbor_decision = %(accept)s THEN COALESCE(NULLIF(s.signal_category, ''), 'other')
                     ELSE 'reject' END AS key, count(*) AS n
         FROM signals s
         LEFT JOIN background_jobs j ON j.id = NULLIF(s.otbor_recipe->>'job_id', '')::bigint
-        WHERE s.otbor_decision IS NOT NULL AND s.otbor_recipe IS NOT NULL
-          AND COALESCE(s.card_set_by->>'otbor_decision', '') <> 'human'
-          AND s.selector IS DISTINCT FROM 'otbor_trial' AND {where}
+        WHERE s.otbor_decision IS NOT NULL AND s.otbor_recipe IS NOT NULL AND {agent_decisions.OTBOR_SQL}
+          AND {where}
         GROUP BY 1
-        """, params)
+        """, {**params, "accept": OTBOR_ACCEPT})
     return Counter({row["key"]: int(row["n"]) for row in found})
 
 
@@ -55,7 +51,7 @@ def scores(*, version: int | None = None, since: datetime | None = None, until: 
     """Ступени второго вызова «Карточки»."""
     where, params = _window("s.scores_recipe", "(s.scores_recipe->>'filled_at')::timestamptz", version=version,
                             since=since, until=until)
-    found = _rows(
+    found = connection.select_rows(
         f"""
         SELECT s.score_band AS key, count(*) AS n FROM signals s
         WHERE s.score_band IS NOT NULL AND s.scores_recipe->>'filled_at' IS NOT NULL AND {where}
@@ -66,18 +62,20 @@ def scores(*, version: int | None = None, since: datetime | None = None, until: 
 
 def card(*, version: int | None = None, since: datetime | None = None,
          until: datetime | None = None) -> tuple[int, Counter]:
-    """Карточки «Карточки»: сколько их и сколько у каждой темы (theme:…) и типа события (event_type:…)."""
+    """Карточки «Карточки»: сколько их и сколько у каждой темы и типа события (ключ: поле и значение, пусто: не
+    определено); карточка, где тему или тип события поставил человек, решением агента не считается."""
     where, params = _window("s.card_recipe", "(s.card_recipe->>'filled_at')::timestamptz", version=version,
                             since=since, until=until)
-    found = _rows(
+    found = connection.select_rows(
         f"""
         SELECT s.theme, s.event_type FROM signals s
-        WHERE s.card_recipe->>'filled_at' IS NOT NULL AND {where}
+        WHERE s.card_recipe->>'filled_at' IS NOT NULL AND {agent_decisions.card_sql(("theme", "event_type"))}
+          AND {where}
         """, params)
     values: Counter = Counter()
     for row in found:
-        values[f"theme:{row['theme'] or ''}"] += 1
-        values[f"event_type:{row['event_type'] or ''}"] += 1
+        values[("theme", row["theme"] or "")] += 1
+        values[("event_type", row["event_type"] or "")] += 1
     return len(found), values
 
 
@@ -91,7 +89,7 @@ def _jobs(kinds: tuple[str, ...], stages: tuple[str, ...], *, version: int | Non
         params: dict[str, Any] = {"version": int(version), "stages": list(stages)}
     else:
         where, params = "j.finished_at >= %(since)s AND j.finished_at < %(until)s", {"since": since, "until": until}
-    return _rows(
+    return connection.select_rows(
         f"""
         SELECT j.kind, j.result_json FROM background_jobs j
         WHERE j.kind = ANY(%(kinds)s) AND j.status = 'ok' AND j.result_json IS NOT NULL
@@ -101,7 +99,7 @@ def _jobs(kinds: tuple[str, ...], stages: tuple[str, ...], *, version: int | Non
 
 
 def dedup(*, version: int | None = None, since: datetime | None = None, until: datetime | None = None) -> Counter:
-    """Рассуженные пары обоих судей «Дедупа»: «одно событие» (same) и «разные» (different)."""
+    """Решённые пары обоих судей «Дедупа»: «одно событие» (same) и «разные» (different)."""
     values: Counter = Counter()
     for job in _jobs(("signal_discovery", "reprint_review"), ("radar_dedup", "reprint_review"), version=version,
                      since=since, until=until):
@@ -155,11 +153,12 @@ def record(day: date, details: dict[str, Any]) -> None:
 def alarm_exists(set_id: int) -> bool:
     """Тревога по этой версии набора уже есть (любого статуса): по той же версии строка не повторяется."""
     with connection.get_connection() as conn:
-        return conn.execute("SELECT 1 FROM feedback_actions WHERE kind = 'watch_alarm'"
-                            " AND (details->>'set_id')::bigint = %s LIMIT 1", (int(set_id),)).fetchone() is not None
+        return conn.execute("SELECT 1 FROM feedback_actions WHERE kind = %s AND (details->>'set_id')::bigint = %s"
+                            " LIMIT 1", (WATCH_ALARM, int(set_id))).fetchone() is not None
 
 
 def pending_alarms() -> list[dict[str, Any]]:
     with connection.get_connection() as conn:
         return conn.cursor(row_factory=dict_row).execute(
-            "SELECT * FROM feedback_actions WHERE kind = 'watch_alarm' AND status = 'pending' ORDER BY id").fetchall()
+            "SELECT * FROM feedback_actions WHERE kind = %s AND status = %s ORDER BY id",
+            (WATCH_ALARM, PENDING)).fetchall()
