@@ -116,7 +116,7 @@ def test_service_results_partnership_and_service_lines_carry_the_owner_rules():
     assert "Итоги нефтегазовой компании это «Рынок и финансы»" in occasion["oilfield_results"]["rule"]
     assert "Переговоры, визиты и намерения без названных работ" in occasion["partnership"]["rule"]
     assert "выплаты акционерам нефтегазовых компаний" in occasion["market_finance"]["rule"]
-    assert "это не перенос: повод «Работы и технологии нефтесервиса»" in occasion["other_tech"]["rule"]
+    assert "повод «Работы и технологии нефтесервиса», связь прямая" in occasion["other_tech"]["rule"]
     rule = _rules("oilfield_relevance", "reject_reason", "category")
     assert "финансовая отчётность нефтегазовых компаний" in rule["direct"]
     assert "итоги, прогнозы и заказы нефтесервисной компании дают прямую связь" in rule["direct"]
@@ -141,3 +141,49 @@ def test_results_of_a_service_company_are_taken_and_of_an_oil_company_are_not(us
     assert _decided(oil) == (REJECT, "oil_gas_no_link", None)
     decision, reason, disputed = _decided(contractor)
     assert (decision, reason) == (REJECT, "oil_gas_no_link") and "при отрасли «нефтесервис»" in disputed
+
+
+def test_oil_and_gas_application_and_workforce_practice_carry_the_owner_rules():
+    # Решение владельца 04.12: применение, описанное в тексте у нефтегазовых операторов, ставит отрасль
+    # «нефтесервис» (пара «другая отрасль и прямая связь» остаётся конфликтом шагов); кадры и управленческие практики
+    # получают свой повод: прямая у нефтесервиса, переносимая у нефтегаза и другой отрасли, «другое»; ярмарка
+    # вакансий и рейтинг без практики: «Корпоративное и реклама».
+    dictionaries = load_dictionaries()
+    assert dictionaries["version"] == "2026-12-04.1"
+    assert "отрасль «нефтесервис», даже когда главный участник из другой отрасли" in dictionaries["industry"]["rule"]
+    rule = _rules("industry", "oilfield_relevance", "reject_reason", "category")
+    assert "Сюда же технология или работы участника из другой отрасли" in rule["oilfield_services"]
+    assert "если текст не описывает применение у нефтегазовых операторов" in rule["other_industry"]
+    assert "связь прямая и у технологии из другой отрасли, а отрасль «нефтесервис»" in rule["direct"]
+    assert "опросы специалистов с выводами о практике) тоже переносима, если понятна задача нефтесервиса" \
+        in rule["transferable"]
+    assert "ярмарки вакансий" in rule["corporate_promo"]
+    assert "опросы специалистов" in rule["other"]
+    occasion = {value["code"]: value for value in dictionaries["occasion"]["values"]}
+    assert "это не перенос: отрасль «нефтесервис», повод «Работы и технологии нефтесервиса»" \
+        in occasion["other_tech"]["rule"]
+    practice = occasion["workforce_practice"]
+    assert practice["label"] == "Кадры и управленческие практики"
+    assert practice["relevances"] == ["direct", "transferable", "none"]
+    assert "Ярмарка вакансий, карьерный тур, набор на стажировку и рейтинг" in practice["rule"]
+    assert "кадры" not in occasion["other_event"]["rule"].split("Кадры и обучение")[0]
+    # Повод встал сразу за «Технологией или практикой другой отрасли».
+    order = [value["code"] for value in dictionaries["occasion"]["values"]]
+    assert order.index("workforce_practice") == order.index("other_tech") + 1
+
+
+def test_workforce_practice_is_taken_as_other_and_its_links_follow_the_industry(user, contour, monkeypatch):
+    crews = article("Обучение бригад", "Сервисная компания запустила программу подготовки буровых бригад.")
+    nuclear = article("Подготовка кадров", "Атомная госкорпорация связала вузы и работодателей в подготовке кадров.")
+    fair = article("Ярмарка вакансий", "Нефтяная компания провела ярмарку вакансий для студентов.")
+    practice = {"occasion": "workforce_practice", "category": "other"}
+    decide(monkeypatch, {
+        "Обучение бригад": answer(industry="oilfield_services", **practice),
+        "Подготовка кадров": answer(industry="other_industry", oilfield_relevance="transferable",
+                                    oilfield_application="Подготовка буровых бригад вместе с вузами", **practice),
+        "Ярмарка вакансий": reject("corporate_promo", occasion="corporate"),
+    })
+
+    assert _decided(crews) == (ACCEPT, None, None)
+    assert _decided(nuclear) == (ACCEPT, None, None)
+    assert _decided(fair) == (REJECT, "corporate_promo", None)
