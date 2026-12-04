@@ -25,9 +25,7 @@ from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED,
                                               RULE_PROPOSAL, UNDO, UNDONE)
 from oiltech_digest.feedback_journal_base import STATUS_RU, JournalNotFound, JournalRefused
 
-RULE_KINDS = {"new": "новое правило", "refine": "уточнение правила", "merge": "сведение правил",
-              "remove": "снятие правила"}
-# У предложения правила только два решения (ОС v2): без «Изменить».
+# У предложения правила только два решения: без «Изменить».
 RULE_DECISIONS = {"approve": APPROVED, "dismiss": DISMISSED}
 WEEKLY_AUTHOR = "Недельное сведение"
 

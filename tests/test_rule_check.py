@@ -15,10 +15,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from oiltech_digest import feedback_markup, feedback_slice, otbor, rule_check, signal_research
-from oiltech_digest.db import connection
+from oiltech_digest import (feedback_markup, feedback_rules, feedback_slice, network_policy, otbor, rule_check,
+                            signal_research)
+from oiltech_digest.db import connection, repository, rule_check_store
 from oiltech_digest.feed_window import MSK
-from tests.expert_rules_support import approved, proposal
+from tests.expert_rules_support import approved, checked, proposal
 from tests.otbor_radar_support import SearchModel, event
 from tests.otbor_support import answer, api_request, api_send, article, decide, reject
 from tests.rule_check_support import (RULE, SEED, CheckModel, DedupJudge, decided_long_ago, list_check, mark,
@@ -282,6 +283,52 @@ def test_first_monday_checks_the_whole_rule_set_of_each_agent_against_the_bare_i
     assert (row["status"], row["set_agent"], row["version"]) == ("done", "dedup", 1)
     assert (row["check"]["mode"], row["check"]["rows"], row["check"]["toward"]) == ("set", 1, 1)
     assert row["check"]["verdict"] == "unseen"
+
+
+def test_monthly_set_check_leaves_out_the_cards_of_the_rule_that_an_acting_rule_refined(user, admin, contour,
+                                                                                       monkeypatch):
+    titles = ["Контракт Сервис-Альфа на 12 скважин", "Контракт Сервис-Бета на 8 скважин"]
+    ids = {title: article(title, f"{title}. Подробности события.") for title in titles}
+    decide(monkeypatch, {title: answer() for title in titles})
+    old_card, new_card = (signal_of(ids[title]) for title in titles)
+    old_mark = mark(admin, old_card, verdict="wrong_domain")["event_id"]
+    new_mark = mark(admin, new_card, verdict="wrong_domain")["event_id"]
+    first = proposal("otbor", "decision", RULE, event_ids=(old_mark,))
+    checked(first, "otbor")
+    rule_id = feedback_rules.decide(first, "approve", author="admin@example.test", user_id=None)["rule_id"]
+    refined = proposal("otbor", "decision", f"{RULE} Без объёма работ не брать.", kind="refine", replaces=(rule_id,),
+                       event_ids=(new_mark,))
+    checked(refined, "otbor")
+    feedback_rules.decide(refined, "approve", author="admin@example.test", user_id=None)
+
+    started = rule_check.check_set("otbor", month="2026-12")
+
+    # Действующее правило выведено из своей отметки и из отметки правила, которое оно уточнило: обе карточки в
+    # проверку набора не идут.
+    basis = rule_check_store.get(started["check_id"])["details"]["spec"]["basis"]
+    assert (basis["event_ids"], basis["signal_ids"]) == (sorted([old_mark, new_mark]), sorted([old_card, new_card]))
+
+
+def test_a_leftover_check_of_a_single_proposal_is_refused_with_a_reason_instead_of_a_wrong_count(user, admin, contour,
+                                                                                               monkeypatch):
+    # Проверка одного предложения снята; поставленная раньше задача такой проверки не считается молча неверно.
+    check_id = rule_check_store.create(action_id=proposal("otbor", "decision", RULE), mode="rule", agent="otbor",
+                                       status="queued", details={"spec": {}, "rows": []})
+    route = network_policy.route_ai_bulk()
+    job = repository.create_background_job("rule_check", {"check_id": check_id}, queue_name=route.queue_name,
+                                           execution_region=route.execution_region, capability=route.capability)
+    rule_check_store.attach_job(check_id, int(job["id"]))
+    model = CheckModel({})
+    monkeypatch.setattr(rule_check, "make_client", lambda: model)
+
+    run_worker("external-ai")
+
+    with connection.get_connection() as conn:
+        found = conn.execute("SELECT status, error_message FROM background_jobs WHERE id = %s",
+                             (int(job["id"]),)).fetchone()
+    assert tuple(found) == (
+        "failed", "payload: проверка в режиме «rule» больше не идёт: проверяются недельный список и набор")
+    assert model.calls == []
 
 
 def test_a_proposal_outside_a_weekly_list_waits_for_the_next_list_and_the_scheduler_does_not_check_it(

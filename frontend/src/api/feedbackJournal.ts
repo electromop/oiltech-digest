@@ -298,7 +298,7 @@ export type JournalFilters = {
   limit?: number;
 };
 
-// Вид предложения правила: добавить, уточнить, свести, снять (сервер: feedback_rules.RULE_KINDS).
+// Вид предложения правила: добавить, уточнить, свести, снять (сервер: feedback_weekly_prompt.KINDS).
 export type RuleKind = "new" | "refine" | "merge" | "remove";
 
 export type JournalPage = {

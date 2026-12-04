@@ -30,7 +30,7 @@ LABELS = {
     "card_error": "Ошибка в карточке",
 }
 KINDS = tuple(LABELS)
-# Отрицательные отклики: идут во вход недельного среза разбора ОС.
+# Отрицательные отклики: идут во вход разметки сигнала агентом ОС.
 NEGATIVE = ("not_oilfield", "card_error", "not_new", "few_facts")
 _CONTENT_FIELDS = ("number", "kind", "source", "reactions")
 _REACTION_FIELDS = ("signal_id", "reaction", "placed", "day")

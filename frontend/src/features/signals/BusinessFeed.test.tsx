@@ -299,7 +299,7 @@ describe("технологический радар", () => {
       "Правка устарела: администратор не решил в срок"]);
   });
 
-  it("под отметкой видно, в каком действующем правиле агента она учтена (ОС v2)", async () => {
+  it("под отметкой видно, в каком действующем правиле агента она учтена", async () => {
     const block = { id: 12, author: "colleague@example.test", verdict: "reject", reason: "Рядовой этап работ",
       comment: null, created_at: "2026-11-12T09:00:00Z", applied: false, in_rules: ["«Отбор»", "Баллы"] };
     serve([{ ...contract, feedback_count: 2, feedback_blocks: [block, { ...block, id: 13, in_rules: [] }] }]);

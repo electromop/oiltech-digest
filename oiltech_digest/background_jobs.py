@@ -473,7 +473,7 @@ def _run_feedback_weekly(payload: dict[str, Any], job_id: int) -> dict[str, Any]
 
 
 def _run_feedback_mark(payload: dict[str, Any], job_id: int) -> dict[str, Any]:
-    """Агент ОС по отметке (ОС v2) в местном контуре: как разбор ОС."""
+    """Агент ОС по отметке в местном контуре: как недельное сведение."""
     from oiltech_digest import feedback_agent
 
     result = feedback_agent.process_payload(feedback_agent.build_payload(payload))

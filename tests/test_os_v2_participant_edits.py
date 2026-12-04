@@ -388,3 +388,37 @@ def test_participant_sees_under_the_mark_whether_an_acting_rule_took_it_into_acc
     # Набор откатили: правило больше не действует, отметка в действующем правиле не учтена.
     assert rollback(admin, action_id).status_code == 200
     assert under_mark() == []
+
+
+def test_a_mark_stays_taken_into_account_while_its_rule_lives_on_in_a_refined_rule_and_leaves_with_removal(
+        issue, marks_contour):
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    first_card, second_card = business(a["hi"]), business(a["mid"])
+    first = mark(colleague, first_card, verdict="reject", reason="Рядовой этап работ без нового результата")
+    second = mark(colleague, second_card, verdict="reject", reason="Рядовой этап работ без цифр")
+
+    def under_marks() -> tuple[list[str], list[str]]:
+        shown = cards(colleague)
+        return tuple(next(block["in_rules"] for block in shown[signal_id]["feedback_blocks"]
+                          if block["id"] == saved["event_id"])
+                     for signal_id, saved in ((first_card, first), (second_card, second)))
+
+    rule = proposal("otbor", "decision", "Рядовой этап работ без нового результата: не брать.",
+                    event_ids=(first["event_id"],), quote="Рядовой этап работ")
+    checked(rule, "otbor")
+    rule_id = approve(admin, rule)["rule_id"]
+    assert under_marks() == (["«Отбор»"], [])
+    # Правило уточнили по новой отметке: смысл прежнего правила живёт в новом, обе отметки учтены.
+    refined = proposal("otbor", "decision", "Рядовой этап работ без нового результата и без цифр: не брать.",
+                       kind="refine", replaces=(rule_id,), event_ids=(second["event_id"],), quote="Рядовой этап работ")
+    checked(refined, "otbor")
+    refined_id = approve(admin, refined)["rule_id"]
+    assert under_marks() == (["«Отбор»"], ["«Отбор»"])
+    # Правило сняли: ни одна отметка больше не учтена; откат снятия возвращает обе.
+    removal = proposal("otbor", "decision", "Рядовой этап работ без нового результата и без цифр: не брать.",
+                       kind="remove", replaces=(refined_id,))
+    checked(removal, "otbor")
+    approve(admin, removal)
+    assert under_marks() == ([], [])
+    assert rollback(admin, removal).status_code == 200
+    assert under_marks() == (["«Отбор»"], ["«Отбор»"])
