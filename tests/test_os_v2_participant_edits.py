@@ -422,3 +422,28 @@ def test_a_mark_stays_taken_into_account_while_its_rule_lives_on_in_a_refined_ru
     assert under_marks() == ([], [])
     assert rollback(admin, removal).status_code == 200
     assert under_marks() == (["«Отбор»"], ["«Отбор»"])
+
+
+def test_marks_of_two_rules_stay_taken_into_account_when_the_rules_are_merged_into_one(issue, marks_contour):
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    found = [business(a[key]) for key in ("hi", "mid", "low")]
+    saved = [mark(colleague, signal_id, verdict="reject", reason=f"Рядовой этап работ, карточка {signal_id}")
+             for signal_id in found]
+
+    def under_marks() -> list[list[str]]:
+        shown = cards(colleague)
+        return [next(block["in_rules"] for block in shown[signal_id]["feedback_blocks"]
+                     if block["id"] == one["event_id"]) for signal_id, one in zip(found, saved)]
+
+    rules = []
+    for one, text in zip(saved[:2], ("Рядовой этап работ: не брать.", "Этап работ без результата: не брать.")):
+        action_id = proposal("otbor", "decision", text, event_ids=(one["event_id"],), quote="Рядовой этап работ")
+        checked(action_id, "otbor")
+        rules.append(approve(admin, action_id)["rule_id"])
+    assert under_marks() == [["«Отбор»"], ["«Отбор»"], []]
+    # Оба правила свели в одно по новой отметке: смысл обоих живёт в новом, все три отметки учтены.
+    merged = proposal("otbor", "decision", "Рядовой этап работ без результата: не брать.", kind="merge",
+                      replaces=tuple(rules), event_ids=(saved[2]["event_id"],), quote="Рядовой этап работ")
+    checked(merged, "otbor")
+    approve(admin, merged)
+    assert under_marks() == [["«Отбор»"], ["«Отбор»"], ["«Отбор»"]]

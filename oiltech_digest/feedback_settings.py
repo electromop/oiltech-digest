@@ -25,8 +25,8 @@ from psycopg.types.json import Json
 from oiltech_digest import config
 from oiltech_digest.db import connection
 
-# Модели контура ОС: только линейка gpt-6 (правило владельца 07.11) и только с известной ставкой, иначе потолок
-# расходов считал бы их по ставке по умолчанию.
+# Модели контура ОС: только линейка gpt-6 и только с известной ставкой, иначе потолок расходов считал бы их по ставке
+# по умолчанию.
 _MODEL_RE = re.compile(r"gpt-6(\.\d+)?(-[a-z0-9]+)*")
 _TIME_RE = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 

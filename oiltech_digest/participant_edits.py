@@ -25,6 +25,7 @@ from typing import Any
 from oiltech_digest import feedback_attributes, feedback_changes, feedback_marks
 from oiltech_digest.db import feedback_marks_store, feedback_store, participant_edits_store
 from oiltech_digest.db.feedback_store import APPROVED, DISMISSED, PARTICIPANT_EDIT, PENDING, STALE
+from oiltech_digest.feedback_journal_base import JournalNotFound, JournalRefused
 from oiltech_digest.signal_feedback import DUPLICATE, OVERRATED, WRONG_BLOCK
 
 logger = logging.getLogger(__name__)
@@ -96,8 +97,6 @@ def decide(edit_id: int, decision: str, *, author: str | None, user_id: int | No
     """«Принять» или «Отклонить» правку участника. Принятую система применяет тем же путём, что отметку
     администратора, от имени администратора; отклонённая ничего не меняет. JournalNotFound: правки нет;
     JournalRefused: она уже не ждёт решения или применить не вышло (тогда правка снова ждёт)."""
-    from oiltech_digest.feedback_journal import JournalNotFound, JournalRefused
-
     status = DECISIONS.get(decision)
     if status is None:
         raise JournalRefused("правку участника можно принять или отклонить")

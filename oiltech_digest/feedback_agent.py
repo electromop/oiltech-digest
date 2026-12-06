@@ -23,6 +23,7 @@ from oiltech_digest import (config, feedback_attributes, feedback_changes, feedb
                             feedback_settings)
 from oiltech_digest.db import feedback_markup_store, feedback_marks_store, feedback_store, repository
 from oiltech_digest.db.feedback_marks_store import AGENT, TRIGGER
+from oiltech_digest.feed_window import OTBOR_ACCEPT, OTBOR_REJECT
 
 KIND = "feedback_mark"
 STAGE = KIND
@@ -161,8 +162,6 @@ def score_lines(card: dict[str, Any]) -> dict[str, str]:
 
 def _before_removal(card: dict[str, Any]) -> dict[str, Any] | None:
     """Поля «Отбора» до уборки людьми; карточка не убрана людьми: None."""
-    from oiltech_digest.feed_window import OTBOR_REJECT
-
     removal = card.get("human_removal")
     if card.get("otbor_decision") != OTBOR_REJECT or not isinstance(removal, dict):
         return None
@@ -171,8 +170,6 @@ def _before_removal(card: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _removed_text(card: dict[str, Any], previous: dict[str, Any]) -> str:
-    from oiltech_digest.feed_window import OTBOR_ACCEPT, OTBOR_REJECT
-
     if previous.get("otbor_decision") == OTBOR_REJECT:
         return "без баллов: убрано людьми, «Отбор» тоже не брал"
     if previous.get("otbor_decision") != OTBOR_ACCEPT:
@@ -181,9 +178,6 @@ def _removed_text(card: dict[str, Any], previous: dict[str, Any]) -> str:
 
 
 def _score_text(card: dict[str, Any]) -> str:
-    from oiltech_digest.db.repository import CARD_SET_BY_HUMAN
-    from oiltech_digest.feed_window import OTBOR_REJECT
-
     score = card.get("score")
     if card.get("otbor_decision") is None and card.get("otbor_failure") is None \
             and card.get("filter_stage") != "search":
@@ -191,7 +185,7 @@ def _score_text(card: dict[str, Any]) -> str:
             return "без баллов"
         return f"{_rounded(score)}, балл прежней цепочки до «Отбора», агент баллов его не ставил"
     if card.get("otbor_decision") == OTBOR_REJECT:
-        if (card.get("card_set_by") or {}).get("otbor_decision") == CARD_SET_BY_HUMAN:
+        if (card.get("card_set_by") or {}).get("otbor_decision") == repository.CARD_SET_BY_HUMAN:
             return "без баллов: «не брать» решил человек"
         return "без баллов: отклонено «Отбором»"
     return _accepted_score(card)

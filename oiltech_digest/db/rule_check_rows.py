@@ -322,7 +322,7 @@ def dedup_rows(limit: int) -> list[dict[str, Any]]:
 
 # --- «Суть и перевод» ----------------------------------------------------------------------------
 
-# Строк выборки на образец: правки одного поля одной карточки сводятся в один образец (последняя по времени).
+# Строк выборки текстов на образец: правки одного поля одной карточки сводятся в один образец (последняя по времени).
 _ROWS_PER_SAMPLE = 4
 # Текст эксперта: правки заголовка и сути администратора (форма ОС, «Дайджест», «Материалы») и тексты принятых правок
 # участников, неотменённые. Итог подгонки (text_fit) текст модели, а не эксперта: эталоном служит текст самой отметки.
@@ -336,13 +336,11 @@ _CATEGORY_SQL = "(%(category)s::text IS NULL OR s.signal_category = %(category)s
 def summary_rows(steps: list[str], category: str | None, limit: int) -> list[dict[str, Any]]:
     """Последние тексты эксперта (правки заголовка и сути администратора, согласованные улучшения текста, тексты
     принятых правок участников) и замечания администратора к тексту и переводу из разметки сигнала: эталон рядом с
-    «было / стало». У поля, которое эксперт переписал сам, остаётся его текст, даже если правка старше последних."""
+    «было / стало». Замечание к полю, которое эксперт переписал сам, не берётся, даже если его правка старше
+    последних."""
     fields = {field for step in steps for field in SUMMARY_STEP_FIELDS.get(step, ())}
-    texts = _summary_texts(fields, category, limit)
-    remarks = _summary_remarks(steps, fields, category, limit)
-    rewritten = _rewritten_fields({int(row["signal_id"]) for _at, row in remarks}, fields)
-    remarks = [(at, row) for at, row in remarks if row["key"] not in rewritten]
-    return [row for _at, row in sorted(texts + remarks, key=lambda one: one[0], reverse=True)][:limit]
+    rows = _summary_texts(fields, category, limit) + _summary_remarks(steps, fields, category, limit)
+    return [row for _at, row in sorted(rows, key=lambda one: one[0], reverse=True)][:limit]
 
 
 def _summary_key(signal_id: int, field: str) -> str:
@@ -394,9 +392,10 @@ def _rewritten_fields(signal_ids: set[int], fields: set[str]) -> set[str]:
 def _summary_remarks(steps: list[str], fields: set[str], category: str | None,
                      limit: int) -> list[tuple[Any, dict[str, Any]]]:
     """Замечания администратора к тексту и переводу: ошибки «Сути и перевода» шагов проверки в действующих разметках
-    сигналов, у которых все отметки администратора, а цитата из его слов (обоснование оценки, рекомендации агенту; не
-    подпись оценки и не текст правки). Время замечания: последняя из этих отметок. Строка на поле шага, по карточке и
-    полю последняя."""
+    сигналов, у которых все отметки администратора и нет откликов потребителя, а цитата из его слов (обоснование
+    оценки, рекомендации агенту; не подпись оценки и не текст правки). Время замечания: последняя из этих отметок.
+    Строка на поле шага, по карточке и полю последняя; поле, которое эксперт переписал сам, замечания не берёт. Все
+    отборы до среза: ошибок «Сути» в разметках немного, выборка идёт без предела."""
     found = connection.select_rows(
         f"""
         SELECT m.signal_id, err->>'step' AS step, err->>'quote' AS quote, COALESCE(s.title_ru, s.title) AS label,
@@ -405,21 +404,20 @@ def _summary_remarks(steps: list[str], fields: set[str], category: str | None,
         JOIN signals s ON s.id = m.signal_id
         CROSS JOIN LATERAL jsonb_array_elements(m.errors) err
         CROSS JOIN LATERAL (
-            SELECT max(sfe.created_at) AS at, count(*) AS marks,
-                   bool_and(COALESCE(u.role = 'admin', FALSE)) AS by_admin,
+            SELECT max(sfe.created_at) AS at, count(*) AS marks, bool_and({_ADMIN_SQL}) AS by_admin,
                    array_agg(sfe.reason) || array_agg(sfe.comment) AS said
             FROM jsonb_array_elements_text(COALESCE(err->'event_ids', '[]'::jsonb)) cited(id)
-            JOIN signal_feedback_events sfe ON sfe.id = cited.id::bigint
-            LEFT JOIN users u ON u.id = sfe.user_id) basis
+            JOIN signal_feedback_events sfe ON sfe.id = cited.id::bigint) basis
         WHERE err->>'agent' = 'summary' AND err->>'step' = ANY(%(steps)s) AND s.merged_into_signal_id IS NULL
-          AND {_CATEGORY_SQL} AND btrim(COALESCE(err->>'quote', '')) <> '' AND basis.marks > 0 AND basis.by_admin
+          AND {_CATEGORY_SQL} AND btrim(COALESCE(err->>'quote', '')) <> ''
+          AND jsonb_array_length(COALESCE(err->'reaction_ids', '[]'::jsonb)) = 0
+          AND basis.marks > 0 AND basis.by_admin
         ORDER BY basis.at DESC, m.signal_id DESC
-        LIMIT %(rows)s
-        """, {"steps": list(steps), "category": category, "rows": int(limit) * _ROWS_PER_SAMPLE})
-    rows, seen = [], set()
+        """, {"steps": list(steps), "category": category})
+    found = [row for row in found
+             if feedback_markup.quoted(str(row["quote"]), [str(one) for one in row["said"] or [] if one])]
+    rows, seen = [], _rewritten_fields({int(row["signal_id"]) for row in found}, fields)
     for row in found:
-        if not feedback_markup.quoted(str(row["quote"]), [str(one) for one in row["said"] or [] if one]):
-            continue
         for field in SUMMARY_STEP_FIELDS.get(row["step"], ()):
             key = _summary_key(row["signal_id"], field)
             if field in fields and key not in seen:
