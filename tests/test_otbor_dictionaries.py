@@ -31,6 +31,12 @@ def _decided(article_id):
                             (f"{feed_signals.FEED_KEY_PREFIX}{article_id}",)).fetchone()
 
 
+def _category(article_id):
+    with connection.get_connection() as conn:
+        return tuple(conn.execute("SELECT signal_category FROM signals WHERE signal_key = %s",
+                                  (f"{feed_signals.FEED_KEY_PREFIX}{article_id}",)).fetchone())
+
+
 def test_every_reason_passes_the_contour_and_a_reason_missing_from_the_table_is_disputed(user, contour, monkeypatch):
     current = load_dictionaries()
     # Новая версия справочника с причиной, которую таблицу конфликтов забыли дополнить.
@@ -165,6 +171,7 @@ def test_oil_and_gas_application_and_workforce_practice_carry_the_owner_rules():
     practice = occasion["workforce_practice"]
     assert practice["label"] == "Кадры и управленческие практики"
     assert practice["relevances"] == ["direct", "transferable", "none"]
+    assert "У нефтесервисной компании связь прямая; у нефтегаза и другой отрасли переносимая" in practice["rule"]
     assert "Ярмарка вакансий, карьерный тур, набор на стажировку и рейтинг" in practice["rule"]
     assert "кадры" not in occasion["other_event"]["rule"].split("Кадры и обучение")[0]
     # Повод встал сразу за «Технологией или практикой другой отрасли».
@@ -175,15 +182,19 @@ def test_oil_and_gas_application_and_workforce_practice_carry_the_owner_rules():
 def test_workforce_practice_is_taken_as_other_and_its_links_follow_the_industry(user, contour, monkeypatch):
     crews = article("Обучение бригад", "Сервисная компания запустила программу подготовки буровых бригад.")
     nuclear = article("Подготовка кадров", "Атомная госкорпорация связала вузы и работодателей в подготовке кадров.")
-    fair = article("Ярмарка вакансий", "Нефтяная компания провела ярмарку вакансий для студентов.")
+    plant = article("Опыт завода", "Завод перестроил организацию смен и обучение наладчиков.")
     practice = {"occasion": "workforce_practice", "category": "other"}
+    # Новый повод не открывает пару «другая отрасль и прямая связь»: она по-прежнему конфликт шагов.
+    direct_elsewhere = answer(industry="other_industry", **practice)
     decide(monkeypatch, {
         "Обучение бригад": answer(industry="oilfield_services", **practice),
         "Подготовка кадров": answer(industry="other_industry", oilfield_relevance="transferable",
                                     oilfield_application="Подготовка буровых бригад вместе с вузами", **practice),
-        "Ярмарка вакансий": reject("corporate_promo", occasion="corporate"),
+        "Опыт завода": [direct_elsewhere, direct_elsewhere],
     })
 
     assert _decided(crews) == (ACCEPT, None, None)
     assert _decided(nuclear) == (ACCEPT, None, None)
-    assert _decided(fair) == (REJECT, "corporate_promo", None)
+    assert _category(crews) == _category(nuclear) == ("other", )
+    decision, reason, disputed = _decided(plant)
+    assert (decision, reason) == (ACCEPT, None) and "прямая связь у другой отрасли" in disputed
