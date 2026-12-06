@@ -1,5 +1,5 @@
 """Хранилище журнала ОС (#189, спека #187): действия ОС, недельные срезы, пары «одно ли событие» от людей и выборки
-отметок для журнала и разбора ОС.
+отметок и карточек для журнала и агента ОС.
 
 Отметки остаются в журнале отметок (signal_feedback_events); действия по ним: feedback_actions (вид, статус,
 основание: номера отметок, цитата, агенты, что сделано или предложено, автор, время; parent_id: путь действия).
@@ -223,8 +223,8 @@ def add_proposals(slice_id: int, count: int, *, conn) -> None:
 # остановился между заведением среза и постановкой задачи): срез не выполнен, его окно возьмёт следующий.
 _SLICE_FAILED_SQL = ("(f.status = 'running' AND (j.status = 'failed' OR (f.job_id IS NULL"
                      " AND f.created_at < now() - interval '10 minutes')))")
-_SLICE_NOTE_SQL = (f"CASE WHEN {_SLICE_FAILED_SQL} THEN COALESCE(j.error_message, 'задача разбора ОС не поставлена или"
-                   " пропала из очереди') ELSE f.note END")
+_SLICE_NOTE_SQL = (f"CASE WHEN {_SLICE_FAILED_SQL} THEN COALESCE(j.error_message, 'задача недельного сведения не"
+                   " поставлена или пропала из очереди') ELSE f.note END")
 
 
 def slices(*, limit: int = 10) -> list[dict[str, Any]]:
@@ -296,7 +296,7 @@ def month_spend(stages: Sequence[str], since: datetime) -> float:
     return float(row[0] or 0)
 
 
-# --- Отметки для разбора ОС ----------------------------------------------------------------------
+# --- Отметки для агента ОС ----------------------------------------------------------------------
 
 
 def signal_marks(signal_ids: Sequence[int], since: datetime, until: datetime) -> dict[int, list[dict[str, Any]]]:
@@ -339,12 +339,12 @@ def write_pair(signal_id: int, other_signal_id: int, *, same_event: bool, source
         (int(signal_id), int(other_signal_id), bool(same_event), source, action_id, author))
 
 
-# --- Карточки для разбора ОС ---------------------------------------------------------------------
+# --- Карточки для агента ОС ---------------------------------------------------------------------
 
 
 def review_cards(signal_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
-    """Поля карточки так, как их видят люди (с применёнными правками заголовка и сути): вход разбора ОС, «было» в
-    предложении и «сейчас» рядом с правкой участника (баллы, ступень, уборка, склейка)."""
+    """Поля карточки так, как их видят люди (с применёнными правками заголовка и сути): вход агента ОС и подгонки
+    текста, «было» в предложении и «сейчас» рядом с правкой участника (баллы, ступень, уборка, склейка)."""
     from oiltech_digest.db.repository import _signal_corrections_lateral, apply_signal_corrections
 
     ids = sorted({int(one) for one in signal_ids})
@@ -367,8 +367,8 @@ def review_cards(signal_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
 
 
 def record_usage(job_id: int | None, rows: Sequence[dict[str, Any]], *, stage: str) -> None:
-    """Расход разбора ОС в учёте расхода ИИ своей стадией, строка на (задача, сигнал): повторное применение итога той
-    же задачи счёт не удваивает."""
+    """Расход агента ОС и подгонки текста в учёте расхода ИИ своей стадией, строка на (задача, сигнал): повторное
+    применение итога той же задачи счёт не удваивает."""
     if not rows:
         return
     with connection.get_connection() as conn:

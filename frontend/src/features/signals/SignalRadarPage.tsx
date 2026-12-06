@@ -1276,7 +1276,7 @@ export function SignalRadarPage({
                               {block.edit_status ? (
                                 <span className="metaText">{EDIT_STATUS_TEXT[block.edit_status] ?? block.edit_status}</span>
                               ) : null}
-                              {/* Учтена ли отметка в действующем правиле агента (ОС v2). */}
+                              {/* Учтена ли отметка в действующем правиле агента. */}
                               {block.in_rules?.length ? (
                                 <span className="metaText">Учтена в правиле: {block.in_rules.join(", ")}</span>
                               ) : null}

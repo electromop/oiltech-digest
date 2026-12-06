@@ -18,6 +18,7 @@ from psycopg.types.json import Json
 from oiltech_digest import feedback_changes
 from oiltech_digest.db import connection, feedback_store
 from oiltech_digest.db.feedback_store import APPLIED, APPLIED_STATUS, DONE, IMMEDIATE, PROPOSAL, UNDO, UNDONE
+from oiltech_digest.feedback_journal_base import STATUS_RU, JournalNotFound, JournalRefused
 
 CONSEQUENCES = {
     "duplicate_of": "Карточки разделены, «Дедуп» запомнил, что это разные события",
@@ -32,8 +33,6 @@ CONSEQUENCES = {
 def undo(action_id: int, *, change: int | None = None, author: str | None, user_id: int | None) -> dict[str, Any]:
     """Отменить изменения строки журнала: одно (change: его номер в строке) или все ещё действующие. Итог: статус,
     сколько отменено, что не вышло, последствие словами."""
-    from oiltech_digest.feedback_journal import JournalRefused
-
     action, target, claimed = _claim(action_id, change)
     changes = (target["details"] or {}).get("changes") or []
     undone, failed = [], None
@@ -62,8 +61,6 @@ def consequence(change: dict[str, Any]) -> str:
 def _claim(action_id: int, change: int | None) -> tuple[dict[str, Any], dict[str, Any], list[int]]:
     """Под замком строки: что отменять (номера изменений), всё ли можно отменить сейчас; захваченные помечены
     отменёнными, чтобы второй запрос их не взял."""
-    from oiltech_digest.feedback_journal import STATUS_RU, JournalNotFound, JournalRefused
-
     with connection.get_connection() as conn:
         action = feedback_store.get_action(action_id, for_update=True, conn=conn)
         if action is None:

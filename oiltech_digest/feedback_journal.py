@@ -16,9 +16,9 @@ import logging
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from oiltech_digest import (consumer_reactions_journal, feedback_changes, feedback_describe, feedback_journal_applied,
-                            feedback_review_reactions, feedback_rules, feedback_rules_view, feedback_settings,
-                            feedback_undo, participant_edits_journal)
+from oiltech_digest import (consumer_reactions_journal, feedback_card_proposals, feedback_changes, feedback_describe,
+                            feedback_journal_applied, feedback_review_reactions, feedback_rules, feedback_rules_view,
+                            feedback_settings, feedback_undo, participant_edits_journal)
 from oiltech_digest.db import (connection, feedback_journal_store, feedback_store, participant_edits_store,
                                rule_check_store)
 from oiltech_digest.db.feedback_marks_store import PART_LABELS
@@ -26,11 +26,11 @@ from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED,
                                               LIST_CHECK, MODIFIED, PARTICIPANT_EDIT, PENDING, PROPOSAL, RULE_PROPOSAL,
                                               SAMPLE_TASK, SET_CHECK, STALE, WATCH_ALARM)
 from oiltech_digest.feed_window import MSK
+from oiltech_digest.feedback_card_proposals import AUTHOR as REVIEW_AUTHOR
 # Отказ, «нет такого», статусы словами и шаг пути живут в базовом модуле: их берут и модули действий журнала.
 from oiltech_digest.feedback_journal_base import STATUS_RU, JournalNotFound, JournalRefused  # noqa: F401
 from oiltech_digest.feedback_journal_base import iso as _iso
 from oiltech_digest.feedback_journal_base import step as _step
-from oiltech_digest.feedback_card_proposals import AUTHOR as REVIEW_AUTHOR
 
 logger = logging.getLogger(__name__)
 
@@ -386,8 +386,6 @@ def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int 
     применяет к карточке сразу записью журнала с именем администратора; убранное остаётся в журнале. Предложение
     правила: text: новая формулировка правила (отказ), reason: причина при «эффект не виден» (feedback_rules.decide).
     Правка участника: только «Принять» или «Отклонить» (participant_edits.decide)."""
-    from oiltech_digest import feedback_card_proposals
-
     status = DECISIONS.get(decision)
     if status is None:
         raise JournalRefused("решение: согласовать, изменить или убрать")

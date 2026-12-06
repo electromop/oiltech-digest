@@ -4,10 +4,12 @@
 (уточнить: одно действующее правило этого агента, свести: два и больше, снять: одно, добавить: без номеров); агент, шаг,
 категория и тема поиска из списков (правило поиска только подсказками по теме); оно стоит на разметках не меньше
 порога разных карточек (у перевода термина порог свой) с ошибкой того же агента и шага, хотя бы одна разметка новая (с
-прошлого среза); номера отметок из этих разметок (номер не из них отбрасывается, их число в предложении; не осталось ни
-одного: кандидат отклонён); у «снять»: номера отметок, которые правилу противоречат; цитата
-дословно из текста отметок; текст не тот же, что у действующего правила или отклонённого смысла этого агента; у агента
-не станет больше LIMIT правил. Не прошедшее ложится в отклонённых кандидатов с причиной словами.
+прошлого среза). Карточки порога: названные в ответе с этой ошибкой и карточки названных отметок; названный номер
+отметки без такой ошибки отбрасывается (их число в предложении; не осталось ни одного: кандидат отклонён). Основание
+правила покрывает каждую засчитанную карточку: у карточки без названной отметки берутся отметки её ошибки. У «снять»:
+номера отметок, которые правилу противоречат. Цитата дословно из текста названных отметок; текст не тот же, что у
+действующего правила или отклонённого смысла этого агента; у агента не станет больше LIMIT правил. Не прошедшее
+ложится в отклонённых кандидатов с причиной словами.
 """
 
 from __future__ import annotations
@@ -86,35 +88,36 @@ def _proposal(one: dict[str, Any], item: dict[str, Any], current: dict[str, dict
     else:
         rule = expert_rules.checked_rule(agent, one.get("step"), one.get("category"), one.get("topic"),
                                          one.get("text"), topics=item.get("topics") or [])
-    markups = {int(markup["signal_id"]): markup for markup in item.get("markups") or []}
     marks = {int(mark["id"]): mark for mark in item.get("marks") or []}
+    # Ошибки того же агента и шага во входе сведения по карточкам и карточка каждой их отметки.
+    same = _same_errors(item.get("markups") or [], rule)
+    owner = {int(e): n for n, found in same.items() for error in found for e in error.get("event_ids") or []}
     if kind == "remove":
         # Противоречат правилу отметки, на которых стоит ошибка того же агента и шага.
-        same = [error for markup in markups.values() for error in markup.get("errors") or []
-                if error["agent"] == rule["agent"] and error["step"] == rule["step"]]
-        allowed = {int(e) for error in same for e in error.get("event_ids") or []}
         against = sorted({int(n) for n in one.get("against") or [] if isinstance(n, int)})
-        if not against or any(n not in allowed or n not in marks for n in against):
+        if not against or any(n not in owner or n not in marks for n in against):
             raise expert_rules.RuleProblem("снять можно только с номерами отметок, которые правилу противоречат")
         signals = sorted({int(marks[n]["signal_id"]) for n in against})
-        cited, dropped = against, 0
-        errors = [error for error in same if set(error.get("event_ids") or []) & set(against)]
+        cited, quoted_from, dropped = against, against, 0
+        errors = [error for found in same.values() for error in found
+                  if set(error.get("event_ids") or []) & set(against)]
     else:
         against = []
-        signals = sorted({int(n) for n in one.get("signals") or [] if isinstance(n, int)})
-        errors = [error for n in signals if n in markups for error in markups[n].get("errors") or []
-                  if error["agent"] == rule["agent"] and error["step"] == rule["step"]]
-        signals = sorted({n for n in signals if n in markups and any(
-            error["agent"] == rule["agent"] and error["step"] == rule["step"]
-            for error in markups[n].get("errors") or [])})
-        allowed = {int(e) for error in errors for e in error.get("event_ids") or []}
         named = {int(n) for n in one.get("marks") or [] if isinstance(n, int)}
-        # Номер отметки не из разметок с этой ошибкой отбрасывается: один лишний номер не топит правило, которое
+        # Номер отметки без ошибки этого агента и шага отбрасывается: один лишний номер не топит правило, которое
         # стоит на остальных.
-        cited = sorted(named & allowed)
-        dropped = len(named) - len(cited)
-        if not cited:
+        quoted_from = sorted(named & set(owner))
+        dropped = len(named) - len(quoted_from)
+        if not quoted_from:
             raise expert_rules.RuleProblem("номера отметок не из разметок с этой ошибкой")
+        # Порог: карточки из ответа с этой ошибкой и карточки названных отметок.
+        listed = {int(n) for n in one.get("signals") or [] if isinstance(n, int)}
+        named_cards = {owner[n] for n in quoted_from}
+        signals = sorted((listed & set(same)) | named_cards)
+        errors = [error for n in signals for error in same[n]]
+        # Основание покрывает каждую засчитанную карточку: у карточки без названной отметки отметки её ошибки.
+        cited = sorted({*quoted_from, *(int(e) for n in signals if n not in named_cards for error in same[n]
+                                        for e in error.get("event_ids") or [])})
     threshold = int(item.get("terms_threshold") or 1) if (rule["agent"], rule["step"]) == TERMS else int(
         item.get("threshold") or 3)
     if len(signals) < threshold:
@@ -122,12 +125,20 @@ def _proposal(one: dict[str, Any], item: dict[str, Any], current: dict[str, dict
     if not any(error.get("new") for error in errors):
         raise expert_rules.RuleProblem("ни одной новой отметки с этой ошибкой с прошлого среза")
     quote = " ".join(str(one.get("quote") or "").split())[:500]
-    if not feedback_markup.quoted(quote, [_text(marks[n]) for n in cited if n in marks]):
+    if not feedback_markup.quoted(quote, [_text(marks[n]) for n in quoted_from if n in marks]):
         raise expert_rules.RuleProblem("цитаты нет в тексте отметок")
     quotes = list(dict.fromkeys([quote, *(error.get("quote") for error in errors if error.get("quote"))]))[:_QUOTES]
     return {"rule": rule, "kind": kind, "replaces": replaces, "signals": signals, "marks": cited, "against": against,
             "dropped_marks": dropped, "quote": quote, "quotes": quotes,
             "carries": sorted({int(n) for n in one.get("carries") or [] if isinstance(n, int) and n in pending})}
+
+
+def _same_errors(markups: list[dict[str, Any]], rule: dict[str, Any]) -> dict[int, list[dict[str, Any]]]:
+    """Карточка → её ошибки того же агента и шага, что у правила; карточки без таких ошибок не входят."""
+    found = {int(markup["signal_id"]): [error for error in markup.get("errors") or []
+                                        if error["agent"] == rule["agent"] and error["step"] == rule["step"]]
+             for markup in markups}
+    return {signal_id: errors for signal_id, errors in found.items() if errors}
 
 
 def _text(mark: dict[str, Any]) -> str:

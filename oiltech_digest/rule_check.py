@@ -116,8 +116,9 @@ def check_set(agent: str, *, month: str, now: datetime | None = None) -> dict[st
     action_id = feedback_store.create_action(
         SET_CHECK, PENDING, agents=[agent], author=AUTHOR,
         details={"agent": agent, "version": int(current["version"]), "month": month})
-    # Отметки, из которых выведены правила набора, в его проверку не входят.
-    basis = _basis([int(mark) for rule in current["rules"] for mark in rule.get("event_ids") or []], [])
+    # Отметки, из которых выведены правила набора (и правила, которые они уточнили или свели), в его проверку не
+    # входят.
+    basis = _basis([event_id for _agent, event_id in expert_rules_store.acting_basis(agent=agent)], [])
     return _enqueue(SET, agent, action_id, {"version": int(current["version"]), "basis": basis}, now=now)
 
 
@@ -205,11 +206,11 @@ def blocks(mode: str, agent: str, spec: dict[str, Any]) -> dict[str, dict[str, A
     current = expert_rules_store.payload_block(agent)
     if mode == SET:
         return {"with": current, "without": expert_rules.block(agent, 0, [], priority=current["priority"])}
-    proposals = spec.get("proposals")
-    dropped = {int(one) for proposal in proposals or [] for one in proposal.get("replaces") or []}
+    proposals = spec.get("proposals") or []
+    dropped = {int(one) for proposal in proposals for one in proposal.get("replaces") or []}
     rules = [one for one in current["rules"] if int(one.get("id") or 0) not in dropped]
     added = [{"id": 0, **{key: (proposal.get("rule") or {}).get(key) for key in ("step", "category", "topic", "text")}}
-             for proposal in proposals or [] if proposal.get("rule_kind") != "remove"]
+             for proposal in proposals if proposal.get("rule_kind") != "remove"]
     return {"with": expert_rules.block(agent, current["version"] + 1, [*rules, *added], priority=current["priority"]),
             "without": current}
 
@@ -230,6 +231,9 @@ def build_payload(job_payload: dict[str, Any]) -> dict[str, Any]:
         raise InvalidJobPayload("автопроверки нет или она уже не ждёт прогона")
     details = check["details"] or {}
     mode, agent, spec = check["mode"], check["agent"], details.get("spec") or {}
+    if mode not in (LIST, SET):
+        # Проверка одного предложения снята: её набор «с» был бы без правила предложения, и счёт вышел бы неверным.
+        raise InvalidJobPayload(f"проверка в режиме «{mode}» больше не идёт: проверяются недельный список и набор")
     sets = blocks(mode, agent, spec)
     adapter = rule_check_agents.adapter(agent)
     try:

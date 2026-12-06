@@ -94,8 +94,8 @@ def roots_reacted(conn, since: date, until: date) -> set[int]:
 
 
 def accepted_between(conn, kinds: Sequence[str], since: datetime, until: datetime) -> list[dict[str, Any]]:
-    """Отклики названных видов, принятые в окне (since, until], с корнем склейки их сигнала на момент чтения: вход
-    недельного среза разбора ОС."""
+    """Отклики названных видов, принятые в окне (since, until], с корнем склейки их сигнала на момент чтения: из них
+    стоящие отклики для разметки сигнала и журнала ОС."""
     rows = conn.cursor(row_factory=dict_row).execute(
         "SELECT id, signal_id, reaction, placed, day, accepted_at FROM exchange_reactions"
         " WHERE reaction = ANY(%s) AND accepted_at > %s AND accepted_at <= %s ORDER BY id",

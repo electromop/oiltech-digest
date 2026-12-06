@@ -82,8 +82,8 @@ def run(*, trigger: str, author: str | None, now: datetime, settings: dict[str, 
         return {"slice_id": slice_id, "status": "done", "signals": 0}
     spent, ceiling = month_spend(now), float(settings["monthly_ceiling_usd"])
     if spent >= ceiling:
-        note = (f"потолок расходов контура: ${spent:.2f} из ${ceiling:.2f} в этом месяце; разбор отложен до "
-                "следующего месяца")
+        note = (f"потолок расходов контура: ${spent:.2f} из ${ceiling:.2f} в этом месяце; недельное сведение "
+                "отложено до следующего месяца")
         slice_id = feedback_store.create_slice(status="postponed", signals=markups, note=note, **common)
         return {"slice_id": slice_id, "status": "postponed", "signals": markups, "note": note}
     slice_id = feedback_store.create_slice(status="running", signals=markups, **common)

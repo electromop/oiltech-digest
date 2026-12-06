@@ -13,12 +13,12 @@ from oiltech_digest.db import connection, feedback_store, rule_check_store
 def proposal(agent: str, step: str, text: str, *, category: str | None = None, topic: str | None = None,
              kind: str = "new", replaces: tuple[int, ...] = (), event_ids: tuple[int, ...] = (),
              quote: str | None = None) -> int:
-    """Предложение правила в журнале ОС, как его пишет разбор ОС; номер."""
+    """Предложение правила в журнале ОС, как его пишет недельное сведение; номер."""
     rule = expert_rules.checked_rule(agent, step, category, topic, text, topics=[topic] if topic else [])
     with connection.get_connection() as conn:
         action_id = feedback_rules.create_proposal(rule, rule_kind=kind, replaces=list(replaces),
                                                    event_ids=list(event_ids), quote=quote, slice_id=None,
-                                                   author="Разбор ОС", conn=conn)
+                                                   author=feedback_rules.WEEKLY_AUTHOR, conn=conn)
         conn.commit()
     return action_id
 

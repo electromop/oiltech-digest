@@ -8,17 +8,17 @@
 повторный поиск по теме с подсказками и без против ТОП-списка темы. Прогоны не ответили хотя бы на половину строк:
 проверка не выполнена, согласовать нельзя. Потолок расходов откладывает проверки до следующего месяца, расход идёт своей
 стадией. В первый понедельник месяца весь набор правил каждого агента проверяется против голой инструкции, итог строкой
-журнала. Выборка потока: test_rule_check_flow.py.
+журнала. Выборка потока: test_rule_check_flow.py; эталон «Сути и перевода»: test_rule_check_summary.py.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from oiltech_digest import feedback_markup, feedback_slice, otbor, rule_check, signal_research
-from oiltech_digest.db import connection
+from oiltech_digest import feedback_slice, network_policy, otbor, rule_check, signal_research
+from oiltech_digest.db import connection, repository, rule_check_store
 from oiltech_digest.feed_window import MSK
-from tests.expert_rules_support import approved, proposal
+from tests.expert_rules_support import approved, checked, proposal
 from tests.otbor_radar_support import SearchModel, event
 from tests.otbor_support import answer, api_request, api_send, article, decide, reject
 from tests.rule_check_support import (RULE, SEED, CheckModel, DedupJudge, decided_long_ago, list_check, mark,
@@ -98,63 +98,6 @@ def test_dedup_check_on_fewer_than_four_shifts_shows_no_visible_effect_and_appro
                           {"decision": "approve"})
     assert (refused.status_code, refused.json()["detail"]) == (
         409, "Эффект не виден: согласовать можно, написав причину словами")
-
-
-def test_summary_check_shows_before_and_after_next_to_the_expert_text_without_a_count(user, admin, contour,
-                                                                                    monkeypatch):
-    titles = {"Northwell wins Oman contract": "Northwell won a contract to drill 274 wells in Oman.",
-              "AlphaServ launches digital twin": "AlphaServ launched a digital twin for drilling in October 2026."}
-    ids = {title: article(title, text, language="en") for title, text in titles.items()}
-    decide(monkeypatch, {title: answer() for title in titles})
-    expert = {"Northwell wins Oman contract": "Заказчик: оператор в Омане; Нордвелл бурит 274 скважины.",
-              "AlphaServ launches digital twin": "Оператор получил цифровой двойник бурения от Сервис-Альфа."}
-    for title, text in expert.items():
-        mark(admin, signal_of(ids[title]), verdict="approved", corrected_thesis=text)
-    rule = "Суть начинай с заказчика работ."
-    action_id = proposal("summary", "summary", rule)
-
-    model = CheckModel({title: ({"summary": f"Было: {title}"}, {"summary": f"Стало: {title}"}) for title in titles},
-                       key="title:", rule=rule)
-    list_check(monkeypatch, model, "summary", action_id)
-
-    check = set_check(admin, action_id)["check"]
-    assert (check["status"], check["no_count"], check["toward"], check["away"]) == ("done", True, 0, 0)
-    # Числа нет: итог «эффект не виден», согласовать с причиной словами.
-    assert check["verdict"] == "unseen"
-    assert sorted((one["expert"], one["before"], one["after"]) for one in check["samples"]) == sorted(
-        (expert[title], f"Было: {title}", f"Стало: {title}") for title in titles)
-
-
-def test_summary_check_shows_a_remark_from_the_admin_recommendations_next_to_before_and_after(user, admin, contour,
-                                                                                           monkeypatch):
-    titles = {"Northwell drills lateral sections": "Northwell drilled 12 lateral sections in Oman in 2026.",
-              "AlphaServ launches digital twin": "AlphaServ launched a digital twin for drilling in October 2026."}
-    ids = {title: article(title, text, language="en") for title, text in titles.items()}
-    decide(monkeypatch, {title: answer() for title in titles})
-    expert = "Оператор получил цифровой двойник бурения от Сервис-Альфа."
-    mark(admin, signal_of(ids["AlphaServ launches digital twin"]), verdict="approved", corrected_thesis=expert)
-    lateral = signal_of(ids["Northwell drills lateral sections"])
-    remark = "lateral в сути это горизонтальный участок, а не боковой ствол"
-    event_id = mark(admin, lateral, verdict="approved", comment=f"Замечание к переводу: {remark}.")["event_id"]
-    # Разметка агента ОС по этой отметке: ошибка «Сути и перевода» с цитатой из рекомендаций администратора.
-    assert feedback_markup.record(lateral, {"markup_to": event_id, "model": "gpt-6-test", "answer": {"errors": [
-        {"agent": "summary", "step": "summary", "category": "", "what": "lateral переведён как боковой ствол",
-         "how": "горизонтальный участок", "only_this_card": False, "marks": [event_id], "reactions": [],
-         "quote": remark}]}}, job_id=None, prompt_version="test")
-    rule = "Lateral в сути переводи как горизонтальный участок."
-    action_id = proposal("summary", "summary", rule)
-
-    model = CheckModel({title: ({"summary": f"Было: {title}"}, {"summary": f"Стало: {title}"}) for title in titles},
-                       key="title:", rule=rule)
-    list_check(monkeypatch, model, "summary", action_id)
-
-    check = set_check(admin, action_id)["check"]
-    assert (check["status"], check["no_count"]) == ("done", True)
-    # Рядом с «было / стало» и текст эксперта, и его замечание из рекомендаций.
-    assert sorted((one["expert"], one["before"], one["after"]) for one in check["samples"]) == sorted([
-        (expert, "Было: AlphaServ launches digital twin", "Стало: AlphaServ launches digital twin"),
-        (f"Замечание: {remark}", "Было: Northwell drills lateral sections",
-         "Стало: Northwell drills lateral sections")])
 
 
 def test_a_check_whose_runs_did_not_answer_at_least_half_of_the_rows_is_not_done_and_blocks_approval(
@@ -282,6 +225,60 @@ def test_first_monday_checks_the_whole_rule_set_of_each_agent_against_the_bare_i
     assert (row["status"], row["set_agent"], row["version"]) == ("done", "dedup", 1)
     assert (row["check"]["mode"], row["check"]["rows"], row["check"]["toward"]) == ("set", 1, 1)
     assert row["check"]["verdict"] == "unseen"
+
+
+def test_monthly_set_check_leaves_out_the_cards_of_the_rule_that_an_acting_rule_refined(user, admin, contour,
+                                                                                       monkeypatch):
+    titles = ["Контракт Сервис-Альфа на 12 скважин", "Контракт Сервис-Бета на 8 скважин",
+              "Контракт Сервис-Гамма на 6 скважин"]
+    ids = {title: article(title, f"{title}. Подробности события.") for title in titles}
+    take = answer()
+    decide(monkeypatch, {title: take for title in titles})
+    old_card, new_card, other = (signal_of(ids[title]) for title in titles)
+    old_mark, new_mark, _ = (mark(admin, card, verdict="wrong_domain")["event_id"]
+                             for card in (old_card, new_card, other))
+    first = proposal("otbor", "decision", RULE, event_ids=(old_mark,))
+    checked(first, "otbor")
+    rule_id = api_send("POST", f"/api/feedback-journal/proposals/{first}/decision", admin,
+                       {"decision": "approve"})["rule_id"]
+    refined = proposal("otbor", "decision", f"{RULE} Без объёма работ не брать.", kind="refine", replaces=(rule_id,),
+                       event_ids=(new_mark,))
+    checked(refined, "otbor")
+    api_send("POST", f"/api/feedback-journal/proposals/{refined}/decision", admin, {"decision": "approve"})
+    settings(admin, slice_weekday="1", slice_time="09:00")
+    monday = datetime(2026, 12, 7, 9, 30, tzinfo=MSK)
+    monkeypatch.setattr(feedback_slice, "_now", lambda: monday)
+
+    feedback_slice.scheduler_step(monday)
+    monkeypatch.setattr(rule_check, "make_client", lambda: CheckModel({title: (take, take) for title in titles}))
+    run_worker("external-ai")
+
+    # Действующее правило выведено из своей отметки и из отметки правила, которое оно уточнило: обе карточки в
+    # проверку набора не идут, меряется одна третья.
+    [row] = api_send("GET", "/api/feedback-journal?limit=200&kind=set_check", admin, None)["entries"]
+    assert (row["status"], row["set_agent"], row["check"]["mode"], row["check"]["rows"]) == ("done", "otbor", "set", 1)
+
+
+def test_a_leftover_check_of_a_single_proposal_is_refused_with_a_reason_instead_of_a_wrong_count(user, admin, contour,
+                                                                                               monkeypatch):
+    # Проверка одного предложения снята; поставленная раньше задача такой проверки не считается молча неверно.
+    check_id = rule_check_store.create(action_id=proposal("otbor", "decision", RULE), mode="rule", agent="otbor",
+                                       status="queued", details={"spec": {}, "rows": []})
+    route = network_policy.route_ai_bulk()
+    job = repository.create_background_job("rule_check", {"check_id": check_id}, queue_name=route.queue_name,
+                                           execution_region=route.execution_region, capability=route.capability)
+    rule_check_store.attach_job(check_id, int(job["id"]))
+    model = CheckModel({})
+    monkeypatch.setattr(rule_check, "make_client", lambda: model)
+
+    run_worker("external-ai")
+
+    with connection.get_connection() as conn:
+        found = conn.execute("SELECT status, error_message FROM background_jobs WHERE id = %s",
+                             (int(job["id"]),)).fetchone()
+    assert tuple(found) == (
+        "failed", "payload: проверка в режиме «rule» больше не идёт: проверяются недельный список и набор")
+    assert model.calls == []
 
 
 def test_a_proposal_outside_a_weekly_list_waits_for_the_next_list_and_the_scheduler_does_not_check_it(

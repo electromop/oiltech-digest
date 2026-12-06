@@ -23,6 +23,7 @@ from oiltech_digest import (config, feedback_attributes, feedback_changes, feedb
                             feedback_settings)
 from oiltech_digest.db import feedback_markup_store, feedback_marks_store, feedback_store, repository
 from oiltech_digest.db.feedback_marks_store import AGENT, TRIGGER
+from oiltech_digest.feed_window import OTBOR_ACCEPT, OTBOR_REJECT
 
 KIND = "feedback_mark"
 STAGE = KIND
@@ -30,7 +31,6 @@ PROMPT_VERSION = "2026-12-02.1"
 _OUTPUT_TOKENS = 2500
 _TEXT_CHARS = 4000
 _MARK_CHARS = 2000
-_QUOTE_MIN = 4
 _TASK = """Ты агент ОС платформы мониторинга нефтесервиса. Эксперты оставляют на карточке сигнала отметки обратной связи.
 В отметках администратора в «Рекомендациях AI-агенту» бывают правки атрибутов этой карточки, написанные словами:
 «дата события март 2025», «регион: Ближний Восток», «участники: SLB; ADNOC», «это пилот, а не внедрение».
@@ -73,10 +73,8 @@ def build_payload(job_payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _choices(ctx: dict[str, Any]) -> dict[str, list[str]]:
-    from oiltech_digest.feedback_changes import FIELDS
-
     found = {field: list(ctx["choices"].get(field) or []) for field in feedback_attributes.ATTRIBUTES
-             if FIELDS[field].kind in ("theme", "choice")}
+             if feedback_changes.FIELDS[field].kind in ("theme", "choice")}
     found["oilfield_relevance"] = [one["label"] for one in ctx.get("relevance") or []]
     return found
 
@@ -164,8 +162,6 @@ def score_lines(card: dict[str, Any]) -> dict[str, str]:
 
 def _before_removal(card: dict[str, Any]) -> dict[str, Any] | None:
     """Поля «Отбора» до уборки людьми; карточка не убрана людьми: None."""
-    from oiltech_digest.feed_window import OTBOR_REJECT
-
     removal = card.get("human_removal")
     if card.get("otbor_decision") != OTBOR_REJECT or not isinstance(removal, dict):
         return None
@@ -174,8 +170,6 @@ def _before_removal(card: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _removed_text(card: dict[str, Any], previous: dict[str, Any]) -> str:
-    from oiltech_digest.feed_window import OTBOR_ACCEPT, OTBOR_REJECT
-
     if previous.get("otbor_decision") == OTBOR_REJECT:
         return "без баллов: убрано людьми, «Отбор» тоже не брал"
     if previous.get("otbor_decision") != OTBOR_ACCEPT:
@@ -184,9 +178,6 @@ def _removed_text(card: dict[str, Any], previous: dict[str, Any]) -> str:
 
 
 def _score_text(card: dict[str, Any]) -> str:
-    from oiltech_digest.db.repository import CARD_SET_BY_HUMAN
-    from oiltech_digest.feed_window import OTBOR_REJECT
-
     score = card.get("score")
     if card.get("otbor_decision") is None and card.get("otbor_failure") is None \
             and card.get("filter_stage") != "search":
@@ -194,7 +185,7 @@ def _score_text(card: dict[str, Any]) -> str:
             return "без баллов"
         return f"{_rounded(score)}, балл прежней цепочки до «Отбора», агент баллов его не ставил"
     if card.get("otbor_decision") == OTBOR_REJECT:
-        if (card.get("card_set_by") or {}).get("otbor_decision") == CARD_SET_BY_HUMAN:
+        if (card.get("card_set_by") or {}).get("otbor_decision") == repository.CARD_SET_BY_HUMAN:
             return "без баллов: «не брать» решил человек"
         return "без баллов: отклонено «Отбором»"
     return _accepted_score(card)
@@ -253,15 +244,13 @@ def answer_schema() -> dict[str, Any]:
 
 
 def instructions(choices: dict[str, list[str]]) -> str:
-    from oiltech_digest.feedback_changes import FIELDS
-
     lines = [_TASK, "", "Поля и значения:"]
     for field in feedback_attributes.ATTRIBUTES:
         listed = choices.get(field)
         values = "; ".join(listed) if listed else {"event_date": "дата ГГГГ-ММ-ДД, ГГГГ-ММ или ГГГГ",
                                                     "event_countries": "до трёх стран",
                                                     "participants": "компании через «;»"}.get(field, "")
-        lines.append(f"- {field} ({FIELDS[field].label}): {values}")
+        lines.append(f"- {field} ({feedback_changes.FIELDS[field].label}): {values}")
     lines += ["", feedback_markup.TASK, "", feedback_markup.agents_text()]
     return "\n".join(lines)
 
@@ -370,8 +359,6 @@ def _requeue(signal_id: int) -> None:
 def checked_apply(signal_id: int, answer: Any, taken: list[int]) -> tuple[dict[int, list], dict[int, list]]:
     """Атрибуты ответа: проверка кодом и запись на карточку. По отметкам: что легло, что нет и почему. Поле дважды:
     берётся из более поздней отметки."""
-    from oiltech_digest.feedback_changes import ChangeRefused
-
     changes: dict[int, list[dict[str, Any]]] = {}
     refused: dict[int, list[dict[str, Any]]] = {}
     marks = feedback_marks_store.mark_rows(taken)
@@ -403,7 +390,7 @@ def checked_apply(signal_id: int, answer: Any, taken: list[int]) -> tuple[dict[i
                     signal_id, field, value, author=marks[one["mark"]].get("author_name"), source="agent",
                     event_id=one["mark"], quote=one["quote"]))
                 continue
-            except ChangeRefused as exc:
+            except feedback_changes.ChangeRefused as exc:
                 problem = str(exc)
         refused.setdefault(one["mark"], []).append(_refused(field, str(problem)))
     return changes, refused
@@ -417,23 +404,18 @@ def _problem(field: str, event_id: int | None, marks: dict[int, dict[str, Any]],
     mark = marks[event_id]
     if field in (mark.get("attributes_json") or {}):
         return "поле уже задано в «Атрибутах сигнала» этой отметки: оно главнее"
-    if not _quoted(quote, mark):
+    if not quoted_in_mark(quote, mark):
         return "цитаты нет в тексте отметки"
     return None
 
 
-def _quoted(quote: str, mark: dict[str, Any]) -> bool:
-    plain = feedback_describe.plain
-    wanted = plain(quote).strip(" .,;:!?\"'")
-    if len(wanted) < _QUOTE_MIN:
-        return False
-    return any(wanted in plain(part) for part in (mark.get("comment"), mark.get("reason")) if part)
+def quoted_in_mark(quote: str, mark: dict[str, Any]) -> bool:
+    """Цитата атрибута дословно из рекомендаций или обоснования отметки (правило цитаты общее с разметкой)."""
+    return feedback_markup.quoted(quote, [mark.get("comment"), mark.get("reason")])
 
 
 def _refused(field: str, reason: str) -> dict[str, Any]:
-    from oiltech_digest.feedback_changes import FIELDS
-
-    spec = FIELDS.get(field)
+    spec = feedback_changes.FIELDS.get(field)
     label = spec.label if spec else "Агент ОС"
     # Причина разбора значения уже начинается с подписи поля: подпись стоит в записи отдельно.
     text = str(reason).removeprefix(f"{label}: ")

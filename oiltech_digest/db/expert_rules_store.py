@@ -221,36 +221,32 @@ def rollback(set_id: int, *, conn, steps: int = 1) -> dict[str, Any]:
             "undone": [{"version": int(one["version"]), "action_id": one["action_id"]} for one in undone]}
 
 
-# --- Вход разбора ОС о правилах ------------------------------------------------------------------
+# --- Основание действующих правил ----------------------------------------------------------------
+
+# Отметки, на которых стоят правила действующих наборов: свои и правил, которые правило уточнило или свело, по цепочке
+# «заменяет» (смысл заменённого правила живёт в новом). Снятое правило и откатанная версия в действующий набор не
+# входят: их отметки основанием не считаются.
+_ACTING_BASIS_SQL = """
+    WITH RECURSIVE chain AS (
+        SELECT er.agent, er.event_ids, er.replaces, 0 AS depth
+        FROM expert_rule_sets ers JOIN expert_rules er ON er.id = ANY(ers.rule_ids)
+        WHERE ers.current AND (%(agent)s::text IS NULL OR ers.agent = %(agent)s)
+        UNION ALL
+        SELECT c.agent, old.event_ids, old.replaces, c.depth + 1
+        FROM chain c JOIN expert_rules old ON old.id = ANY(c.replaces)
+        WHERE c.depth < 100)
+    SELECT DISTINCT c.agent, e.event_id
+    FROM chain c CROSS JOIN LATERAL unnest(c.event_ids) AS e(event_id)
+    WHERE %(ids)s::bigint[] IS NULL OR e.event_id = ANY(%(ids)s::bigint[])
+    ORDER BY c.agent, e.event_id
+"""
 
 
-def window_marks(since, until, *, limit: int) -> list[dict[str, Any]]:
-    """Отметки окна похожих отметок по всем карточкам (оценка, обоснование, комментарий, правки), с ролью автора, но
-    без имени, и полями карточки, о которой они: новые сверху."""
-    from oiltech_digest.db.feedback_store import JOURNAL_MARK_SQL
-
+def acting_basis(*, agent: str | None = None, event_ids: Sequence[int] | None = None) -> list[tuple[str, int]]:
+    """(агент, отметка) основания действующих правил: agent: только его набор; event_ids: только эти отметки."""
+    ids = None if event_ids is None else sorted({int(one) for one in event_ids})
+    if ids == []:
+        return []
     with connection.get_connection() as conn:
-        conn.execute("SET LOCAL jit = off")
-        return conn.cursor(row_factory=dict_row).execute(
-            f"""
-            SELECT sfe.id, sfe.signal_id, sfe.created_at, sfe.verdict, sfe.reason, sfe.comment, sfe.corrected_title,
-                   sfe.corrected_thesis, sfe.correction_undone_at, u.role, COALESCE(s.title_ru, s.title) AS card_title,
-                   s.signal_category, s.theme, s.score_band, s.otbor_decision, s.technology_maturity
-            FROM signal_feedback_events sfe
-            LEFT JOIN users u ON u.id = sfe.user_id
-            JOIN signals s ON s.id = sfe.signal_id
-            WHERE sfe.created_at > %s AND sfe.created_at <= %s AND {JOURNAL_MARK_SQL}
-            ORDER BY sfe.created_at DESC, sfe.id DESC
-            LIMIT %s
-            """, (since, until, int(limit))).fetchall()
-
-
-def taken_rule_texts(proposal_kind: str) -> list[tuple[str, str]]:
-    """(агент, текст) правил, которые уже действовали или уже предложены (ждут решения, убраны, применены): их не
-    предлагают снова."""
-    with connection.get_connection() as conn:
-        rows = conn.execute(
-            "SELECT details->'rule'->>'agent', details->'rule'->>'text' FROM feedback_actions"
-            " WHERE kind = %s AND status IN ('pending', 'dismissed', 'applied')"
-            " UNION SELECT agent, text FROM expert_rules", (proposal_kind,)).fetchall()
-    return [(str(agent or ""), str(text)) for agent, text in rows if text]
+        rows = conn.execute(_ACTING_BASIS_SQL, {"agent": agent, "ids": ids}).fetchall()
+    return [(str(found), int(event_id)) for found, event_id in rows]

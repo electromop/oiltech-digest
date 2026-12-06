@@ -158,6 +158,28 @@ def test_a_foreign_mark_number_is_dropped_and_does_not_sink_a_rule_that_stands_o
         ("code", "номера отметок не из разметок с этой ошибкой")]
 
 
+def test_cards_of_named_marks_count_toward_the_threshold_and_the_basis_covers_every_counted_card(
+        issue, marks_contour, monkeypatch):
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    today_settings(admin)
+    hi, mid, low = business(a["hi"]), business(a["mid"]), business(a["low"])
+    events = _marked_up(colleague, monkeypatch, {one: ("otbor", "decision") for one in (hi, mid, low)})
+    marks = [events[hi], events[mid], events[low]]
+    unnamed_card = "Рядовые сервисные контракты не брать."
+    weekly = {"proposals": [
+        # Карточку low модель не назвала, а её отметку с той же ошибкой назвала: карточка идёт в порог.
+        proposal("otbor", "decision", RULE, [hi, mid], marks, ROUTINE),
+        # Карточку low назвала без её отметки: основание всё равно стоит на всех засчитанных карточках.
+        proposal("otbor", "decision", unnamed_card, [hi, mid, low], marks[:2], ROUTINE),
+    ], "rejected": []}
+
+    _week(monkeypatch, Models(weekly=weekly))
+
+    pending = _pending(admin)
+    assert {text: (row["cards"], row["marks"], row["dropped_marks"]) for text, row in pending.items()} == {
+        RULE: (3, 3, 0), unnamed_card: (3, 3, 0)}
+
+
 def test_the_list_is_checked_once_per_agent_over_its_whole_set_and_not_per_proposal(
         issue, marks_contour, monkeypatch):
     admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
