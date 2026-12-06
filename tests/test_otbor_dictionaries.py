@@ -150,20 +150,23 @@ def test_results_of_a_service_company_are_taken_and_of_an_oil_company_are_not(us
 
 
 def test_oil_and_gas_application_and_workforce_practice_carry_the_owner_rules():
-    # Решение владельца 04.12: применение, описанное в тексте у нефтегазовых операторов, ставит отрасль
-    # «нефтесервис» (пара «другая отрасль и прямая связь» остаётся конфликтом шагов); кадры и управленческие практики
+    # Решение владельца 04.12 и 06.12: применение, описанное в тексте у нефтегазовых операторов, ставит отрасль
+    # «нефтесервис» участнику из другой отрасли, нефтегазовая компания остаётся «нефтегазом» (пара «другая отрасль и прямая связь» остаётся конфликтом шагов); кадры и управленческие практики
     # получают свой повод: прямая у нефтесервиса, переносимая у нефтегаза и другой отрасли, «другое»; ярмарка
     # вакансий и рейтинг без практики: «Корпоративное и реклама».
     dictionaries = load_dictionaries()
     assert dictionaries["version"] == "2026-12-04.1"
-    assert "отрасль «нефтесервис», даже когда главный участник из другой отрасли" in dictionaries["industry"]["rule"]
+    industry = dictionaries["industry"]["rule"]
+    assert "если главный участник из другой отрасли, а публикация сама описывает применение его технологии" in industry
+    assert "Нефтегазовая компания остаётся «нефтегазом»." in industry and "даже когда" not in industry
     rule = _rules("industry", "oilfield_relevance", "reject_reason", "category")
     assert "Сюда же технология или работы участника из другой отрасли" in rule["oilfield_services"]
     assert "если текст не описывает применение у нефтегазовых операторов" in rule["other_industry"]
     assert "связь прямая и у технологии из другой отрасли, а отрасль «нефтесервис»" in rule["direct"]
     assert "опросы специалистов с выводами о практике) тоже переносима, если понятна задача нефтесервиса" \
         in rule["transferable"]
-    assert "ярмарки вакансий" in rule["corporate_promo"]
+    assert "у самой нефтесервисной компании связь прямая" in rule["transferable"]
+    assert "ярмарки вакансий, карьерные туры и набор на стажировку" in rule["corporate_promo"]
     assert "опросы специалистов" in rule["other"]
     occasion = {value["code"]: value for value in dictionaries["occasion"]["values"]}
     assert "это не перенос: отрасль «нефтесервис», повод «Работы и технологии нефтесервиса»" \
@@ -173,6 +176,8 @@ def test_oil_and_gas_application_and_workforce_practice_carry_the_owner_rules():
     assert practice["relevances"] == ["direct", "transferable", "none"]
     assert "У нефтесервисной компании связь прямая; у нефтегаза и другой отрасли переносимая" in practice["rule"]
     assert "Ярмарка вакансий, карьерный тур, набор на стажировку и рейтинг" in practice["rule"]
+    assert practice["rule"].endswith("Новая технология, оборудование или система для работ это не практика: повод "
+                                     "«Работы и технологии нефтесервиса».")
     assert "кадры" not in occasion["other_event"]["rule"].split("Кадры и обучение")[0]
     # Повод встал сразу за «Технологией или практикой другой отрасли».
     order = [value["code"] for value in dictionaries["occasion"]["values"]]
