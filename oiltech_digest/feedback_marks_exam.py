@@ -217,7 +217,7 @@ def _agent_score(pack: dict[str, Any], model: str, reasoning: str, client: Any) 
         found = set()
         for one in (response.data or {}).get("attributes") or []:
             mark = marks.get(one.get("mark"))
-            if mark is None or not feedback_agent._quoted(str(one.get("quote") or ""), mark):
+            if mark is None or not feedback_agent.quoted_in_mark(str(one.get("quote") or ""), mark):
                 continue
             value, problem = feedback_attributes.parse(one.get("field"), one.get("value"), row["before"], ctx)
             if value is not None:

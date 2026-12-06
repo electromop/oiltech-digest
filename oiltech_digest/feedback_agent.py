@@ -410,9 +410,14 @@ def _problem(field: str, event_id: int | None, marks: dict[int, dict[str, Any]],
     mark = marks[event_id]
     if field in (mark.get("attributes_json") or {}):
         return "поле уже задано в «Атрибутах сигнала» этой отметки: оно главнее"
-    if not feedback_markup.quoted(quote, [mark.get("comment"), mark.get("reason")]):
+    if not quoted_in_mark(quote, mark):
         return "цитаты нет в тексте отметки"
     return None
+
+
+def quoted_in_mark(quote: str, mark: dict[str, Any]) -> bool:
+    """Цитата атрибута дословно из рекомендаций или обоснования отметки (правило цитаты общее с разметкой)."""
+    return feedback_markup.quoted(quote, [mark.get("comment"), mark.get("reason")])
 
 
 def _refused(field: str, reason: str) -> dict[str, Any]:
