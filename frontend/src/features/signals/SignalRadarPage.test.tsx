@@ -325,7 +325,7 @@ describe("SignalRadarPage", () => {
       expect(screen.getByRole("button", { name: "Сохранить" })).toBeInTheDocument();
     });
 
-    it("ранние карточки со свободной темой — в группе «Без темы» последней, их темы не в фильтре тем", async () => {
+    it("ранние карточки со свободной темой в группе «Без темы» последней, их темы не в фильтре тем", async () => {
       serve([
         drilling,
         { ...ecology, id: 31, signal_key: "k31", theme: "HSE/бурение", theme_is_topic: false, title_ru: "Ранняя 1" },
@@ -558,7 +558,7 @@ describe("SignalRadarPage", () => {
       expect(await screen.findByRole("heading", { name: "Оценки людей 1" })).toBeInTheDocument();
     });
 
-    it("«Сначала новые» — сортировка с сервера внутри темы, группы тем по алфавиту", async () => {
+    it("«Сначала новые»: сортировка с сервера внутри темы, группы тем по алфавиту", async () => {
       const fresh = { ...ecology, first_seen_at: "2026-09-27T09:00:00Z" };
       serve([drilling, fresh]);
       renderRadar(false);
@@ -832,7 +832,7 @@ describe("SignalRadarPage", () => {
       [70, "Выше средней", "Полезный", "ok"],
       [50, "Средняя", "Наблюдать", "warn"],
       [20, "Низкая", "Слабый", "bad"],
-    ])("балл %s со старой подписью «%s» — ступенью словаря «%s», цветной", async (score, label, step, tone) => {
+    ])("балл %s со старой подписью «%s» показан ступенью словаря «%s», цветной", async (score, label, step, tone) => {
       serve([{ ...drilling, score, score_label: label }]);
       renderRadar(false);
 
@@ -1109,7 +1109,7 @@ describe("качество радара на экране (эксперт зак
     expect(within(card).queryByText("Переносимость")).not.toBeInTheDocument();
   });
 
-  it("находка радара на пути «Отбора» и до него — без полей прежнего судьи нет (#134)", async () => {
+  it("находка радара на пути «Отбора» и до него без полей прежнего судьи (#134)", async () => {
     serveWithHidden([
       { ...scored, origin: "radar", why_now: null, transferability: null, otbor_decision: "accept" },
       { ...scored, id: scored.id + 1, title_ru: "Находка до «Отбора»", origin: "radar", why_now: null,

@@ -164,7 +164,7 @@ describe("бизнес-лента", () => {
     expect(await within(card).findByRole("button", { name: "Убрать из дайджеста" })).toBeInTheDocument();
   });
 
-  it("публикаций у карточки — первые пять в обеих витринах, остальные строкой «ещё N»", async () => {
+  it("публикаций у карточки первые пять в обеих витринах, остальные строкой «ещё N»", async () => {
     const many = Array.from({ length: 5 }, (_, index) => publication(100 + index, { title_ru: `Перепечатка ${index + 1}` }));
     serve([{ ...contract, evidence_count: 23, evidence: many }]);
     renderFeed();
@@ -178,7 +178,7 @@ describe("бизнес-лента", () => {
     expect(within(publications).getByText("и ещё 18 публикаций")).toBeInTheDocument();
   });
 
-  it("статья без темы из 13 тематик — в группе «Без темы», отдельного блока «Ранние карточки» нет", async () => {
+  it("статья без темы из 13 тематик в группе «Без темы», отдельного блока «Ранние карточки» нет", async () => {
     const unclassified = "Не классифицировано / новая тема";
     serve([contract, { ...fresh, theme: unclassified, theme_is_topic: false }]);
     renderFeed();

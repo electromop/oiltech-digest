@@ -86,7 +86,9 @@
   font-weight: var(--ot-weight-regular);
 }
 
+.panel .signalCardSummary p,
 .signalCardSummary p {
+  max-width: none;
   margin: 0;
   font-size: var(--ot-size-body-lg);
   line-height: 1.6;
@@ -99,6 +101,10 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 16px 24px;
+}
+
+.panel .signalCardBlocks p {
+  max-width: none;
 }
 
 .signalCardBlocks > section p {
@@ -142,6 +148,10 @@
 
 /* Узкий экран: стрелка раскрытия в одной строке с заголовком, номер, балл и кнопка ниже. */
 @media (max-width: 720px) {
+  .signalCardRow {
+    align-items: flex-start;
+  }
+
   .signalCardRow .articleCardMain {
     flex: 1 1 0;
   }
@@ -154,6 +164,11 @@
   .showcaseGroupTheme {
     padding: 0;
     background: transparent;
+  }
+
+  .showcaseHeader {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .showcaseMonth {

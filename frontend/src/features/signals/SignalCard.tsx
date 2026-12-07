@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { SignalDictionaries, SignalReturnPayload } from "../../api/signals";
 import type { Signal } from "../../api/types";
 import { SignalCardLine } from "./SignalCardChips";
@@ -209,7 +210,8 @@ function CardScreen({ signal, onBack, onCompany, bottom, children }: {
     backRef.current?.focus();
   }, []);
   const title = signal.title_ru || signal.title;
-  return (
+  // Поверх всего экрана: в портале, иначе анимация раскрытия группы (transform) зажала бы его в группе.
+  return createPortal(
     <div
       className="signalCardScreen"
       role="dialog"
@@ -235,6 +237,7 @@ function CardScreen({ signal, onBack, onCompany, bottom, children }: {
         {children}
       </div>
       <div className="signalCardScreenBottom">{bottom}</div>
-    </div>
+    </div>,
+    document.body,
   );
 }
