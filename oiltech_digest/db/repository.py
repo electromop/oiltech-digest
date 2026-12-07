@@ -2082,7 +2082,7 @@ def signal_radar_summary(**filters) -> dict:
             month_params,
         )
         tiles["merged"] = int(cur.fetchone()["merged"])
-        # Плашка «Отклонённые» (#130): все разделы отклонённого одним числом за месяц, одно в обеих лентах.
+        # Плашка «Отклонённые»: все разделы отклонённого одним числом за месяц, одно в обеих лентах.
         cur.execute(
             f"SELECT COUNT(*) AS rejected FROM signals s WHERE ({rejected_sections.everything().condition})"
             f" AND {month_sql}",

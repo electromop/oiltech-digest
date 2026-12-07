@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getSignalSummary, listSignals, updateSignal, type SignalQuery, type SignalSummary } from "../../api/signals";
+import {
+  getSignalSearchHealth, getSignalSummary, listSignals, updateSignal, type SignalQuery, type SignalSummary,
+} from "../../api/signals";
 import type { Signal } from "../../api/types";
 import { SignalRadarPage } from "./SignalRadarPage";
 import { inGroup, summaryThemes } from "./showcaseTestServer";
@@ -226,9 +228,22 @@ describe("одна карточка", () => {
     // Полосы действий сверху на узком экране нет: «Оценить» одна, внизу.
     expect(within(screenCard).getAllByRole("button", { name: "Оценить" })).toHaveLength(1);
 
+    // Страница под окном не прокручивается, Tab не уходит из окна.
+    expect(document.body.style.overflow).toBe("hidden");
+    const focusable = [...screenCard.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), select, input, textarea")];
+    focusable[focusable.length - 1].focus();
+    fireEvent.keyDown(focusable[focusable.length - 1], { key: "Tab" });
+    expect(back).toHaveFocus();
+
     fireEvent.click(rate);
-    expect(within(screenCard).getByRole("dialog", { name: "Оценка карточки" })).toContainElement(
-      within(screenCard).getByLabelText("Оценка сигнала"));
+    const sheet = within(screenCard).getByRole("dialog", { name: "Оценка карточки" });
+    expect(sheet).toContainElement(within(screenCard).getByLabelText("Оценка сигнала"));
+    // Фокус переходит в форму; Esc закрывает только её и возвращает фокус на «Оценить».
+    expect(sheet).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
+    expect(within(screenCard).queryByRole("dialog", { name: "Оценка карточки" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "SLB и PDO масштабируют автоматизацию бурения" })).toBeInTheDocument();
+    expect(rate).toHaveFocus();
 
     fireEvent.click(within(bottom).getByRole("button", { name: "В дайджест" }));
     expect(await within(bottom).findByRole("button", { name: "✓ В дайджесте" })).toBeInTheDocument();
@@ -239,6 +254,7 @@ describe("одна карточка", () => {
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Раскрыть сигнал" })).toHaveFocus();
+    expect(document.body.style.overflow).toBe("");
   });
 
   it("в закрытом для отметок месяце вместо кнопки строка текста", async () => {
@@ -256,5 +272,27 @@ describe("одна карточка", () => {
     for (const row of [archived, chosen]) {
       expect(within(row).queryByRole("button", { name: /дайджест/ })).not.toBeInTheDocument();
     }
+  });
+});
+
+describe("служебное и сбои", () => {
+  it("сбой загрузки группы: карточек прежней выборки нет, видно, что делать", async () => {
+    serve([card(1), card(2, { theme: PRODUCTION, title_ru: "Добыча раз" }), card(3, { digest_month: "2026-11" })]);
+    renderShowcase();
+    fireEvent.click(await screen.findByRole("button", { name: `Раскрыть группу ${DRILLING}` }));
+    expect(await screen.findByText("Сигнал 1")).toBeInTheDocument();
+
+    vi.mocked(listSignals).mockRejectedValue(new Error("сеть"));
+    fireEvent.change(screen.getByRole("combobox", { name: "Месяц" }), { target: { value: "2026-11" } });
+
+    expect(await screen.findByText("Не удалось загрузить сигналы темы. Нажмите «Обновить».")).toBeInTheDocument();
+    expect(screen.queryByText("Сигнал 1")).not.toBeInTheDocument();
+  });
+
+  it("плашка здоровья поиска только у радара: в бизнес-ленте администратор её не запрашивает", async () => {
+    serve([card(1)]);
+    render(<SignalRadarPage onUnauthorized={() => undefined} showToast={() => undefined} showcase="business" isAdmin />);
+    await screen.findByRole("combobox", { name: "Месяц" });
+    expect(getSignalSearchHealth).not.toHaveBeenCalled();
   });
 });

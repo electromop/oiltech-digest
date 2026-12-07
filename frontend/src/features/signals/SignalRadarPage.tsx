@@ -230,6 +230,8 @@ export function SignalRadarPage({
 
   function toggleExpanded(signalId: number) {
     setExpanded((current) => {
+      // На узком экране карточка открывается своим экраном: раскрыта одна за раз.
+      if (narrow) return current.has(signalId) ? new Set() : new Set([signalId]);
       const next = new Set(current);
       if (next.has(signalId)) next.delete(signalId);
       else next.add(signalId);
@@ -288,6 +290,7 @@ export function SignalRadarPage({
         </>
       );
     }
+    if (month === ALL_MONTHS) return <span>Сигналов пока нет.</span>;
     return (
       <>
         <span>За {monthName(chosenMonth).toLowerCase()} карточек нет.</span>

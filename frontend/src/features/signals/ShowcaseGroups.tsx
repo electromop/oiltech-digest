@@ -58,9 +58,12 @@ export function ShowcaseGroups({ themes, groups, isOpen, onToggle, onMore, busy,
               <div className="articleRows revealIn">
                 {rows.map((signal) => renderCard(signal))}
                 {state?.loading && !rows.length ? <SkeletonList rows={2} label={`Загружаем сигналы темы ${item.theme}`} /> : null}
+                {state?.failed && !rows.length ? (
+                  <div className="emptyState" role="status">Не удалось загрузить сигналы темы. Нажмите «Обновить».</div>
+                ) : null}
                 {remaining > 0 && rows.length ? (
                   <div className="showMoreWrap">
-                    <button type="button" className="ghostButton" disabled={busy || state?.loading || state?.stale} onClick={() => onMore(item.theme)}>
+                    <button type="button" className="ghostButton" disabled={busy || state?.loading || state?.stale || state?.failed} onClick={() => onMore(item.theme)}>
                       {state?.loading
                         ? "Загружаем…"
                         : `Показать ещё ${Math.min(GROUP_PAGE_SIZE, remaining)} (осталось ${remaining})`}

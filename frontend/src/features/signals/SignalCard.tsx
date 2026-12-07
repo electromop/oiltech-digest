@@ -84,7 +84,6 @@ function DigestControl({ signal, saving, flash, onDigest, bottom = false }: {
       type="button"
       className={`${tone} ${bottom ? "" : "compactButton "}signalDigestButton${flash ? " justAdded" : ""}`}
       disabled={saving}
-      aria-pressed={selected}
       onClick={() => onDigest(!selected)}
     >
       {selected ? (bottom ? "✓ В дайджесте" : "Убрать из дайджеста") : "В дайджест"}
@@ -176,6 +175,8 @@ export function SignalCard(props: SignalCardProps) {
       {expanded && narrow ? (
         <CardScreen
           signal={signal}
+          sheetOpen={props.feedback.open}
+          onCloseSheet={props.feedback.onToggle}
           onCompany={(name) => {
             onToggle();
             props.onCompany(name);
@@ -200,26 +201,67 @@ export function SignalCard(props: SignalCardProps) {
   );
 }
 
-// Экран карточки на узком экране: переход вглубь; «Назад» (и Esc) возвращает к строке и фокусу на ней.
-function CardScreen({ signal, onBack, onCompany, bottom, children }: {
-  signal: Signal; onBack: () => void; onCompany: (name: string) => void; bottom: ReactNode; children: ReactNode;
+const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])";
+
+// Экран карточки на узком экране: переход вглубь; «Назад» (и Esc) возвращает к строке и фокусу на ней. Фокус не уходит
+// из окна, страница под ним не прокручивается; форма оценки листом снизу: фокус в неё, Esc закрывает только её.
+function CardScreen({ signal, sheetOpen, onCloseSheet, onBack, onCompany, bottom, children }: {
+  signal: Signal; sheetOpen: boolean; onCloseSheet: () => void; onBack: () => void; onCompany: (name: string) => void;
+  bottom: ReactNode; children: ReactNode;
 }) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const sheetWasOpen = useRef(false);
   const headingId = useId();
   useEffect(() => {
     backRef.current?.focus();
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = overflow;
+    };
   }, []);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (sheetOpen) root?.querySelector(".signalSheet")?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    else if (sheetWasOpen.current) root?.querySelector<HTMLElement>(".signalCardScreenBottom button")?.focus();
+    sheetWasOpen.current = sheetOpen;
+  }, [sheetOpen]);
+
+  function keepFocus(event: React.KeyboardEvent) {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      if (sheetOpen) onCloseSheet();
+      else onBack();
+      return;
+    }
+    if (event.key !== "Tab" || !rootRef.current) return;
+    const scope = (sheetOpen && rootRef.current.querySelector<HTMLElement>(".signalSheet")) || rootRef.current;
+    const items = [...scope.querySelectorAll<HTMLElement>(FOCUSABLE)];
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    } else if (!scope.contains(document.activeElement)) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
   const title = signal.title_ru || signal.title;
   // Поверх всего экрана: в портале, иначе анимация раскрытия группы (transform) зажала бы его в группе.
   return createPortal(
     <div
+      ref={rootRef}
       className="signalCardScreen"
       role="dialog"
       aria-modal="true"
       aria-labelledby={headingId}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") onBack();
-      }}
+      onKeyDown={keepFocus}
     >
       <div className="signalCardScreenBar">
         <button ref={backRef} type="button" className="signalCardScreenBack" onClick={onBack}>

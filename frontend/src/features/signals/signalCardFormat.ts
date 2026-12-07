@@ -1,6 +1,6 @@
 import type { Signal, SignalEvidence } from "../../api/types";
 import { PROFILES } from "../scoring/ScoringPage";
-import { ratingClass, scoreClass } from "../shared/scoreScale";
+import { ratingClass, scoreClass, scoreStepWord } from "../shared/scoreScale";
 
 // Подписи карточки сигнала: одни у строки, раскрытой карточки, экрана витрины и кабинета.
 
@@ -61,9 +61,7 @@ export function disputedWhy(text: string): string {
 // Ступень балла словом словаря (сильный, полезный, наблюдать, слабый). Сервер отдаёт её и у прежнего балла; старый
 // ответ без неё переводится по тем же порогам 80, 65, 40.
 export function scoreStep(signal: Signal): string {
-  if (signal.score_step) return signal.score_step;
-  const score = Number(signal.score || 0);
-  return score >= 80 ? "сильный" : score >= 65 ? "полезный" : score >= 40 ? "наблюдать" : "слабый";
+  return signal.score_step || scoreStepWord(Number(signal.score || 0));
 }
 
 // Цвет балла, по ступени: число и слово одного цвета.

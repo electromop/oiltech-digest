@@ -91,6 +91,7 @@ export function SignalCardDetail({
           <section>
             <h3 className="signalBlockHeading">Применение в нефтесервисе</h3>
             {signal.oilfield_relevance === "transferable" ? <p className="metaText">Перенос из другой отрасли</p> : null}
+            {signal.oilfield_relevance === "direct" ? <p className="metaText">Прямая связь с нефтесервисом</p> : null}
             <p>{signal.oilfield_application}</p>
           </section>
         ) : null}

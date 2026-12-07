@@ -14,7 +14,10 @@ const SEARCH_DELAY_MS = 400;
 
 // stale: выборка сменилась, карточки прежней видны, пока группа не перечитана; depth: перечитать на той же глубине.
 // loaded: сколько карточек группа загрузила (убранная с экрана карточка его не уменьшает).
-export type GroupState = { rows: Signal[]; loading: boolean; stale?: boolean; depth?: number; loaded?: number };
+// failed: загрузка группы не удалась; карточек прежней выборки она не показывает, «Обновить» загрузит её заново.
+export type GroupState = {
+  rows: Signal[]; loading: boolean; stale?: boolean; depth?: number; loaded?: number; failed?: boolean;
+};
 
 type Options = {
   filters: SignalFilters;
@@ -43,9 +46,13 @@ export function useShowcaseData({ filters, sort, evidenceLimit, onError, loadErr
     latest.current = { filters, sort, groups };
   });
 
+  // Номер запроса сводки: ответ, пришедший позже более свежего (два быстрых нажатия «В дайджест»), не применяется.
+  const summarySeq = useRef(0);
+
   function fetchSummary(seq: number) {
+    const own = ++summarySeq.current;
     return getSignalSummary(latest.current.filters).then((counts) => {
-      if (seq === generation.current) setSummary(counts);
+      if (seq === generation.current && own === summarySeq.current) setSummary(counts);
     });
   }
 
@@ -108,7 +115,8 @@ export function useShowcaseData({ filters, sort, evidenceLimit, onError, loadErr
       });
     } catch (error) {
       if (seq !== generation.current) return;
-      setGroups((state) => ({ ...state, [theme]: { rows: state[theme]?.rows ?? [], loading: false } }));
+      // Карточки прежней выборки не выдаются за текущие: группа пустая до «Обновить».
+      setGroups((state) => ({ ...state, [theme]: { rows: options.more ? state[theme]?.rows ?? [] : [], loading: false, failed: true } }));
       onError(error, "Не удалось загрузить сигналы темы");
     } finally {
       inflight.current -= 1;
