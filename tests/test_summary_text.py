@@ -79,3 +79,19 @@ def test_capped_folds_whitespace_runs_but_keeps_no_text_empty():
     assert summary_text.capped("  Первое.\n\nВторое.  ") == "Первое. Второе."
     assert summary_text.capped("") == ""
     assert summary_text.capped(None) == ""
+
+
+def test_screen_field_limit_is_the_summary_limit():
+    """Поле сути на экране «Дайджест» ограничено тем же числом, что проверяет сервер."""
+    from pathlib import Path
+
+    editor = Path(__file__).resolve().parents[1] / "frontend/src/features/digest/DigestMaterialEditor.tsx"
+    assert f"export const SUMMARY_MAX_CHARS = {summary_text.MAX_CHARS};" in editor.read_text(encoding="utf-8")
+
+
+def test_prefix_takes_whole_sentences_within_a_limit_or_clips_the_first_by_word():
+    text = "Первое предложение. Второе предложение. Третье."
+
+    assert summary_text.prefix(text, 40) == "Первое предложение. Второе предложение."
+    assert summary_text.prefix(text, 100) == text
+    assert summary_text.prefix("Очень длинное первое предложение без конца", 20) == "Очень длинное…"

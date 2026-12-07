@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 from oiltech_digest import brand_fonts, summary_text
 from oiltech_digest.db.issue_edits_store import PICTURE_PLACEHOLDER
-from oiltech_digest.processing.digest_materials import MAX_IMAGE_RATIO, MIN_IMAGE_WIDTH, THEMES
+from oiltech_digest.processing.digest_materials import MAX_IMAGE_RATIO, MIN_IMAGE_WIDTH, THEMES, prints_lead
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +71,8 @@ def render(content: dict, *, files_dir: Path | None) -> bytes:
 def html(content: dict, *, files_dir: Path | None) -> str:
     document = content.get("document") or {}
     body = _cover_html(content, files_dir) + "".join(
-        _section_html(section) for section in content.get("sections") or [] if section.get("materials")
+        _section_html(section, lead=prints_lead(content.get("month")))
+        for section in content.get("sections") or [] if section.get("materials")
     )
     return (
         '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
@@ -179,24 +180,26 @@ def _platform_html(branding: dict, files_dir: Path | None) -> str:
 
 # --- разделы и карточки ---------------------------------------------------------------------------------------------
 
-def _section_html(section: dict) -> str:
-    cards = "".join(_card_html(material, section.get("criteria_names") or []) for material in section["materials"])
+def _section_html(section: dict, *, lead: bool) -> str:
+    cards = "".join(_card_html(material, section.get("criteria_names") or [], lead=lead)
+                    for material in section["materials"])
     return (f'<section class="list"><div class="sec-num">{_e(section["number"])}</div>'
             f'<h1>{_e(section["title"])}</h1>{cards}</section>')
 
 
-def _card_html(material: dict, section_names: list[str]) -> str:
+def _card_html(material: dict, section_names: list[str], *, lead: bool) -> str:
     url = _safe_href(material.get("url"))
     title = _e(material.get("title"))
     title_html = f'<a class="title" href="{_e(url)}">{title}</a>' if url else f'<div class="title">{title}</div>'
     read = f'<a class="read" href="{_e(url)}">Читать материал →</a>' if url else ""
     rubric_line = " / ".join(part for part in (material.get("rubric"), material.get("label")) if part)
     rubric = f'<div class="rub">{_e(rubric_line)}</div>' if rubric_line else ""
+    # Материал несёт суть целиком (её правит экран «Дайджест»), лист печатает её начало (digest_materials.prints_lead).
+    summary = summary_text.lead(material.get("summary")) if lead else material.get("summary")
     return (
         '<div class="card"><div class="top">'
         f'<div class="side">{_picture_html(material)}{read}</div>'
-        # Материал несёт суть целиком (её правит экран «Дайджест»), лист печатает её начало.
-        f'<div class="txt">{rubric}{title_html}{_paragraph("sum", summary_text.lead(material.get("summary")))}</div>'
+        f'<div class="txt">{rubric}{title_html}{_paragraph("sum", summary)}</div>'
         f"</div>{_hypothesis_html(material)}{_criteria_html(material, section_names)}</div>"
     )
 

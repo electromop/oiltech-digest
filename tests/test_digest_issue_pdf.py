@@ -212,10 +212,9 @@ def _flat(text: str) -> str:
     return "".join(text.split())
 
 
-def test_summary_lead_is_printed_and_an_empty_field_leaves_no_empty_caption(issue, chromium):
-    """Лист печатает начало сути: целые предложения до 330 знаков, а не обрезку до 250, как у письма; материал несёт
-    суть целиком (её правит экран «Дайджест»). Незаполненное поле не оставляет пустой подписи: PDF собирается и с
-    ним."""
+def test_summary_is_printed_whole_and_an_empty_field_leaves_no_empty_caption(issue, chromium):
+    """Суть целиком, без обрезки до 250 знаков, как у письма. Незаполненное поле не оставляет пустой подписи: PDF
+    собирается и с ним."""
     analyst = issue["analyst"]
     long_summary = " ".join(f"Предложение номер {n} о новой технологии бурения на промысле." for n in range(1, 13))
     whole = _finding("whole", "Длинная суть", signal_category="technology", theme=DRILLING, summary=long_summary)
@@ -228,9 +227,7 @@ def test_summary_lead_is_printed_and_an_empty_field_leaves_no_empty_caption(issu
     assert materials[whole]["summary"] == long_summary and len(long_summary) > 600
     assert materials[empty]["summary"] == ""
     text = " ".join(pdf_pages(analyst.preview_pdf()))
-    # Пять предложений: 299 знаков, с шестым 359.
-    assert "Предложение номер 5 о новой технологии бурения на промысле." in text
-    assert "Предложение номер 6" not in text and "Предложение номер 12" not in text
+    assert "Предложение номер 12 о новой технологии бурения на промысле." in text
     assert "Суть ещё не сформирована" not in text
 
 

@@ -51,6 +51,11 @@ def build_process_articles_payload(payload: dict[str, Any], *, job_id: int | Non
         # скрыть или отметить в выпуск, а месяц закрыть. За таких модель не платится.
         keep = fulltext_recompute.still_applicable([int(article["id"]) for article in articles])
         articles = [article for article in articles if int(article["id"]) in keep]
+    if payload.get("trigger") == summary_recalc.TRIGGER and articles:
+        # Пересчёт сути: статью, чью карточку за время ожидания отметили «в дайджест» или чей месяц закрылся, модели
+        # не отдаём: её суть ядро всё равно не запишет.
+        keep = summary_recalc.writable_articles([int(article["id"]) for article in articles])
+        articles = [article for article in articles if int(article["id"]) in keep]
     if payload.get(READINESS_FLAG) and articles:
         # Задача готовности материала: статья, у которой запрошенные стадии уже есть, модели не нужна.
         articles = [article for article in articles
@@ -350,7 +355,7 @@ def stages_to_write(only: Any) -> frozenset[str]:
 
 
 def apply_process_result(
-    result: dict[str, Any], *, job_id: int | None = None, only: Any = None, keep_issue: bool = False
+    result: dict[str, Any], *, job_id: int | None = None, only: Any = None, recalc: bool = False
 ) -> dict[str, Any]:
     """Apply an external AI result to the core database.
 
@@ -362,14 +367,15 @@ def apply_process_result(
     запись не зависела от сборки NL. Расход по всем стадиям учитывается: он оплачен, в том числе
     снятых (RETIRED_STAGES) из итога, выданного сборке до выката: их ответы не пишутся.
 
-    keep_issue: задача пересчёта сути (summary_recalc): суть пишется только статье, у чьего сигнала её ещё можно
-    менять; карточку, которую за время задачи отметили «в дайджест» или чей месяц закрылся, он не трогает."""
+    recalc: задача пересчёта сути (summary_recalc): суть пишется только статье, у чьего сигнала её ещё можно
+    менять (signal_summary_store.rewritable_sql): карточку, которую за время задачи отметили «в дайджест» или чей
+    месяц закрылся, пересчёт не трогает."""
     write = stages_to_write(only)
     stats = {"articles": 0, "summary": 0, "translation": 0, "errors": 0}
     contexts = _glossary_contexts(result)
     recipe = _rules_recipe(result)
     items = result.get("articles") or []
-    writable = (summary_recalc.writable_articles([int(item["article_id"]) for item in items]) if keep_issue
+    writable = (summary_recalc.writable_articles([int(item["article_id"]) for item in items]) if recalc
                 else None)
     for item in items:
         article_id = int(item["article_id"])

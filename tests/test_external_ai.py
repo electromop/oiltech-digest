@@ -260,20 +260,20 @@ def test_core_passes_only_from_job_payload_to_apply(monkeypatch):
 
     seen = {}
     monkeypatch.setattr(api.external_ai, "apply_process_result",
-                        lambda result, *, job_id=None, only=None, keep_issue=False:
-                        seen.update(only=only, job_id=job_id, keep_issue=keep_issue) or {})
+                        lambda result, *, job_id=None, only=None, recalc=False:
+                        seen.update(only=only, job_id=job_id, recalc=recalc) or {})
     job = {"kind": "process_articles", "payload_json": {"article_ids": [1], "only": ["summary", "translation"]}}
 
     api._apply_external_result(job, {"external_ai": True, "articles": []}, 42)
 
-    assert seen == {"only": ["summary", "translation"], "job_id": 42, "keep_issue": False}
+    assert seen == {"only": ["summary", "translation"], "job_id": 42, "recalc": False}
     api._apply_external_result({"kind": "process_articles", "payload_json": {}}, {"external_ai": True, "articles": []}, 43)
     assert seen["only"] is None
     # Пересчёт сути держит выпуск: суть пишется только карточке, которую ещё можно менять.
     recalc = {"kind": "process_articles", "payload_json": {"article_ids": [1], "only": ["summary"],
                                                           "trigger": "summary_recalc"}}
     api._apply_external_result(recalc, {"external_ai": True, "articles": []}, 44)
-    assert seen == {"only": ["summary"], "job_id": 44, "keep_issue": True}
+    assert seen == {"only": ["summary"], "job_id": 44, "recalc": True}
 
 
 def _recording_offline(calls: list):

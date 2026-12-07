@@ -175,7 +175,6 @@ def apply_result(result: dict[str, Any], *, job_id: int | None = None,
                                       recipe=recipe)
     applied: dict[str, Any] = {"written": 0, "errors": []}
     rewrite = mode == summary_recalc.REWRITE
-    writable = summary_recalc.writable_signals(ids) if rewrite else set()
     for row in rows:
         signal_id = _signal_id(row, expected)
         if signal_id is None:
@@ -193,9 +192,9 @@ def apply_result(result: dict[str, Any], *, job_id: int | None = None,
         }
         if rewrite:
             # Пересчёт: суть модели переписывается; карточка, которую за время задачи отметили «в дайджест» или чей
-            # месяц закрылся, остаётся с прежней (summary_recalc.writable_sql).
-            written = (signal_id in writable and values["summary"]
-                       and signal_summary_store.rewrite_summary(signal_id, values["summary"], log=_rewrite_step()))
+            # месяц закрылся, остаётся с прежней (проверка под замком строки: signal_summary_store.rewrite_summary).
+            written = bool(values["summary"]) and signal_summary_store.rewrite_summary(
+                signal_id, values["summary"], log=_rewrite_step())
         else:
             written = signal_summary_store.write_summary(signal_id, values, log=[_step(values)])
         applied["written"] += bool(written)

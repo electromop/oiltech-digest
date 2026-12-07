@@ -84,7 +84,7 @@ def stage_cost_estimate(stage: str, count: int, *, days: int = 30) -> dict[str, 
     }
 
 
-def bulk_route(what: str, *, allow_live_lane: bool = False):
+def bulk_route(what: str, *, allow_live_lane: bool = False) -> network_policy.ExecutionDecision:
     """Маршрут задач пересчёта или отказ: только через внешний контур ИИ и только в полосу пересчётов (в потоке дня
     сотня пачек встала бы перед новыми статьями); сознательно в поток дня: allow_live_lane. `what`: что ставится,
     для текста отказа."""

@@ -47,6 +47,23 @@ def _prefix(parts: list[str], limit: int) -> str:
     return taken
 
 
+def clipped(text: str, limit: int) -> str:
+    """Текст длиннее limit: обрезка по слову с многоточием, вместе с ним не длиннее limit."""
+    cut = text[: limit - 1].rstrip(" ,;:-")
+    if " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    return cut + "…"
+
+
+def prefix(text: str | None, limit: int) -> str:
+    """Целые предложения, сколько входит в limit знаков; первое предложение длиннее: обрезка по слову (clipped)."""
+    folded = _folded(text)
+    if len(folded) <= limit:
+        return folded
+    parts = sentences(folded)
+    return _prefix(parts, limit) or clipped(parts[0] if parts else folded, limit)
+
+
 def lead(text: str | None) -> str:
     """Начало сути: самый длинный префикс целых предложений не длиннее LEAD_MAX_CHARS; первое предложение длиннее:
     оно целиком."""
@@ -58,13 +75,4 @@ def lead(text: str | None) -> str:
 
 def capped(text: str | None) -> str:
     """Суть не длиннее MAX_CHARS: целыми предложениями; первое предложение длиннее: обрезка по слову с многоточием."""
-    folded = _folded(text)
-    if len(folded) <= MAX_CHARS:
-        return folded
-    taken = _prefix(sentences(folded), MAX_CHARS)
-    if taken:
-        return taken
-    clipped = folded[: MAX_CHARS - 1].rstrip(" ,;:-")
-    if " " in clipped:
-        clipped = clipped.rsplit(" ", 1)[0].rstrip(" ,;:-")
-    return clipped + "…"
+    return prefix(text, MAX_CHARS)

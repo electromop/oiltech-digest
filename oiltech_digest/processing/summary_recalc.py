@@ -10,7 +10,7 @@
 Задачи по полосе пересчётов: у сигнала ленты суть его статьи (process_articles с only=["summary"]; сигнал её получает
 мостом «лента → сигнал»), у находки и материала задача «Сути и перевода» в режиме REWRITE: ядро переписывает суть
 модели. Обе пометки (TRIGGER у задачи статей) держат запись: карточка, которую за время задачи отметили «в дайджест»
-или чей месяц закрылся, остаётся с прежней сутью (writable_sql). Сборка NL до нового промпта писала бы прежнюю
+или чей месяц закрылся, остаётся с прежней сутью (rewritable_sql). Сборка NL до нового промпта писала бы прежнюю
 короткую суть, поэтому прогон: после её пересборки.
 """
 
@@ -21,11 +21,12 @@ from typing import Any
 from oiltech_digest import config, feed_window
 # Модулем, а не функцией: тестовая фикстура подменяет connection.get_connection.
 from oiltech_digest.db import connection, repository
-from oiltech_digest.db.repository import CARD_SET_BY_HUMAN, SIGNAL_ORIGIN_FEED
+from oiltech_digest.db.repository import SIGNAL_ORIGIN_FEED
+from oiltech_digest.db.signal_summary_store import rewritable_sql
 from oiltech_digest.processing import rescore
 
 RECENT_DAYS = 14
-# Пометка задачи статей пересчёта: ядро пишет суть только карточке, которую ещё можно менять (writable_sql).
+# Пометка задачи статей пересчёта: ядро пишет суть только карточке, которую ещё можно менять (rewritable_sql).
 TRIGGER = "summary_recalc"
 # Режим задачи «Сути и перевода» у находок и материалов: переписать суть модели.
 REWRITE = "rewrite"
@@ -36,41 +37,30 @@ OUTPUT_GROWTH = 600 / 330
 _PENDING = ("queued", "running", "finalizing")
 
 
-def writable_sql(alias: str = "s") -> str:
-    """Суть сигнала ещё можно переписать: принят «Отбором», не дубль и не в архиве, месяц выпуска открыт, «в дайджест»
-    не отмечен, суть не ставил человек. Одно условие у выборки и у записи итога."""
-    window = feed_window.current()
-    return (f"({alias}.otbor_decision = 'accept' AND {alias}.merged_into_signal_id IS NULL"
-            f" AND {alias}.archived_at IS NULL"
-            f" AND NOT {window.closed_sql(repository.signal_issue_month_sql(alias))}"
-            f" AND NOT {repository.signal_digest_sql(alias)}"
-            f" AND {alias}.card_set_by->>'summary' IS DISTINCT FROM '{CARD_SET_BY_HUMAN}')")
-
-
 def writable_signals(signal_ids: list[int]) -> set[int]:
-    """Из названных сигналов те, чью суть ещё можно переписать (writable_sql): запись итога задачи пересчёта."""
+    """Из названных сигналов те, чью суть ещё можно переписать (rewritable_sql): запись итога задачи пересчёта."""
     if not signal_ids:
         return set()
     with connection.get_connection() as conn:
-        rows = conn.execute(f"SELECT s.id FROM signals s WHERE s.id = ANY(%s) AND {writable_sql('s')}",
+        rows = conn.execute(f"SELECT s.id FROM signals s WHERE s.id = ANY(%s) AND {rewritable_sql('s')}",
                             ([int(one) for one in signal_ids],)).fetchall()
     return {int(row[0]) for row in rows}
 
 
 def writable_articles(article_ids: list[int]) -> set[int]:
-    """Из названных статей те, у чьего сигнала ленты суть ещё можно переписать (writable_sql)."""
+    """Из названных статей те, у чьего сигнала ленты суть ещё можно переписать (rewritable_sql)."""
     if not article_ids:
         return set()
     with connection.get_connection() as conn:
         rows = conn.execute(
             f"SELECT s.origin_article_id FROM signals s WHERE s.origin = '{SIGNAL_ORIGIN_FEED}'"
-            f" AND s.origin_article_id = ANY(%s) AND {writable_sql('s')}",
+            f" AND s.origin_article_id = ANY(%s) AND {rewritable_sql('s')}",
             ([int(one) for one in article_ids],)).fetchall()
     return {int(row[0]) for row in rows}
 
 
 def selection() -> dict[str, Any]:
-    """Сигналы пересчёта: принятые за RECENT_DAYS дней (writable_sql). Статьи сигналов ленты и номера находок и
+    """Сигналы пересчёта: принятые за RECENT_DAYS дней (rewritable_sql). Статьи сигналов ленты и номера находок и
     материалов; уже стоящие в задаче пересчёта не берутся: их суть ещё не записана."""
     window = feed_window.current()
     with connection.get_connection() as conn:
@@ -78,7 +68,7 @@ def selection() -> dict[str, Any]:
             f"""
             SELECT s.id, s.origin, s.origin_article_id
             FROM signals s
-            WHERE {writable_sql('s')}
+            WHERE {rewritable_sql('s')}
               AND COALESCE(s.accepted_at, s.created_at) >= now() - make_interval(days => %s)
               AND (s.origin <> '{SIGNAL_ORIGIN_FEED}' OR s.origin_article_id IS NOT NULL)
             ORDER BY s.id
@@ -136,4 +126,40 @@ def enqueue(selected: dict[str, Any], *, batch_size: int = 20, allow_live_lane: 
             queue_name=route.queue_name, execution_region=route.execution_region, capability=route.capability,
         )
         jobs.append(int(job["id"]))
+    return jobs
+
+
+def run(*, limit: int = 0, batch_size: int = 20, dry_run: bool = True, allow_live_lane: bool = False) -> list[int]:
+    """Команда enqueue-summary-recalc: выборка, цена и полоса в вывод; задачи только без dry_run. limit: потолок числа
+    сигналов (0: все). Номера задач."""
+    selected = selection()
+    articles, signals = selected["article_ids"], selected["signal_ids"]
+    if limit:
+        articles = articles[:limit]
+        signals = signals[: max(0, limit - len(articles))]
+    count = len(articles) + len(signals)
+    found = estimate(count)
+    lane = rescore.rescore_lane()
+    months = ", ".join(selected["months"])
+    print(f"enqueue-summary-recalc: приняты за {selected['days']} дней, открытые месяцы {months}, без отмеченных "
+          f"«в дайджест»: N={count} (сигналы ленты: {len(articles)}, находки и материалы: {len(signals)})")
+    if found["model"] is None:
+        print(f"  цену не оценить: вызовов summary за {found['days']} дней нет")
+    else:
+        print(f"  цена ≈ ${found['usd_total']:.2f} по прошлым вызовам, до ${found['usd_upper']:.2f} с выходом длиннее "
+              f"в {OUTPUT_GROWTH:.1f} раза: модель {found['model']}, вызовов summary за {found['days']} дней: "
+              f"{found['runs']}, в среднем in={found['avg_input_tokens']} / out={found['avg_output_tokens']} токенов, "
+              f"ставки ${found['price_in']}/${found['price_out']} за 1М → ${found['usd_per_call']:.5f} за вызов; "
+              "сверять со счётом провайдера")
+    workers = ", ".join(f"{name} (задачу просил {minutes} мин назад)" for name, minutes in lane["workers"]) or "нет"
+    print(f"  полоса: {lane['queue']} ({lane['region']}); воркеры полосы: {workers}")
+    for warning in lane["warnings"]:
+        print(f"  ВНИМАНИЕ: {warning}")
+    print("  запускать после пересборки NL: прежняя сборка напишет прежнюю короткую суть, и пересчёт пройдёт впустую")
+    if dry_run:
+        print("  [dry-run] задачи не поставлены (поставить: --no-dry-run)")
+        return []
+    jobs = enqueue({"article_ids": articles, "signal_ids": signals}, batch_size=batch_size,
+                   allow_live_lane=allow_live_lane)
+    print(f"  задач: {len(jobs)} ({jobs[:20]}{' …' if len(jobs) > 20 else ''})")
     return jobs

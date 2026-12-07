@@ -109,6 +109,7 @@ def test_dry_run_counts_accepted_signals_of_two_weeks_in_open_months_and_enqueue
     # (1 000·1 + 200·5) / 10⁶ = 0,002 за вызов; N = 3 → 0,006; выход длиннее в 600/330 раза: 0,00876.
     assert "модель gpt-6.1-terra" in out and "$0.00200 за вызов" in out
     assert "цена ≈ $0.01 по прошлым вызовам, до $0.01" in out
+    assert "запускать после пересборки NL" in out
     assert "[dry-run]" in out and _recalc_jobs() == []
 
 
@@ -142,7 +143,8 @@ def test_jobs_rewrite_the_summary_and_keep_people_edits_and_cards_marked_meanwhi
     assert after[finding]["summary"] == NEW
     assert after[taken]["summary"] == before[taken]
     assert after[authored]["summary"] == before[authored] == "Короткая суть находки."
-    assert model.calls == ["article_summary"] * 3
+    # Отмеченную, пока задача ждала, модели не отдали: за её суть не платим (лента: одна статья, находка: одна).
+    assert model.calls == ["article_summary"] * 2
     # Выполненный пересчёт выборку не меняет: повторный запуск оплатил бы те же карточки снова (прогон один, по «да»);
     # отмеченная «в дайджест» выпала.
     capsys.readouterr()
