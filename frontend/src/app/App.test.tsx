@@ -848,8 +848,9 @@ describe("App smoke", () => {
 
     expect(await screen.findByRole("heading", { name: "Бизнес-лента" })).toBeInTheDocument();
     expect(window.location.search).toBe("?screen=business-feed");
+    // Витрина начинает со сводки месяца: группы тем загружают свои карточки, когда их раскрывают.
     const lastSignalsUrl = () =>
-      fetchMock.mock.calls.map(([input]) => String(input)).filter((url) => url.startsWith("/api/signals?")).slice(-1)[0];
+      fetchMock.mock.calls.map(([input]) => String(input)).filter((url) => url.startsWith("/api/signals/summary")).slice(-1)[0];
     await waitFor(() => expect(lastSignalsUrl()).toContain("showcase=business"));
     await user.type(screen.getByRole("textbox", { name: /^Поиск/ }), "SLB");
 

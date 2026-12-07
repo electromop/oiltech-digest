@@ -115,7 +115,9 @@ function companiesOf(signal: Signal): CompanyEntry[] {
   return (signal.participants_json || []).filter((item) => item.name);
 }
 
-function CompanyButtons({ companies, onCompany }: { companies: CompanyEntry[]; onCompany: (name: string) => void }) {
+function CompanyButtons({ companies, onCompany, withCountry = true }: {
+  companies: CompanyEntry[]; onCompany: (name: string) => void; withCountry?: boolean;
+}) {
   return (
     <>
       {companies.map(({ name, country }, index) => (
@@ -125,44 +127,46 @@ function CompanyButtons({ companies, onCompany }: { companies: CompanyEntry[]; o
             {name}
           </button>
           {/* Страна участника (#137): по ней тоже находит фильтр «Страна». */}
-          {country ? ` (${country})` : null}
+          {withCountry && country ? ` (${country})` : null}
         </Fragment>
       ))}
     </>
   );
 }
 
-// Под заголовком свёрнутой карточки (пересмотр 23-25.10: «много флагов и плашек, непонятно, о чём речь»): тема
-// строкой, ниже, кто, где и когда с подписями и без точек-разделителей: «SLB  Регион: …  Дата события: …».
-// Пробелы и служебное: в раскрытой карточке. Подпись «Регион», как у поля карточки (решение владельца 25.10): страны
-// у карточки пока нет (#128).
-export function SignalCardLine({ signal, onCompany }: Props) {
+// Под заголовком строки: кто, где и когда, с подписями: компании (до трёх и «ещё N»), «Страна события» (страны события,
+// не регион), «Дата события», «Поступил». Темы под заголовком нет: строка стоит в группе своей темы. Пробелы и служебное
+// в раскрытой карточке.
+export function SignalCardLine({ signal, onCompany, arrival }: Props & { arrival?: string }) {
   const companies = companiesOf(signal);
-  const region = signal.region && signal.region !== UNDEFINED ? signal.region : "";
+  const countries = (signal.event_countries || []).filter((item) => item && item !== UNDEFINED).slice(0, 3);
   const day = formatEventDate(signal.event_date, signal.event_date_precision);
+  if (!companies.length && !countries.length && !day && !arrival) return null;
   return (
     <div className="signalCardLine">
-      {signal.theme ? <div className="signalCardTheme">{signal.theme}</div> : null}
-      {companies.length || region || day ? (
-        <div className="signalCardFacts">
-          {companies.length ? (
-            <span className="signalCardLineCompanies">
-              <CompanyButtons companies={companies.slice(0, 3)} onCompany={onCompany} />
-              {companies.length > 3 ? ` и ещё ${companies.length - 3}` : ""}
-            </span>
-          ) : null}
-          {region ? (
-            <span>
-              <span className="signalCardLabel">Регион:</span> {region}
-            </span>
-          ) : null}
-          {day ? (
-            <span>
-              <span className="signalCardLabel">Дата события:</span> {day}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
+      <div className="signalCardFacts">
+        {companies.length ? (
+          <span className="signalCardLineCompanies">
+            <CompanyButtons companies={companies.slice(0, 3)} onCompany={onCompany} withCountry={false} />
+            {companies.length > 3 ? ` и ещё ${companies.length - 3}` : ""}
+          </span>
+        ) : null}
+        {countries.length ? (
+          <span>
+            <span className="signalCardLabel">{COUNTRY_FILTER.chip}:</span> {countries.join(", ")}
+          </span>
+        ) : null}
+        {day ? (
+          <span>
+            <span className="signalCardLabel">Дата события:</span> {day}
+          </span>
+        ) : null}
+        {arrival ? (
+          <span>
+            <span className="signalCardLabel">Поступил:</span> {arrival}
+          </span>
+        ) : null}
+      </div>
     </div>
   );
 }

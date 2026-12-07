@@ -1,3 +1,4 @@
+import { inGroup, summaryThemes } from "./showcaseTestServer";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -68,12 +69,13 @@ function serve(cards: Partial<Screen>) {
   };
   vi.mocked(listSignals).mockImplementation(async (query: SignalQuery = {}) => {
     const cardsOf = query.section ? all.rejected : all[query.showcase ?? "technology"];
-    return cardsOf.filter((card) => !query.q || found(card, query.q)).map((card) => ({ ...card }));
+    return cardsOf.filter((card) => (!query.q || found(card, query.q)) && inGroup(card, query.theme)).map((card) => ({ ...card }));
   });
   vi.mocked(getSignalSummary).mockImplementation(async (query: SignalQuery = {}) => {
-    const cardsOf = all[query.showcase ?? "technology"];
+    const cardsOf = query.section ? all.rejected : all[query.showcase ?? "technology"];
+    const shown = cardsOf.filter((card) => !query.q || found(card, query.q));
     return { total: cardsOf.length, new_7d: 0, in_digest: 0, with_feedback: 0, merged: 0,
-             rejected: all.rejected.length, matching: cardsOf.length, themes: [] };
+             rejected: all.rejected.length, matching: shown.length, themes: summaryThemes(shown) };
   });
 }
 
@@ -91,7 +93,7 @@ async function cardOf(title: string) {
 function openForm(card: HTMLElement) {
   const expand = within(card).queryByRole("button", { name: "Раскрыть сигнал" });
   if (expand) fireEvent.click(expand);
-  fireEvent.click(within(card).getByRole("button", { name: "Обратная связь" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Оценить" }));
   const box = card.querySelector(".signalFeedbackBox") as HTMLElement;
   return {
     box,
@@ -182,6 +184,8 @@ describe("«Дубль»: главная номером или выбором п
     // Подсказки ищут в обеих витринах: технологический радар и бизнес-лента.
     const searched = vi.mocked(listSignals).mock.calls.map(([query]) => query).filter((query) => query?.q === "Форум");
     expect(searched.map((query) => query?.showcase ?? "technology").sort()).toEqual(["business", "technology"]);
+    // Главная дубля поступила раньше, часто в прошлом месяце: подсказки ищут по всем месяцам, а не по месяцу витрины.
+    expect(searched.map((query) => query?.month)).toEqual(["all", "all"]);
     fireEvent.click(within(hints).getByRole("button"));
     expect(within(box).getByText("Главная карточка: №9002 «Форум нефтесервиса в Тюмени»")).toBeInTheDocument();
     fireEvent.click(within(box).getByRole("button", { name: "Сохранить" }));

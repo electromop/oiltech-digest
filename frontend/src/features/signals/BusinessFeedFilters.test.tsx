@@ -167,6 +167,10 @@ describe("бизнес-лента: фильтры и «всё про компа�
   it("пусто под плиткой: её текст только без других условий, кнопка снимает всё", async () => {
     const rows = vi.mocked(listSignals).getMockImplementation()!;
     vi.mocked(listSignals).mockImplementation(async (query: SignalQuery = {}) => (query.tile ? [] : rows(query)));
+    // Под плиткой сервер ничего не нашёл: ни карточек, ни групп тем.
+    const counts = vi.mocked(getSignalSummary).getMockImplementation()!;
+    vi.mocked(getSignalSummary).mockImplementation(async (query: SignalQuery = {}) => (
+      query.tile ? { ...(await counts(query)), matching: 0, themes: [] } : counts(query)));
     renderFeed();
     await screen.findByRole("button", { name: "Развернуть всё" });
     const showAll = () => screen.getByRole("button", { name: "Показать все сигналы" });
@@ -176,17 +180,18 @@ describe("бизнес-лента: фильтры и «всё про компа�
     expect(await screen.findByText("Сигналов с обратной связью здесь нет.")).toBeInTheDocument();
     expect(showAll()).toBeInTheDocument();
 
-    // Плитка не пуста, пусто её пересечение с темой: текст плитки был бы неправдой.
-    fireEvent.change(screen.getByRole("combobox", { name: /^Тема/ }), { target: { value: "Бурение" } });
+    // Пусто пересечение плитки с поиском: текст одной плитки был бы неправдой.
+    fireEvent.change(screen.getByRole("textbox", { name: "Поиск" }), { target: { value: "бурение" } });
 
-    await waitFor(() => expect(lastListQuery()).toMatchObject({ tile: "with_feedback", theme: "Бурение" }));
-    expect(await screen.findByText("Сигналов по выбранным фильтрам нет.")).toBeInTheDocument();
+    await waitFor(() => expect(lastListQuery()).toMatchObject({ tile: "with_feedback", q: "бурение" }));
+    // Пустой поиск называет запрос и даёт выход «Сбросить фильтры».
+    expect(await screen.findByText(/^По запросу «бурение» сигналов нет/)).toBeInTheDocument();
     expect(screen.queryByText("Сигналов с обратной связью здесь нет.")).not.toBeInTheDocument();
 
-    fireEvent.click(showAll());
+    fireEvent.click(screen.getByRole("button", { name: "Сбросить фильтры" }));
 
     await waitFor(() => expect(lastListQuery().tile).toBeUndefined());
-    expect(lastListQuery().theme).toBeUndefined();
+    expect(lastListQuery().q).toBeUndefined();
     expect(await screen.findByRole("button", { name: "Развернуть всё" })).toBeInTheDocument();
   });
 

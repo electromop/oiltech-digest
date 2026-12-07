@@ -9,7 +9,7 @@ import {
 import type { Signal } from "../../api/types";
 import { SignalRadarPage } from "./SignalRadarPage";
 import {
-  AGENT_FIELDS, cardOf, chips, contract, forum, fresh, lastListQuery, publication, renderFeed,
+  AGENT_FIELDS, cardOf, chips, contract, forum, fresh, lastListQuery, openMore, publication, renderFeed,
   resetBusinessFeedApi, serve,
 } from "./businessFeedFixtures";
 
@@ -34,34 +34,37 @@ describe("бизнес-лента", () => {
     expect(await screen.findByRole("heading", { name: "Бизнес-лента" })).toBeInTheDocument();
     const card = await cardOf("SLB получила контракт Saudi Aramco на бурение");
     expect(lastListQuery()).toMatchObject({ showcase: "business" });
-    // Лента устроена так же, как радар (решение владельца 23.10). Под заголовком, только «о чём»: тема, компании,
-    // дата события; «Решение платформы» и число публикаций: в раскрытой карточке (пересмотр 23.10).
+    // Лента устроена так же, как радар. Под заголовком кто, где и когда: компании, дата события, поступил; темы нет
+    // (строка стоит в группе своей темы); «Решение платформы» и число публикаций в «Подробнее».
     const line = card.querySelector(".signalCardLine") as HTMLElement;
-    expect(line).toHaveTextContent("Бурение");
+    expect(line).not.toHaveTextContent("Бурение");
     expect(line).toHaveTextContent("Дата события: 24.09.2026");
+    expect(line).toHaveTextContent("Поступил:");
     expect(line).not.toHaveTextContent("Решение платформы");
     expect(within(card).getByTitle("Балл по профилю «Бизнес-сигналы»")).toHaveTextContent("74");
-    expect(within(card).getByText("Выше средней")).toBeInTheDocument();
+    // Ступень словом словаря и у прежнего балла: 74 по порогам 80, 65, 40 «полезный».
+    expect(within(card).getByText("Полезный")).toBeInTheDocument();
     // Одна механика на две витрины (решение владельца 23.10).
     expect(within(card).getByRole("button", { name: "В дайджест" })).toBeInTheDocument();
 
     fireEvent.click(within(card).getByRole("button", { name: "Раскрыть сигнал" }));
 
     expect(within(card).getByText("Контракт на бурение 40 скважин на шельфе.")).toBeInTheDocument();
+    openMore(card);
     const attribute = (label: string) =>
       within(card.querySelector(".signalAttributes") as HTMLElement).getByText(label).closest(".signalAttribute")?.querySelector("dd")?.textContent;
-    expect(attribute("Решение платформы")).toBe("Наблюдать");
+    expect(attribute("Решение платформы")).toBe("Наблюдать (по баллу и числу публикаций, не оценка людей)");
     expect(attribute("Публикаций")).toBe("2");
     expect(attribute("Событие")).toBe("24.09.2026 · из текста");
     expect(within(card).getByText("Почему важно")).toBeInTheDocument();
     expect(within(card).getByText("Крупнейший контракт на буровые услуги в регионе")).toBeInTheDocument();
-    const publications = within(card).getByText("Публикации").closest(".signalEvidenceList") as HTMLElement;
+    const publications = within(card).getByRole("heading", { name: /^Публикации/ }).closest(".signalEvidenceList") as HTMLElement;
     expect(within(publications).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
       "https://feed.example/1",
       "https://feed.example/2",
     ]);
     // Блок ОС оставляет каждый, как на радаре (#130).
-    expect(within(card).getByRole("button", { name: "Обратная связь" })).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Оценить" })).toBeInTheDocument();
     // Здоровье поиска: служебное радара, не про ленту; плашки и «Отклонённые»: те же, «Объединено дублей» нет.
     expect(getSignalSearchHealth).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Отклонённые: 0" })).toBeInTheDocument();
@@ -112,7 +115,7 @@ describe("бизнес-лента", () => {
     renderFeed();
     const card = await cardOf("SLB получила контракт Saudi Aramco на бурение");
     fireEvent.click(within(card).getByRole("button", { name: "Раскрыть сигнал" }));
-    fireEvent.click(within(card).getByRole("button", { name: "Обратная связь" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Оценить" }));
 
     // Форма та же, что на радаре (#188): правки карточки и «Дубль» есть и в ленте.
     expect(within(card).getByLabelText("ID дубля")).toBeInTheDocument();
@@ -142,7 +145,7 @@ describe("бизнес-лента", () => {
     renderFeed();
     const card = await cardOf("ZenaTech купила Velocity Geomatics");
     fireEvent.click(within(card).getByRole("button", { name: "Раскрыть сигнал" }));
-    fireEvent.click(within(card).getByRole("button", { name: "Обратная связь" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Оценить" }));
 
     expect(within(card).getByLabelText("ID дубля")).toBeInTheDocument();
     expect(within(card).getByLabelText("Рекомендуемая формулировка сути")).toBeInTheDocument();
@@ -158,29 +161,29 @@ describe("бизнес-лента", () => {
     fireEvent.click(within(card).getByRole("button", { name: "В дайджест" }));
 
     await waitFor(() => expect(updateSignal).toHaveBeenCalledWith(contract.id, { selected_for_digest: true }));
-    expect(await within(card).findByRole("button", { name: "Убрать" })).toBeInTheDocument();
+    expect(await within(card).findByRole("button", { name: "Убрать из дайджеста" })).toBeInTheDocument();
   });
 
-  it("публикаций у карточки ленты — до 20, остальные — строкой «ещё N»", async () => {
-    const many = Array.from({ length: 20 }, (_, index) => publication(100 + index, { title_ru: `Перепечатка ${index + 1}` }));
+  it("публикаций у карточки первые пять в обеих витринах, остальные строкой «ещё N»", async () => {
+    const many = Array.from({ length: 5 }, (_, index) => publication(100 + index, { title_ru: `Перепечатка ${index + 1}` }));
     serve([{ ...contract, evidence_count: 23, evidence: many }]);
     renderFeed();
     const card = await cardOf("SLB получила контракт Saudi Aramco на бурение");
-    expect(lastListQuery()).toMatchObject({ evidenceLimit: 20 });
+    expect(lastListQuery()).toMatchObject({ evidenceLimit: 5 });
 
     fireEvent.click(within(card).getByRole("button", { name: "Раскрыть сигнал" }));
 
-    const publications = within(card).getByText("Публикации").closest(".signalEvidenceList") as HTMLElement;
-    expect(within(publications).getAllByRole("link")).toHaveLength(20);
-    expect(within(publications).getByText("и ещё 3 публикации")).toBeInTheDocument();
+    const publications = within(card).getByRole("heading", { name: /^Публикации/ }).closest(".signalEvidenceList") as HTMLElement;
+    expect(within(publications).getAllByRole("link")).toHaveLength(5);
+    expect(within(publications).getByText("и ещё 18 публикаций")).toBeInTheDocument();
   });
 
-  it("в ленте нет «ранних карточек» радара: статья без тематики — в блоке своей темы", async () => {
+  it("статья без темы из 13 тематик в группе «Без темы», отдельного блока «Ранние карточки» нет", async () => {
     const unclassified = "Не классифицировано / новая тема";
     serve([contract, { ...fresh, theme: unclassified, theme_is_topic: false }]);
     renderFeed();
 
-    expect(await screen.findByRole("button", { name: `Раскрыть группу ${unclassified}` })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Раскрыть группу Без темы" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Ранние карточки/ })).not.toBeInTheDocument();
   });
 
@@ -256,8 +259,9 @@ describe("технологический радар", () => {
     const decision = within(card).getByText("Решение платформы").closest(".signalAttribute") as HTMLElement;
     expect(decision.querySelector("dd")).toHaveTextContent("Кандидат");
     expect(within(card).getByRole("button", { name: "В дайджест" })).toBeInTheDocument();
-    expect(within(card).getByRole("button", { name: "Обратная связь" })).toBeInTheDocument();
-    expect(within(card).getByText("Ссылки")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Оценить" })).toBeInTheDocument();
+    // Публикации называются одинаково в обеих витринах.
+    expect(within(card).getByRole("heading", { name: /^Публикации/ })).toBeInTheDocument();
     // Ревью пачки «почему интересно» не дало, пустое поле заполнил агент: это «почему важно».
     expect(within(card).getByText("Почему важно").nextSibling).toHaveTextContent("Крупнейший контракт");
 

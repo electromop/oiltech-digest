@@ -1407,6 +1407,16 @@ def _company_filter(
     return {"group": group, "names": signal_card_filters.group_names(group, repository.participant_names())}
 
 
+SHOWCASE_MONTH_PATTERN = r"^(\d{4}-(0[1-9]|1[0-2])|all)$"
+
+
+def showcase_month(month: str | None) -> str | None:
+    """Месяц витрины для выборки: None значит все месяцы («all»); без параметра текущий месяц по Москве."""
+    if month == "all":
+        return None
+    return month or feed_window.month_key(feed_window.current().today.replace(day=1))
+
+
 def _radar_screen_filters(
     maturity: str | None = Query(None, pattern="^(watch|shortlist|proven|reject)$"),
     theme: str | None = None,
@@ -1444,6 +1454,9 @@ def _radar_screen_filters(
     feedback: str | None = Query(None, pattern="^(with|without)$"),
     # Способ сбора (db/collection_methods.py): каким путём пришла карточка; несколько значений сразу, любое из них.
     collected_via: list[str] | None = Query(None),
+    # Месяц витрины, тот же, что у выпуска: «ГГГГ-ММ» или «all» (все месяцы: поиск по номеру и словам). Без параметра
+    # текущий месяц по Москве: что видно в месяце витрины, то и может попасть в выпуск этого месяца.
+    month: str | None = Query(None, pattern=SHOWCASE_MONTH_PATTERN),
 ) -> dict[str, Any]:
     if hidden and showcase != "technology":
         raise HTTPException(status_code=422, detail="«Отсеянные и скрытые» есть только у технологического радара")
@@ -1475,6 +1488,7 @@ def _radar_screen_filters(
         "section": found_section,
         "tile": tile,
         "feedback": feedback,
+        "month": showcase_month(month),
     }
 
 
@@ -1509,10 +1523,13 @@ def list_signals(
         # вызова «Карточки» (#132) его ступень: сильный, полезный, наблюдать, слабый. Балла нет, нет и подписи
         # (signal_scoring.unscored). Та же подпись у статьи в /api/articles: «Дайджест» и витрины показывают один балл.
         unscored = signal_scoring.unscored(row)
-        label = signal_scoring.label(None if unscored else float(row.get("score") or 0), row.get("score_band"))
+        score = None if unscored else float(row.get("score") or 0)
+        label = signal_scoring.label(score, row.get("score_band"))
         rows.append(_clean({
             **row,
             "score_label": label,
+            # Ступень словом словаря (сильный, полезный, наблюдать, слабый) и у прежнего балла: строка карточки.
+            "score_step": signal_scoring.step_word(score, row.get("score_band")),
             # «Не тот блок» (#132): до ответа второго вызова баллы «пересчитываются».
             "scores_pending": row.get("scores_stale_since") is not None,
             "unscored": unscored,

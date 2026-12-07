@@ -7,6 +7,7 @@ import "./styles/base.css";
 import "./styles/shell.css";
 import "./styles/components.css";
 import "./styles/globals.css";
+import "./styles/signalCard.css";
 import "./styles/motion.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

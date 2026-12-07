@@ -137,7 +137,9 @@ function DuplicateField({ signal, draft, onChange }: {
     }
     let stale = false;
     const timer = window.setTimeout(() => {
-      const query = { q: words, limit: HINTS_PER_SHOWCASE, evidenceLimit: 0 };
+      // Все месяцы: главная дубля поступила раньше карточки и часто лежит в прошлом месяце, а витрина без месяца
+      // показывает только текущий.
+      const query = { q: words, month: "all", limit: HINTS_PER_SHOWCASE, evidenceLimit: 0 };
       Promise.all([listSignals(query), listSignals({ ...query, showcase: "business" })])
         .then(([technology, business]) => {
           if (stale) return;

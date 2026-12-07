@@ -15,7 +15,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from oiltech_digest.db import connection
 from oiltech_digest.db.otbor_store import FAILURE_INVALID, FAILURE_TECHNICAL
 from oiltech_digest.feed_window import OTBOR_ACCEPT, OTBOR_REJECT
 from oiltech_digest.db.repository import (_BUSINESS_VISIBLE_SQL, _RADAR_HIDDEN_SQL, _RADAR_VISIBLE_SQL,
@@ -115,11 +114,3 @@ def find(key: str) -> Section | None:
     if key == ALL:
         return everything()
     return next((section for section in sections() if section.key == key), None)
-
-
-def total() -> int:
-    """Сколько публикаций во всех разделах: число плашки «Отклонённые»."""
-    with connection.get_connection() as conn:
-        conn.execute("SET LOCAL jit = off")
-        row = conn.execute(f"SELECT COUNT(*) FROM signals s WHERE {everything().condition}").fetchone()
-    return int(row[0])

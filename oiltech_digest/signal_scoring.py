@@ -140,6 +140,20 @@ def unscored(signal: Mapping[str, Any]) -> bool:
                                                  or signal.get("filter_stage") == "search")
 
 
+# Прежняя подпись балла по порогам ленты (pipeline.score_label) и ступень той же шкалы: пороги живут в одном месте.
+_LEGACY_LABEL_BANDS = {"Высокая": STRONG, "Выше средней": USEFUL, "Средняя": WATCH, "Низкая": WEAK}
+
+
+def step_word(score: float | None, band_code: str | None) -> str | None:
+    """Ступень балла словом словаря на карточке витрины: у балла второго вызова «Карточки» его ступень, у прежнего балла
+    та же шкала по порогам ленты, чтобы одна шкала читалась одинаково; балла нет, нет и ступени."""
+    if band_code in BAND_LABELS:
+        return BAND_LABELS[band_code]
+    if score is None:
+        return None
+    return BAND_LABELS[_LEGACY_LABEL_BANDS[score_label(float(score))]]
+
+
 def label(score: float | None, band_code: str | None) -> str | None:
     """Словесная оценка балла, одна у витрин (/api/signals), ленты статей и выпуска: у балла второго вызова «Карточки»
     его ступень (сильный, полезный, наблюдать, слабый), у прежнего балла (скопированного мостом со статьи, судьи радара,

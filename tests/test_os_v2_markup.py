@@ -128,7 +128,7 @@ def test_platform_decision_labels_match_the_showcase_screen():
 
     from oiltech_digest import feedback_agent
 
-    screen = Path(__file__).resolve().parents[1] / "frontend/src/features/signals/SignalRadarPage.tsx"
+    screen = Path(__file__).resolve().parents[1] / "frontend/src/features/signals/signalCardFormat.ts"
     block = re.search(r"const MATURITY_LABELS[^{]*\{(.*?)\};", screen.read_text(encoding="utf-8"), re.S).group(1)
     assert dict(re.findall(r'(\w+): "([^"]+)"', block)) == feedback_agent.PLATFORM_DECISION_RU
 

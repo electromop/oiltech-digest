@@ -253,6 +253,12 @@
   --ot-ease-standard: cubic-bezier(0.2, 0, 0.38, 0.9);
   --ot-ease-entrance: cubic-bezier(0, 0, 0.38, 0.9);
   --ot-ease-exit: cubic-bezier(0.2, 0, 1, 0.9);
+  /* Каталог анимаций кабинета: переход вглубь и назад, лист снизу и его закрытие. */
+  --ot-duration-push: 300ms;
+  --ot-duration-pop: 250ms;
+  --ot-duration-sheet-in: 400ms;
+  --ot-duration-sheet-out: 200ms;
+  --ot-ease-push: cubic-bezier(0.2, 0, 0, 1);
 
   /* --- Каркас --- */
   --ot-header-height: 3rem;

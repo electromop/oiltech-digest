@@ -1,0 +1,280 @@
+/* Карточка сигнала (строка и раскрытая) и витрина по месяцу. Цвета только из ролей дизайн-системы v2 (tokens.css),
+   чтобы тёмная тема кабинета легла без правки карточки; шрифт не мельче 12 px; движение только в motion.css. */
+
+/* Месяц витрины сверху, рядом с заголовком экрана. */
+.showcaseHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.showcaseMonth {
+  min-width: 220px;
+}
+
+/* Тема группы 14 px; на узком экране без капсулы. */
+.showcaseGroupTheme {
+  font-size: var(--ot-size-body);
+  color: var(--ot-text-primary);
+  padding: 2px 10px;
+  border-radius: var(--ot-radius-pill);
+  background: var(--ot-layer-accent);
+  min-width: 0;
+  white-space: normal;
+  text-align: start;
+}
+
+/* Номер карточки 14 px, моноширинный, выделяется целиком: его переносят в «ID дубля». */
+.signalCard .signalIdText {
+  font-size: var(--ot-size-body);
+}
+
+/* «В дайджест» как у выбранного вида: главная кнопка залита. */
+.signalCard .signalDigestButton.primaryButton {
+  background: var(--ot-button-primary);
+  border-color: var(--ot-button-primary);
+  color: var(--ot-text-on-color);
+}
+
+@media (hover: hover) {
+  .signalCard .signalDigestButton.primaryButton:not(:disabled):hover {
+    background: var(--ot-button-primary-hover);
+    border-color: var(--ot-button-primary-hover);
+  }
+}
+
+/* Закрытый для отметок месяц: строка текста вместо выключенной кнопки. */
+.signalDigestClosed {
+  font-size: var(--ot-size-caption);
+  color: var(--ot-text-secondary);
+  max-width: 14rem;
+}
+
+.signalCardFacts {
+  font-size: var(--ot-size-body);
+}
+
+/* Раскрытая карточка: полоса действий, форма, суть во всю ширину, блоки сеткой на всю ширину, «Подробнее». */
+.signalCardExpanded {
+  padding: 0 14px 14px 56px;
+}
+
+.signalCardDetail {
+  display: grid;
+  gap: 16px;
+}
+
+.signalCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.signalBlockHeading {
+  margin: 0 0 6px;
+  font-size: var(--ot-size-caption);
+  font-weight: var(--ot-weight-bold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ot-text-secondary);
+}
+
+.signalBlockCount {
+  margin-left: 6px;
+  font-weight: var(--ot-weight-regular);
+}
+
+.panel .signalCardSummary p,
+.signalCardSummary p {
+  max-width: none;
+  margin: 0;
+  font-size: var(--ot-size-body-lg);
+  line-height: 1.6;
+  color: var(--ot-text-primary);
+  text-align: justify;
+  hyphens: auto;
+}
+
+.signalCardBlocks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px 24px;
+}
+
+.panel .signalCardBlocks p {
+  max-width: none;
+}
+
+.signalCardBlocks > section p {
+  margin: 0;
+  font-size: var(--ot-size-body);
+  line-height: 1.5;
+}
+
+.signalCardMore {
+  border-top: 1px solid var(--ot-border-subtle);
+  padding-top: 10px;
+}
+
+.signalMoreToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ot-link);
+  font: inherit;
+  font-size: var(--ot-size-body);
+  cursor: pointer;
+}
+
+.signalMoreToggle[aria-expanded="true"] .groupChevron {
+  transform: rotate(0deg);
+}
+
+.signalMorePanel {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+:is(.signalMoreToggle, .signalCardScreenBack):focus-visible {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: 2px;
+}
+
+/* Узкий экран: стрелка раскрытия в одной строке с заголовком, номер, балл и кнопка ниже. */
+@media (max-width: 720px) {
+  .signalCardRow {
+    align-items: flex-start;
+  }
+
+  .signalCardRow .articleCardMain {
+    flex: 1 1 0;
+  }
+
+  .signalCardRow .signalCardMetrics {
+    flex-basis: 100%;
+    padding-left: 42px;
+  }
+
+  .showcaseGroupTheme {
+    padding: 0;
+    background: transparent;
+  }
+
+  .showcaseHeader {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .showcaseMonth {
+    width: 100%;
+  }
+}
+
+/* Экран карточки на узком экране: поверх списка, внизу «Оценить» и «В дайджест». */
+.signalCardScreen {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: var(--ot-background);
+}
+
+.signalCardScreenBar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+  background: var(--ot-layer-02);
+  border-bottom: 1px solid var(--ot-border-subtle);
+}
+
+.signalCardScreenBack {
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--ot-link);
+  font: inherit;
+  font-size: var(--ot-size-body-lg);
+  cursor: pointer;
+}
+
+.signalCardScreenTitle {
+  font-weight: var(--ot-weight-bold);
+  font-size: var(--ot-size-body-lg);
+}
+
+.signalCardScreenBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.signalCardScreenHeading {
+  margin: 0;
+  font-size: var(--ot-size-heading-03);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.signalCardScreenScore {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* Суть на телефоне: без выключки и переносов; атрибуты одним столбцом без разрыва слов. */
+.signalCardScreen .signalCardSummary p {
+  text-align: start;
+  hyphens: manual;
+}
+
+.signalCardScreen .signalAttributes {
+  grid-template-columns: 1fr;
+}
+
+.signalCardScreen .signalAttribute dd {
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+.signalCardScreenBottom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--ot-border-subtle);
+  background: var(--ot-layer-01);
+}
+
+.signalCardScreenBottom > * {
+  min-height: 48px;
+}
+
+.signalCardScreenBottom .signalDigestClosed {
+  display: flex;
+  align-items: center;
+  max-width: none;
+}
+
+/* Форма оценки на узком экране: лист снизу поверх экрана карточки. */
+.signalSheet {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 41;
+  max-height: 85vh;
+  overflow-y: auto;
+  padding: 16px;
+  background: var(--ot-layer-01);
+  border-top: 1px solid var(--ot-border-subtle);
+  box-shadow: var(--ot-shadow-raised);
+}

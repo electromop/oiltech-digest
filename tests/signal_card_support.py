@@ -203,7 +203,13 @@ def fill(monkeypatch, answers):
     return model
 
 
+# Выборка и сводка витрин: без месяца показывают текущий; тесты не о месяце смотрят все месяцы, как ссылка с поиском.
+SHOWCASE_PATHS = ("/api/signals", "/api/signals/summary")
+
+
 def api_get(path, user, **params):
+    if path in SHOWCASE_PATHS:
+        params.setdefault("month", "all")
     api.app.dependency_overrides[api.require_user] = lambda: user
     try:
         response = TestClient(api.app).get(path, params=params)

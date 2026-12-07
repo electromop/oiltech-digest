@@ -48,6 +48,9 @@ def user(isolated_db):
 
 
 def _get(path, user, **params):
+    # Без месяца витрина показывает текущий; эти тесты не о месяце: все месяцы.
+    if path in ("/api/signals", "/api/signals/summary"):
+        params.setdefault("month", "all")
     api.app.dependency_overrides[api.require_user] = lambda: user
     try:
         return TestClient(api.app).get(path, params=params)
@@ -150,7 +153,7 @@ def test_fast_visibility_and_link_search_select_the_same_cards_as_the_plain_defi
     assert set(_ids(_get("/api/signals", user, limit=50))) == visible
     summary = _get("/api/signals/summary", user).json()
     assert (summary["total"], summary["merged"]) == (3, 2)
-    assert summary["themes"] == [{"theme": DRILLING, "count": 3}]
+    assert [(item["theme"], item["count"]) for item in summary["themes"]] == [(DRILLING, 3)]
     for query, expected in (("drone", {by_duplicate}), ("rigzone", {own}), ("delta", {both}), ("gamma", {both})):
         assert _reference_ids(f"%{query}%") == expected
         assert set(_ids(_get("/api/signals", user, q=query))) == expected
@@ -225,8 +228,10 @@ def test_summary_counts_the_whole_radar_and_the_selection_with_one_visibility(us
     assert summary.status_code == 200, summary.text
     payload = summary.json()
     assert (payload["total"], payload["matching"]) == (4, 4)
-    # В фильтре тем: только тематики заказчика; ранняя карточка со свободной темой: нет.
-    assert payload["themes"] == [{"theme": DRILLING, "count": 2}, {"theme": ECOLOGY, "count": 1}]
+    # Группы тем: тематики заказчика с числом и средним баллом; ранняя карточка со свободной темой в «Без темы».
+    assert payload["themes"] == [{"theme": DRILLING, "count": 2, "avg_score": 75},
+                                 {"theme": ECOLOGY, "count": 1, "avg_score": 60},
+                                 {"theme": "Без темы", "count": 1, "avg_score": 50}]
 
     filtered = _get("/api/signals/summary", user, q="буровая").json()
     assert (filtered["total"], filtered["matching"]) == (4, 1)

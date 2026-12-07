@@ -157,7 +157,7 @@ def test_radar_list_tells_the_screen_which_cards_are_closed(analyst, monkeypatch
     oct_ = add_signal("oct", first_seen=msk(2026, 10, 2, 0, 15))
 
     def listed() -> dict[int, tuple[str, bool]]:
-        response = analyst.get("/api/signals", params={"limit": 50})
+        response = analyst.get("/api/signals", params={"limit": 50, "month": "all"})
         assert response.status_code == 200, response.text
         return {row["id"]: (row["digest_month"], row["digest_locked"]) for row in response.json()}
 
@@ -183,9 +183,9 @@ def test_radar_mark_is_shared_by_everyone(analyst, monkeypatch):
     sep = add_signal("sep", first_seen=msk(2026, 9, 2, 0, 15))
 
     assert _select(analyst, card).status_code == 200
-    by_colleague = {row["id"]: row for row in colleague.get("/api/signals").json()}
+    by_colleague = {row["id"]: row for row in colleague.get("/api/signals", params={"month": "all"}).json()}
     assert by_colleague[card]["selected_for_digest"] is True
-    assert colleague.get("/api/signals/summary").json()["in_digest"] == 1
+    assert colleague.get("/api/signals/summary", params={"month": "all"}).json()["in_digest"] == 1
     assert colleague.issue("2026-08") == [("signal", card)]
     # Повторное «В дайджест» коллегой отметку не меняет.
     assert _select(colleague, card).status_code == 200
@@ -196,7 +196,7 @@ def test_radar_mark_is_shared_by_everyone(analyst, monkeypatch):
     assert analyst.issue("2026-09") == [("signal", sep)]
     assert _select(colleague, sep, selected=False).status_code == 200
     assert analyst.issue("2026-09") == []
-    assert {row["id"]: row for row in analyst.get("/api/signals").json()}[sep]["selected_for_digest"] is False
+    assert {row["id"]: row for row in analyst.get("/api/signals", params={"month": "all"}).json()}[sep]["selected_for_digest"] is False
 
     _freeze(monkeypatch, msk(2026, 9, 5, 12, 0))
     refused = colleague.patch(f"/api/signals/{card}", json={"selected_for_digest": False})

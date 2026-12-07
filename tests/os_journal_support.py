@@ -42,7 +42,7 @@ def entry(person, key: str) -> dict:
 
 
 def cards(person, showcase: str = "business") -> dict[int, dict]:
-    response = person.get("/api/signals", params={"limit": 200, "showcase": showcase})
+    response = person.get("/api/signals", params={"limit": 200, "showcase": showcase, "month": "all"})
     assert response.status_code == 200, response.text
     return {row["id"]: row for row in response.json()}
 
