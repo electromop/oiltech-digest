@@ -2104,13 +2104,15 @@ def signal_radar_summary(**filters) -> dict:
             )
             matching = int(cur.fetchone()["matching"])
         theme_clauses, theme_params = _radar_filters(**{**filters, "theme": None})
+        # Правки людей нужны условию только при поиске (заголовок и суть с правками): без поиска подсчёт тем их не
+        # подтягивает. Отметки «в дайджест» условия читают сами, соединение с ними здесь не нужно.
+        corrections = _signal_corrections_lateral("s") if filters.get("q") else ""
         cur.execute(
             f"""
             SELECT CASE WHEN {_RADAR_TOPIC_SQL} THEN s.theme ELSE %s END AS theme, COUNT(*) AS count,
                    ROUND(AVG(s.score::numeric) FILTER (WHERE {_SIGNAL_SCORED_SQL})) AS avg_score
             FROM signals s
-            {marks.signal_mark_join()}
-            {_signal_corrections_lateral("s")}
+            {corrections}
             WHERE {' AND '.join(theme_clauses)}
             GROUP BY 1
             """,
