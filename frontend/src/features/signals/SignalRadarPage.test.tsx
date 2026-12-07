@@ -118,7 +118,10 @@ function serve(cards: Signal[], tiles: Partial<Tiles> = {}) {
       ? { id: 1, author: "radar@example.test", verdict: payload.verdict ?? null, reason: payload.reason ?? null,
           comment: payload.comment || null, created_at: "2026-11-03T10:00:00Z" }
       : null;
-    if (card && block) card.feedback_count = Number(card.feedback_count || 0) + 1;
+    if (card && block) {
+      card.feedback_count = Number(card.feedback_count || 0) + 1;
+      card.feedback_blocks = [...(card.feedback_blocks || []), block];
+    }
     return { ok: true, event_id: 1, applied: true, block };
   });
 }
@@ -136,14 +139,30 @@ function tileValue(label: string) {
   return screen.getByText(label).closest(".statCardReact")?.querySelector(".statValueReact")?.textContent;
 }
 
+// Раскрыть «Подробнее» раскрытой карточки: флаги, балл по критериям и ход решения свёрнуты там.
+function openMore(root: HTMLElement) {
+  for (const button of within(root).getAllByRole("button", { name: /^Подробнее/ })) {
+    if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
+  }
+}
+
 // Значение атрибута раскрытой карточки: таблица «подпись: значение» (пересмотр 23.10).
 function attribute(root: HTMLElement, label: string) {
   const cell = within(root.querySelector(".signalAttributes") as HTMLElement).getByText(label).closest(".signalAttribute");
   return cell?.querySelector("dd")?.textContent;
 }
 
-function lastListQuery(): SignalQuery {
+// Выборка, которую отправил экран: фильтры из запроса сводки (группы запрашивают список каждая со своей темой),
+// порядок, страница и число публикаций из последнего запроса списка.
+// Запрос карточек раскрытой группы: её тема, порядок, страница.
+function lastGroupQuery(): SignalQuery {
   return vi.mocked(listSignals).mock.lastCall?.[0] ?? {};
+}
+
+function lastListQuery(): SignalQuery {
+  const list = vi.mocked(listSignals).mock.lastCall?.[0] ?? {};
+  const summary = vi.mocked(getSignalSummary).mock.lastCall?.[0] ?? {};
+  return { ...summary, sort: list.sort, limit: list.limit, offset: list.offset, evidenceLimit: list.evidenceLimit };
 }
 
 // Прогон 27.09 в 07:15 МСК (04:15 UTC): поиск GPT не ответил во всех темах. Причина: первая ошибка поиска, как её
@@ -222,7 +241,9 @@ describe("SignalRadarPage", () => {
     try {
       renderRadar(false);
       await waitFor(() => expect(lastListQuery().q).toBe("#501"));
-      expect(vi.mocked(listSignals).mock.calls[0]?.[0]?.q).toBe("#501");
+      // Первый же запрос ищет номер, и во всех месяцах: карточка найдётся, в каком бы месяце она ни была.
+      expect(vi.mocked(getSignalSummary).mock.calls[0]?.[0]).toMatchObject({ q: "#501", month: "all" });
+      expect(screen.getByRole("combobox", { name: "Месяц" })).toHaveValue("all");
     } finally {
       window.history.replaceState(null, "", "/");
     }
@@ -269,7 +290,9 @@ describe("SignalRadarPage", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Развернуть всё" }));
 
-      expect(screen.getByText("Роботизированная буровая установка")).toBeInTheDocument();
+      // Раскрытая группа сама загружает свои карточки: запрос с её темой.
+      expect(await screen.findByText("Роботизированная буровая установка")).toBeInTheDocument();
+      expect(vi.mocked(listSignals).mock.calls.map((call) => call[0]?.theme).sort()).toEqual(["Бурение", "Экология"]);
       expect(screen.getByText("Спутник MethaneSAT")).toBeInTheDocument();
     });
 
@@ -282,15 +305,17 @@ describe("SignalRadarPage", () => {
       renderRadar(false);
 
       await screen.findByRole("button", { name: "Раскрыть группу Бурение" });
-      expect(screen.getByText("1 сигнал · средняя")).toBeInTheDocument();
-      expect(screen.getByText("2 сигнала · средняя")).toBeInTheDocument();
-      expect(screen.getByText("5 сигналов · средняя")).toBeInTheDocument();
+      // Число и средний балл в шапке из сводки месяца, а не из загруженных карточек.
+      expect(screen.getByText("1 сигнал · средний балл")).toBeInTheDocument();
+      expect(screen.getByText("2 сигнала · средний балл")).toBeInTheDocument();
+      expect(screen.getByText("5 сигналов · средний балл")).toBeInTheDocument();
+      expect(listSignals).not.toHaveBeenCalled();
     });
 
     it("обычный пользователь оставляет ОС, в оценках есть «Не тот блок»", async () => {
       renderRadar(false);
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть группу Бурение" }));
-      fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Раскрыть сигнал" }));
 
       fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
 
@@ -300,7 +325,7 @@ describe("SignalRadarPage", () => {
       expect(screen.getByRole("button", { name: "Сохранить" })).toBeInTheDocument();
     });
 
-    it("ранние карточки со свободной темой — одним блоком последним, не в фильтре тем", async () => {
+    it("ранние карточки со свободной темой — в группе «Без темы» последней, их темы не в фильтре тем", async () => {
       serve([
         drilling,
         { ...ecology, id: 31, signal_key: "k31", theme: "HSE/бурение", theme_is_topic: false, title_ru: "Ранняя 1" },
@@ -308,7 +333,7 @@ describe("SignalRadarPage", () => {
       ]);
       renderRadar(false);
 
-      const early = await screen.findByRole("button", { name: "Раскрыть группу Ранние карточки — тема вне 13 тематик" });
+      const early = await screen.findByRole("button", { name: "Раскрыть группу Без темы" });
       const groups = screen.getAllByRole("button", { name: /^Раскрыть группу/ });
       expect(groups[groups.length - 1]).toBe(early);
       expect(await screen.findByRole("option", { name: "Бурение" })).toBeInTheDocument();
@@ -320,7 +345,7 @@ describe("SignalRadarPage", () => {
       await screen.findByRole("button", { name: "Раскрыть группу Бурение" });
 
       fireEvent.change(screen.getByRole("textbox", { name: /^Поиск/ }), { target: { value: "буровая" } });
-      expect(screen.getByText("Роботизированная буровая установка")).toBeInTheDocument();
+      expect(await screen.findByText("Роботизированная буровая установка")).toBeInTheDocument();
       await waitFor(() => expect(lastListQuery().q).toBe("буровая"));
 
       fireEvent.click(await screen.findByRole("button", { name: "Свернуть группу Бурение" }));
@@ -350,7 +375,7 @@ describe("SignalRadarPage", () => {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(0);
         });
-        expect(listSignals).toHaveBeenCalledTimes(1);
+        expect(getSignalSummary).toHaveBeenCalledTimes(1);
         const input = screen.getByRole("textbox", { name: /^Поиск/ });
 
         fireEvent.change(input, { target: { value: "бур" } });
@@ -361,13 +386,13 @@ describe("SignalRadarPage", () => {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(399);
         });
-        expect(listSignals).toHaveBeenCalledTimes(1);
+        expect(getSignalSummary).toHaveBeenCalledTimes(1);
 
         await act(async () => {
           await vi.advanceTimersByTimeAsync(1);
         });
         // Одна выборка на всё слово, а не на каждую букву.
-        expect(listSignals).toHaveBeenCalledTimes(2);
+        expect(getSignalSummary).toHaveBeenCalledTimes(2);
         expect(lastListQuery()).toMatchObject({ q: "буровая" });
       } finally {
         vi.useRealTimers();
@@ -384,7 +409,7 @@ describe("SignalRadarPage", () => {
       );
       renderRadar(false);
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть группу Бурение" }));
-      fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Раскрыть сигнал" }));
       fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
       fireEvent.change(screen.getByLabelText("ID дубля"), { target: { value: "22" } });
       fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
@@ -422,7 +447,7 @@ describe("SignalRadarPage", () => {
       fireEvent.change(screen.getByLabelText("ID дубля"), { target: { value: "1001" } });
       fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
 
-      await waitFor(() => expect(lastListQuery()).toMatchObject({ offset: 0, limit: RADAR_PAGE_SIZE + 1 }));
+      await waitFor(() => expect(lastGroupQuery()).toMatchObject({ offset: 0, limit: RADAR_PAGE_SIZE + 1 }));
       expect(await screen.findByText(`Сигнал номер ${RADAR_PAGE_SIZE + 1}`)).toBeInTheDocument();
     });
 
@@ -436,8 +461,8 @@ describe("SignalRadarPage", () => {
         expect(screen.queryByRole("button", { name: /группу Экология/ })).not.toBeInTheDocument(),
       );
       // Блок выбранной темы раскрыт сам.
-      expect(screen.getByText("Роботизированная буровая установка")).toBeInTheDocument();
-      expect(lastListQuery()).toMatchObject({ theme: "Бурение" });
+      expect(await screen.findByText("Роботизированная буровая установка")).toBeInTheDocument();
+      await waitFor(() => expect(lastListQuery()).toMatchObject({ theme: "Бурение" }));
       // Список тем не сжимается до выбранной: он: со всего радара, а не с выборки.
       expect(screen.getByRole("option", { name: "Экология" })).toBeInTheDocument();
     });
@@ -502,13 +527,13 @@ describe("SignalRadarPage", () => {
       await waitFor(() => expect(lastListQuery()).toMatchObject({ maturity: "watch" }));
 
       fireEvent.click(screen.getByRole("button", { name: "В дайджест" }));
-      expect(await screen.findByRole("button", { name: "Убрать" })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: "Убрать из дайджеста" })).toBeInTheDocument();
       // Ответ выборки, собранный до отметки, приходит последним.
       await act(async () => {
         stale.resolve([{ ...drilling }]);
       });
 
-      expect(screen.getByRole("button", { name: "Убрать" })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: "Убрать из дайджеста" })).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "В дайджест" })).not.toBeInTheDocument();
     });
 
@@ -525,15 +550,15 @@ describe("SignalRadarPage", () => {
       await waitFor(() => expect(lastListQuery()).toMatchObject({ maturity: "watch" }));
 
       fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
-      expect(await screen.findByText("Обратная связь: 1")).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "Оценки людей 1" })).toBeInTheDocument();
       await act(async () => {
         stale.resolve([{ ...drilling }]);
       });
 
-      expect(screen.getByText("Обратная связь: 1")).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: "Оценки людей 1" })).toBeInTheDocument();
     });
 
-    it("«Сначала новые» — сортировка с сервера, блоки идут в её порядке", async () => {
+    it("«Сначала новые» — сортировка с сервера внутри темы, группы тем по алфавиту", async () => {
       const fresh = { ...ecology, first_seen_at: "2026-09-27T09:00:00Z" };
       serve([drilling, fresh]);
       renderRadar(false);
@@ -543,9 +568,12 @@ describe("SignalRadarPage", () => {
       expect(groupNames()).toEqual(["Раскрыть группу Бурение", "Раскрыть группу Экология"]);
 
       fireEvent.change(screen.getByRole("combobox", { name: /^Сортировка/ }), { target: { value: "date_desc" } });
+      fireEvent.click(screen.getByRole("button", { name: "Раскрыть группу Экология" }));
 
-      await waitFor(() => expect(groupNames()).toEqual(["Раскрыть группу Экология", "Раскрыть группу Бурение"]));
-      expect(lastListQuery()).toMatchObject({ sort: "date_desc" });
+      // Порядок задаёт карточкам внутри темы, группы остаются по алфавиту.
+      await waitFor(() => expect(lastGroupQuery()).toMatchObject({ sort: "date_desc", theme: "Экология" }));
+      expect(screen.getAllByRole("button", { name: /группу/ }).map((item) => item.getAttribute("aria-label")))
+        .toEqual(["Раскрыть группу Бурение", "Свернуть группу Экология"]);
     });
 
     it("над радаром — плитки, как у «Бизнес-сигналов»: числа с сервера, поиск их не меняет", async () => {
@@ -650,7 +678,8 @@ describe("SignalRadarPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Сбросить" }));
       await waitFor(() => expect(lastListQuery().maturity).toBeUndefined());
       const query = lastListQuery();
-      expect([query.theme, query.q, query.sort ?? "score_desc"]).toEqual([undefined, undefined, "score_desc"]);
+      // Без фильтров группы свёрнуты и карточек не запрашивают: порядок виден в поле.
+      expect([query.theme, query.q]).toEqual([undefined, undefined]);
       expect(screen.getByRole("combobox", { name: /^Сортировка/ })).toHaveValue("score_desc");
     });
 
@@ -697,7 +726,7 @@ describe("SignalRadarPage", () => {
     it("форма ОС — поля как в остальных формах, «Отмена» и «Сохранить» справа; «Отмена» ничего не отправляет", async () => {
       renderRadar(false);
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть группу Бурение" }));
-      fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Раскрыть сигнал" }));
       fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
 
       for (const label of [
@@ -726,7 +755,7 @@ describe("SignalRadarPage", () => {
     it("после «Сохранить» форма закрывается, а счётчик отзывов растёт", async () => {
       renderRadar(false);
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть группу Бурение" }));
-      fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Раскрыть сигнал" }));
       fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
 
       fireEvent.change(screen.getByLabelText("Оценка сигнала"), { target: { value: "strong_signal" } });
@@ -734,7 +763,7 @@ describe("SignalRadarPage", () => {
 
       await waitFor(() => expect(screen.queryByRole("button", { name: "Сохранить" })).not.toBeInTheDocument());
       expect(createSignalFeedback).toHaveBeenCalledWith(expect.objectContaining({ signal_id: 21, verdict: "strong_signal" }));
-      expect(screen.getByText("Обратная связь: 1")).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Оценки людей 1" })).toBeInTheDocument();
       expect(within(screen.getByRole("list", { name: "Оценки людей" })).getAllByRole("listitem")).toHaveLength(1);
     });
 
@@ -743,7 +772,7 @@ describe("SignalRadarPage", () => {
     it("правка заголовка без оценки не меняет счётчик и не добавляет пустую оценку", async () => {
       renderRadar(false);
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть группу Бурение" }));
-      fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Раскрыть сигнал" }));
       fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
 
       fireEvent.change(screen.getByLabelText("Рекомендуемый заголовок"), { target: { value: "Буровой робот" } });
@@ -751,7 +780,7 @@ describe("SignalRadarPage", () => {
 
       await waitFor(() => expect(screen.queryByRole("button", { name: "Сохранить" })).not.toBeInTheDocument());
       expect(createSignalFeedback).toHaveBeenCalledWith(expect.objectContaining({ corrected_title: "Буровой робот" }));
-      expect(screen.getByText("Обратная связь: 0")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: /^Оценки людей/ })).not.toBeInTheDocument();
       expect(screen.queryByRole("list", { name: "Оценки людей" })).not.toBeInTheDocument();
     });
 
@@ -762,49 +791,55 @@ describe("SignalRadarPage", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть группу Бурение" }));
 
       // Заголовок: ссылка на первую ссылку-доказательство, под ним: мета карточки.
-      const title = screen.getByRole("link", { name: "Роботизированная буровая установка" });
+      const title = await screen.findByRole("link", { name: "Роботизированная буровая установка" });
       expect(title).toHaveAttribute("href", "https://worldoil.com/a");
       expect(title).toHaveAttribute("target", "_blank");
-      // Под заголовком: только «о чём» (пересмотр 23.10): решение платформы, ссылки и поступление: в раскрытой.
+      // Под заголовком кто, где и когда: темы нет (строка в группе своей темы), поступление есть; решение платформы
+      // и число публикаций в «Подробнее».
       const line = container.querySelector(".signalCardLine") as HTMLElement;
-      expect(line).toHaveTextContent("Бурение");
-      expect(line).not.toHaveTextContent(/Решение платформы|ссылк|Поступил/);
+      expect(line).not.toHaveTextContent("Бурение");
+      expect(line).toHaveTextContent("Поступил: 25.09.2026");
+      expect(line).not.toHaveTextContent(/Решение платформы|ссылк/);
       expect(screen.getByText("№21")).toBeInTheDocument();
-      // Тело свёрнуто: суть, «Почему сейчас» и ссылки: только по раскрытию.
+      // Тело свёрнуто: суть и публикации только по раскрытию.
       expect(screen.queryByText("Спутник мониторинга метана перестал выходить на связь.")).not.toBeInTheDocument();
-      expect(screen.queryByText("Почему сейчас")).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Оценить" })).not.toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Раскрыть сигнал" }));
 
       expect(screen.getByText("Спутник мониторинга метана перестал выходить на связь.")).toBeInTheDocument();
-      expect(screen.getByText("Почему сейчас")).toBeInTheDocument();
-      expect(screen.getByText("Переносимость")).toBeInTheDocument();
+      // Поля прежнего судьи не показываются.
+      expect(screen.queryByText("Почему сейчас")).not.toBeInTheDocument();
+      expect(screen.queryByText("Переносимость")).not.toBeInTheDocument();
       expect(screen.getByText("Robotic rig")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Оценить" })).toBeInTheDocument();
-      expect(attribute(container, "Решение платформы")).toBe("Наблюдать");
-      expect(attribute(container, "Ссылок")).toBe("2");
+      // Флаги свёрнуты под «Подробнее».
+      expect(container.querySelector(".signalAttributes")).toBeNull();
+      openMore(container);
+      expect(attribute(container, "Решение платформы")).toBe("Наблюдать (по баллу и числу публикаций, не оценка людей)");
+      expect(attribute(container, "Публикаций")).toBe("2");
       expect(attribute(container, "Поступил")).toBe("25.09.2026");
 
       fireEvent.click(screen.getByRole("button", { name: "Свернуть сигнал" }));
-      expect(screen.queryByText("Почему сейчас")).not.toBeInTheDocument();
+      expect(screen.queryByText("Спутник мониторинга метана перестал выходить на связь.")).not.toBeInTheDocument();
       // Надзаголовка «Signal Discovery» больше нет: экран по-русски.
       expect(screen.queryByText("Signal Discovery")).not.toBeInTheDocument();
       expect(container.querySelector(".signalRadarCard")).toBeNull();
     });
 
     it.each([
-      [85, "Высокая", "ok"],
-      [70, "Выше средней", "ok"],
-      [50, "Средняя", "warn"],
-      [20, "Низкая", "bad"],
-    ])("балл %s — цветной, со словесной оценкой «%s», как у бизнес-сигналов", async (score, label, tone) => {
+      [85, "Высокая", "Сильный", "ok"],
+      [70, "Выше средней", "Полезный", "ok"],
+      [50, "Средняя", "Наблюдать", "warn"],
+      [20, "Низкая", "Слабый", "bad"],
+    ])("балл %s со старой подписью «%s» — ступенью словаря «%s», цветной", async (score, label, step, tone) => {
       serve([{ ...drilling, score, score_label: label }]);
       renderRadar(false);
 
       const badge = await screen.findByTitle("Балл судьи радара");
       expect(badge).toHaveTextContent(String(score));
-      expect(badge).toHaveTextContent(label);
+      expect(badge).toHaveTextContent(step);
+      expect(badge).not.toHaveTextContent(label);
       expect(badge).toHaveClass("scoreBadge", tone);
     });
 
@@ -840,10 +875,11 @@ describe("SignalRadarPage", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть группу Бурение" }));
       expect(container.querySelector(".signalPublisherChip")).toBeNull();
 
-      fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Раскрыть сигнал" }));
+      openMore(container);
 
       expect(attribute(container, "Поступил")).toBe("25.09.2026");
-      expect(attribute(container, "Ссылок")).toBe("2");
+      expect(attribute(container, "Публикаций")).toBe("2");
     });
   });
 
@@ -868,24 +904,20 @@ describe("SignalRadarPage", () => {
       return within(screen.getByText(title).closest("article") as HTMLElement).getByRole("button", { name });
     }
 
-    it("«В дайджест» и «Убрать» неактивны, с подсказкой; у открытого месяца — как раньше", async () => {
+    it("в закрытом месяце вместо кнопки текст: «В выпуске …» или «… в архиве»; у открытого месяца кнопка", async () => {
       serve([august, augustChosen, september]);
       renderRadar(false);
       await screen.findByText("Августовская карточка");
 
-      const hint =
-        "Карточка в архиве за август 2026 (по дате поступления): отметку «в дайджест» не поменять — архив только для просмотра.";
-      for (const [title, name] of [["Августовская карточка", "В дайджест"], ["Августовская, уже в выпуске", "Убрать"]]) {
-        const button = digestButton(title, name);
-        expect(button).toBeDisabled();
-        expect(button).toHaveAttribute("title", hint);
-        fireEvent.click(button);
+      const article = (title: string) => screen.getByText(title).closest("article") as HTMLElement;
+      expect(within(article("Августовская карточка")).getByText("Август 2026 в архиве: только просмотр")).toBeInTheDocument();
+      expect(within(article("Августовская, уже в выпуске")).getByText("В выпуске августа 2026")).toBeInTheDocument();
+      for (const title of ["Августовская карточка", "Августовская, уже в выпуске"]) {
+        expect(within(article(title)).queryByRole("button", { name: /дайджест/ })).not.toBeInTheDocument();
       }
-      expect(updateSignal).not.toHaveBeenCalled();
 
       const open = digestButton("Сентябрьская карточка", "В дайджест");
       expect(open).toBeEnabled();
-      expect(open).not.toHaveAttribute("title");
       fireEvent.click(open);
       await waitFor(() => expect(updateSignal).toHaveBeenCalledWith(43, { selected_for_digest: true }));
     });
@@ -914,12 +946,9 @@ describe("SignalRadarPage", () => {
 
         await waitFor(() => expect(showToast).toHaveBeenCalledWith(detail, "error"));
         expect(showToast).not.toHaveBeenCalledWith(expect.stringContaining('"detail"'), expect.anything());
-        // Выборка перечитана: у карточки теперь признак сервера: кнопка неактивна, с подсказкой.
-        await waitFor(() => expect(screen.getByRole("button", { name: "В дайджест" })).toBeDisabled());
-        expect(screen.getByRole("button", { name: "В дайджест" })).toHaveAttribute(
-          "title",
-          "Карточка в архиве за сентябрь 2026 (по дате поступления): отметку «в дайджест» не поменять — архив только для просмотра.",
-        );
+        // Выборка перечитана: у карточки теперь признак сервера, вместо кнопки текст.
+        expect(await screen.findByText("Сентябрь 2026 в архиве: только просмотр")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "В дайджест" })).not.toBeInTheDocument();
       } finally {
         vi.unstubAllGlobals();
       }
@@ -981,8 +1010,9 @@ describe("качество радара на экране (эксперт зак
       ],
     };
     const total = hidden.length + rejected.length;
+    const shown = (query: SignalQuery) => (query.section ? bySection[query.section] ?? [] : visible);
     vi.mocked(listSignals).mockImplementation(async (query: SignalQuery = {}) =>
-      (query.section ? bySection[query.section] ?? [] : visible).map((card) => ({ ...card })));
+      shown(query).filter((card) => inGroup(card, query.theme)).map((card) => ({ ...card })));
     vi.mocked(getSignalSummary).mockImplementation(async (query: SignalQuery = {}) => ({
       total: visible.length,
       new_7d: 0,
@@ -990,8 +1020,8 @@ describe("качество радара на экране (эксперт зак
       with_feedback: 0,
       merged: 0,
       rejected: total,
-      matching: query.section ? (bySection[query.section] ?? []).length : visible.length,
-      themes: [],
+      matching: shown(query).length,
+      themes: summaryThemes(shown(query)),
     }));
   }
 
@@ -1016,6 +1046,7 @@ describe("качество радара на экране (эксперт зак
     const card = (await screen.findByText(scored.title_ru as string)).closest("article") as HTMLElement;
     expect(within(card).getByTitle("Балл по профилю «Технологический радар»")).toHaveTextContent("69");
     fireEvent.click(within(card).getByRole("button", { name: "Раскрыть сигнал" }));
+    openMore(card);
     const breakdown = within(card).getByText("Балл по критериям").closest(".signalScoreBreakdown") as HTMLElement;
     const rows = within(breakdown).getAllByRole("listitem").map((row) => row.textContent);
     expect(rows).toEqual(["Ценность для нефтесервиса · вес 3080", "Свежесть · вес 1090"]);
@@ -1049,12 +1080,14 @@ describe("качество радара на экране (эксперт зак
     const rejected = screen.getByText("Котировки нефти").closest("article") as HTMLElement;
     expect(within(rejected).queryByRole("button", { name: "В дайджест" })).not.toBeInTheDocument();
     fireEvent.click(within(rejected).getByRole("button", { name: "Раскрыть сигнал" }));
-    expect(attribute(rejected, "Решение платформы")).toBe("Отклонено");
+    openMore(rejected);
+    expect(attribute(rejected, "Решение платформы")).toBe("Отклонено (по баллу и числу публикаций, не оценка людей)");
     expect(attribute(rejected, "Причина")).toBe("«Отбор» → Нефтегаз без связи с нефтесервисом: Котировки нефти без связи с нефтесервисом");
     // Скрытая прежними правилами, с «В дайджест», как раньше: выбранная, она выходит на радар.
     const hiddenRow = screen.getByText("SLB получила контракты Aramco").closest("article") as HTMLElement;
     expect(within(hiddenRow).getByRole("button", { name: "В дайджест" })).toBeInTheDocument();
     fireEvent.click(within(hiddenRow).getByRole("button", { name: "Раскрыть сигнал" }));
+    openMore(hiddenRow);
     expect(attribute(hiddenRow, "Причина")).toBe("До «Отбора» → Скрыто прежними правилами радара: бизнес-сигнал, не технология");
 
     fireEvent.click(screen.getByRole("button", { name: "К радару" }));
@@ -1076,7 +1109,7 @@ describe("качество радара на экране (эксперт зак
     expect(within(card).queryByText("Переносимость")).not.toBeInTheDocument();
   });
 
-  it("находка радара на пути «Отбора» — без пустых полей судьи, до «Отбора» — с пометкой, что их нет (#134)", async () => {
+  it("находка радара на пути «Отбора» и до него — без полей прежнего судьи нет (#134)", async () => {
     serveWithHidden([
       { ...scored, origin: "radar", why_now: null, transferability: null, otbor_decision: "accept" },
       { ...scored, id: scored.id + 1, title_ru: "Находка до «Отбора»", origin: "radar", why_now: null,
@@ -1089,12 +1122,12 @@ describe("качество радара на экране (эксперт зак
     fireEvent.click(within(card).getByRole("button", { name: "Раскрыть сигнал" }));
     fireEvent.click(within(before).getByRole("button", { name: "Раскрыть сигнал" }));
 
-    // Судьи на пути «Отбора» нет: пустые блоки не показываются.
-    expect(within(card).queryByText("Почему сейчас")).not.toBeInTheDocument();
-    expect(within(card).queryByText("Переносимость")).not.toBeInTheDocument();
-    // У находки до «Отбора» судья обязан был их заполнить: пустое видно.
-    expect(within(before).getByText("Нет объяснения")).toBeInTheDocument();
-    expect(within(before).getByText("Нет оценки")).toBeInTheDocument();
+    // Поля прежнего судьи («Почему сейчас», «Переносимость») не показываются ни на пути «Отбора», ни до него.
+    for (const root of [card, before]) {
+      expect(within(root).queryByText("Почему сейчас")).not.toBeInTheDocument();
+      expect(within(root).queryByText("Переносимость")).not.toBeInTheDocument();
+      expect(within(root).queryByText("Нет объяснения")).not.toBeInTheDocument();
+    }
   });
 
   it("пометка «спорное» видна на карточке (#130)", async () => {
@@ -1283,6 +1316,7 @@ describe("качество радара на экране (эксперт зак
     expect(within(card).getByText("Дата события:").parentElement).toHaveTextContent("Дата события: 09.2026");
     expect(within(card).getByText("Дата события:").parentElement).not.toHaveTextContent("01.09.2026");
     fireEvent.click(within(card).getByRole("button", { name: "Раскрыть сигнал" }));
+    openMore(card);
     const breakdown = within(card).getByText("Балл по критериям").closest(".signalScoreBreakdown") as HTMLElement;
     expect(within(breakdown).getByTitle("нет даты события в тексте")).toHaveTextContent("не входит");
   });
@@ -1344,10 +1378,12 @@ describe("применение в нефтесервисе на карточке
     }
 
     const aurora = screen.getByText("Aurora: автономная логистика фрак-песка").closest("article") as HTMLElement;
-    expect(within(aurora).getByText("Применение в нефтесервисе · перенос из другой отрасли")).toBeInTheDocument();
+    expect(within(aurora).getByRole("heading", { name: "Применение в нефтесервисе" })).toBeInTheDocument();
+    expect(within(aurora).getByText("Перенос из другой отрасли")).toBeInTheDocument();
     expect(within(aurora).getByText("Доставка проппанта на кустовые площадки")).toBeInTheDocument();
     const chevron = screen.getByText("Сенсор Chevron для парафина").closest("article") as HTMLElement;
     expect(within(chevron).getByText("Применение в нефтесервисе")).toBeInTheDocument();
+    expect(within(chevron).queryByText("Перенос из другой отрасли")).not.toBeInTheDocument();
     const legacy = screen.getByText("Карточка до правки").closest("article") as HTMLElement;
     expect(within(legacy).queryByText(/Применение в нефтесервисе/)).not.toBeInTheDocument();
   });
@@ -1376,6 +1412,9 @@ describe("ход решения на карточке (03.10)", () => {
     }
 
     const card = screen.getByText("Отсеянный обзор рынка").closest("article") as HTMLElement;
+    // Причина и ход решения свёрнуты под «Подробнее».
+    expect(within(card).queryByText("Почему такое решение:")).not.toBeInTheDocument();
+    openMore(card);
     expect(within(card).getByText("Почему такое решение:")).toBeInTheDocument();
     // Шаги свёрнуты (пересмотр 23.10): причина видна сразу, ход: по кнопке.
     expect(within(card).queryAllByRole("listitem")).toHaveLength(0);
@@ -1390,6 +1429,7 @@ describe("ход решения на карточке (03.10)", () => {
       "отсевОтсеяно (судья): обзор рынка без конкретного события",
     ]);
     const legacy = screen.getByText("Карточка до правки").closest("article") as HTMLElement;
+    openMore(legacy);
     expect(within(legacy).queryByRole("button", { name: /Ход решения/ })).not.toBeInTheDocument();
     fireEvent.click(toggle);
     expect(within(card).queryAllByRole("listitem")).toHaveLength(0);
@@ -1439,8 +1479,8 @@ describe("«Гипотеза для Компании» на карточке (#1
     render(<SignalRadarPage onUnauthorized={() => undefined} showToast={() => undefined} isAdmin hypothesisEnabled />);
 
     const card = await openCard("Буровая с гипотезой");
-    const facts = card.querySelector(".signalRadarFacts") as HTMLElement;
-    const labels = [...facts.querySelectorAll(":scope > div > span:first-child")].map((node) => node.textContent ?? "");
+    const blocks = card.querySelector(".signalCardBlocks") as HTMLElement;
+    const labels = [...blocks.children].map((node) => node.querySelector("h3, span")?.textContent ?? "");
     expect(labels.findIndex((text) => text.startsWith("Гипотеза для Компании")))
       .toBe(labels.findIndex((text) => text.startsWith("Применение в нефтесервисе")) + 1);
     expect(within(card).getByText(/человек \(expert@example\.test\), 20\.10\.2026/)).toBeInTheDocument();

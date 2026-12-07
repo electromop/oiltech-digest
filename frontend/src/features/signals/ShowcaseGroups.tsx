@@ -14,12 +14,14 @@ type Props = {
   isOpen: (theme: string) => boolean;
   onToggle: (theme: string, open: boolean) => void;
   onMore: (theme: string) => void;
+  // Новая выборка в пути: «Показать ещё» недоступна, страница легла бы к прежнему списку.
+  busy: boolean;
   renderCard: (signal: Signal) => ReactNode;
 };
 
 // Группы тем витрины: шапка с числом сигналов и средним баллом за выбранный месяц (с сервера, а не по загруженному);
 // раскрытая группа показывает свои карточки по выбранному порядку и догружает следующие «Показать ещё».
-export function ShowcaseGroups({ themes, groups, isOpen, onToggle, onMore, renderCard }: Props) {
+export function ShowcaseGroups({ themes, groups, isOpen, onToggle, onMore, busy, renderCard }: Props) {
   return (
     <div className="articleGroupsStack">
       {themes.map((item) => {
@@ -58,7 +60,7 @@ export function ShowcaseGroups({ themes, groups, isOpen, onToggle, onMore, rende
                 {state?.loading && !rows.length ? <SkeletonList rows={2} label={`Загружаем сигналы темы ${item.theme}`} /> : null}
                 {remaining > 0 && rows.length ? (
                   <div className="showMoreWrap">
-                    <button type="button" className="ghostButton" disabled={state?.loading} onClick={() => onMore(item.theme)}>
+                    <button type="button" className="ghostButton" disabled={busy || state?.loading || state?.stale} onClick={() => onMore(item.theme)}>
                       {state?.loading
                         ? "Загружаем…"
                         : `Показать ещё ${Math.min(GROUP_PAGE_SIZE, remaining)} (осталось ${remaining})`}

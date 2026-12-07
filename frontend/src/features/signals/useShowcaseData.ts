@@ -12,7 +12,9 @@ const MAX_PAGE = 200;
 // Задержка запроса при смене фильтров: не на каждую букву поиска.
 const SEARCH_DELAY_MS = 400;
 
-export type GroupState = { rows: Signal[]; loading: boolean };
+// stale: выборка сменилась, карточки прежней видны, пока группа не перечитана; depth: перечитать на той же глубине.
+// loaded: сколько карточек группа загрузила (убранная с экрана карточка его не уменьшает).
+export type GroupState = { rows: Signal[]; loading: boolean; stale?: boolean; depth?: number; loaded?: number };
 
 type Options = {
   filters: SignalFilters;
@@ -32,6 +34,9 @@ export function useShowcaseData({ filters, sort, evidenceLimit, onError, loadErr
   const generation = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   const first = useRef(true);
+  // Выборка или страница группы в пути: отметка, легшая в это время, перечитывает выборку (ответ собран до неё).
+  const selecting = useRef(false);
+  const inflight = useRef(0);
   // Нынешняя выборка для продолжений после await: замыкание нажатия помнит прежние фильтры.
   const latest = useRef({ filters, sort, groups });
   useEffect(() => {
@@ -44,20 +49,24 @@ export function useShowcaseData({ filters, sort, evidenceLimit, onError, loadErr
     });
   }
 
-  function start(delay: number, keep: Record<string, number> = {}) {
+  function start(delay: number, keepDepth = false) {
     window.clearTimeout(timer.current);
     const seq = ++generation.current;
+    selecting.current = true;
     setSearching(true);
     timer.current = window.setTimeout(() => {
-      // Перечитать то, что было раскрыто и догружено: человек не теряет место в списке.
-      setGroups({});
-      for (const [theme, size] of Object.entries(keep)) void loadGroup(theme, { size, seq });
+      // Карточки прежней выборки видны, пока раскрытые группы не перечитаны (экран их перечитает сам); после склейки и
+      // возврата на той же глубине: человек не теряет место в списке.
+      setGroups((state) => Object.fromEntries(Object.entries(state).map(([theme, group]) => [
+        theme, { ...group, loading: false, stale: true, depth: keepDepth ? group.loaded ?? group.rows.length : 0 },
+      ])));
       fetchSummary(seq)
         .catch((error) => {
           if (seq === generation.current) onError(error, loadError);
         })
         .finally(() => {
           if (seq !== generation.current) return;
+          selecting.current = false;
           setSearching(false);
           setLoaded(true);
         });
@@ -73,17 +82,19 @@ export function useShowcaseData({ filters, sort, evidenceLimit, onError, loadErr
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  async function loadGroup(theme: string, options: { more?: boolean; size?: number; seq?: number } = {}) {
-    const seq = options.seq ?? generation.current;
+  async function loadGroup(theme: string, options: { more?: boolean } = {}) {
+    const seq = generation.current;
     const current = latest.current.groups[theme];
     const offset = options.more ? current?.rows.length ?? 0 : 0;
-    setGroups((state) => ({ ...state, [theme]: { rows: options.more ? state[theme]?.rows ?? [] : [], loading: true } }));
+    const size = options.more ? GROUP_PAGE_SIZE : Math.max(GROUP_PAGE_SIZE, current?.depth ?? 0);
+    setGroups((state) => ({ ...state, [theme]: { rows: state[theme]?.rows ?? [], loading: true, stale: state[theme]?.stale } }));
+    inflight.current += 1;
     try {
       const rows = await listSignals({
         ...latest.current.filters,
         theme,
         sort: latest.current.sort,
-        limit: Math.min(MAX_PAGE, options.size ?? GROUP_PAGE_SIZE),
+        limit: Math.min(MAX_PAGE, size),
         offset,
         evidenceLimit,
       });
@@ -92,22 +103,26 @@ export function useShowcaseData({ filters, sort, evidenceLimit, onError, loadErr
         const before = options.more ? state[theme]?.rows ?? [] : [];
         // Между страницами могла добавиться карточка: повтор не рисуем дважды.
         const known = new Set(before.map((item) => item.id));
-        return { ...state, [theme]: { rows: [...before, ...rows.filter((item) => !known.has(item.id))], loading: false } };
+        const next = [...before, ...rows.filter((item) => !known.has(item.id))];
+        return { ...state, [theme]: { rows: next, loading: false, loaded: (options.more ? offset : 0) + rows.length } };
       });
     } catch (error) {
       if (seq !== generation.current) return;
       setGroups((state) => ({ ...state, [theme]: { rows: state[theme]?.rows ?? [], loading: false } }));
       onError(error, "Не удалось загрузить сигналы темы");
+    } finally {
+      inflight.current -= 1;
     }
+  }
+
+  // Новая выборка или страница группы в пути: её ответ собран до только что легшей отметки.
+  function busy() {
+    return selecting.current || inflight.current > 0;
   }
 
   // Перечитать сводку и раскрытые группы на той же глубине (после склейки, возврата, смены категории).
   function reload() {
-    const keep: Record<string, number> = {};
-    for (const [theme, state] of Object.entries(latest.current.groups)) {
-      keep[theme] = Math.max(GROUP_PAGE_SIZE, state.rows.length);
-    }
-    start(0, keep);
+    start(0, true);
   }
 
   // Плашки после «В дайджест» и оценки; сбой тихий: плашки остаются прежними.
@@ -127,5 +142,5 @@ export function useShowcaseData({ filters, sort, evidenceLimit, onError, loadErr
     ])));
   }
 
-  return { summary, groups, loaded, searching, loadGroup, reload, refreshSummary, patchCard, dropCard };
+  return { summary, groups, loaded, searching, busy, loadGroup, reload, refreshSummary, patchCard, dropCard };
 }

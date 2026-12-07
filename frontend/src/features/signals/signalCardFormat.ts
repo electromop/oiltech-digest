@@ -7,6 +7,9 @@ import { ratingClass, scoreClass } from "../shared/scoreScale";
 // Сутки радара и выпуска по Москве: даты карточки показываются по Москве.
 export const RADAR_TIME_ZONE = "Europe/Moscow";
 
+// Группа карточек без темы из 13 тематик: ранние карточки, «не классифицировано», пустая тема (как на сервере).
+export const NO_THEME = "Без темы";
+
 export const MATURITY_LABELS: Record<string, string> = {
   watch: "Наблюдать",
   shortlist: "Кандидат",

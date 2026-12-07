@@ -142,9 +142,6 @@ export type SignalSummary = {
 
 export type SignalMonth = { month: string; open: boolean; open_until: string | null };
 
-// Группа карточек без темы из 13 тематик: ранние карточки, «не классифицировано», пустая тема (как на сервере).
-export const NO_THEME = "Без темы";
-
 export function getSignalSummary(filters: SignalFilters = {}) {
   const params = filterParams(filters).toString();
   return apiFetch<SignalSummary>(params ? `/api/signals/summary?${params}` : "/api/signals/summary");

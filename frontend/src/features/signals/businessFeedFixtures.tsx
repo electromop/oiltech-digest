@@ -135,13 +135,20 @@ export const fresh: Signal = {
 };
 
 // Служебное раскрытой карточки, не атрибуты события: решение платформы, поступление, число ссылок, дубли.
-const CARD_EXTRAS = new Set(["Решение платформы", "Поступил", "Публикаций", "Ссылок", "Объединено дублей"]);
+const CARD_EXTRAS = new Set(["Тема", "Решение платформы", "Поступил", "Публикаций", "Ссылок", "Объединено дублей"]);
 
 // Атрибуты события, таблицей «подпись: значение» в раскрытой карточке (пересмотр 23.10); свёрнутую помощник
 // раскрывает. Ответ, пары «Подпись: значение» и признак пробела карточки («не определено»).
-export function chips(card: HTMLElement) {
+// Раскрыть карточку и её «Подробнее»: флаги, балл по критериям и ход решения свёрнуты там.
+export function openMore(card: HTMLElement) {
   const expand = within(card).queryByRole("button", { name: "Раскрыть сигнал" });
   if (expand) fireEvent.click(expand);
+  const more = within(card).getByRole("button", { name: /^Подробнее/ });
+  if (more.getAttribute("aria-expanded") !== "true") fireEvent.click(more);
+}
+
+export function chips(card: HTMLElement) {
+  openMore(card);
   const table = card.querySelector(".signalAttributes") as HTMLElement;
   return [...table.querySelectorAll(".signalAttribute")]
     .map((cell) => [cell.querySelector("dt")?.textContent ?? "", cell.querySelector("dd")?.textContent ?? "", cell.classList.contains("gap")] as const)
@@ -181,8 +188,12 @@ export function serve(cards: Signal[]) {
   }));
 }
 
+// Выборка, которую отправил экран: фильтры из запроса сводки (группы запрашивают список каждая со своей темой, а
+// свёрнутые не запрашивают вовсе), порядок и число публикаций из последнего запроса списка.
 export function lastListQuery(): SignalQuery {
-  return vi.mocked(listSignals).mock.lastCall?.[0] ?? {};
+  const list = vi.mocked(listSignals).mock.lastCall?.[0] ?? {};
+  const summary = vi.mocked(getSignalSummary).mock.lastCall?.[0] ?? {};
+  return { ...summary, sort: list.sort, evidenceLimit: list.evidenceLimit };
 }
 
 export async function cardOf(title: string) {

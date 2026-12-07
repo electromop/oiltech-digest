@@ -1,4 +1,4 @@
-import { NO_THEME } from "../../api/signals";
+import { NO_THEME } from "./signalCardFormat";
 import type { Signal } from "../../api/types";
 
 // Подставной сервер витрин в тестах экрана: группа темы и сводка тем, как их считает сервер. Тема из 13 тематик или

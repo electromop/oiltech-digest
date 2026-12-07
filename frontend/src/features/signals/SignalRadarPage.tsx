@@ -181,10 +181,13 @@ export function SignalRadarPage({
     return !collapsedGroups.has(group) && (expandedGroups.has(group) || forcedOpen || theme === group);
   }
 
-  // Раскрытая группа без карточек (новая выборка или только что раскрыта) загружает свою первую страницу.
+  // Раскрытая группа без карточек (новая выборка или только что раскрыта) загружает свою первую страницу; пока идёт
+  // новая сводка, ждёт её: иначе загрузила бы группу дважды.
   useEffect(() => {
+    if (data.searching) return;
     for (const item of shownThemes) {
-      if (item.count && isOpen(item.theme) && !data.groups[item.theme]) void data.loadGroup(item.theme);
+      const group = data.groups[item.theme];
+      if (item.count && isOpen(item.theme) && (!group || (group.stale && !group.loading))) void data.loadGroup(item.theme);
     }
   });
 
@@ -277,7 +280,9 @@ export function SignalRadarPage({
               ? "Сигналов по выбранным фильтрам нет. Компания ищется по имени целиком: выберите её из подсказок поля «Компания»."
               : "Сигналов по выбранным фильтрам нет."}
           </span>
-          {narrowedBesidesTile ? (
+          {tile && !showHidden ? (
+            <button type="button" className="ghostButton compactButton" onClick={clearFilters}>Показать все сигналы</button>
+          ) : narrowedBesidesTile ? (
             <button type="button" className="ghostButton compactButton" onClick={resetFilters}>Сбросить фильтры</button>
           ) : null}
         </>
@@ -401,6 +406,7 @@ export function SignalRadarPage({
             groups={data.groups}
             isOpen={isOpen}
             onToggle={toggleGroup}
+            busy={data.searching}
             onMore={(group) => void data.loadGroup(group, { more: true })}
             renderCard={(signal) => (
               <SignalCard

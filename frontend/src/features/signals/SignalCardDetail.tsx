@@ -101,7 +101,7 @@ export function SignalCardDetail({
         <PeopleMarks blocks={signal.feedback_blocks ?? []} />
       </div>
 
-      <More signal={signal} business={business} onCompany={onCompany} />
+      <More signal={signal} onCompany={onCompany} />
     </div>
   );
 }
@@ -162,7 +162,7 @@ function PeopleMarks({ blocks }: { blocks: SignalFeedbackBlock[] }) {
 }
 
 // «Подробнее»: флаги, балл по критериям, ход решения и служебное администратора свёрнуты, главное не тонет в них.
-function More({ signal, business, onCompany }: { signal: Signal; business: boolean; onCompany: (name: string) => void }) {
+function More({ signal, onCompany }: { signal: Signal; onCompany: (name: string) => void }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const breakdown = scoreBreakdown(signal);
@@ -197,7 +197,7 @@ function More({ signal, business, onCompany }: { signal: Signal; business: boole
                   }]
                 : []),
               ...(arrival ? [{ key: "arrival", label: "Поступил", value: arrival }] : []),
-              { key: "links", label: business ? "Публикаций" : "Ссылок", value: String(Number(signal.evidence_count || 0)) },
+              { key: "links", label: "Публикаций", value: String(Number(signal.evidence_count || 0)) },
               ...(Number(signal.merged_count || 0) > 0
                 ? [{ key: "merged", label: "Объединено дублей", value: String(signal.merged_count) }]
                 : []),

@@ -15,7 +15,7 @@ type Showcase = {
   dropCard: (signalId: number) => void;
   reload: () => void;
   refreshSummary: () => void;
-  searching: boolean;
+  busy: () => boolean;
 };
 
 type ToastWriter = (text: string, tone?: "default" | "error") => void;
@@ -91,7 +91,7 @@ export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter,
 
   // Отметка легла, пока в пути новая выборка: её ответ собран до отметки и откатил бы её; перечитываем.
   function afterListChange() {
-    if (showcase.searching) showcase.reload();
+    if (showcase.busy()) showcase.reload();
     else showcase.refreshSummary();
   }
 
