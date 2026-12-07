@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 import logging
+import time
 from pathlib import Path
 import re
 from typing import Any, Literal, NamedTuple, get_args
@@ -2041,7 +2042,42 @@ _SIGNAL_SCORED_SQL = (
 )
 
 
-def signal_radar_summary(**filters) -> dict:
+# Месяцы с карточками для выбора над витриной: запрос идёт по всем видимым карточкам и дорог (бизнес-лента на проде около
+# 0,5 с), а сводку зовут на каждую смену фильтров. Меняется список редко: текущий и открытый прошлый месяц добавляет окно
+# отметок (feed_window.showcase_months) и без него. Поэтому он держится в памяти процесса SHOWCASE_MONTHS_TTL секунд,
+# отдельно по витрине и схеме базы.
+SHOWCASE_MONTHS_TTL = 600
+# Ключ: витрина и схема базы; значение: когда список посчитан (time.monotonic) и сам список.
+_showcase_months_cache: dict[tuple[str, str], tuple[float, list[str]]] = {}
+
+
+def _showcase_card_months(cur, showcase: str, visible: str) -> list[str]:
+    cur.execute("SELECT current_schema() AS schema")
+    key = (showcase, str(cur.fetchone()["schema"]))
+    now = time.monotonic()
+    cached = _showcase_months_cache.get(key)
+    if cached is not None and now - cached[0] < SHOWCASE_MONTHS_TTL:
+        return cached[1]
+    cur.execute(f"SELECT DISTINCT {signal_issue_month_sql('s')} AS month FROM signals s WHERE {visible}")
+    months = [row["month"] for row in cur.fetchall()]
+    _showcase_months_cache[key] = (now, months)
+    return months
+
+
+def rejected_sections_count(cur, month_sql: str, month_params: list) -> int:
+    """Число плашки «Отклонённые»: все разделы отклонённого одним числом за месяц, одно в обеих лентах. Дорогое: по всем
+    разделам; считается только для администратора (участнику число не отдаётся)."""
+    from oiltech_digest.db import rejected_sections
+
+    cur.execute(
+        f"SELECT COUNT(*) AS rejected FROM signals s WHERE ({rejected_sections.everything().condition})"
+        f" AND {month_sql}",
+        month_params,
+    )
+    return int(cur.fetchone()["rejected"])
+
+
+def signal_radar_summary(*, with_rejected: bool = True, **filters) -> dict:
     """Числа над списком витрины за выбранный месяц (month, None: все месяцы), той же видимостью карточки, что и
     список. Плашки и «Отклонённые» считают весь месяц (поиск и фильтры их не меняют); «в дайджесте»: по общей отметке,
     как кнопка на карточке. matching: сколько в текущей выборке (фильтры как у list_signals). themes: группы тем
@@ -2053,8 +2089,6 @@ def signal_radar_summary(**filters) -> dict:
     visible = _showcase_visible_sql(showcase)
     month_sql = f"{signal_issue_month_sql('s')} = %s" if month else "TRUE"
     month_params = [month] if month else []
-    from oiltech_digest.db import rejected_sections
-
     with get_connection() as conn:
         _without_jit(conn)
         cur = conn.cursor(row_factory=dict_row)
@@ -2082,13 +2116,8 @@ def signal_radar_summary(**filters) -> dict:
             month_params,
         )
         tiles["merged"] = int(cur.fetchone()["merged"])
-        # Плашка «Отклонённые»: все разделы отклонённого одним числом за месяц, одно в обеих лентах.
-        cur.execute(
-            f"SELECT COUNT(*) AS rejected FROM signals s WHERE ({rejected_sections.everything().condition})"
-            f" AND {month_sql}",
-            month_params,
-        )
-        tiles["rejected"] = int(cur.fetchone()["rejected"])
+        if with_rejected:
+            tiles["rejected"] = rejected_sections_count(cur, month_sql, month_params)
         total = tiles["total"]
         matching = total
         # Скрытые и раздел, своя выборка: «N из M» считается по ним даже без других фильтров.
@@ -2123,8 +2152,7 @@ def signal_radar_summary(**filters) -> dict:
               "avg_score": None if row["avg_score"] is None else int(row["avg_score"])} for row in cur.fetchall()),
             key=lambda item: (item["theme"] == NO_THEME, item["theme"]),
         )
-        cur.execute(f"SELECT DISTINCT {signal_issue_month_sql('s')} AS month FROM signals s WHERE {visible}")
-        months = feed_window.current().showcase_months([row["month"] for row in cur.fetchall()])
+        months = feed_window.current().showcase_months(_showcase_card_months(cur, showcase, visible))
     return {**tiles, "matching": matching, "themes": themes, "month": month, "months": months}
 
 
