@@ -399,6 +399,7 @@ export function SignalRadarPage({
           dictionaries={dictionaries}
           companyGroup={summary?.company_group}
           onReset={resetFilters}
+          narrow={narrow}
         />
 
         {!data.loaded ? (

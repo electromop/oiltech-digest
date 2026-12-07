@@ -171,6 +171,12 @@
     align-items: stretch;
   }
 
+  /* Под поиском сразу «Фильтры» в одной строке, как в выбранном виде: первая группа тем на первом экране. */
+  .signalToolbar.signalToolbarNarrow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+  }
+
   .showcaseMonth {
     width: 100%;
   }

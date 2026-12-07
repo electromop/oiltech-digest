@@ -276,6 +276,38 @@ describe("одна карточка", () => {
   });
 });
 
+describe("узкий экран: шапка витрины как в выбранном виде", () => {
+  it("под поиском сразу «Фильтры»: тема и порядок в панели, выбранная тема чипом и в числе на кнопке", async () => {
+    narrowScreen(true);
+    serve([card(1), card(2, { theme: PRODUCTION, title_ru: "Добыча раз" })]);
+    renderShowcase();
+    await screen.findByRole("button", { name: `Раскрыть группу ${DRILLING}` });
+
+    expect(screen.getByRole("textbox", { name: /^Поиск/ })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Тема" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Сортировка" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Фильтры" }));
+    const panel = screen.getByRole("group", { name: "Фильтры" });
+    expect(within(panel).getByRole("combobox", { name: "Сортировка" })).toBeInTheDocument();
+    fireEvent.change(within(panel).getByRole("combobox", { name: "Тема" }), { target: { value: PRODUCTION } });
+
+    expect(await screen.findByRole("button", { name: `Снять: Тема: ${PRODUCTION}` })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Фильтры · 1" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: `Раскрыть группу ${DRILLING}` })).not.toBeInTheDocument());
+  });
+
+  it("на компьютере тема и порядок на виду, чипа темы нет", async () => {
+    serve([card(1), card(2, { theme: PRODUCTION, title_ru: "Добыча раз" })]);
+    renderShowcase();
+    fireEvent.change(await screen.findByRole("combobox", { name: "Тема" }), { target: { value: PRODUCTION } });
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: `Раскрыть группу ${DRILLING}` })).not.toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: /^Снять: Тема/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Сортировка" })).toBeInTheDocument();
+  });
+});
+
 describe("движение по каталогу анимаций", () => {
   it("на узком экране с разрешённым движением экран карточки уходит назад анимацией и исчезает после неё", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
