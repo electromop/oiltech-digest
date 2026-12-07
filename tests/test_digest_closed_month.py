@@ -42,7 +42,7 @@ def _correct(person: Person, signal_id: int, title: str, thesis: str, *, at: dat
 
 
 def _radar_card(person: Person, signal_id: int) -> dict:
-    response = person.get("/api/signals", params={"limit": 200})
+    response = person.get("/api/signals", params={"limit": 200, "month": "all"})
     assert response.status_code == 200, response.text
     [card] = [row for row in response.json() if row["id"] == signal_id]
     return card

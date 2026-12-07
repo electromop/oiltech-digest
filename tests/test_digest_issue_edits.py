@@ -33,7 +33,7 @@ def _edit(person: Person, signal_id: int, **fields):
 
 
 def _card(person: Person, signal_id: int, showcase: str = "technology") -> dict:
-    response = person.get("/api/signals", params={"limit": 200, "showcase": showcase})
+    response = person.get("/api/signals", params={"limit": 200, "showcase": showcase, "month": "all"})
     assert response.status_code == 200, response.text
     [card] = [row for row in response.json() if row["id"] == signal_id]
     return card

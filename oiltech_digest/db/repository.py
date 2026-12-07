@@ -1861,7 +1861,7 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
                    technology_maturity: str | None = None, country: str | None = None,
                    company_names: Sequence[str] | None = None, section=None,
                    tile: str | None = None, feedback: str | None = None,
-                   collected_via: Sequence[str] | None = None) -> tuple[list[str], list]:
+                   collected_via: Sequence[str] | None = None, month: str | None = None) -> tuple[list[str], list]:
     """Условия выборки экрана радара. Поиск, по тому, что человек видит в карточке: заголовок
     и суть (с правками людей), тезис, тема, переносимость, заголовки и издатели ссылок, в том
     числе ссылок склеенного дубля; «#123»: номер карточки из поля «ID дубля». Атрибуты карточки
@@ -1871,9 +1871,13 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
     справочника стран в любой роли: страна события или страна участника. tile: плашка над
     списком (решение владельца 23.10): то же условие, что у её числа в signal_radar_summary. feedback: наличие
     ОС, with значит у карточки есть запись блока ОС, without значит нет. collected_via: способ сбора карточки
-    (db/collection_methods.py), любой из кодов списка."""
+    (db/collection_methods.py), любой из кодов списка. month: месяц витрины «ГГГГ-ММ» по правилу выпуска
+    (signal_issue_month_sql), None: все месяцы."""
     clauses = [_showcase_visible_sql(showcase, hidden=hidden, section=section)]
     params: list = []
+    if month:
+        clauses.append(f"{signal_issue_month_sql('s')} = %s")
+        params.append(month)
     if feedback:
         feedback_sql = SIGNAL_FEEDBACK_SQL.get(feedback)
         if feedback_sql is None:
@@ -1901,9 +1905,12 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
     if collected_via:
         clauses.append(collection_methods.CONDITION_SQL)
         params.append(list(collected_via))
-    if theme:
-        clauses.append("s.theme ILIKE %s")
-        params.append(f"%{theme}%")
+    if theme == NO_THEME:
+        clauses.append(f"NOT {_RADAR_TOPIC_SQL}")
+        params.append(SYSTEM_TAG_UNCLASSIFIED)
+    elif theme:
+        clauses.append("s.theme = %s")
+        params.append(theme)
     query = (q or "").strip()
     if query:
         pattern = _like_contains(query.lower())
@@ -1944,7 +1951,8 @@ def list_signals(*, maturity: str | None = None, theme: str | None = None, limit
                  region: str | None = None, technology_class: str | None = None,
                  technology_maturity: str | None = None, country: str | None = None,
                  company_names: Sequence[str] | None = None, section=None, tile: str | None = None,
-                 feedback: str | None = None, collected_via: Sequence[str] | None = None) -> list[dict]:
+                 feedback: str | None = None, collected_via: Sequence[str] | None = None,
+                 month: str | None = None) -> list[dict]:
     """Карточки радара для экрана: выборка и страница: в базе, а не по загруженным на экран
     (замечание заказчика 19.09: поиск находил только среди первых 150 по баллу).
     hidden=True, скрытые правилами качества (для админа), с причиной в hidden_reason; section:
@@ -1956,7 +1964,7 @@ def list_signals(*, maturity: str | None = None, theme: str | None = None, limit
         maturity=maturity, theme=theme, q=q, since=since, until=until, min_score=min_score, max_score=max_score,
         hidden=hidden, showcase=showcase, event_type=event_type, region=region, technology_class=technology_class,
         technology_maturity=technology_maturity, country=country, company_names=company_names, section=section,
-        tile=tile, feedback=feedback, collected_via=collected_via,
+        tile=tile, feedback=feedback, collected_via=collected_via, month=month,
     )
     order_by = RADAR_SORTS.get(sort)
     if order_by is None:
@@ -2022,12 +2030,31 @@ RADAR_TILE_SQL = {
 }
 
 
+# Группа темы на витрине: тема из 13 тематик заказчика или «Без темы» (ранние карточки со свободной темой, «не
+# классифицировано», пустая тема). Сводка считает группы по ней, фильтр темы выборки берёт её так же.
+NO_THEME = "Без темы"
+# У карточки есть балл (то же правило, что signal_scoring.unscored, менять вместе) и он не пересчитывается: средний
+# балл группы темы берёт только такие, «без баллов» не тянут его к нулю.
+_SIGNAL_SCORED_SQL = (
+    "(s.score IS NOT NULL AND s.scores_stale_since IS NULL AND NOT (s.score_band IS NULL AND"
+    " (s.otbor_decision IS NOT NULL OR s.otbor_failure IS NOT NULL OR s.filter_stage IS NOT DISTINCT FROM 'search')))"
+)
+
+
 def signal_radar_summary(**filters) -> dict:
-    """Числа над списком радара: той же видимостью карточки, что и список. Плитки: по всему
-    радару (поиск их не меняет); «в дайджесте»: по общей отметке, как кнопка на карточке. matching: сколько в текущей выборке (фильтры: как у list_signals)."""
+    """Числа над списком витрины за выбранный месяц (month, None: все месяцы), той же видимостью карточки, что и
+    список. Плашки и «Отклонённые» считают весь месяц (поиск и фильтры их не меняют); «в дайджесте»: по общей отметке,
+    как кнопка на карточке. matching: сколько в текущей выборке (фильтры как у list_signals). themes: группы тем
+    текущей выборки без фильтра темы (список «Тема» не сжимается до выбранной) с числом карточек и средним баллом,
+    «Без темы» последней. months: месяцы для выбора с окном отметок (feed_window.showcase_months)."""
     clauses, filter_params = _radar_filters(**filters)
+    month = filters.get("month")
     showcase = filters.get("showcase") or "technology"
     visible = _showcase_visible_sql(showcase)
+    month_sql = f"{signal_issue_month_sql('s')} = %s" if month else "TRUE"
+    month_params = [month] if month else []
+    from oiltech_digest.db import rejected_sections
+
     with get_connection() as conn:
         _without_jit(conn)
         cur = conn.cursor(row_factory=dict_row)
@@ -2039,28 +2066,33 @@ def signal_radar_summary(**filters) -> dict:
                    COUNT(*) FILTER (WHERE {RADAR_TILE_SQL['with_feedback']}) AS with_feedback
             FROM signals s
             {marks.signal_mark_join()}
-            WHERE {visible}
-            """
+            WHERE {visible} AND {month_sql}
+            """,
+            month_params,
         )
         tiles = {key: int(value) for key, value in cur.fetchone().items()}
-        # Дубли, скрытые в видимых карточках: их ссылки: в главной карточке.
+        # Дубли, скрытые в видимых карточках месяца: их ссылки: в главной карточке.
         cur.execute(
             f"""
             SELECT COUNT(*) AS merged
             FROM signals d
             JOIN signals s ON s.id = d.merged_into_signal_id
-            WHERE {visible}
-            """
+            WHERE {visible} AND {month_sql}
+            """,
+            month_params,
         )
         tiles["merged"] = int(cur.fetchone()["merged"])
-        # Плашка «Отклонённые» (#130): все разделы отклонённого одним числом, одно в обеих лентах.
-        from oiltech_digest.db import rejected_sections
-
-        tiles["rejected"] = rejected_sections.total()
+        # Плашка «Отклонённые» (#130): все разделы отклонённого одним числом за месяц, одно в обеих лентах.
+        cur.execute(
+            f"SELECT COUNT(*) AS rejected FROM signals s WHERE ({rejected_sections.everything().condition})"
+            f" AND {month_sql}",
+            month_params,
+        )
+        tiles["rejected"] = int(cur.fetchone()["rejected"])
         total = tiles["total"]
         matching = total
         # Скрытые и раздел, своя выборка: «N из M» считается по ним даже без других фильтров.
-        if len(clauses) > 1 or filters.get("hidden") or filters.get("section") is not None:
+        if len(clauses) > (2 if month else 1) or filters.get("hidden") or filters.get("section") is not None:
             cur.execute(
                 f"""
                 SELECT COUNT(*) AS matching
@@ -2071,18 +2103,27 @@ def signal_radar_summary(**filters) -> dict:
                 filter_params,
             )
             matching = int(cur.fetchone()["matching"])
+        theme_clauses, theme_params = _radar_filters(**{**filters, "theme": None})
         cur.execute(
             f"""
-            SELECT s.theme, COUNT(*) AS count
+            SELECT CASE WHEN {_RADAR_TOPIC_SQL} THEN s.theme ELSE %s END AS theme, COUNT(*) AS count,
+                   ROUND(AVG(s.score::numeric) FILTER (WHERE {_SIGNAL_SCORED_SQL})) AS avg_score
             FROM signals s
-            WHERE {visible} AND {_RADAR_TOPIC_SQL}
-            GROUP BY s.theme
-            ORDER BY s.theme
+            {marks.signal_mark_join()}
+            {_signal_corrections_lateral("s")}
+            WHERE {' AND '.join(theme_clauses)}
+            GROUP BY 1
             """,
-            [SYSTEM_TAG_UNCLASSIFIED],
+            [SYSTEM_TAG_UNCLASSIFIED, NO_THEME, *theme_params],
         )
-        themes = [{"theme": row["theme"], "count": int(row["count"])} for row in cur.fetchall()]
-    return {**tiles, "matching": matching, "themes": themes}
+        themes = sorted(
+            ({"theme": row["theme"], "count": int(row["count"]),
+              "avg_score": None if row["avg_score"] is None else int(row["avg_score"])} for row in cur.fetchall()),
+            key=lambda item: (item["theme"] == NO_THEME, item["theme"]),
+        )
+        cur.execute(f"SELECT MIN({signal_issue_month_sql('s')}) AS first FROM signals s WHERE {visible}")
+        months = feed_window.current().showcase_months(cur.fetchone()["first"])
+    return {**tiles, "matching": matching, "themes": themes, "month": month, "months": months}
 
 
 def list_radar_evidence(signal_ids: Sequence[int], *, limit: int) -> dict[int, list[dict]]:

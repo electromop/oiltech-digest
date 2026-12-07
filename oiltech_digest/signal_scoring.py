@@ -140,6 +140,18 @@ def unscored(signal: Mapping[str, Any]) -> bool:
                                                  or signal.get("filter_stage") == "search")
 
 
+def step_word(score: float | None, band_code: str | None) -> str | None:
+    """Ступень балла словом словаря на карточке витрины: у балла второго вызова «Карточки» его ступень, у прежнего балла
+    та же шкала по порогам ленты 80, 65, 40, чтобы одна шкала читалась одинаково; балла нет, нет и ступени."""
+    if band_code in BAND_LABELS:
+        return BAND_LABELS[band_code]
+    if score is None:
+        return None
+    value = float(score)
+    band = STRONG if value >= 80 else USEFUL if value >= 65 else WATCH if value >= 40 else WEAK
+    return BAND_LABELS[band]
+
+
 def label(score: float | None, band_code: str | None) -> str | None:
     """Словесная оценка балла, одна у витрин (/api/signals), ленты статей и выпуска: у балла второго вызова «Карточки»
     его ступень (сильный, полезный, наблюдать, слабый), у прежнего балла (скопированного мостом со статьи, судьи радара,

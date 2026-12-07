@@ -54,7 +54,7 @@ def _merge(duplicate: int, root: int) -> None:
 
 
 def _screen(person, signal_id: int) -> dict:
-    answer = person.get("/api/signals", params={"limit": 200})
+    answer = person.get("/api/signals", params={"limit": 200, "month": "all"})
     assert answer.status_code == 200, answer.text
     [card] = [row for row in answer.json() if row["id"] == signal_id]
     return card
@@ -180,7 +180,7 @@ def test_in_work_counts_by_the_merge_root_and_only_the_administrator_sees_the_li
     card = _screen(exchange.admin, root)
     assert card["consumer_reactions"] == {"work": 2, "save": 1, "useful": 1, "not_oilfield": 1}
     assert "consumer_reactions" not in _screen(exchange.analyst, root)
-    assert all(row["id"] != dup for row in exchange.admin.get("/api/signals", params={"limit": 200}).json())
+    assert all(row["id"] != dup for row in exchange.admin.get("/api/signals", params={"limit": 200, "month": "all"}).json())
 
 
 def test_reactions_are_not_marks_of_people(exchange, monkeypatch):
@@ -194,7 +194,7 @@ def test_reactions_are_not_marks_of_people(exchange, monkeypatch):
     # Сигнал ленты виден в бизнес-ленте или на радаре: по его категории.
     card = None
     for showcase in ("business", "technology"):
-        rows = exchange.admin.get("/api/signals", params={"limit": 200, "showcase": showcase}).json()
+        rows = exchange.admin.get("/api/signals", params={"limit": 200, "showcase": showcase, "month": "all"}).json()
         card = next((row for row in rows if row["id"] == feed), card)
     assert card is not None and card["feedback_blocks"] == []
     for showcase in ("business", "technology"):

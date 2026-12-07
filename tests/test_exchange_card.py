@@ -32,7 +32,7 @@ def _correct(person, signal_id: int, title: str, thesis: str, *, at: datetime) -
 
 def _screen_card(person, signal_id: int) -> dict:
     """Карточка, как её получает экран технологического радара (/api/signals)."""
-    answer = person.get("/api/signals", params={"limit": 200, "evidence_limit": 20})
+    answer = person.get("/api/signals", params={"limit": 200, "evidence_limit": 20, "month": "all"})
     assert answer.status_code == 200, answer.text
     [card] = [row for row in answer.json() if row["id"] == signal_id]
     return card
