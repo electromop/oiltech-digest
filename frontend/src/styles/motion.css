@@ -41,6 +41,25 @@
   }
 }
 
+/* --- Экран карточки на узком экране: переход вглубь справа и назад; лист оценки снизу и его закрытие --- */
+@media (prefers-reduced-motion: no-preference) {
+  .signalCardScreen {
+    animation: otPushIn var(--ot-duration-push) var(--ot-ease-push) both;
+  }
+
+  .signalCardScreen.leaving {
+    animation: otPushOut var(--ot-duration-pop) var(--ot-ease-push) both;
+  }
+
+  .signalSheet {
+    animation: otSheetIn var(--ot-duration-sheet-in) var(--ot-ease-push) both;
+  }
+
+  .signalSheet.leaving {
+    animation: otSheetOut var(--ot-duration-sheet-out) var(--ot-ease-exit) both;
+  }
+}
+
 /* --- Скелет загрузки: светлая полоса проходит по заготовкам; при «уменьшить движение»: просто серые --- */
 @media (prefers-reduced-motion: no-preference) {
   .skeletonLine {
@@ -137,5 +156,29 @@
     opacity: 1;
     transform: none;
     color: var(--ot-support-success);
+  }
+}
+
+@keyframes otPushIn {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes otPushOut {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes otSheetIn {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes otSheetOut {
+  to {
+    transform: translateY(100%);
   }
 }

@@ -61,6 +61,17 @@ export function feedbackToast(result: SignalFeedbackResult, signalId: number): s
   return "Отметка сохранена";
 }
 
+// Карточка уходит из выборки: фокус переходит на соседнюю строку (или шапку её группы), а не теряется вместе с ней.
+function moveFocusFrom(signalId: number) {
+  const article = document.querySelector<HTMLElement>(`.signalCard[data-signal-id="${signalId}"]`);
+  if (!article) return;
+  const toggleOf = (node: Element | null) =>
+    node?.matches(".signalCard") ? node.querySelector<HTMLElement>(".expandButtonReact") : null;
+  const target = toggleOf(article.nextElementSibling) ?? toggleOf(article.previousElementSibling)
+    ?? article.closest(".articleGroupCard")?.querySelector<HTMLElement>(".articleGroupToggle") ?? null;
+  window.requestAnimationFrame(() => target?.focus());
+}
+
 function toggled(current: Set<number>, signalId: number): Set<number> {
   const next = new Set(current);
   if (next.has(signalId)) next.delete(signalId);
@@ -130,6 +141,7 @@ export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter,
     return guarded(signal.id, "Не удалось вернуть публикацию", async () => {
       await returnSignal(signal.id, payload);
       toggleReturn(signal.id);
+      moveFocusFrom(signal.id);
       showcase.dropCard(signal.id);
       showToast("Публикация возвращена: она пройдёт суть, карточку и баллы с пометкой «спорное»");
       showcase.reload();
@@ -140,6 +152,7 @@ export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter,
   function restoreRemoved(signal: Signal) {
     return guarded(signal.id, "Не удалось вернуть карточку", async () => {
       await restoreSignal(signal.id);
+      moveFocusFrom(signal.id);
       showcase.dropCard(signal.id);
       showToast("Карточка возвращена: прежнее решение «Отбора» восстановлено");
       showcase.reload();
@@ -203,6 +216,7 @@ export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter,
       const away = result.recategorized || result.removed || (result.merged && (result.merged_signal ?? signal.id) === signal.id);
       if (away) {
         // Карточка ушла из выборки: в другую витрину, в главную карточку или в «Убрано людьми».
+        moveFocusFrom(signal.id);
         showcase.dropCard(signal.id);
         showcase.reload();
       } else if (result.merged || result.attributes) {

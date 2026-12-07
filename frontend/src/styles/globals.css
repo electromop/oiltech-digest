@@ -663,7 +663,8 @@
 .groupChevron {
   flex: none;
   color: var(--text-muted);
-  transition: transform 220ms ease;
+  /* То же движение, что у стрелки раскрытия карточки (.expandButtonReact svg). */
+  transition: transform var(--ot-duration-moderate-01) var(--ot-ease-standard);
   transform: rotate(-90deg);
 }
 

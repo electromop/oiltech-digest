@@ -2478,10 +2478,30 @@ def cmd_enqueue_signal_card_history(args: argparse.Namespace) -> None:
     print(f"  поставлено задач {len(jobs)}")
 
 
+def _signal_theme(text: str | None) -> str | None:
+    """Тема для команды signals: выборка ищет тему точно (как группа на экране), а здесь можно назвать часть имени.
+    Точное имя и «Без темы» идут как есть; часть имени сводится к единственной подходящей теме; несколько или ни одной:
+    отказ с перечнем, а не пустой список."""
+    from oiltech_digest import signal_themes
+    from oiltech_digest.db import repository
+
+    if not text:
+        return None
+    themes = signal_themes.names(repository.list_enabled_tags())
+    if text in themes or text == repository.NO_THEME:
+        return text
+    found = [name for name in themes if text.lower() in name.lower()]
+    if len(found) == 1:
+        return found[0]
+    if found:
+        raise SystemExit(f"signals: под «{text}» подходит несколько тем: {'; '.join(found)}")
+    raise SystemExit(f"signals: нет темы «{text}»; темы: {'; '.join(themes)}; ещё «{repository.NO_THEME}»")
+
+
 def cmd_signals(args: argparse.Namespace) -> None:
     from oiltech_digest.db import repository
 
-    rows = repository.list_signals(maturity=args.maturity, theme=args.theme, limit=args.limit)
+    rows = repository.list_signals(maturity=args.maturity, theme=_signal_theme(args.theme), limit=args.limit)
     if args.json:
         payload = []
         for row in rows:
@@ -3627,7 +3647,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_signals = sub.add_parser("signals", help="список найденных технологических сигналов")
     p_signals.add_argument("--maturity", choices=["watch", "shortlist", "proven", "reject"], default=None)
-    p_signals.add_argument("--theme", default=None)
+    p_signals.add_argument("--theme", default=None, help="тема или часть её имени; «Без темы»: карточки без темы из 13")
     p_signals.add_argument("--limit", type=int, default=50)
     p_signals.add_argument("--evidence-limit", type=int, default=3)
     p_signals.add_argument("--json", action="store_true")

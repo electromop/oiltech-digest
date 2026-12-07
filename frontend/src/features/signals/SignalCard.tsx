@@ -9,6 +9,7 @@ import type { FeedbackControls } from "./SignalCardDetail";
 import { disputedWhy, digestClosedText, formatArrival, scoreStep, scoreTitle, scoreTone } from "./signalCardFormat";
 import { SignalConsumerReactions } from "./SignalConsumerReactions";
 import { SignalReturnForm } from "./SignalReturnForm";
+import { usePresence } from "./usePresence";
 
 // Карточка сигнала: одна у витрин сайта и кабинета. Строка: заголовок ведёт на главную публикацию, под ним кто, где и
 // когда; справа номер, балл числом и ступенью и «в дайджест». На компьютере раскрывается в строке, на узком экране
@@ -95,6 +96,8 @@ export function SignalCard(props: SignalCardProps) {
   const { signal, isAdmin, narrow, expanded, onToggle, saving, dictionaries } = props;
   const toggleRef = useRef<HTMLButtonElement>(null);
   const detailId = useId();
+  // Экран карточки уходит назад с анимацией (каталог анимаций кабинета), при «уменьшить движение» сразу.
+  const screen = usePresence(expanded && narrow, "--ot-duration-pop");
   const title = signal.title_ru || signal.title;
   const primaryUrl = signal.evidence?.[0]?.source_url;
   const returnable = isAdmin && !signal.human_removal && (signal.otbor_decision === "reject" || Boolean(signal.section_reason))
@@ -172,9 +175,10 @@ export function SignalCard(props: SignalCardProps) {
           onCancel={props.onToggleReturn} />
       ) : null}
       {expanded && !narrow ? <div className="signalCardExpanded revealIn" id={detailId}>{detail}</div> : null}
-      {expanded && narrow ? (
+      {screen.mounted ? (
         <CardScreen
           signal={signal}
+          leaving={screen.leaving}
           sheetOpen={props.feedback.open}
           onCloseSheet={props.feedback.onToggle}
           onCompany={(name) => {
@@ -205,9 +209,9 @@ const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), selec
 
 // Экран карточки на узком экране: переход вглубь; «Назад» (и Esc) возвращает к строке и фокусу на ней. Фокус не уходит
 // из окна, страница под ним не прокручивается; форма оценки листом снизу: фокус в неё, Esc закрывает только её.
-function CardScreen({ signal, sheetOpen, onCloseSheet, onBack, onCompany, bottom, children }: {
-  signal: Signal; sheetOpen: boolean; onCloseSheet: () => void; onBack: () => void; onCompany: (name: string) => void;
-  bottom: ReactNode; children: ReactNode;
+function CardScreen({ signal, leaving, sheetOpen, onCloseSheet, onBack, onCompany, bottom, children }: {
+  signal: Signal; leaving: boolean; sheetOpen: boolean; onCloseSheet: () => void; onBack: () => void;
+  onCompany: (name: string) => void; bottom: ReactNode; children: ReactNode;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
@@ -257,7 +261,7 @@ function CardScreen({ signal, sheetOpen, onCloseSheet, onBack, onCompany, bottom
   return createPortal(
     <div
       ref={rootRef}
-      className="signalCardScreen"
+      className={leaving ? "signalCardScreen leaving" : "signalCardScreen"}
       role="dialog"
       aria-modal="true"
       aria-labelledby={headingId}

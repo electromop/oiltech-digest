@@ -11,6 +11,7 @@ import { SignalDecisionLog } from "./SignalDecisionLog";
 import { SignalFeedbackForm, attributesText, verdictName } from "./SignalFeedbackForm";
 import type { FeedbackDraft } from "./SignalFeedbackForm";
 import { SignalHypothesis } from "./SignalHypothesis";
+import { usePresence } from "./usePresence";
 
 // Публикаций в раскрытой карточке: первые пять, остальные числом «и ещё N» (обе витрины одинаково).
 export const CARD_EVIDENCE_LIMIT = 5;
@@ -46,7 +47,9 @@ export function SignalCardDetail({
   actions,
 }: Props) {
   const why = whyBlock(signal, business);
-  const form = feedback.open ? (
+  // Лист оценки на узком экране закрывается с анимацией (каталог анимаций кабинета), при «уменьшить движение» сразу.
+  const sheet = usePresence(narrow && feedback.open, "--ot-duration-sheet-out");
+  const form = (narrow ? sheet.mounted : feedback.open) ? (
     <SignalFeedbackForm
       signal={signal}
       draft={feedback.draft}
@@ -70,7 +73,11 @@ export function SignalCardDetail({
         </div>
       )}
       {narrow ? (
-        form ? <div className="signalSheet revealIn" role="dialog" aria-label="Оценка карточки">{form}</div> : null
+        form ? (
+          <div className={sheet.leaving ? "signalSheet leaving" : "signalSheet"} role="dialog" aria-label="Оценка карточки">
+            {form}
+          </div>
+        ) : null
       ) : (
         form
       )}
@@ -87,12 +94,12 @@ export function SignalCardDetail({
             <p>{why.text}</p>
           </section>
         ) : null}
-        {signal.oilfield_application ? (
+        {signal.oilfield_application || signal.oilfield_relevance === "direct" || signal.oilfield_relevance === "transferable" ? (
           <section>
             <h3 className="signalBlockHeading">Применение в нефтесервисе</h3>
             {signal.oilfield_relevance === "transferable" ? <p className="metaText">Перенос из другой отрасли</p> : null}
             {signal.oilfield_relevance === "direct" ? <p className="metaText">Прямая связь с нефтесервисом</p> : null}
-            <p>{signal.oilfield_application}</p>
+            {signal.oilfield_application ? <p>{signal.oilfield_application}</p> : null}
           </section>
         ) : null}
         {hypothesisEnabled ? (

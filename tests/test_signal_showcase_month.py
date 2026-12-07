@@ -237,3 +237,19 @@ def test_group_pages_on_the_server_by_theme_and_score(user):
     first = api_get("/api/signals", user, theme=DRILLING, limit=2, offset=0)
     second = api_get("/api/signals", user, theme=DRILLING, limit=2, offset=2)
     assert [card["title"] for card in first + second] == ["Бурение 0", "Бурение 1", "Бурение 2", "Бурение 3"]
+
+
+def test_cli_signals_finds_a_theme_by_part_of_its_name_and_says_when_it_is_ambiguous(user, capsys):
+    from oiltech_digest import cli
+    from tests.signal_card_support import DRILLING, tag
+
+    tag(DRILLING)
+    tag("Добыча, механизированный фонд")
+    _finding("a", "Бурение один", msk(2026, 12, 2, 9, 0))
+
+    cli.main(["signals", "--theme", "бурение"])
+    assert "Бурение один" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="подходит несколько тем"):
+        cli.main(["signals", "--theme", "о"])
+    with pytest.raises(SystemExit, match="нет темы"):
+        cli.main(["signals", "--theme", "лунная"])

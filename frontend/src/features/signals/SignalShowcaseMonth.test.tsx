@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  getSignalSearchHealth, getSignalSummary, listSignals, updateSignal, type SignalQuery, type SignalSummary,
+  createSignalFeedback, getSignalSearchHealth, getSignalSummary, listSignals, updateSignal, type SignalQuery,
+  type SignalSummary,
 } from "../../api/signals";
 import type { Signal } from "../../api/types";
 import { SignalRadarPage } from "./SignalRadarPage";
@@ -275,6 +276,29 @@ describe("одна карточка", () => {
   });
 });
 
+describe("движение по каталогу анимаций", () => {
+  it("на узком экране с разрешённым движением экран карточки уходит назад анимацией и исчезает после неё", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width"), media: query, addEventListener: () => undefined, removeEventListener: () => undefined,
+    }));
+    document.documentElement.style.setProperty("--ot-duration-pop", "60ms");
+    try {
+      serve([card(1)]);
+      renderShowcase();
+      fireEvent.click(await screen.findByRole("button", { name: "Раскрыть сигнал" }));
+      const dialog = screen.getByRole("dialog", { name: "Сигнал 1" });
+      expect(dialog).not.toHaveClass("leaving");
+
+      fireEvent.click(within(dialog).getByRole("button", { name: /Назад/ }));
+
+      expect(screen.getByRole("dialog", { name: "Сигнал 1" })).toHaveClass("leaving");
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    } finally {
+      document.documentElement.style.removeProperty("--ot-duration-pop");
+    }
+  });
+});
+
 describe("служебное и сбои", () => {
   it("сбой загрузки группы: карточек прежней выборки нет, видно, что делать", async () => {
     serve([card(1), card(2, { theme: PRODUCTION, title_ru: "Добыча раз" }), card(3, { digest_month: "2026-11" })]);
@@ -287,6 +311,20 @@ describe("служебное и сбои", () => {
 
     expect(await screen.findByText("Не удалось загрузить сигналы темы. Нажмите «Обновить».")).toBeInTheDocument();
     expect(screen.queryByText("Сигнал 1")).not.toBeInTheDocument();
+  });
+
+  it("карточка ушла из выборки после оценки: фокус на соседней строке, а не потерян", async () => {
+    serve([card(1, { score: 90 }), card(2, { score: 80 })]);
+    vi.mocked(createSignalFeedback).mockResolvedValue({ ok: true, event_id: 5, applied: true, removed: true });
+    renderShowcase();
+    const first = (await screen.findByText("Сигнал 1")).closest("article") as HTMLElement;
+    fireEvent.click(within(first).getByRole("button", { name: "Раскрыть сигнал" }));
+    fireEvent.click(within(first).getByRole("button", { name: "Оценить" }));
+    fireEvent.change(within(first).getByLabelText("Оценка сигнала"), { target: { value: "reject" } });
+    fireEvent.click(within(first).getByRole("button", { name: "Сохранить" }));
+
+    const second = (await screen.findByText("Сигнал 2")).closest("article") as HTMLElement;
+    await waitFor(() => expect(within(second).getByRole("button", { name: "Раскрыть сигнал" })).toHaveFocus());
   });
 
   it("плашка здоровья поиска только у радара: в бизнес-ленте администратор её не запрашивает", async () => {
