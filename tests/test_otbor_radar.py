@@ -336,6 +336,10 @@ def test_finding_decided_by_the_agent_is_repeated_by_number_and_one_decided_by_a
     decide(monkeypatch, {CONTRACT_TITLE: [elsewhere, elsewhere], other_title: reject("oil_gas_no_link")})
     with repository.get_connection() as conn:
         ids = dict(conn.execute("SELECT title, id FROM signals WHERE selector = 'otbor'").fetchall())
+    with repository.get_connection() as conn:
+        before = conn.execute("SELECT otbor_decision, otbor_disputed IS NOT NULL FROM signals WHERE id = %s",
+                              (ids[CONTRACT_TITLE],)).fetchone()
+    assert before == ("accept", True)
     _return_by_admin(admin, ids[other_title])
     capsys.readouterr()
 
@@ -345,7 +349,8 @@ def test_finding_decided_by_the_agent_is_repeated_by_number_and_one_decided_by_a
 
     asked = [call["input"] for call in model.calls]
     assert len(asked) == 1 and f"Заголовок: {CONTRACT_TITLE}" in asked[0]
-    assert "пропущены" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert f"сигналы [{ids[other_title]}]" in out and "решены человеком" in out
     with repository.get_connection() as conn:
         decided = conn.execute("SELECT industry, otbor_disputed FROM signals WHERE id = %s",
                                (ids[CONTRACT_TITLE],)).fetchone()
