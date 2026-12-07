@@ -2064,7 +2064,20 @@ def _showcase_card_months(cur, showcase: str, visible: str) -> list[str]:
     return months
 
 
-def signal_radar_summary(**filters) -> dict:
+def rejected_sections_count(cur, month_sql: str, month_params: list) -> int:
+    """Число плашки «Отклонённые»: все разделы отклонённого одним числом за месяц, одно в обеих лентах. Дорогое: по всем
+    разделам; считается только для администратора (участнику число не отдаётся)."""
+    from oiltech_digest.db import rejected_sections
+
+    cur.execute(
+        f"SELECT COUNT(*) AS rejected FROM signals s WHERE ({rejected_sections.everything().condition})"
+        f" AND {month_sql}",
+        month_params,
+    )
+    return int(cur.fetchone()["rejected"])
+
+
+def signal_radar_summary(*, with_rejected: bool = True, **filters) -> dict:
     """Числа над списком витрины за выбранный месяц (month, None: все месяцы), той же видимостью карточки, что и
     список. Плашки и «Отклонённые» считают весь месяц (поиск и фильтры их не меняют); «в дайджесте»: по общей отметке,
     как кнопка на карточке. matching: сколько в текущей выборке (фильтры как у list_signals). themes: группы тем
@@ -2076,8 +2089,6 @@ def signal_radar_summary(**filters) -> dict:
     visible = _showcase_visible_sql(showcase)
     month_sql = f"{signal_issue_month_sql('s')} = %s" if month else "TRUE"
     month_params = [month] if month else []
-    from oiltech_digest.db import rejected_sections
-
     with get_connection() as conn:
         _without_jit(conn)
         cur = conn.cursor(row_factory=dict_row)
@@ -2105,13 +2116,8 @@ def signal_radar_summary(**filters) -> dict:
             month_params,
         )
         tiles["merged"] = int(cur.fetchone()["merged"])
-        # Плашка «Отклонённые»: все разделы отклонённого одним числом за месяц, одно в обеих лентах.
-        cur.execute(
-            f"SELECT COUNT(*) AS rejected FROM signals s WHERE ({rejected_sections.everything().condition})"
-            f" AND {month_sql}",
-            month_params,
-        )
-        tiles["rejected"] = int(cur.fetchone()["rejected"])
+        if with_rejected:
+            tiles["rejected"] = rejected_sections_count(cur, month_sql, month_params)
         total = tiles["total"]
         matching = total
         # Скрытые и раздел, своя выборка: «N из M» считается по ним даже без других фильтров.

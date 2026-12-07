@@ -1565,10 +1565,8 @@ def signal_radar_summary(
     компанию», и кого он показывает (company_group: сама компания первой, затем её дочки по списку): экран пишет
     это рядом с полем «Компания»."""
     _guard_hidden_radar(filters, user)
-    summary = repository.signal_radar_summary(**filters)
-    if user.get("role") != "admin":
-        # Число отсеянных и скрытых: служебное, как и сами карточки.
-        summary.pop("rejected", None)
+    # Число отсеянных и скрытых: служебное, как и сами карточки; участнику его не считают и не отдают.
+    summary = repository.signal_radar_summary(**filters, with_rejected=user.get("role") == "admin")
     if company_filter is not None:
         summary["company_group"] = company_filter["group"]
     return _clean(summary)
