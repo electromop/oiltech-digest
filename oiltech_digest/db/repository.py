@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 import logging
+import time
 from pathlib import Path
 import re
 from typing import Any, Literal, NamedTuple, get_args
@@ -2041,6 +2042,28 @@ _SIGNAL_SCORED_SQL = (
 )
 
 
+# Месяцы с карточками для выбора над витриной: запрос идёт по всем видимым карточкам и дорог (бизнес-лента на проде около
+# 0,5 с), а сводку зовут на каждую смену фильтров. Меняется список редко: текущий и открытый прошлый месяц добавляет окно
+# отметок (feed_window.showcase_months) и без него. Поэтому он держится в памяти процесса SHOWCASE_MONTHS_TTL секунд,
+# отдельно по витрине и схеме базы.
+SHOWCASE_MONTHS_TTL = 600
+# Ключ: витрина и схема базы; значение: когда список посчитан (time.monotonic) и сам список.
+_showcase_months_cache: dict[tuple[str, str], tuple[float, list[str]]] = {}
+
+
+def _showcase_card_months(cur, showcase: str, visible: str) -> list[str]:
+    cur.execute("SELECT current_schema() AS schema")
+    key = (showcase, str(cur.fetchone()["schema"]))
+    now = time.monotonic()
+    cached = _showcase_months_cache.get(key)
+    if cached is not None and now - cached[0] < SHOWCASE_MONTHS_TTL:
+        return cached[1]
+    cur.execute(f"SELECT DISTINCT {signal_issue_month_sql('s')} AS month FROM signals s WHERE {visible}")
+    months = [row["month"] for row in cur.fetchall()]
+    _showcase_months_cache[key] = (now, months)
+    return months
+
+
 def signal_radar_summary(**filters) -> dict:
     """Числа над списком витрины за выбранный месяц (month, None: все месяцы), той же видимостью карточки, что и
     список. Плашки и «Отклонённые» считают весь месяц (поиск и фильтры их не меняют); «в дайджесте»: по общей отметке,
@@ -2123,8 +2146,7 @@ def signal_radar_summary(**filters) -> dict:
               "avg_score": None if row["avg_score"] is None else int(row["avg_score"])} for row in cur.fetchall()),
             key=lambda item: (item["theme"] == NO_THEME, item["theme"]),
         )
-        cur.execute(f"SELECT DISTINCT {signal_issue_month_sql('s')} AS month FROM signals s WHERE {visible}")
-        months = feed_window.current().showcase_months([row["month"] for row in cur.fetchall()])
+        months = feed_window.current().showcase_months(_showcase_card_months(cur, showcase, visible))
     return {**tiles, "matching": matching, "themes": themes, "month": month, "months": months}
 
 

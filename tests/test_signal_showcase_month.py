@@ -253,3 +253,14 @@ def test_cli_signals_finds_a_theme_by_part_of_its_name_and_says_when_it_is_ambig
         cli.main(["signals", "--theme", "о"])
     with pytest.raises(SystemExit, match="нет темы"):
         cli.main(["signals", "--theme", "лунная"])
+
+
+def test_months_with_cards_are_kept_in_memory_for_a_while_not_counted_on_every_filter(user, monkeypatch):
+    # Запрос месяцев идёт по всем видимым карточкам и дорог; сводку зовут на каждую смену фильтров.
+    _finding("oct", "Октябрьская", msk(2026, 10, 15, 12, 0))
+    first = [item["month"] for item in _summary(user)["months"]]
+    _finding("old", "Старая публикация", msk(2008, 9, 10, 12, 0))
+
+    assert [item["month"] for item in _summary(user)["months"]] == first
+    monkeypatch.setattr(repository, "SHOWCASE_MONTHS_TTL", 0)
+    assert [item["month"] for item in _summary(user)["months"]] == first + ["2008-09"]
