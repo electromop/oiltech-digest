@@ -184,6 +184,8 @@ describe("«Дубль»: главная номером или выбором п
     // Подсказки ищут в обеих витринах: технологический радар и бизнес-лента.
     const searched = vi.mocked(listSignals).mock.calls.map(([query]) => query).filter((query) => query?.q === "Форум");
     expect(searched.map((query) => query?.showcase ?? "technology").sort()).toEqual(["business", "technology"]);
+    // Главная дубля поступила раньше, часто в прошлом месяце: подсказки ищут по всем месяцам, а не по месяцу витрины.
+    expect(searched.map((query) => query?.month)).toEqual(["all", "all"]);
     fireEvent.click(within(hints).getByRole("button"));
     expect(within(box).getByText("Главная карточка: №9002 «Форум нефтесервиса в Тюмени»")).toBeInTheDocument();
     fireEvent.click(within(box).getByRole("button", { name: "Сохранить" }));
