@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import date, datetime, timedelta
+import functools
 import hashlib
 import json
 import logging
@@ -1624,16 +1625,26 @@ def _flatten_tag_values(tags: list[dict[str, Any]], field: str) -> list[str]:
     return values
 
 
-def _contains_negative_keyword(text: str, keyword: str) -> bool:
+@functools.lru_cache(maxsize=8192)
+def _keyword_matcher(keyword: str) -> tuple[str, re.Pattern[str] | None]:
+    """Ключ в виде для сравнения и шаблон целого слова; без шаблона ключ ищется подстрокой (иероглифы и знаки).
+
+    Собирается один раз на ключ: у тем сотни ключей, встроенный кэш шаблонов re держит 512, и без своего кэша шаблоны
+    собирались заново на каждом тексте (пакет «Карточки» на сотню сигналов ядро собирало почти минуту). Ключи берутся
+    из справочника тем; предел кэша страхует память, если ключи придут из другого источника."""
     keyword_norm = _norm_match_text(keyword)
+    if not keyword_norm or re.search(r"[\u3400-\u9fff]", keyword_norm):
+        return keyword_norm, None
+    if re.fullmatch(r"[a-zа-яё0-9 ]+", keyword_norm):
+        return keyword_norm, re.compile(r"(?<![a-zа-яё0-9])" + re.escape(keyword_norm) + r"(?![a-zа-яё0-9])")
+    return keyword_norm, None
+
+
+def _contains_negative_keyword(text: str, keyword: str) -> bool:
+    keyword_norm, pattern = _keyword_matcher(keyword)
     if not keyword_norm:
         return False
-    if re.search(r"[\u3400-\u9fff]", keyword_norm):
-        return keyword_norm in text
-    if re.fullmatch(r"[a-zа-яё0-9 ]+", keyword_norm):
-        pattern = r"(?<![a-zа-яё0-9])" + re.escape(keyword_norm) + r"(?![a-zа-яё0-9])"
-        return bool(re.search(pattern, text))
-    return keyword_norm in text
+    return bool(pattern.search(text)) if pattern is not None else keyword_norm in text
 
 
 def _iso(value: Any) -> Any:
