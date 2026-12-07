@@ -308,3 +308,50 @@ def test_worker_build_with_the_old_chain_gets_no_radar_run(user, contour, monkey
     with repository.get_connection() as conn:
         [(error,)] = conn.execute("SELECT error_message FROM background_jobs WHERE status = 'failed'").fetchall()
     assert "нужен контракт 11" in error
+
+
+def _return_by_admin(admin, signal_id):
+    """«Вернуть» из «Отклонённых»: решение человека в полях «Отбора»."""
+    from fastapi.testclient import TestClient
+
+    from oiltech_digest import api
+
+    api.app.dependency_overrides[api.require_admin] = lambda: admin
+    try:
+        response = TestClient(api.app).post(f"/api/signals/{signal_id}/return", json={
+            "industry": "oil_gas", "oilfield_relevance": "direct", "oilfield_application": "",
+            "signal_category": "business"})
+    finally:
+        api.app.dependency_overrides.pop(api.require_admin, None)
+    assert response.status_code == 200, response.text
+
+
+def test_finding_decided_by_the_agent_is_repeated_by_number_and_one_decided_by_a_person_is_not(
+        user, admin, contour, monkeypatch, capsys):
+    other_url, other_title = "https://adnoc.example/news/other", "ADNOC Drilling reports quarterly drilling activity"
+    run_radar(monkeypatch, [event(CONTRACT_TITLE, CONTRACT_URL), event(other_title, other_url)],
+              {CONTRACT_URL: page(CONTRACT_TITLE), other_url: page(other_title)})
+    # Спорное у агента: «другая отрасль и прямая связь» и после повтора на воркере.
+    elsewhere = answer(industry="other_industry")
+    decide(monkeypatch, {CONTRACT_TITLE: [elsewhere, elsewhere], other_title: reject("oil_gas_no_link")})
+    with repository.get_connection() as conn:
+        ids = dict(conn.execute("SELECT title, id FROM signals WHERE selector = 'otbor'").fetchall())
+    with repository.get_connection() as conn:
+        before = conn.execute("SELECT otbor_decision, otbor_disputed IS NOT NULL FROM signals WHERE id = %s",
+                              (ids[CONTRACT_TITLE],)).fetchone()
+    assert before == ("accept", True)
+    _return_by_admin(admin, ids[other_title])
+    capsys.readouterr()
+
+    model = decide(monkeypatch, {CONTRACT_TITLE: answer(industry="oilfield_services"),
+                                 other_title: reject("oil_gas_no_link")},
+                   "--signal-ids", f"{ids[CONTRACT_TITLE]},{ids[other_title]}")
+
+    asked = [call["input"] for call in model.calls]
+    assert len(asked) == 1 and f"Заголовок: {CONTRACT_TITLE}" in asked[0]
+    out = capsys.readouterr().out
+    assert f"сигналы [{ids[other_title]}]" in out and "решены человеком" in out
+    with repository.get_connection() as conn:
+        decided = conn.execute("SELECT industry, otbor_disputed FROM signals WHERE id = %s",
+                               (ids[CONTRACT_TITLE],)).fetchone()
+    assert decided == ("oilfield_services", None)

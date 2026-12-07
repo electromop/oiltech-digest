@@ -89,7 +89,9 @@ def _signal_has(condition: str) -> str:
 
 # Решение человека (#132): он вернул отклонённое, вписав поля «Отбора»; повтор «Отбора» его не пересматривает.
 def _human_decided_sql(alias: str) -> str:
-    return f"{alias}.card_set_by->>'otbor_decision' = '{CARD_SET_BY_HUMAN}'"
+    # Только «да» или «нет», без NULL: у решения агента ключа otbor_decision в card_set_by нет, и сравнение через «=»
+    # дало бы NULL, а NOT NULL отбрасывает строку (повтор по номерам молча пропускал бы все решённые агентом находки).
+    return f"({alias}.card_set_by->>'otbor_decision' IS NOT DISTINCT FROM '{CARD_SET_BY_HUMAN}')"
 
 
 # Статья, уже решённая «Отбором» и выбранная «в дайджест»: её решение повтор не пересматривает.

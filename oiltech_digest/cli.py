@@ -2004,8 +2004,8 @@ def cmd_enqueue_otbor(args: argparse.Namespace) -> None:
             signal_ids = otbor_store.own_signal_ids(named_signals)
             skipped = sorted(set(named_signals) - set(signal_ids))
             if skipped:
-                print(f"enqueue-otbor: сигналы {skipped[:20]} «Отбор» не пересматривает (не его или выбраны в дайджест)"
-                      " — пропущены")
+                print(f"enqueue-otbor: сигналы {skipped[:20]} «Отбор» не пересматривает (не его, выбраны в дайджест"
+                      " или решены человеком): пропущены")
             result = {"articles": len(ids), "signals": len(signal_ids),
                       "jobs": otbor.enqueue(ids, signal_ids=signal_ids, trigger="manual", bulk=True)}
         else:
