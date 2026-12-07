@@ -14,7 +14,9 @@ import {
   type SignalSummary,
 } from "../../api/signals";
 import type { Signal } from "../../api/types";
-import { RADAR_PAGE_SIZE, SignalRadarPage } from "./SignalRadarPage";
+import { SignalRadarPage } from "./SignalRadarPage";
+import { inGroup, summaryThemes } from "./showcaseTestServer";
+import { GROUP_PAGE_SIZE as RADAR_PAGE_SIZE } from "./useShowcaseData";
 
 const baseSignal: Signal = {
   id: 107,
@@ -63,7 +65,7 @@ function matches(card: Signal, query: SignalQuery) {
   const q = (query.q || "").toLowerCase();
   const arrival = (card.first_seen_at || "").slice(0, 10);
   return (
-    (!query.theme || card.theme === query.theme)
+    inGroup(card, query.theme)
     && (!query.maturity || card.maturity === query.maturity)
     && (!q || `${card.title_ru || ""} ${card.title}`.toLowerCase().includes(q))
     && (query.minScore == null || card.score >= query.minScore)
@@ -93,7 +95,6 @@ function serve(cards: Signal[], tiles: Partial<Tiles> = {}) {
       .map((card) => ({ ...card }));
   });
   vi.mocked(getSignalSummary).mockImplementation(async (query: SignalQuery = {}) => {
-    const topics = state.filter((card) => card.theme_is_topic !== false).map((card) => card.theme);
     return {
       total: state.length,
       new_7d: 0,
@@ -102,7 +103,7 @@ function serve(cards: Signal[], tiles: Partial<Tiles> = {}) {
       merged: state.reduce((sum, card) => sum + Number(card.merged_count || 0), 0),
       ...tiles,
       matching: state.filter((card) => matches(card, query)).length,
-      themes: [...new Set(topics)].sort().map((theme) => ({ theme, count: topics.filter((item) => item === theme).length })),
+      themes: summaryThemes(state.filter((card) => matches(card, { ...query, theme: undefined }))),
     };
   });
   vi.mocked(updateSignal).mockImplementation(async (signalId, patch) => {
@@ -291,7 +292,7 @@ describe("SignalRadarPage", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть группу Бурение" }));
       fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
 
-      fireEvent.click(screen.getByRole("button", { name: "Обратная связь" }));
+      fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
 
       expect(
         screen.getByRole("option", { name: "Не тот блок — бизнес-сигнал, а не технология" }),
@@ -384,7 +385,7 @@ describe("SignalRadarPage", () => {
       renderRadar(false);
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть группу Бурение" }));
       fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
-      fireEvent.click(screen.getByRole("button", { name: "Обратная связь" }));
+      fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
       fireEvent.change(screen.getByLabelText("ID дубля"), { target: { value: "22" } });
       fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
 
@@ -417,7 +418,7 @@ describe("SignalRadarPage", () => {
       await screen.findByText(`Сигнал номер ${RADAR_PAGE_SIZE + 1}`);
 
       fireEvent.click(screen.getAllByRole("button", { name: "Раскрыть сигнал" })[0]);
-      fireEvent.click(screen.getByRole("button", { name: "Обратная связь" }));
+      fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
       fireEvent.change(screen.getByLabelText("ID дубля"), { target: { value: "1001" } });
       fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
 
@@ -515,7 +516,7 @@ describe("SignalRadarPage", () => {
       serve([drilling]);
       renderRadar(false);
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть сигнал" }));
-      fireEvent.click(screen.getByRole("button", { name: "Обратная связь" }));
+      fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
       fireEvent.change(screen.getByLabelText("Оценка сигнала"), { target: { value: "approved" } });
       const stale = deferred<Signal[]>();
       vi.mocked(listSignals).mockImplementationOnce(() => stale.promise);
@@ -697,7 +698,7 @@ describe("SignalRadarPage", () => {
       renderRadar(false);
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть группу Бурение" }));
       fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
-      fireEvent.click(screen.getByRole("button", { name: "Обратная связь" }));
+      fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
 
       for (const label of [
         "Оценка сигнала",
@@ -718,7 +719,7 @@ describe("SignalRadarPage", () => {
 
       expect(screen.queryByRole("button", { name: "Сохранить" })).not.toBeInTheDocument();
       expect(createSignalFeedback).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "Обратная связь" }));
+      fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
       expect(screen.getByLabelText("Рекомендации AI-агенту")).toHaveValue("");
     });
 
@@ -726,7 +727,7 @@ describe("SignalRadarPage", () => {
       renderRadar(false);
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть группу Бурение" }));
       fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
-      fireEvent.click(screen.getByRole("button", { name: "Обратная связь" }));
+      fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
 
       fireEvent.change(screen.getByLabelText("Оценка сигнала"), { target: { value: "strong_signal" } });
       fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
@@ -743,7 +744,7 @@ describe("SignalRadarPage", () => {
       renderRadar(false);
       fireEvent.click(await screen.findByRole("button", { name: "Раскрыть группу Бурение" }));
       fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
-      fireEvent.click(screen.getByRole("button", { name: "Обратная связь" }));
+      fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
 
       fireEvent.change(screen.getByLabelText("Рекомендуемый заголовок"), { target: { value: "Буровой робот" } });
       fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
@@ -772,7 +773,7 @@ describe("SignalRadarPage", () => {
       // Тело свёрнуто: суть, «Почему сейчас» и ссылки: только по раскрытию.
       expect(screen.queryByText("Спутник мониторинга метана перестал выходить на связь.")).not.toBeInTheDocument();
       expect(screen.queryByText("Почему сейчас")).not.toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Обратная связь" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Оценить" })).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: "Раскрыть сигнал" }));
 
@@ -780,7 +781,7 @@ describe("SignalRadarPage", () => {
       expect(screen.getByText("Почему сейчас")).toBeInTheDocument();
       expect(screen.getByText("Переносимость")).toBeInTheDocument();
       expect(screen.getByText("Robotic rig")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Обратная связь" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Оценить" })).toBeInTheDocument();
       expect(attribute(container, "Решение платформы")).toBe("Наблюдать");
       expect(attribute(container, "Ссылок")).toBe("2");
       expect(attribute(container, "Поступил")).toBe("25.09.2026");
@@ -1130,7 +1131,7 @@ describe("качество радара на экране (эксперт зак
     expect(within(blocks).getByText("Сильный сигнал")).toBeInTheDocument();
     expect(within(blocks).getByText("Причина: внедрение у оператора")).toBeInTheDocument();
 
-    fireEvent.click(within(card).getByRole("button", { name: "Обратная связь" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Оценить" }));
     fireEvent.change(within(card).getByLabelText("Рекомендации AI-агенту"), { target: { value: "Уже было в сентябре" } });
     fireEvent.click(within(card).getByRole("button", { name: "Сохранить" }));
 
@@ -1154,7 +1155,7 @@ describe("качество радара на экране (эксперт зак
     render(<SignalRadarPage onUnauthorized={() => undefined} showToast={(text) => toasts.push(text)} isAdmin />);
     const card = (await screen.findByText(scored.title_ru as string)).closest("article") as HTMLElement;
     fireEvent.click(within(card).getByRole("button", { name: "Раскрыть сигнал" }));
-    fireEvent.click(within(card).getByRole("button", { name: "Обратная связь" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Оценить" }));
 
     expect(within(card).getByLabelText("ID дубля")).toBeInTheDocument();
     expect(within(card).getByLabelText("Рекомендуемый заголовок")).toBeInTheDocument();
@@ -1313,7 +1314,7 @@ describe("качество радара на экране (эксперт зак
     render(<SignalRadarPage onUnauthorized={() => undefined} showToast={(text) => toasts.push(text)} />);
     const card = (await screen.findByText(scored.title_ru as string)).closest("article") as HTMLElement;
     fireEvent.click(within(card).getByRole("button", { name: "Раскрыть сигнал" }));
-    fireEvent.click(within(card).getByRole("button", { name: "Обратная связь" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Оценить" }));
 
     fireEvent.change(within(card).getByLabelText("Оценка сигнала"), { target: { value: "wrong_block" } });
     fireEvent.click(within(card).getByRole("button", { name: "Сохранить" }));

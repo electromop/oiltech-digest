@@ -1,3 +1,4 @@
+import { inGroup, summaryThemes } from "./showcaseTestServer";
 // Бизнес-лента (#97, спека #93): заготовки тестов экрана в витрине «бизнес»: справочники, сигналы ленты,
 // сервер в миниатюре и помощники. Тесты: BusinessFeed.test.tsx и BusinessFeedFilters.test.tsx (шов 3).
 import { fireEvent, render, screen, within } from "@testing-library/react";
@@ -153,7 +154,7 @@ export function matches(card: Signal, query: SignalQuery) {
   // Страна (#137), в любой роли: страна события или страна участника.
   const countries = [...(card.event_countries || []), ...(card.participants_json || []).map((item) => item.country)];
   return (
-    (!query.theme || card.theme === query.theme)
+    inGroup(card, query.theme)
     && (!query.eventType || card.event_type === query.eventType)
     && (!query.region || card.region === query.region)
     && (!query.technologyClass || card.technology_class === query.technologyClass)
@@ -176,7 +177,7 @@ export function serve(cards: Signal[]) {
     merged: 1,
     rejected: 0,
     matching: cards.filter((card) => matches(card, query)).length,
-    themes: [...new Set(cards.map((card) => card.theme))].map((theme) => ({ theme, count: 1 })),
+    themes: summaryThemes(cards.filter((card) => matches(card, { ...query, theme: undefined }))),
   }));
 }
 

@@ -33,6 +33,8 @@ export type SignalFilters = {
   feedback?: SignalFeedbackFilter;
   // Способ сбора: коды списка /api/signals/dictionaries, несколько сразу, сервер берёт любой из них.
   collectedVia?: string[];
+  // Месяц витрины, тот же, что у выпуска: «ГГГГ-ММ» или «all» (все месяцы); без него сервер берёт текущий по Москве.
+  month?: string;
 };
 
 export type SignalFeedbackFilter = "with" | "without";
@@ -71,6 +73,7 @@ function filterParams(filters: SignalFilters) {
   if (filters.country) params.set("country", filters.country);
   if (filters.feedback) params.set("feedback", filters.feedback);
   for (const code of filters.collectedVia ?? []) params.append("collected_via", code);
+  if (filters.month) params.set("month", filters.month);
   return params;
 }
 
@@ -126,11 +129,21 @@ export type SignalSummary = {
   // «Отклонённые» (#130): все разделы отклонённого одним числом, одно в обеих лентах; только админу.
   rejected?: number;
   matching: number;
-  themes: Array<{ theme: string; count: number }>;
+  // Группы тем текущей выборки за месяц (без фильтра темы): число карточек и средний балл; «Без темы» последней.
+  themes: Array<{ theme: string; count: number; avg_score?: number | null }>;
+  // Выбранный месяц («ГГГГ-ММ»), null: все месяцы.
+  month?: string | null;
+  // Месяцы для выбора, новые первыми; open_until: у прошлого месяца, пока он открыт для отметок, последний день окна.
+  months?: SignalMonth[];
   // Фильтр «всё про компанию»: кого он показывает: сама компания первой, затем её дочки по списку
   // «дочка → мать» (экран «Группы компаний»). Без фильтра по компании поля нет.
   company_group?: string[];
 };
+
+export type SignalMonth = { month: string; open: boolean; open_until: string | null };
+
+// Группа карточек без темы из 13 тематик: ранние карточки, «не классифицировано», пустая тема (как на сервере).
+export const NO_THEME = "Без темы";
 
 export function getSignalSummary(filters: SignalFilters = {}) {
   const params = filterParams(filters).toString();

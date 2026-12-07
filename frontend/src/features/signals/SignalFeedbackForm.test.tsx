@@ -1,3 +1,4 @@
+import { inGroup, summaryThemes } from "./showcaseTestServer";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -68,12 +69,13 @@ function serve(cards: Partial<Screen>) {
   };
   vi.mocked(listSignals).mockImplementation(async (query: SignalQuery = {}) => {
     const cardsOf = query.section ? all.rejected : all[query.showcase ?? "technology"];
-    return cardsOf.filter((card) => !query.q || found(card, query.q)).map((card) => ({ ...card }));
+    return cardsOf.filter((card) => (!query.q || found(card, query.q)) && inGroup(card, query.theme)).map((card) => ({ ...card }));
   });
   vi.mocked(getSignalSummary).mockImplementation(async (query: SignalQuery = {}) => {
-    const cardsOf = all[query.showcase ?? "technology"];
+    const cardsOf = query.section ? all.rejected : all[query.showcase ?? "technology"];
+    const shown = cardsOf.filter((card) => !query.q || found(card, query.q));
     return { total: cardsOf.length, new_7d: 0, in_digest: 0, with_feedback: 0, merged: 0,
-             rejected: all.rejected.length, matching: cardsOf.length, themes: [] };
+             rejected: all.rejected.length, matching: shown.length, themes: summaryThemes(shown) };
   });
 }
 
@@ -91,7 +93,7 @@ async function cardOf(title: string) {
 function openForm(card: HTMLElement) {
   const expand = within(card).queryByRole("button", { name: "Раскрыть сигнал" });
   if (expand) fireEvent.click(expand);
-  fireEvent.click(within(card).getByRole("button", { name: "Обратная связь" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Оценить" }));
   const box = card.querySelector(".signalFeedbackBox") as HTMLElement;
   return {
     box,

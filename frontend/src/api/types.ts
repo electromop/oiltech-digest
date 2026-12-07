@@ -103,6 +103,8 @@ export type Signal = {
   // Словесная оценка по порогам ленты 80/65/40 (pipeline.score_label): как у бизнес-сигналов. У оценённого вторым
   // вызовом «Карточки» это подпись ступени, без баллов подписи нет (#132).
   score_label?: string | null;
+  // Ступень балла словом словаря (сильный, полезный, наблюдать, слабый), и у прежнего балла по порогам 80, 65, 40.
+  score_step?: string | null;
   why_now: string | null;
   why_not_noise: string | null;
   companies_json: string[] | null;
