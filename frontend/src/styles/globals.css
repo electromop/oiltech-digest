@@ -2294,6 +2294,26 @@
   border-top: 1px solid var(--ot-border-subtle);
 }
 
+/* Поле со счётчиком знаков в правом нижнем углу (суть материала: до 600). */
+.fieldWithCounter {
+  position: relative;
+}
+
+.fieldWithCounter textarea {
+  padding-bottom: calc(var(--ot-space-04) + var(--ot-size-caption) * var(--ot-leading-caption));
+}
+
+.fieldCounter {
+  position: absolute;
+  right: var(--ot-space-05);
+  bottom: var(--ot-space-03);
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+  line-height: var(--ot-leading-caption);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 .digestPictureChoice {
   display: flex;
   flex-wrap: wrap;

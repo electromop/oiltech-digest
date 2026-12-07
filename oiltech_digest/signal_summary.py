@@ -16,8 +16,9 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from oiltech_digest import config, expert_rules, text_fit
+from oiltech_digest import config, expert_rules, summary_text, text_fit
 from oiltech_digest.db import repository, signal_summary_store
+from oiltech_digest.processing import summary_recalc
 from oiltech_digest.db.repository import SIGNAL_ORIGIN_MATERIAL
 from oiltech_digest.processing.external_ai import StopRequested, _core_glossary
 from oiltech_digest.processing.pipeline import _needs_translation, make_client, summarize_article, title_ru_for_article
@@ -76,9 +77,15 @@ def build_payload(job_payload: dict[str, Any]) -> dict[str, Any]:
     if job_payload.get("mode") == text_fit.MODE:
         return text_fit.build_payload(job_payload)
 
-    items = [_item(row) for row in signal_summary_store.summary_inputs(job_payload.get("signal_ids") or [])]
-    return {"kind": KIND, "items": [item for item in items if item["needs"]],
-            "expert_rules": expert_rules_store.payload_block(AGENT)}
+    signal_ids = job_payload.get("signal_ids") or []
+    rows = signal_summary_store.summary_inputs(signal_ids)
+    if job_payload.get("mode") == summary_recalc.REWRITE:
+        # Пересчёт сути: только суть и только у карточки, которую ещё можно менять (не в выпуске, месяц открыт).
+        writable = summary_recalc.writable_signals(signal_ids)
+        items = [{**_item(row), "needs": ["summary"]} for row in rows if int(row["signal_id"]) in writable]
+    else:
+        items = [item for item in map(_item, rows) if item["needs"]]
+    return {"kind": KIND, "items": items, "expert_rules": expert_rules_store.payload_block(AGENT)}
 
 
 def _item(row: dict[str, Any]) -> dict[str, Any]:
@@ -167,6 +174,7 @@ def apply_result(result: dict[str, Any], *, job_id: int | None = None,
     signal_summary_store.record_usage(job_id, [usage for row in rows for usage in _usage(row, expected)],
                                       recipe=recipe)
     applied: dict[str, Any] = {"written": 0, "errors": []}
+    rewrite = mode == summary_recalc.REWRITE
     for row in rows:
         signal_id = _signal_id(row, expected)
         if signal_id is None:
@@ -178,10 +186,17 @@ def apply_result(result: dict[str, Any], *, job_id: int | None = None,
         context = _context(contexts.get(signal_id))
         title_ru = _author_title(contexts.get(signal_id), _text(row.get("translation"), "title_ru", _TITLE_CHARS))
         values = {
-            "summary": _core_glossary(_text(row.get("summary"), "summary", _SUMMARY_CHARS), context),
+            "summary": summary_text.capped(_core_glossary(_text(row.get("summary"), "summary", _SUMMARY_CHARS),
+                                                          context)),
             "title_ru": _core_glossary(title_ru, context),
         }
-        written = signal_summary_store.write_summary(signal_id, values, log=[_step(values)])
+        if rewrite:
+            # Пересчёт: суть модели переписывается; карточка, которую за время задачи отметили «в дайджест» или чей
+            # месяц закрылся, остаётся с прежней (проверка под замком строки: signal_summary_store.rewrite_summary).
+            written = bool(values["summary"]) and signal_summary_store.rewrite_summary(
+                signal_id, values["summary"], log=_rewrite_step())
+        else:
+            written = signal_summary_store.write_summary(signal_id, values, log=[_step(values)])
         applied["written"] += bool(written)
     return applied
 
@@ -219,6 +234,10 @@ def _context(row: dict[str, Any] | None) -> dict[str, Any] | None:
 def _step(values: dict[str, str]) -> dict[str, str]:
     done = [label for column, label in (("title_ru", "русский заголовок"), ("summary", "суть")) if values.get(column)]
     return {"stage": STAGE, "text": ("Готово: " + " и ".join(done)) if done else "Модель не дала ни сути, ни заголовка"}
+
+
+def _rewrite_step() -> dict[str, str]:
+    return {"stage": STAGE, "text": "Суть пересчитана: до 600 знаков, начало идёт в выпуск"}
 
 
 def _usage(row: dict[str, Any], expected: set[str] | None) -> list[dict[str, Any]]:

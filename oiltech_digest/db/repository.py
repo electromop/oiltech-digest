@@ -16,7 +16,7 @@ from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from oiltech_digest import auth, config, contract, expert_rules, feed_window, lanes, word_forms
+from oiltech_digest import auth, config, contract, expert_rules, feed_window, lanes, summary_text, word_forms
 from oiltech_digest.ingestion import normalize, verdicts
 from oiltech_digest.db import article_tail_store, collection_methods, expert_rules_store, marks, showcase_cards
 from oiltech_digest.db.connection import get_connection
@@ -5307,6 +5307,9 @@ def find_article_candidates(query: str, limit: int = 20) -> list[dict]:
 
 def upsert_article_card(article_id: int, summary: str, model: str | None = None,
                         title_ru: str | None = None) -> None:
+    """Суть статьи от модели (обработка ленты на ядре и итог воркера NL). Длину держит код: длиннее предела суть
+    ложится целыми предложениями (summary_text.capped)."""
+    summary = summary_text.capped(summary)
     with get_connection() as conn:
         conn.execute(
             """

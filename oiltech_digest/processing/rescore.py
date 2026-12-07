@@ -84,13 +84,10 @@ def stage_cost_estimate(stage: str, count: int, *, days: int = 30) -> dict[str, 
     }
 
 
-def enqueue_stage(article_ids: list[int], stages: list[str], *, what: str, batch_size: int = 20,
-                  allow_live_lane: bool = False) -> list[int]:
-    """Задачи внешнего контура: process_articles с явным списком и пометкой only=stages (правка заголовков:
-    title_edit.STAGES); `what`: что ставится, для текста отказа.
-
-    Только в полосу пересчётов: в потоке дня сотня пачек встала бы перед новыми статьями.
-    Сознательно в поток дня: allow_live_lane."""
+def bulk_route(what: str, *, allow_live_lane: bool = False) -> network_policy.ExecutionDecision:
+    """Маршрут задач пересчёта или отказ: только через внешний контур ИИ и только в полосу пересчётов (в потоке дня
+    сотня пачек встала бы перед новыми статьями); сознательно в поток дня: allow_live_lane. `what`: что ставится,
+    для текста отказа."""
     decision = network_policy.route_ai_bulk()
     if decision.execution_region != "external":
         # Локальный конвейер пометки only не знает, а готовую стадию у статьи пропускает:
@@ -102,13 +99,22 @@ def enqueue_stage(article_ids: list[int], stages: list[str], *, what: str, batch
             f"{decision.queue_name} перед новыми статьями. Включите полосу (и воркер external-worker-bulk "
             "на NL) или поставьте сознательно: --allow-live-lane"
         )
+    return decision
+
+
+def enqueue_stage(article_ids: list[int], stages: list[str], *, what: str, batch_size: int = 20,
+                  allow_live_lane: bool = False, extra: dict[str, Any] | None = None) -> list[int]:
+    """Задачи внешнего контура: process_articles с явным списком и пометкой only=stages (правка заголовков:
+    title_edit.STAGES); `what`: что ставится, для текста отказа; extra: добавка в задачу (пометка пересчёта сути).
+    Маршрут: bulk_route."""
+    decision = bulk_route(what, allow_live_lane=allow_live_lane)
     batch = max(1, batch_size)
     jobs = []
     for start in range(0, len(article_ids), batch):
         chunk = article_ids[start : start + batch]
         job = repository.create_background_job(
             "process_articles",
-            {"article_ids": chunk, "limit": len(chunk), "offline": False, "only": list(stages)},
+            {**(extra or {}), "article_ids": chunk, "limit": len(chunk), "offline": False, "only": list(stages)},
             queue_name=decision.queue_name,
             execution_region=decision.execution_region,
             capability=decision.capability,

@@ -34,7 +34,7 @@ from oiltech_digest import (contract, feedback_agent, feedback_changes, feedback
                             rule_check,
                             network_policy, otbor, signal_card, signal_card_filters, signal_scores, signal_scoring,
                             signal_summary)
-from oiltech_digest import material_readiness, material_signals
+from oiltech_digest import material_readiness, material_signals, summary_text
 from oiltech_digest import exchange_api, exchange_reactions, feedback_journal_api
 from oiltech_digest import request_guard
 from oiltech_digest.api_access import external_worker_refusal, optional_user, require_admin, require_user
@@ -61,7 +61,7 @@ from oiltech_digest.processing.digest import (
     save_digest_draft,
     write_digest_export,
 )
-from oiltech_digest.processing import digest_materials, external_ai
+from oiltech_digest.processing import digest_materials, external_ai, summary_recalc
 from oiltech_digest import company_parents
 from oiltech_digest.db import company_description_store, company_parents_repo, issue_edits_store
 
@@ -170,7 +170,8 @@ class IssueMaterialPatch(BaseModel):
     """Правка полей материала выпуска (#162, ADR 0006): прислано только меняемое; пустая строка у подписи и гипотезы
     стирает значение человека."""
     title: str | None = Field(default=None, max_length=500)
-    summary: str | None = Field(default=None, max_length=6000)
+    # Суть одна, не длиннее 600 знаков (summary_text.MAX_CHARS): длиннее отказ 422, текст человека молча не режется.
+    summary: str | None = Field(default=None, max_length=summary_text.MAX_CHARS)
     label: str | None = Field(default=None, max_length=200)
     hypothesis: str | None = Field(default=None, max_length=1000)
     picture: str | None = None  # issue_edits_store.PICTURES
@@ -2303,8 +2304,10 @@ def _apply_external_result(job: dict[str, Any], result: dict[str, Any], job_id: 
         # Какие стадии писать, лежит в payload_json задачи (пересчёт после полного текста: только суть).
         # ИМЕННО payload_json: job приходит из get_background_job (SELECT *), поэтому ключи в нём это
         # колонки таблицы; ключа "payload" в строке нет (баг T3: чтение его молча давало {}).
-        only = (job.get("payload_json") or {}).get("only")
-        result = {**result, "applied": external_ai.apply_process_result(result, job_id=job_id, only=only)}
+        job_payload = job.get("payload_json") or {}
+        result = {**result, "applied": external_ai.apply_process_result(
+            result, job_id=job_id, only=job_payload.get("only"),
+            recalc=job_payload.get("trigger") == summary_recalc.TRIGGER)}
     if job.get("kind") == "translate_titles" and result.get("translate_titles"):
         result = {**result, "applied": external_ai.apply_translate_result(result, job_id=job_id)}
     if job.get("kind") == "process_document" and result.get("process_document"):

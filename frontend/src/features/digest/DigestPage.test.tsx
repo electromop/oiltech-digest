@@ -395,6 +395,21 @@ describe("правки человека в выпуске (#162)", () => {
     ]));
   });
 
+  it("суть правится не длиннее 600 знаков, счётчик справа в поле считает набранное", async () => {
+    const user = userEvent.setup();
+    render(<DigestPage onUnauthorized={() => undefined} showToast={() => undefined} isAdmin />);
+    const row = (await screen.findByText("Пилот буровой")).closest("li") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "Править" }));
+
+    const summary = within(row).getByRole("textbox", { name: /Суть/ });
+    expect(summary).toHaveAttribute("maxLength", "600");
+    expect(within(row).getByText("12/600")).toBeInTheDocument();
+    await user.type(summary, "{Backspace}");
+    expect(within(row).getByText("11/600")).toBeInTheDocument();
+    await user.type(summary, " Дальше подробности.");
+    expect(within(row).getByText("31/600")).toBeInTheDocument();
+  });
+
   it("материал правит только администратор: у участника «Править» нет, недостающее видно (#188)", async () => {
     render(<DigestPage onUnauthorized={() => undefined} showToast={() => undefined} hypothesisEnabled />);
     const row = (await screen.findByText("Пилот буровой")).closest("li") as HTMLElement;

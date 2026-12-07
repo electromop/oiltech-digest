@@ -723,6 +723,18 @@ def cmd_enqueue_resummarize(args: argparse.Namespace) -> None:
     print(f"  задач: {len(jobs)} ({jobs})")
 
 
+def cmd_enqueue_summary_recalc(args: argparse.Namespace) -> None:
+    """Пересчёт сути под суть до 600 знаков (processing/summary_recalc.run): по умолчанию сухой прогон с числом и ценой;
+    задачи только с --no-dry-run, по «да» владельца, после пересборки NL."""
+    from oiltech_digest.processing import summary_recalc
+
+    try:
+        summary_recalc.run(limit=args.limit, batch_size=args.batch_size, dry_run=args.dry_run,
+                           allow_live_lane=args.allow_live_lane)
+    except RuntimeError as exc:
+        raise SystemExit(f"enqueue-summary-recalc: {exc}") from exc
+
+
 def cmd_enqueue_title_edit(args: argparse.Namespace) -> None:
     """Правка русских заголовков, написанных до правки (решение владельца 03.11): принятые и отмеченные «в дайджест»
     статьи последних двух недель в открытых месяцах, заголовок копией не по правилам эксперта. По умолчанию: сухой
@@ -3211,6 +3223,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_resummarize.add_argument("--batch-size", type=int, default=20)
     p_resummarize.add_argument("--dry-run", action=argparse.BooleanOptionalAction, default=True)
     p_resummarize.set_defaults(func=cmd_enqueue_resummarize)
+
+    p_summary_recalc = sub.add_parser("enqueue-summary-recalc", help="пересчитать суть принятых сигналов последних "
+                                      "двух недель под суть до 600 знаков (по умолчанию сухой прогон с ценой)")
+    p_summary_recalc.add_argument("--limit", type=int, default=0, help="потолок числа сигналов (0 = все)")
+    p_summary_recalc.add_argument("--batch-size", type=int, default=20)
+    p_summary_recalc.add_argument("--dry-run", action=argparse.BooleanOptionalAction, default=True)
+    p_summary_recalc.add_argument("--allow-live-lane", action="store_true",
+                                  help="сознательно в поток дня, если полоса пересчётов выключена")
+    p_summary_recalc.set_defaults(func=cmd_enqueue_summary_recalc)
 
     p_title_edit = sub.add_parser("enqueue-title-edit", help="править русские заголовки принятых статей последних двух "
                                   "недель по правилам эксперта (по умолчанию сухой прогон с ценой)")

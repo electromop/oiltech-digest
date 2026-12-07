@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from xml.sax.saxutils import escape as xml_escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from oiltech_digest import brand_fonts, config, feed_window, material_readiness, signal_scoring
+from oiltech_digest import brand_fonts, config, feed_window, material_readiness, signal_scoring, summary_text
 from oiltech_digest.config import EXPORTS_DIR
 from oiltech_digest.db import repository
 from oiltech_digest.ingestion.normalize import strip_emoji
@@ -349,7 +349,7 @@ def build_digest_content(
                 # прежняя.
                 "score_label": (row.get("score_label") if item_type == "signal"
                                 else signal_scoring.label(score, row.get("score_band"))),
-                "summary": _compact_digest_summary(summary, title),
+                "summary": _compact_digest_summary(summary, title, lead=digest_materials.prints_lead(month)),
                 "image_url": row.get("image_url") or "",
             }
         )
@@ -547,8 +547,9 @@ def _digest_glossary_context(row: dict, tag: str) -> dict:
 
 
 def _digest_summary_text(summary: str, title: str) -> str:
-    """Суть материала для выпуска целиком: пробелы сведены, повтор заголовка в начале снят. PDF в формате эксперта
-    берёт её так (#161), письмо и DOCX режут по площади карточки (_compact_digest_summary)."""
+    """Суть материала для выпуска целиком: пробелы сведены, повтор заголовка в начале снят. Материал PDF несёт её так
+    (её правит экран «Дайджест»), лист печатает начало (summary_text.lead); письмо и DOCX режут начало по площади
+    карточки (_compact_digest_summary)."""
     text = re.sub(r"\s+", " ", (summary or "").strip())
     # Our summaries often start with the article title prefix. Remove it for the digest.
     title_prefix = f"{(title or '').strip()}:"
@@ -557,14 +558,17 @@ def _digest_summary_text(summary: str, title: str) -> str:
     return text
 
 
-def _compact_digest_summary(summary: str, title: str, max_chars: int = 250) -> str:
+def _compact_digest_summary(summary: str, title: str, max_chars: int = 250, *, lead: bool = True) -> str:
     """Суть для карточки выпуска: целыми предложениями, сколько входит в площадь карточки: около трёх строк
     колонки 600 px (решение владельца 23.10: текст ровно вмещается в отведённое место, без обрыва фразы).
-    Первое предложение длиннее места: обрезка по слову с многоточием."""
+    Первое предложение длиннее места: обрезка по слову с многоточием. lead: режется начало сути (summary_text.lead), как
+    в PDF, подробности за ним в выпуск не идут; выпуски до digest_materials.SUMMARY_LEAD_SINCE: прежний разбор на
+    предложения по всему тексту, письмо и DOCX закрытого месяца не меняются."""
     if not (summary or "").strip():
         return ""
     text = _digest_summary_text(summary, title)
-
+    if lead:
+        return summary_text.prefix(summary_text.lead(text), max_chars)
     sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
     taken = ""
     for sentence in sentences:
@@ -574,12 +578,7 @@ def _compact_digest_summary(summary: str, title: str, max_chars: int = 250) -> s
         taken = joined
     if taken:
         return taken
-    candidate = sentences[0] if sentences else text
-
-    clipped = candidate[: max_chars - 1].rstrip(" ,;:-")
-    if " " in clipped:
-        clipped = clipped.rsplit(" ", 1)[0]
-    return clipped + "…"
+    return summary_text.clipped(sentences[0] if sentences else text, max_chars)
 
 
 _HL_ICONS = {

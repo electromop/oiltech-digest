@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { DigestMaterial, IssueMaterialPatch, ReadinessStep } from "../../api/types";
 import { hypothesisAuthorship } from "../signals/SignalHypothesis";
 
@@ -62,10 +62,14 @@ export function HypothesisLine({ material, hypothesisEnabled = false }: Material
   );
 }
 
+// Суть одна, не длиннее 600 знаков: так же проверяет сервер (summary_text.MAX_CHARS, сверяет тест).
+export const SUMMARY_MAX_CHARS = 600;
+
 // Правка материала выпуска на экране «Дайджест» (#162, ADR 0006): заголовок, суть, подпись, «Гипотеза для Компании»
 // и картинка. Правка ложится на сигнал материала: витрина и выпуск показывают один текст. Уходит только изменённое.
 // Раздел гипотезы выключен: поля нет, и гипотеза в правку не уходит (сервер такой правке отказывает).
 export function DigestMaterialEditor({ material, busy, onSave, onCancel, hypothesisEnabled = false }: Props) {
+  const counterId = useId();
   const [title, setTitle] = useState(material.title);
   const [summary, setSummary] = useState(material.summary);
   const [label, setLabel] = useState(material.label === material.label_default ? "" : material.label);
@@ -91,10 +95,14 @@ export function DigestMaterialEditor({ material, busy, onSave, onCancel, hypothe
         <span>Заголовок</span>
         <input value={title} maxLength={500} onChange={(event) => setTitle(event.target.value)} />
       </label>
-      <label className="field">
-        <span>Суть</span>
-        <textarea rows={4} value={summary} maxLength={6000} onChange={(event) => setSummary(event.target.value)} />
-      </label>
+      <div className="fieldWithCounter">
+        <label className="field">
+          <span>Суть</span>
+          <textarea rows={4} value={summary} maxLength={SUMMARY_MAX_CHARS} aria-describedby={counterId}
+            onChange={(event) => setSummary(event.target.value)} />
+        </label>
+        <span id={counterId} className="fieldCounter" aria-live="polite">{summary.length}/{SUMMARY_MAX_CHARS}</span>
+      </div>
       <label className="field">
         <span>Подпись после рубрики</span>
         <input
