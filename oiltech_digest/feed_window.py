@@ -245,21 +245,20 @@ class FeedWindow:
             return f"{expr} = '{month_key(self.month)}'"
         return f"{expr} BETWEEN '{month_key(self.start)}' AND '{month_key(self.today.replace(day=1))}'"
 
-    def showcase_months(self, first_month: str | None) -> list[dict]:
-        """Месяцы для выбора над витриной: с первого месяца с карточками (first_month, «ГГГГ-ММ») до текущего, новые
-        первыми. open: месяц открыт для отметок «в дайджест»; open_until: у прошлого месяца, пока он открыт, последний
-        день окна (день перед днём смены окна). Карточек нет: только текущий месяц."""
-        current = self.today.replace(day=1)
-        month = min(parse_month(first_month), current) if first_month else current
+    def showcase_months(self, card_months: list[str]) -> list[dict]:
+        """Месяцы для выбора над витриной, новые первыми: месяцы, в которых есть карточки (card_months, «ГГГГ-ММ»), и
+        месяцы, открытые для отметок «в дайджест», даже пустые. Старая публикация не растягивает список на все месяцы
+        с её даты. open: месяц открыт для отметок; open_until: у прошлого месяца, пока он открыт, последний день окна
+        (день перед днём смены окна)."""
+        current = month_key(self.today.replace(day=1))
+        keys = {key for key in card_months if key and key <= current} | set(self.open_months)
         months = []
-        while month <= current:
-            key = month_key(month)
+        for key in sorted(keys, reverse=True):
             open_until = None
-            if month < current and self.is_open(key):
+            if key < current and self.is_open(key):
                 open_until = self.today.replace(day=config.FEED_ROLLOVER_DAY - 1).isoformat()
             months.append({"month": key, "open": self.is_open(key), "open_until": open_until})
-            month = (month + timedelta(days=32)).replace(day=1)
-        return months[::-1]
+        return months
 
     def describe(self) -> dict:
         return {

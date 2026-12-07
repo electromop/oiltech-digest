@@ -14,6 +14,8 @@ from oiltech_digest import api, config, feed_window
 from oiltech_digest.db import repository
 from tests.signal_card_support import admin, feed_signal, radar_finding, user  # noqa: F401: фикстуры
 from tests.digest_user_path_support import msk
+from tests.otbor_support import colleague_material
+from tests.otbor_support import contour  # noqa: F401: фикстура
 
 
 @pytest.fixture(autouse=True)
@@ -127,10 +129,23 @@ def test_previous_month_closes_on_the_rollover_day(user, monkeypatch):
     ]
 
 
-def test_empty_showcase_still_offers_the_current_month(user):
+def test_empty_showcase_still_offers_the_months_open_for_marks(user):
     summary = _summary(user, "business")
     assert (summary["total"], summary["themes"]) == (0, [])
-    assert summary["months"] == [{"month": "2026-12", "open": True, "open_until": None}]
+    assert summary["months"] == [
+        {"month": "2026-12", "open": True, "open_until": None},
+        {"month": "2026-11", "open": True, "open_until": "2026-12-10"},
+    ]
+
+
+def test_months_list_only_months_with_cards_not_every_month_since_the_oldest(user):
+    # Старая публикация (дата 2008 года) не растягивает список на сотни пустых месяцев.
+    _finding("old", "Старая публикация", msk(2008, 9, 10, 12, 0))
+    _finding("oct", "Октябрьская", msk(2026, 10, 15, 12, 0))
+    _finding("dec", "Декабрьская", msk(2026, 12, 2, 9, 0))
+
+    assert [item["month"] for item in _summary(user)["months"]] == ["2026-12", "2026-11", "2026-10", "2008-09"]
+    assert _titles(user, month="2008-09") == ["Старая публикация"]
 
 
 def test_summary_gives_every_theme_of_the_month_its_count_and_average_score(user):
@@ -178,3 +193,47 @@ def test_card_score_step_is_a_word_of_the_band_dictionary_for_old_scores_too(use
     steps = {card["title"]: card["score_step"] for card in api_get("/api/signals", user)}
     assert steps == {"Балл 85": "сильный", "Балл 70": "полезный", "Балл 45": "наблюдать", "Балл 20": "слабый",
                      "Ступень второго вызова": "сильный"}
+
+
+def test_colleague_material_lives_in_the_month_it_arrived_in_moscow(user, contour, monkeypatch):
+    colleague_material(monkeypatch, "Материал о тендере")
+    with repository.get_connection() as conn:
+        # 30 ноября 21:30 UTC это уже 1 декабря по Москве.
+        conn.execute("UPDATE signals SET first_seen_at = %s WHERE origin = 'material'",
+                     (datetime(2026, 11, 30, 21, 30, tzinfo=timezone.utc),))
+        conn.commit()
+
+    assert _titles(user, "business") == ["Материал о тендере"]
+    assert _titles(user, "business", month="2026-11") == []
+
+
+def test_tiles_in_digest_and_with_feedback_count_the_chosen_month(user):
+    nov = _finding("nov", "Ноябрьская", msk(2026, 11, 20, 9, 0))
+    dec = _finding("dec", "Декабрьская", msk(2026, 12, 2, 9, 0))
+    with repository.get_connection() as conn:
+        for signal_id in (nov, dec):
+            conn.execute("INSERT INTO signal_marks (signal_id, status) VALUES (%s, 'digest')", (signal_id,))
+            conn.execute(
+                "INSERT INTO signal_feedback_events (signal_id, event_type, verdict, comment)"
+                " VALUES (%s, 'comment_added', 'approved', 'годится')",
+                (signal_id,))
+        conn.commit()
+
+    for month, title in (("2026-12", "Декабрьская"), ("2026-11", "Ноябрьская")):
+        summary = _summary(user, month=month)
+        assert (summary["in_digest"], summary["with_feedback"]) == (1, 1)
+        assert _titles(user, month=month, tile="in_digest") == [title]
+    assert _summary(user, month="all")["in_digest"] == 2
+
+
+def test_group_pages_on_the_server_by_theme_and_score(user):
+    from tests.signal_card_support import DRILLING, tag
+
+    tag(DRILLING)
+    for index in range(5):
+        _finding(f"d{index}", f"Бурение {index}", msk(2026, 12, 2, 9, 0), score=90 - index)
+    _finding("other", "Ранняя", msk(2026, 12, 2, 9, 0), theme="Роботы", score=99)
+
+    first = api_get("/api/signals", user, theme=DRILLING, limit=2, offset=0)
+    second = api_get("/api/signals", user, theme=DRILLING, limit=2, offset=2)
+    assert [card["title"] for card in first + second] == ["Бурение 0", "Бурение 1", "Бурение 2", "Бурение 3"]

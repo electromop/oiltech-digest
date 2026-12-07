@@ -2123,8 +2123,8 @@ def signal_radar_summary(**filters) -> dict:
               "avg_score": None if row["avg_score"] is None else int(row["avg_score"])} for row in cur.fetchall()),
             key=lambda item: (item["theme"] == NO_THEME, item["theme"]),
         )
-        cur.execute(f"SELECT MIN({signal_issue_month_sql('s')}) AS first FROM signals s WHERE {visible}")
-        months = feed_window.current().showcase_months(cur.fetchone()["first"])
+        cur.execute(f"SELECT DISTINCT {signal_issue_month_sql('s')} AS month FROM signals s WHERE {visible}")
+        months = feed_window.current().showcase_months([row["month"] for row in cur.fetchall()])
     return {**tiles, "matching": matching, "themes": themes, "month": month, "months": months}
 
 
