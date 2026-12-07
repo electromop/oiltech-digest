@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from oiltech_digest import contract, expert_rules
 from oiltech_digest.db import expert_rules_store, repository
-from oiltech_digest.processing import fulltext_recompute
+from oiltech_digest.processing import fulltext_recompute, summary_recalc
 from oiltech_digest.processing.domain_glossary import enforce_glossary_text
 from oiltech_digest.processing.openai_client import AIResponse
 from oiltech_digest.processing.pipeline import (
@@ -350,7 +350,7 @@ def stages_to_write(only: Any) -> frozenset[str]:
 
 
 def apply_process_result(
-    result: dict[str, Any], *, job_id: int | None = None, only: Any = None
+    result: dict[str, Any], *, job_id: int | None = None, only: Any = None, keep_issue: bool = False
 ) -> dict[str, Any]:
     """Apply an external AI result to the core database.
 
@@ -360,19 +360,25 @@ def apply_process_result(
     only: какие стадии записать (пересчёт после полного текста, перегенерация сути, правка
     заголовков): воркер не запрошенное не зовёт (process_payload), а фильтр остаётся здесь, чтобы
     запись не зависела от сборки NL. Расход по всем стадиям учитывается: он оплачен, в том числе
-    снятых (RETIRED_STAGES) из итога, выданного сборке до выката: их ответы не пишутся."""
+    снятых (RETIRED_STAGES) из итога, выданного сборке до выката: их ответы не пишутся.
+
+    keep_issue: задача пересчёта сути (summary_recalc): суть пишется только статье, у чьего сигнала её ещё можно
+    менять; карточку, которую за время задачи отметили «в дайджест» или чей месяц закрылся, он не трогает."""
     write = stages_to_write(only)
     stats = {"articles": 0, "summary": 0, "translation": 0, "errors": 0}
     contexts = _glossary_contexts(result)
     recipe = _rules_recipe(result)
-    for item in result.get("articles") or []:
+    items = result.get("articles") or []
+    writable = (summary_recalc.writable_articles([int(item["article_id"]) for item in items]) if keep_issue
+                else None)
+    for item in items:
         article_id = int(item["article_id"])
         stats["articles"] += 1
         for stage in (*PROCESS_STAGES, *RETIRED_STAGES):
             payload = item.get(stage)
             if not payload:
                 continue
-            if stage in write:
+            if stage in write and (writable is None or article_id in writable):
                 _STAGE_WRITERS[stage](article_id, payload, contexts.get(article_id))
                 stats[stage] += 1
             # Перевод русского заголовка, копия без модели: такой вызов не оплачен.

@@ -61,7 +61,7 @@ from oiltech_digest.processing.digest import (
     save_digest_draft,
     write_digest_export,
 )
-from oiltech_digest.processing import digest_materials, external_ai
+from oiltech_digest.processing import digest_materials, external_ai, summary_recalc
 from oiltech_digest import company_parents
 from oiltech_digest.db import company_description_store, company_parents_repo, issue_edits_store
 
@@ -2303,8 +2303,10 @@ def _apply_external_result(job: dict[str, Any], result: dict[str, Any], job_id: 
         # Какие стадии писать, лежит в payload_json задачи (пересчёт после полного текста: только суть).
         # ИМЕННО payload_json: job приходит из get_background_job (SELECT *), поэтому ключи в нём это
         # колонки таблицы; ключа "payload" в строке нет (баг T3: чтение его молча давало {}).
-        only = (job.get("payload_json") or {}).get("only")
-        result = {**result, "applied": external_ai.apply_process_result(result, job_id=job_id, only=only)}
+        job_payload = job.get("payload_json") or {}
+        result = {**result, "applied": external_ai.apply_process_result(
+            result, job_id=job_id, only=job_payload.get("only"),
+            keep_issue=job_payload.get("trigger") == summary_recalc.TRIGGER)}
     if job.get("kind") == "translate_titles" and result.get("translate_titles"):
         result = {**result, "applied": external_ai.apply_translate_result(result, job_id=job_id)}
     if job.get("kind") == "process_document" and result.get("process_document"):

@@ -20,7 +20,7 @@ from html import escape
 from pathlib import Path
 from urllib.parse import urlparse
 
-from oiltech_digest import brand_fonts
+from oiltech_digest import brand_fonts, summary_text
 from oiltech_digest.db.issue_edits_store import PICTURE_PLACEHOLDER
 from oiltech_digest.processing.digest_materials import MAX_IMAGE_RATIO, MIN_IMAGE_WIDTH, THEMES
 
@@ -195,7 +195,8 @@ def _card_html(material: dict, section_names: list[str]) -> str:
     return (
         '<div class="card"><div class="top">'
         f'<div class="side">{_picture_html(material)}{read}</div>'
-        f'<div class="txt">{rubric}{title_html}{_paragraph("sum", material.get("summary"))}</div>'
+        # Материал несёт суть целиком (её правит экран «Дайджест»), лист печатает её начало.
+        f'<div class="txt">{rubric}{title_html}{_paragraph("sum", summary_text.lead(material.get("summary")))}</div>'
         f"</div>{_hypothesis_html(material)}{_criteria_html(material, section_names)}</div>"
     )
 

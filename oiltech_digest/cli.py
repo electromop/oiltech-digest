@@ -723,6 +723,47 @@ def cmd_enqueue_resummarize(args: argparse.Namespace) -> None:
     print(f"  задач: {len(jobs)} ({jobs})")
 
 
+def cmd_enqueue_summary_recalc(args: argparse.Namespace) -> None:
+    """Пересчёт сути под суть до 600 знаков: принятые «Отбором» сигналы последних двух недель в открытых месяцах, без
+    отмеченных «в дайджест»; правка людей остаётся поверх. По умолчанию: сухой прогон с числом и ценой; задачи: только
+    с --no-dry-run, по «да» владельца, после пересборки NL."""
+    from oiltech_digest.processing import rescore, summary_recalc
+
+    selection = summary_recalc.selection()
+    articles, signals = selection["article_ids"], selection["signal_ids"]
+    if args.limit:
+        articles = articles[: args.limit]
+        signals = signals[: max(0, args.limit - len(articles))]
+    count = len(articles) + len(signals)
+    estimate = summary_recalc.estimate(count)
+    lane = rescore.rescore_lane()
+    months = ", ".join(selection["months"])
+    print(f"enqueue-summary-recalc: приняты за {selection['days']} дней, открытые месяцы {months}"
+          f", без отмеченных «в дайджест»: N={count} (сигналы ленты: {len(articles)}, находки и материалы: "
+          f"{len(signals)})")
+    if estimate["model"] is None:
+        print(f"  цену не оценить: вызовов summary за {estimate['days']} дней нет")
+    else:
+        print(f"  цена ≈ ${estimate['usd_total']:.2f} по прошлым вызовам, до ${estimate['usd_upper']:.2f} с выходом "
+              f"длиннее в {summary_recalc.OUTPUT_GROWTH:.1f} раза: модель {estimate['model']}, вызовов summary за "
+              f"{estimate['days']} дней: {estimate['runs']}, в среднем in={estimate['avg_input_tokens']} / "
+              f"out={estimate['avg_output_tokens']} токенов, ставки ${estimate['price_in']}/${estimate['price_out']} "
+              f"за 1М → ${estimate['usd_per_call']:.5f} за вызов; сверять со счётом провайдера")
+    workers = ", ".join(f"{name} (задачу просил {minutes} мин назад)" for name, minutes in lane["workers"]) or "нет"
+    print(f"  полоса: {lane['queue']} ({lane['region']}); воркеры полосы: {workers}")
+    for warning in lane["warnings"]:
+        print(f"  ВНИМАНИЕ: {warning}")
+    if args.dry_run:
+        print("  [dry-run] задачи не поставлены (поставить: --no-dry-run)")
+        return
+    try:
+        jobs = summary_recalc.enqueue({"article_ids": articles, "signal_ids": signals}, batch_size=args.batch_size,
+                                      allow_live_lane=args.allow_live_lane)
+    except RuntimeError as exc:
+        raise SystemExit(f"enqueue-summary-recalc: {exc}") from exc
+    print(f"  задач: {len(jobs)} ({jobs[:20]}{' …' if len(jobs) > 20 else ''})")
+
+
 def cmd_enqueue_title_edit(args: argparse.Namespace) -> None:
     """Правка русских заголовков, написанных до правки (решение владельца 03.11): принятые и отмеченные «в дайджест»
     статьи последних двух недель в открытых месяцах, заголовок копией не по правилам эксперта. По умолчанию: сухой
@@ -3211,6 +3252,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_resummarize.add_argument("--batch-size", type=int, default=20)
     p_resummarize.add_argument("--dry-run", action=argparse.BooleanOptionalAction, default=True)
     p_resummarize.set_defaults(func=cmd_enqueue_resummarize)
+
+    p_summary_recalc = sub.add_parser("enqueue-summary-recalc", help="пересчитать суть принятых сигналов последних "
+                                      "двух недель под суть до 600 знаков (по умолчанию сухой прогон с ценой)")
+    p_summary_recalc.add_argument("--limit", type=int, default=0, help="потолок числа сигналов (0 = все)")
+    p_summary_recalc.add_argument("--batch-size", type=int, default=20)
+    p_summary_recalc.add_argument("--dry-run", action=argparse.BooleanOptionalAction, default=True)
+    p_summary_recalc.add_argument("--allow-live-lane", action="store_true",
+                                  help="сознательно в поток дня, если полоса пересчётов выключена")
+    p_summary_recalc.set_defaults(func=cmd_enqueue_summary_recalc)
 
     p_title_edit = sub.add_parser("enqueue-title-edit", help="править русские заголовки принятых статей последних двух "
                                   "недель по правилам эксперта (по умолчанию сухой прогон с ценой)")

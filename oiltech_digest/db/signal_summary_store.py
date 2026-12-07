@@ -125,6 +125,27 @@ def write_summary(signal_id: int, values: dict[str, str], *, log: list[dict[str,
     return list(updates)
 
 
+def rewrite_summary(signal_id: int, summary: str, *, log: dict[str, str]) -> bool:
+    """Переписать суть модели (пересчёт сути): только если её не ставил человек; кто поставил: этап. Шаг: в «Ход
+    решения». Записано ли."""
+    with connection.get_connection() as conn:
+        cur = conn.cursor(row_factory=dict_row)
+        cur.execute("SELECT card_set_by FROM signals WHERE id = %s FOR UPDATE", (int(signal_id),))
+        row = cur.fetchone()
+        set_by = dict((row or {}).get("card_set_by") or {})
+        if row is None or set_by.get("summary") == CARD_SET_BY_HUMAN:
+            conn.commit()
+            return False
+        set_by["summary"] = CARD_SET_BY_AGENT
+        cur.execute(
+            "UPDATE signals SET summary = %s, card_set_by = %s,"
+            " decision_log = COALESCE(decision_log, '[]'::jsonb) || %s::jsonb, updated_at = now() WHERE id = %s",
+            (summary, Json(set_by), Json([log]), int(signal_id)),
+        )
+        conn.commit()
+    return True
+
+
 def record_usage(job_id: int | None, rows: list[dict[str, Any]], *, recipe: dict[str, Any] | None = None) -> None:
     """Расход этапа, в ai_processing_runs строкой на (задача, сигнал, стадия): повторное применение итога той же
     задачи счёт не удваивает (частичный уникальный индекс по signal_id). recipe: версия набора правил эксперта, по

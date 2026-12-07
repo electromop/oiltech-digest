@@ -364,3 +364,23 @@ def test_undoing_everything_while_the_agent_still_works_cancels_its_part(issue, 
            if one.get("signal_id") == signal_id][0]
     assert row["status"] == "undone" and row["pending"] == []
     assert row["refused"][-1]["reason"] == "отменено вместе со строкой: поздний итог модели на карточку не ляжет"
+
+
+def test_fitted_summary_longer_than_600_lands_cut_by_whole_sentences(issue, marks_contour, monkeypatch):
+    """Подгонка держит правила сути кодом: ответ длиннее 600 знаков ложится целыми предложениями до 600, без повторного
+    вызова модели; его начало для выпуска не длиннее 330."""
+    from oiltech_digest import summary_text
+
+    admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
+    signal_id = business(a["hi"])
+    mark(admin, signal_id, corrected_thesis=HUMAN_SUMMARY)
+    sentence = "Сервисная компания подписала контракт на капитальный ремонт 40 скважин."
+    models = Models(fit={"summary": fitted(" ".join([sentence] * 12))})
+
+    run_marks(monkeypatch, models)
+
+    shown = cards(analyst)[signal_id]["summary"]
+    assert shown == " ".join([sentence] * 8)
+    assert len(shown) <= 600 < len(" ".join([sentence] * 9))
+    assert summary_text.lead(shown) == " ".join([sentence] * 4)
+    assert len([call for call in models.calls if call["name"] == "text_fit"]) == 1

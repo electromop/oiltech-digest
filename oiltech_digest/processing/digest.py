@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from xml.sax.saxutils import escape as xml_escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from oiltech_digest import brand_fonts, config, feed_window, material_readiness, signal_scoring
+from oiltech_digest import brand_fonts, config, feed_window, material_readiness, signal_scoring, summary_text
 from oiltech_digest.config import EXPORTS_DIR
 from oiltech_digest.db import repository
 from oiltech_digest.ingestion.normalize import strip_emoji
@@ -547,8 +547,9 @@ def _digest_glossary_context(row: dict, tag: str) -> dict:
 
 
 def _digest_summary_text(summary: str, title: str) -> str:
-    """Суть материала для выпуска целиком: пробелы сведены, повтор заголовка в начале снят. PDF в формате эксперта
-    берёт её так (#161), письмо и DOCX режут по площади карточки (_compact_digest_summary)."""
+    """Суть материала для выпуска целиком: пробелы сведены, повтор заголовка в начале снят. Материал PDF несёт её так
+    (её правит экран «Дайджест»), лист печатает начало (summary_text.lead); письмо и DOCX режут начало по площади
+    карточки (_compact_digest_summary)."""
     text = re.sub(r"\s+", " ", (summary or "").strip())
     # Our summaries often start with the article title prefix. Remove it for the digest.
     title_prefix = f"{(title or '').strip()}:"
@@ -560,12 +561,13 @@ def _digest_summary_text(summary: str, title: str) -> str:
 def _compact_digest_summary(summary: str, title: str, max_chars: int = 250) -> str:
     """Суть для карточки выпуска: целыми предложениями, сколько входит в площадь карточки: около трёх строк
     колонки 600 px (решение владельца 23.10: текст ровно вмещается в отведённое место, без обрыва фразы).
-    Первое предложение длиннее места: обрезка по слову с многоточием."""
+    Первое предложение длиннее места: обрезка по слову с многоточием. Режется начало сути (summary_text.lead), как в
+    PDF: подробности за ним в выпуск не идут."""
     if not (summary or "").strip():
         return ""
-    text = _digest_summary_text(summary, title)
+    text = summary_text.lead(_digest_summary_text(summary, title))
 
-    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
+    sentences = summary_text.sentences(text)
     taken = ""
     for sentence in sentences:
         joined = f"{taken} {sentence}".strip()

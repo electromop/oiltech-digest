@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
-from oiltech_digest import feedback_settings
+from oiltech_digest import feedback_settings, summary_text
 from oiltech_digest.db import feedback_marks_store, feedback_store, repository
 from oiltech_digest.db.feedback_marks_store import FIT, TRIGGER
 from oiltech_digest.processing import prompts
@@ -30,7 +30,6 @@ MODE = "fit"
 STAGE = "text_fit"
 EVENT = "text_fit"
 _TEXT_CHARS = 6000
-_SUMMARY_CHARS = 1500
 _FIELDS = (("title", "corrected_title"), ("summary", "corrected_thesis"))
 
 SCHEMA = {"name": "text_fit", "schema": {
@@ -68,6 +67,7 @@ SUMMARY_INSTRUCTIONS = f"""Ты отраслевой аналитик нефте
 {prompts.SUMMARY_INSTRUCTIONS}
 
 Как подгонять:
+- Предложений не добавляй: правило о числе предложений задаёт потолок, короткий текст эксперта остаётся коротким.
 {_COMMON}"""
 
 
@@ -298,8 +298,9 @@ def checked(field: str, answer: Any, human: str, publication: dict[str, Any], *,
         return None, "модель вернула пустой текст"
     if field == "title" and not pipeline.title_follows_rules(text, publication.get("publisher")):
         return None, f"заголовок не по правилам (до {prompts.TITLE_MAX_CHARS} знаков, без тире, скобок и издания): {text}"
-    if field == "summary" and len(text) > _SUMMARY_CHARS:
-        return None, f"суть длиннее {_SUMMARY_CHARS} знаков"
+    if field == "summary":
+        # Длину сути держит код, как у «Сути и перевода»: длиннее предела: целыми предложениями, без нового вызова.
+        text = summary_text.capped(text)
     extra_numbers = sorted(pipeline._numbers(text) - pipeline._numbers(seen))
     if extra_numbers:
         return None, f"числа {', '.join(extra_numbers)} нет ни в публикации, ни в тексте эксперта"
