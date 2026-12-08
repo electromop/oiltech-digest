@@ -36,8 +36,9 @@ from oiltech_digest import (contract, feedback_agent, feedback_changes, feedback
                             signal_summary)
 from oiltech_digest import material_readiness, material_signals, summary_text
 from oiltech_digest import exchange_api, exchange_reactions, feedback_journal_api
-from oiltech_digest import request_guard, session_info
-from oiltech_digest import cabinet_api, profile_api
+from oiltech_digest import request_guard, security_headers, session_info
+from oiltech_digest import cabinet_api, downloads_api, interest, interest_api, materials_api, profile_api
+from oiltech_digest.db import telegram_links_store
 from oiltech_digest.api_access import external_worker_refusal, optional_user, require_admin, require_user
 from oiltech_digest.processing.pipeline import (
     make_client,
@@ -75,6 +76,8 @@ app = FastAPI(title="OilTech Digest API")
 # Ворота тела (защита входа 16.11.2026, request_guard.py): предел размера и вход до чтения тела. Добавлены раньше журнала
 # запросов: последний добавленный слой внешний, поэтому журнал видит и отказы ворот (413, 401).
 app.add_middleware(request_guard.RequestGuard)
+# Заголовки безопасности на каждом ответе, и на отказах ворот тела тоже: слой снаружи ворот.
+app.add_middleware(security_headers.SecurityHeaders)
 # Журнал ОС, недельный срез и настройки контура (#189): маршруты в своём модуле.
 app.include_router(feedback_journal_api.router)
 # Точка обмена с потребителем выпуска и вкладка «Журнал обмена» (#198): маршруты в своём модуле.
@@ -82,6 +85,9 @@ app.include_router(exchange_api.router)
 # Кабинет: вход из Telegram по подписи и связка с учёткой, профиль и общества (cabinet_api.py).
 app.include_router(cabinet_api.router)
 app.include_router(profile_api.router)
+app.include_router(materials_api.router)
+app.include_router(interest_api.router)
+app.include_router(downloads_api.router)
 if (FRONTEND_DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST_DIR / "assets"), name="frontend-assets")
 
@@ -801,7 +807,15 @@ def feed_window_months(user: dict[str, Any] = Depends(require_user)) -> dict[str
 
 
 @app.patch("/api/articles/{article_id}")
-def update_article(article_id: int, patch: ArticlePatch, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+def update_article(article_id: int, patch: ArticlePatch, user: dict[str, Any] = Depends(require_user),
+                   x_oiltech_place: str | None = Header(default=None)) -> dict[str, Any]:
+    return _update_article(article_id, patch, user, place=interest.place_of(user, x_oiltech_place))
+
+
+def _update_article(article_id: int, patch: ArticlePatch, user: dict[str, Any], *, place: str,
+                    signal_id: int | None = None) -> dict[str, Any]:
+    """Отметка статьи. Её зовёт и «в дайджест» у сигнала ленты (update_signal): тогда номер сигнала для события
+    интереса передаёт он."""
     # Статус и выбор в дайджест: общая отметка (#111). selected_for_digest сводится к статусу.
     target_status = patch.status
     if target_status is None and patch.selected_for_digest is not None:
@@ -858,6 +872,8 @@ def update_article(article_id: int, patch: ArticlePatch, user: dict[str, Any] = 
         # Журнал не должен ронять саму пометку: потерять событие: неприятно,
         # не дать человеку пометить статью: хуже.
         logger.exception("не удалось записать событие обратной связи article_id=%s", article_id)
+    if target_status == "digest":
+        interest.record(int(user["id"]), "digest_mark", place, signal_id=signal_id)
     return {"ok": True}
 
 
@@ -1643,7 +1659,8 @@ _SIGNAL_STATUSES = frozenset({"watch", "digest", "archive", "noise", "duplicate"
 
 
 @app.patch("/api/signals/{signal_id}")
-def update_signal(signal_id: int, patch: SignalPatch, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+def update_signal(signal_id: int, patch: SignalPatch, user: dict[str, Any] = Depends(require_user),
+                  x_oiltech_place: str | None = Header(default=None)) -> dict[str, Any]:
     if patch.status is not None and patch.status not in _SIGNAL_STATUSES:
         raise HTTPException(status_code=400, detail="Unknown signal status")
     if patch.status == "digest" or patch.selected_for_digest:
@@ -1659,8 +1676,9 @@ def update_signal(signal_id: int, patch: SignalPatch, user: dict[str, Any] = Dep
             raise HTTPException(status_code=422,
                                 detail="У сигнала ленты витрина меняет только отметку «в дайджест»")
         status = "new" if patch.status == "watch" else patch.status
-        return update_article(article_id, ArticlePatch(status=status, selected_for_digest=patch.selected_for_digest,
-                                                       analyst_comment=patch.analyst_comment), user)
+        return _update_article(article_id, ArticlePatch(status=status, selected_for_digest=patch.selected_for_digest,
+                                                        analyst_comment=patch.analyst_comment), user,
+                               place=interest.place_of(user, x_oiltech_place), signal_id=signal_id)
     target_status = patch.status
     if target_status is None and patch.selected_for_digest is not None:
         target_status = "digest" if patch.selected_for_digest else "watch"
@@ -1682,6 +1700,8 @@ def update_signal(signal_id: int, patch: SignalPatch, user: dict[str, Any] = Dep
             user_id=int(user["id"]),
             comment=patch.analyst_comment,
         )
+        interest.record(int(user["id"]), "digest_mark", interest.place_of(user, x_oiltech_place),
+                        signal_id=signal_id)
     return {"ok": True}
 
 
@@ -1736,7 +1756,8 @@ def restore_removed_signal(signal_id: int, user: dict[str, Any] = Depends(requir
 # (#188, спека #187), и пишется она одним путём. Явные действия (правка заголовка и сути, «Не тот блок», «Дубль», «Не
 # релевантно») сразу применяет только отметка администратора; отметка остальных только записывается и видна блоком.
 @app.post("/api/signals/feedback")
-def create_signal_feedback(payload: SignalFeedbackCreate, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+def create_signal_feedback(payload: SignalFeedbackCreate, user: dict[str, Any] = Depends(require_user),
+                           x_oiltech_place: str | None = Header(default=None)) -> dict[str, Any]:
     from oiltech_digest.signal_feedback import record_feedback
 
     applies = (user.get("role") or "user") == "admin"
@@ -1745,6 +1766,8 @@ def create_signal_feedback(payload: SignalFeedbackCreate, user: dict[str, Any] =
                                  applies=applies)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    interest.record(int(user["id"]), "feedback_saved", interest.place_of(user, x_oiltech_place),
+                    signal_id=payload.signal_id)
     return {"ok": True, **result, "block": _feedback_block(result["event_id"], payload, user, applied=applies,
                                                            edit=result.get("participant_edit"))}
 
@@ -1828,7 +1851,8 @@ def _feedback_block(event_id: Any, payload: SignalFeedbackCreate, user: dict[str
     attributes = None if applied else _block_attributes(payload.attributes)
     if not (verdict or reason or comment or title or thesis or duplicate_of or attributes):
         return None
-    return {"id": event_id, "author": user.get("email"), "verdict": verdict, "reason": reason, "comment": comment,
+    author = " ".join(str(user.get("display_name") or "").split()) or user.get("email")
+    return {"id": event_id, "author": author, "verdict": verdict, "reason": reason, "comment": comment,
             "proposed_title": title, "proposed_thesis": thesis, "duplicate_of_signal_id": duplicate_of,
             "proposed_attributes": attributes, "applied": applied, "edit_status": (edit or {}).get("status"),
             "in_rules": [], "created_at": datetime.now(timezone.utc).isoformat()}
@@ -3103,6 +3127,11 @@ async def external_worker_save_material(
         file_fields = {"file_name": (file.filename or "файл")[:300], "file_path": str(path), "file_size": len(content)}
     row, created = colleague_materials.save(fields, **file_fields)
     if created:
+        # Номер Telegram автора связан с учёткой: материал сразу её, и это её действие в «Интересе».
+        telegram_links_store.bind_material(int(row["id"]), fields.get("tg_user_id"))
+        owner = telegram_links_store.user_of_telegram(int(fields["tg_user_id"]))
+        interest.record(int(owner["id"]) if owner else None, "material_sent", "bot",
+                        tg_user_id=int(fields["tg_user_id"]))
         # Материал, сигнал третьего происхождения (#131): его решит «Отбор». Сбой здесь приём не ломает: материал
         # записан, сигнал заведёт команда накопленных (otbor-materials).
         try:

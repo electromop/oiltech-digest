@@ -210,14 +210,17 @@ def retire(cur, signal_id: int) -> None:
 
 
 def _author_block(cur, signal_id: int, material: dict[str, Any]) -> None:
-    """Оценка автора: блок ОС с его именем из Telegram (учётки платформы у него нет)."""
+    """Оценка автора: блок ОС с его именем из Telegram. У материала из кабинета автор учётка: блок с её номером
+    (на сайте её имя, без имени почта; для «Не оценено мной» это её оценка)."""
+    user_id = material.get("user_id") if material.get("origin") == "cabinet" else None
     cur.execute(
         """
-        INSERT INTO signal_feedback_events (signal_id, signal_title, event_type, verdict, comment, author, created_at)
-        VALUES (%s, %s, 'comment_added', %s, %s, %s, %s)
+        INSERT INTO signal_feedback_events (signal_id, signal_title, event_type, verdict, comment, author, user_id,
+                                            created_at)
+        VALUES (%s, %s, 'comment_added', %s, %s, %s, %s, %s)
         """,
         (signal_id, material["title"], material["verdict"], material.get("verdict_comment"),
-         material["tg_author"], material["created_at"]),
+         material["tg_author"], user_id, material["created_at"]),
     )
 
 
@@ -283,6 +286,8 @@ def pending_notices(*, limit: int = 20) -> list[dict[str, Any]]:
               FROM colleague_materials m
               JOIN signals s ON s.id = m.signal_id
               LEFT JOIN counted t ON t.id = s.id
+              -- Ответ на карточку материала в чате: у материала из кабинета её нет.
+              WHERE m.tg_chat_id IS NOT NULL AND m.tg_message_id IS NOT NULL AND m.tg_user_id IS NOT NULL
             )
             SELECT * FROM outcomes
             WHERE outcome IS NOT NULL AND outcome IS DISTINCT FROM notified_outcome

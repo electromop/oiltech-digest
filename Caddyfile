@@ -15,7 +15,7 @@
 	request_body @auth_body {
 		max_size 64KB
 	}
-	@large_body path /api/documents /api/external-worker/*
+	@large_body path /api/documents /api/materials /api/external-worker/*
 	request_body @large_body {
 		max_size 32MB
 	}
@@ -23,7 +23,7 @@
 	request_body @exchange_body {
 		max_size 1MB
 	}
-	@other_body not path /api/auth/* /api/documents /api/external-worker/* /api/exchange/*
+	@other_body not path /api/auth/* /api/documents /api/materials /api/external-worker/* /api/exchange/*
 	request_body @other_body {
 		max_size 2MB
 	}

@@ -59,6 +59,9 @@ def worker_token(monkeypatch):
     ("/api/auth/register", 64_000),
     ("/api/auth/admit", 64_000),
     ("/api/documents", 32_000_000),
+    ("/api/materials", 32_000_000),
+    ("/api/materials/mine", 2_000_000),
+    ("/api/auth/telegram/link", 64_000),
     ("/api/external-worker/jobs/5/complete", 32_000_000),
     ("/api/external-worker/materials", 32_000_000),
     ("/api/exchange/v1/reactions/3", 1_000_000),
@@ -178,11 +181,12 @@ def test_caddyfile_limits_equal_the_app_limits():
     assert limits == {"auth_body": request_guard.AUTH_BODY_BYTES, "large_body": request_guard.LARGE_BODY_BYTES,
                       "exchange_body": request_guard.EXCHANGE_BODY_BYTES, "other_body": request_guard.DEFAULT_BODY_BYTES}
     assert matchers["auth_body"] == ("", ["/api/auth/*"])
-    assert matchers["large_body"] == ("", ["/api/documents", "/api/external-worker/*"])
+    assert matchers["large_body"] == ("", ["/api/documents", "/api/materials", "/api/external-worker/*"])
     assert matchers["exchange_body"] == ("", ["/api/exchange/*"])
     negated, other = matchers["other_body"]
     assert negated.strip() == "not"
-    assert sorted(other) == sorted(["/api/auth/*", "/api/documents", "/api/external-worker/*", "/api/exchange/*"])
+    assert sorted(other) == sorted(["/api/auth/*", "/api/documents", "/api/materials", "/api/external-worker/*",
+                                   "/api/exchange/*"])
 
 
 def test_caddy_lets_the_exchange_point_through_only_from_the_consumer_addresses():
