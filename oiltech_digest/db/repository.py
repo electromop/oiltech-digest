@@ -17,7 +17,8 @@ from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from oiltech_digest import auth, config, contract, expert_rules, feed_window, lanes, summary_text, word_forms
+from oiltech_digest import (auth, cabinet_config, config, contract, expert_rules, feed_window, lanes, summary_text,
+                            word_forms)
 from oiltech_digest.ingestion import normalize, verdicts
 from oiltech_digest.db import article_tail_store, collection_methods, expert_rules_store, marks, showcase_cards
 from oiltech_digest.db.connection import get_connection
@@ -2679,32 +2680,44 @@ def authenticate_user(email: str, password: str) -> dict | None:
     return {"id": user["id"], "email": user["email"], "role": user["role"], "created_at": user["created_at"]}
 
 
-def create_user_session(user_id: int) -> str:
+# Вид сессии: кука сайта (AUTH_SESSION_DAYS дней) или токен кабинета в заголовке (CABINET_SESSION_HOURS часов).
+SESSION_KINDS = ("site", "cabinet")
+# Поля учётки в ответе входа и проверки сессии: имя (без него автор показан почтой), общество, тема интерфейса.
+SESSION_USER_COLUMNS = "u.id, u.email, u.role, u.created_at, u.display_name, u.society_id, u.theme"
+
+
+def create_user_session(user_id: int, kind: str = "site") -> str:
+    if kind not in SESSION_KINDS:
+        raise ValueError(f"Неизвестный вид сессии: {kind!r}")
+    lifetime = (f"{cabinet_config.CABINET_SESSION_HOURS} hours" if kind == "cabinet"
+                else f"{config.AUTH_SESSION_DAYS} days")
     token = auth.create_session_token()
     with get_connection() as conn:
         conn.execute(
             """
-            INSERT INTO user_sessions (user_id, session_token, expires_at)
-            VALUES (%s, %s, now() + %s::interval)
+            INSERT INTO user_sessions (user_id, session_token, expires_at, kind)
+            VALUES (%s, %s, now() + %s::interval, %s)
             """,
-            (user_id, token, f"{config.AUTH_SESSION_DAYS} days"),
+            (user_id, token, lifetime, kind),
         )
         conn.commit()
     return token
 
 
-def get_user_by_session(session_token: str) -> dict | None:
+def get_user_by_session(session_token: str, kind: str = "site") -> dict | None:
+    """Учётка по сессии своего вида: кука сайта не пускает токеном кабинета, заголовок кабинета: кукой сайта."""
     with get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
-            """
-            SELECT u.id, u.email, u.role, u.created_at
+            f"""
+            SELECT {SESSION_USER_COLUMNS}
             FROM user_sessions s
             JOIN users u ON u.id = s.user_id
             WHERE s.session_token = %s
+              AND s.kind = %s
               AND s.expires_at > now()
             """,
-            (session_token,),
+            (session_token, kind),
         )
         user = cur.fetchone()
         if user is not None:

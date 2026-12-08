@@ -36,7 +36,8 @@ from oiltech_digest import (contract, feedback_agent, feedback_changes, feedback
                             signal_summary)
 from oiltech_digest import material_readiness, material_signals, summary_text
 from oiltech_digest import exchange_api, exchange_reactions, feedback_journal_api
-from oiltech_digest import request_guard
+from oiltech_digest import request_guard, session_info
+from oiltech_digest import cabinet_api
 from oiltech_digest.api_access import external_worker_refusal, optional_user, require_admin, require_user
 from oiltech_digest.processing.pipeline import (
     make_client,
@@ -78,6 +79,8 @@ app.add_middleware(request_guard.RequestGuard)
 app.include_router(feedback_journal_api.router)
 # Точка обмена с потребителем выпуска и вкладка «Журнал обмена» (#198): маршруты в своём модуле.
 app.include_router(exchange_api.router)
+# Кабинет: вход из Telegram по подписи и связка с учёткой, профиль и общества (cabinet_api.py).
+app.include_router(cabinet_api.router)
 if (FRONTEND_DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST_DIR / "assets"), name="frontend-assets")
 
@@ -391,11 +394,8 @@ class UserUpdate(BaseModel):
 
 
 def _session_payload(user: dict[str, Any]) -> dict[str, Any]:
-    """Ответ входа и проверки сессии. feedback_tab: открыта ли учётке вкладка «Обратная связь» (настройка контура ОС);
-    по нему интерфейс прячет пункт меню у участника, которому вкладка закрыта. hypothesis_enabled: включён ли раздел
-    «Гипотеза для Компании» (config.ISSUE_HYPOTHESIS_ENABLED); выключенный интерфейс не показывает нигде."""
-    return {"ok": True, "user": {**_clean(user), "feedback_tab": feedback_journal_api.tab_open_to(user),
-                                 "hypothesis_enabled": bool(config.ISSUE_HYPOTHESIS_ENABLED)}}
+    """Ответ входа и проверки сессии: один у сайта и кабинета (session_info.payload)."""
+    return session_info.payload(user)
 
 
 @app.get("/", response_model=None)

@@ -11,7 +11,7 @@ import logging
 import re
 from typing import Any
 
-from fastapi import Cookie, Depends, HTTPException
+from fastapi import Cookie, Depends, Header, HTTPException
 
 from oiltech_digest import auth_limits, config
 from oiltech_digest.db import repository
@@ -85,24 +85,45 @@ def external_worker_refusal(authorization: str | None) -> tuple[int, str] | None
     return None
 
 
+def bearer_token(authorization: str | None) -> str | None:
+    """Токен из заголовка «Authorization: Bearer …» или None (нет заголовка, другая схема, пустой токен)."""
+    scheme, _, token = (authorization or "").partition(" ")
+    token = token.strip()
+    return token if scheme.lower() == "bearer" and token else None
+
+
+def _session_user(session_token: str | None, authorization: str | None) -> dict[str, Any] | None:
+    """Кто вошёл: токен кабинета в заголовке (мини-приложение Telegram, в его рамке кука сайта не доходит) или кука
+    сайта. Заголовок есть: смотрим только его, и он принимает только сессию кабинета; кука только сессию сайта."""
+    cabinet = bearer_token(authorization)
+    if cabinet is not None:
+        user = repository.get_user_by_session(cabinet, kind="cabinet")
+        return None if user is None else {**user, "session_kind": "cabinet"}
+    if not session_token:
+        return None
+    user = repository.get_user_by_session(session_token, kind="site")
+    return None if user is None else {**user, "session_kind": "site"}
+
+
 def optional_user(
     session_token: str | None = Cookie(default=None, alias=config.AUTH_COOKIE_NAME),
+    authorization: str | None = Header(default=None),
 ) -> dict[str, Any] | None:
     """Кто вошёл, если вошёл: для ответов, где без входа видно меньше (readiness). Ошибка базы: гость, ответы с
     require_user решают доступ сами."""
-    if not session_token:
-        return None
     try:
-        return repository.get_user_by_session(session_token)
+        return _session_user(session_token, authorization)
     except Exception:  # noqa: BLE001 - необязательный вход не валит ответ, который нужен и без базы
         logger.warning("optional_user: сессию не проверить", exc_info=True)
         return None
 
 
-def require_user(session_token: str | None = Cookie(default=None, alias=config.AUTH_COOKIE_NAME)) -> dict[str, Any]:
-    if not session_token:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    user = repository.get_user_by_session(session_token)
+def require_user(
+    session_token: str | None = Cookie(default=None, alias=config.AUTH_COOKIE_NAME),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Вход на каждой точке: кука сайта или токен кабинета в заголовке, наравне."""
+    user = _session_user(session_token, authorization)
     if user is None:
         raise HTTPException(status_code=401, detail="Not authenticated")
     return user

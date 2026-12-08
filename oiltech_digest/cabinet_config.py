@@ -1,0 +1,48 @@
+"""Настройки кабинета (платформа в телефонной раскладке и мини-приложение Telegram): вход по подписи Telegram, сессия
+кабинета, ссылки скачивания, события интереса. Отдельно от config.py, чтобы тот не рос; .env читает он."""
+
+from __future__ import annotations
+
+import os
+
+from oiltech_digest import config as _config  # noqa: F401  (загружает .env до чтения переменных ниже)
+
+
+def _int(name: str, default: int, minimum: int = 0) -> int:
+    try:
+        return max(minimum, int(os.environ.get(name, str(default)).strip() or default))
+    except ValueError:
+        return default
+
+
+# Номер бота кабинета (число до двоеточия в его токене). Ядро проверяет подпись данных запуска мини-приложения
+# открытым ключом Telegram по строке «<номер бота>:WebAppData», токен бота живёт только на внешнем узле. 0: вход из
+# Telegram не настроен, точка входа отвечает 503.
+TELEGRAM_BOT_ID = _int("TELEGRAM_BOT_ID", 0)
+# Имя бота без @: ссылка в кабинет https://t.me/<имя>?startapp=… (главное мини-приложение бота).
+TELEGRAM_BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
+# Открытый ключ Telegram для проверки подписи (Ed25519, hex). По умолчанию боевой ключ из документации Mini Apps; в
+# тестовой среде Telegram и в тестах свой.
+TELEGRAM_INIT_DATA_PUBLIC_KEY = os.environ.get(
+    "TELEGRAM_INIT_DATA_PUBLIC_KEY", "e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d",
+).strip().lower()
+# Подпись старше этого (секунды) не принимается.
+TELEGRAM_INIT_DATA_MAX_AGE = _int("TELEGRAM_INIT_DATA_MAX_AGE", 3600, 60)
+# Неудачных входов по подписи с одного адреса за час; сверх 429.
+TELEGRAM_LOGIN_FAILURES_PER_IP_HOUR = _int("TELEGRAM_LOGIN_FAILURES_PER_IP_HOUR", 20, 1)
+# Входов по подписи одного номера Telegram за час (удачных и нет): мини-приложение входит при каждом открытии.
+TELEGRAM_LOGINS_PER_USER_HOUR = _int("TELEGRAM_LOGINS_PER_USER_HOUR", 60, 1)
+# Срок токена кабинета, часы.
+CABINET_SESSION_HOURS = _int("CABINET_SESSION_HOURS", 12, 1)
+# Одноразовая ссылка скачивания: срок (секунды) и сколько ссылок одной учётке за час.
+DOWNLOAD_LINK_SECONDS = _int("DOWNLOAD_LINK_SECONDS", 300, 30)
+DOWNLOAD_LINKS_PER_HOUR = _int("DOWNLOAD_LINKS_PER_HOUR", 30, 1)
+# События интереса: пачка не больше стольких событий, учётке не больше стольких в минуту; хранятся столько дней.
+INTEREST_BATCH_MAX = _int("INTEREST_BATCH_MAX", 50, 1)
+INTEREST_EVENTS_PER_MINUTE = _int("INTEREST_EVENTS_PER_MINUTE", 120, 1)
+INTEREST_RETENTION_DAYS = _int("INTEREST_RETENTION_DAYS", 365, 30)
+# День запуска кабинета (ГГГГ-ММ-ДД) для «до и после запуска» в разделе «Интерес»; пусто: день первого события из
+# кабинета или бота.
+CABINET_LAUNCH_DATE = os.environ.get("CABINET_LAUNCH_DATE", "").strip()
+# Попытки входа по подписи хранятся столько дней.
+TELEGRAM_LOGIN_ATTEMPTS_RETENTION_DAYS = _int("TELEGRAM_LOGIN_ATTEMPTS_RETENTION_DAYS", 30, 1)

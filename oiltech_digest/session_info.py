@@ -1,0 +1,22 @@
+"""Ответ входа и проверки сессии: учётка и то, что интерфейсу нужно знать сразу. Один для сайта и кабинета."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi.encoders import jsonable_encoder
+
+from oiltech_digest import cabinet_config, config, feedback_journal_api
+
+
+def payload(user: dict[str, Any]) -> dict[str, Any]:
+    """feedback_tab: открыта ли учётке вкладка «Обратная связь» (настройка контура ОС), по нему интерфейс прячет пункт
+    меню у участника, которому вкладка закрыта. hypothesis_enabled: включён ли раздел «Гипотеза для Компании». display_name,
+    society_id, theme: имя (без него автор показан почтой), общество, тема интерфейса. bot_username: бот кабинета для
+    ссылок в Telegram (пусто: бот не настроен). session_kind: кука сайта или токен кабинета."""
+    return {"ok": True, "user": {
+        **jsonable_encoder(user),
+        "feedback_tab": feedback_journal_api.tab_open_to(user),
+        "hypothesis_enabled": bool(config.ISSUE_HYPOTHESIS_ENABLED),
+        "bot_username": cabinet_config.TELEGRAM_BOT_USERNAME or None,
+    }}
