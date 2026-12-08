@@ -1458,6 +1458,8 @@ def _radar_screen_filters(
     # Месяц витрины, тот же, что у выпуска: «ГГГГ-ММ» или «all» (все месяцы: поиск по номеру и словам). Без параметра
     # текущий месяц по Москве: что видно в месяце витрины, то и может попасть в выпуск этого месяца.
     month: str | None = Query(None, pattern=SHOWCASE_MONTH_PATTERN),
+    # «Не оценено мной»: карточки без записи блока ОС того, кто смотрит (номер учётки подставляет точка).
+    unrated: bool = False,
 ) -> dict[str, Any]:
     if hidden and showcase != "technology":
         raise HTTPException(status_code=422, detail="«Отсеянные и скрытые» есть только у технологического радара")
@@ -1490,7 +1492,15 @@ def _radar_screen_filters(
         "tile": tile,
         "feedback": feedback,
         "month": showcase_month(month),
+        "unrated": unrated,
     }
+
+
+def _with_viewer(filters: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
+    """«Не оценено мной» считается по учётке того, кто смотрит."""
+    found = dict(filters)
+    found["unrated_by"] = int(user["id"]) if found.pop("unrated", False) else None
+    return found
 
 
 @app.get("/api/signals")
@@ -1503,7 +1513,7 @@ def list_signals(
     user: dict[str, Any] = Depends(require_user),
 ) -> list[dict[str, Any]]:
     _guard_hidden_radar(filters, user)
-    cards = repository.list_signals(**filters, sort=sort, limit=limit, offset=offset)
+    cards = repository.list_signals(**_with_viewer(filters, user), sort=sort, limit=limit, offset=offset)
     # Значок «ждёт решения» (ОС v2): ждущая правка участника по карточке, только администратору (решает её только он);
     # включает и выключает его настройка контура ОС. Без ждущих правок на странице настройку не читаем.
     badge = False
@@ -1567,7 +1577,8 @@ def signal_radar_summary(
     это рядом с полем «Компания»."""
     _guard_hidden_radar(filters, user)
     # Число отсеянных и скрытых: служебное, как и сами карточки; участнику его не считают и не отдают.
-    summary = repository.signal_radar_summary(**filters, with_rejected=user.get("role") == "admin")
+    summary = repository.signal_radar_summary(**_with_viewer(filters, user), with_rejected=user.get("role") == "admin",
+                                              unrated_for=int(user["id"]))
     if company_filter is not None:
         summary["company_group"] = company_filter["group"]
     return _clean(summary)

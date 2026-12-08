@@ -1796,6 +1796,14 @@ SIGNAL_HAS_FEEDBACK_SQL = (
 )
 # Фильтр «Наличие ОС»: значение параметра и условие выборки, как у плашек (RADAR_TILE_SQL).
 SIGNAL_FEEDBACK_SQL = {"with": SIGNAL_HAS_FEEDBACK_SQL, "without": f"NOT {SIGNAL_HAS_FEEDBACK_SQL}"}
+# Карточку оценила эта учётка: есть её запись блока ОС, тем же правилом, что SIGNAL_HAS_FEEDBACK_SQL (менять вместе).
+# Номер учётки идёт параметром дважды. Фильтр «Не оценено мной» берёт NOT от него.
+SIGNAL_RATED_BY_SQL = (
+    "(EXISTS (SELECT 1 FROM signal_feedback_events sfe WHERE sfe.signal_id = s.id AND sfe.user_id = %s"
+    f" AND {_FEEDBACK_IS_BLOCK_SQL})"
+    " OR EXISTS (SELECT 1 FROM signal_evidence se JOIN signal_feedback_events sfe ON sfe.source_url = se.source_url"
+    f" WHERE se.signal_id = s.id AND sfe.user_id = %s AND {_FEEDBACK_IS_BLOCK_SQL} AND {_FEEDBACK_SAME_ORIGIN_SQL}))"
+)
 # «Поступил» на экране: дата первой находки по Москве (сутки радара: московские).
 _RADAR_ARRIVAL_DATE_SQL = "(s.first_seen_at AT TIME ZONE 'Europe/Moscow')::date"
 RADAR_SORTS = {
@@ -1864,7 +1872,8 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
                    technology_maturity: str | None = None, country: str | None = None,
                    company_names: Sequence[str] | None = None, section=None,
                    tile: str | None = None, feedback: str | None = None,
-                   collected_via: Sequence[str] | None = None, month: str | None = None) -> tuple[list[str], list]:
+                   collected_via: Sequence[str] | None = None, month: str | None = None,
+                   unrated_by: int | None = None) -> tuple[list[str], list]:
     """Условия выборки экрана радара. Поиск, по тому, что человек видит в карточке: заголовок
     и суть (с правками людей), тезис, тема, переносимость, заголовки и издатели ссылок, в том
     числе ссылок склеенного дубля; «#123»: номер карточки из поля «ID дубля». Атрибуты карточки
@@ -1875,12 +1884,16 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
     списком (решение владельца 23.10): то же условие, что у её числа в signal_radar_summary. feedback: наличие
     ОС, with значит у карточки есть запись блока ОС, without значит нет. collected_via: способ сбора карточки
     (db/collection_methods.py), любой из кодов списка. month: месяц витрины «ГГГГ-ММ» по правилу выпуска
-    (signal_issue_month_sql), None: все месяцы."""
+    (signal_issue_month_sql), None: все месяцы. unrated_by: «Не оценено мной», карточки без записи блока ОС этой
+    учётки."""
     clauses = [_showcase_visible_sql(showcase, hidden=hidden, section=section)]
     params: list = []
     if month:
         clauses.append(f"{signal_issue_month_sql('s')} = %s")
         params.append(month)
+    if unrated_by is not None:
+        clauses.append(f"NOT {SIGNAL_RATED_BY_SQL}")
+        params.extend([int(unrated_by), int(unrated_by)])
     if feedback:
         feedback_sql = SIGNAL_FEEDBACK_SQL.get(feedback)
         if feedback_sql is None:
@@ -1955,7 +1968,7 @@ def list_signals(*, maturity: str | None = None, theme: str | None = None, limit
                  technology_maturity: str | None = None, country: str | None = None,
                  company_names: Sequence[str] | None = None, section=None, tile: str | None = None,
                  feedback: str | None = None, collected_via: Sequence[str] | None = None,
-                 month: str | None = None) -> list[dict]:
+                 month: str | None = None, unrated_by: int | None = None) -> list[dict]:
     """Карточки радара для экрана: выборка и страница: в базе, а не по загруженным на экран
     (замечание заказчика 19.09: поиск находил только среди первых 150 по баллу).
     hidden=True, скрытые правилами качества (для админа), с причиной в hidden_reason; section:
@@ -1967,7 +1980,7 @@ def list_signals(*, maturity: str | None = None, theme: str | None = None, limit
         maturity=maturity, theme=theme, q=q, since=since, until=until, min_score=min_score, max_score=max_score,
         hidden=hidden, showcase=showcase, event_type=event_type, region=region, technology_class=technology_class,
         technology_maturity=technology_maturity, country=country, company_names=company_names, section=section,
-        tile=tile, feedback=feedback, collected_via=collected_via, month=month,
+        tile=tile, feedback=feedback, collected_via=collected_via, month=month, unrated_by=unrated_by,
     )
     order_by = RADAR_SORTS.get(sort)
     if order_by is None:
@@ -2079,12 +2092,13 @@ def rejected_sections_count(cur, month_sql: str, month_params: list) -> int:
     return int(cur.fetchone()["rejected"])
 
 
-def signal_radar_summary(*, with_rejected: bool = True, **filters) -> dict:
+def signal_radar_summary(*, with_rejected: bool = True, unrated_for: int | None = None, **filters) -> dict:
     """Числа над списком витрины за выбранный месяц (month, None: все месяцы), той же видимостью карточки, что и
     список. Плашки и «Отклонённые» считают весь месяц (поиск и фильтры их не меняют); «в дайджесте»: по общей отметке,
     как кнопка на карточке. matching: сколько в текущей выборке (фильтры как у list_signals). themes: группы тем
     текущей выборки без фильтра темы (список «Тема» не сжимается до выбранной) с числом карточек и средним баллом,
-    «Без темы» последней. months: месяцы для выбора с окном отметок (feed_window.showcase_months)."""
+    «Без темы» последней. months: месяцы для выбора с окном отметок (feed_window.showcase_months). unrated: сколько
+    в той же выборке карточек без записи блока ОС учётки unrated_for («Не оценено мной: N»)."""
     clauses, filter_params = _radar_filters(**filters)
     month = filters.get("month")
     showcase = filters.get("showcase") or "technology"
@@ -2155,7 +2169,20 @@ def signal_radar_summary(*, with_rejected: bool = True, **filters) -> dict:
             key=lambda item: (item["theme"] == NO_THEME, item["theme"]),
         )
         months = feed_window.current().showcase_months(_showcase_card_months(cur, showcase, visible))
-    return {**tiles, "matching": matching, "themes": themes, "month": month, "months": months}
+        unrated = None
+        if unrated_for is not None:
+            unrated_clauses, unrated_params = _radar_filters(**{**filters, "unrated_by": unrated_for})
+            cur.execute(
+                f"""
+                SELECT COUNT(*) AS unrated
+                FROM signals s
+                {_signal_corrections_lateral("s")}
+                WHERE {' AND '.join(unrated_clauses)}
+                """,
+                unrated_params,
+            )
+            unrated = int(cur.fetchone()["unrated"])
+    return {**tiles, "matching": matching, "themes": themes, "month": month, "months": months, "unrated": unrated}
 
 
 def list_radar_evidence(signal_ids: Sequence[int], *, limit: int) -> dict[int, list[dict]]:
