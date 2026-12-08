@@ -963,9 +963,9 @@ describe("App smoke", () => {
     return { all: items(sidebar), settings: items(group("Настройки")), references: items(group("Справочники")) };
   }
 
-  it("«Группы компаний» в «Справочниках»; «Описания Компании» нет, пока раздел гипотезы выключен", async () => {
+  it("«Группы компаний» и «Общества» в «Справочниках»; «Описания Компании» нет, пока раздел гипотезы выключен", async () => {
     const menu = await adminSidebar();
-    expect(menu.references).toEqual(["Группы компаний"]);
+    expect(menu.references).toEqual(["Группы компаний", "Общества"]);
     expect(menu.settings).not.toContain("Группы компаний");
     expect(menu.all).not.toContain("Дочерние общества");
     expect(menu.all).not.toContain("Описание Компании");

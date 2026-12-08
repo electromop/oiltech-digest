@@ -1,0 +1,167 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createDownload, getIssues, getMyMaterials, getProfile, submitMaterial, unlinkTelegram, updateProfile,
+} from "../api/cabinet";
+import type { CabinetMaterial, Profile } from "../api/cabinet";
+import { installTelegram, uninstallTelegram } from "../telegram/fakeTelegram";
+import { IssuesTab } from "./IssuesTab";
+import { MaterialsTab } from "./MaterialsTab";
+import { MineTab } from "./MineTab";
+
+// Экраны кабинета: материалы с путём и формой, выпуски со скачиванием, «Моё» с настройками; у каждого экрана состояния
+// «пусто», «загрузка» и «нет связи» с действием.
+
+vi.mock("../api/cabinet", () => ({
+  getMyMaterials: vi.fn(), submitMaterial: vi.fn(), getIssues: vi.fn(), createDownload: vi.fn(),
+  getProfile: vi.fn(), updateProfile: vi.fn(), unlinkTelegram: vi.fn(),
+}));
+
+const VERDICTS = [{ value: "approved", label: "Полезный сигнал" }, { value: "reject", label: "Низкая ценность / шум" }];
+const MATERIAL: CabinetMaterial = {
+  id: 5, kind: "link", kind_label: "Ссылка + описание", title: "Контракт на ГРП", description: "Описание", url: null,
+  companies: [], verdict: "approved", verdict_label: "Полезный сигнал", verdict_comment: null, has_file: false,
+  file_name: null, author: "Анна", signal_id: 15, created_at: "2026-12-01T10:00:00Z", origin: "cabinet",
+  path: [
+    { step: "sent", state: "done", label: "Прислан" },
+    { step: "otbor", state: "done", label: "«Отбор» взял: бизнес-лента" },
+    { step: "signal", state: "done", label: "Сигнал №15", signal_id: 15 },
+    { step: "issue", state: "waiting", label: "В выпуск пока не отмечен" },
+  ],
+};
+const PROFILE: Profile = {
+  id: 7, email: "member@example.test", role: "user", display_name: null, society_id: null, society: null, theme: "system",
+  telegram_linked: true, telegram_username: "anna", telegram_linked_at: null,
+};
+const noop = () => undefined;
+
+describe("«Материалы»", () => {
+  beforeEach(() => {
+    vi.mocked(getMyMaterials).mockReset();
+    vi.mocked(submitMaterial).mockReset();
+  });
+
+  it("свой материал с путём, номер сигнала открывает карточку", async () => {
+    vi.mocked(getMyMaterials).mockResolvedValue({ ok: true, materials: [MATERIAL], total: 1, verdicts: VERDICTS });
+    const open = vi.fn();
+    render(<MaterialsTab isAdmin={false} onUnauthorized={noop} showToast={noop} onOpenCard={open} />);
+    const path = await screen.findByRole("list", { name: "Путь материала" });
+    expect(within(path).getAllByRole("listitem").map((item) => item.textContent)).toEqual(
+      ["✓Прислан", "✓«Отбор» взял: бизнес-лента", "✓Сигнал №15", "…В выпуск пока не отмечен"]);
+    fireEvent.click(within(path).getByRole("button", { name: "Сигнал №15" }));
+    expect(open).toHaveBeenCalledWith(15);
+    expect(screen.queryByRole("button", { name: "Все" })).toBeNull();
+  });
+
+  it("администратор переключается на все материалы", async () => {
+    vi.mocked(getMyMaterials).mockResolvedValue({ ok: true, materials: [MATERIAL], total: 1, verdicts: VERDICTS });
+    render(<MaterialsTab isAdmin onUnauthorized={noop} showToast={noop} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Все" }));
+    await waitFor(() => expect(vi.mocked(getMyMaterials)).toHaveBeenLastCalledWith("all"));
+  });
+
+  it("форма отправляет материал той же шкалой с ключом формы и возвращает к списку", async () => {
+    vi.mocked(getMyMaterials).mockResolvedValue({ ok: true, materials: [], total: 0, verdicts: VERDICTS });
+    vi.mocked(submitMaterial).mockResolvedValue({ ok: true, created: true, material: { id: 9, title: "x" } });
+    const toast = vi.fn();
+    render(<MaterialsTab isAdmin={false} onUnauthorized={noop} showToast={toast} />);
+    expect(await screen.findByText(/Материалов пока нет/)).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Прислать материал" })[0]);
+    fireEvent.change(screen.getByLabelText("Ссылка"), { target: { value: "https://news.example.org/a" } });
+    fireEvent.change(screen.getByLabelText("Заголовок одной строкой"), { target: { value: "Подрядчик по ГРП" } });
+    fireEvent.change(screen.getByLabelText(/Описание/), { target: { value: "Итог тендера объявлен на совещании." } });
+    fireEvent.change(screen.getByLabelText(/Компании/), { target: { value: "Татнефть, ТаграС" } });
+    fireEvent.change(screen.getByLabelText("Ваша оценка"), { target: { value: "approved" } });
+    fireEvent.click(screen.getByRole("button", { name: "Отправить материал" }));
+    await waitFor(() => expect(submitMaterial).toHaveBeenCalled());
+    const [material, key] = vi.mocked(submitMaterial).mock.calls[0];
+    expect(material).toMatchObject({ kind: "link", url: "https://news.example.org/a", verdict: "approved",
+      companies: ["Татнефть", "ТаграС"] });
+    expect(key).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Материал отправлен/));
+    expect(await screen.findByRole("heading", { name: "Мои материалы" })).toBeInTheDocument();
+  });
+
+  it("нет связи: сообщение и «Повторить»", async () => {
+    vi.mocked(getMyMaterials).mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValue({ ok: true, materials: [MATERIAL], total: 1, verdicts: VERDICTS });
+    render(<MaterialsTab isAdmin={false} onUnauthorized={noop} showToast={noop} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Повторить" }));
+    expect(await screen.findByText("Контракт на ГРП")).toBeInTheDocument();
+  });
+});
+
+describe("«Выпуски»", () => {
+  beforeEach(() => {
+    vi.mocked(getIssues).mockReset();
+    vi.mocked(createDownload).mockReset();
+  });
+  afterEach(uninstallTelegram);
+
+  it("в браузере выпуск скачивается переходом по одноразовой ссылке", async () => {
+    vi.mocked(getIssues).mockResolvedValue({ ok: true, issues: [{ month: "2026-10", label: "Октябрь 2026", materials: 21 }] });
+    vi.mocked(createDownload).mockResolvedValue({ ok: true, url: "/api/downloads/tok", file_name: "a.pdf", expires_in: 300 });
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign, origin: window.location.origin });
+    render(<IssuesTab onUnauthorized={noop} showToast={noop} />);
+    expect(await screen.findByText("21 материал")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Скачать PDF выпуска: Октябрь 2026" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(`${window.location.origin}/api/downloads/tok`));
+    expect(createDownload).toHaveBeenCalledWith("issue_pdf", "2026-10");
+    vi.unstubAllGlobals();
+  });
+
+  it("пусто: выпусков закрытых месяцев нет", async () => {
+    vi.mocked(getIssues).mockResolvedValue({ ok: true, issues: [] });
+    render(<IssuesTab onUnauthorized={noop} showToast={noop} />);
+    expect(await screen.findByText(/Выпусков закрытых месяцев пока нет/)).toBeInTheDocument();
+  });
+
+  it("загрузка: заготовки строк, затем «Связь медленная» с «Повторить»", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(getIssues).mockReturnValue(new Promise(() => undefined));
+    render(<IssuesTab onUnauthorized={noop} showToast={noop} />);
+    expect(screen.getByText("Загружаем выпуски").closest("[role=status]")).not.toBeNull();
+    vi.advanceTimersByTime(10_001);
+    expect(await screen.findByText("Связь медленная, данные ещё идут.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Повторить" })).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+});
+
+describe("«Моё»", () => {
+  beforeEach(() => {
+    vi.mocked(getProfile).mockReset();
+    vi.mocked(updateProfile).mockReset();
+    vi.mocked(unlinkTelegram).mockReset();
+    vi.mocked(getProfile).mockResolvedValue({ ok: true, profile: PROFILE, societies: [{ id: 3, name: "Общество Юг" }] });
+  });
+  afterEach(uninstallTelegram);
+
+  it("имя, общество и тема сохраняются; тема ставится сразу", async () => {
+    vi.mocked(updateProfile).mockImplementation(async (patch) => ({ ok: true, profile: { ...PROFILE, ...patch } as Profile }));
+    const onProfile = vi.fn();
+    render(<MineTab onUnauthorized={noop} onLogout={noop} onProfile={onProfile} showToast={noop} />);
+    fireEvent.change(await screen.findByLabelText(/^Имя/), { target: { value: "Анна" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить имя" }));
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledWith({ display_name: "Анна" }));
+    fireEvent.change(screen.getByLabelText("Общество"), { target: { value: "3" } });
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledWith({ society_id: 3 }));
+    fireEvent.click(screen.getByLabelText("Тёмная"));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    await waitFor(() => expect(updateProfile).toHaveBeenCalledWith({ theme: "dark" }));
+    expect(onProfile).toHaveBeenCalled();
+  });
+
+  it("отвязка Telegram спрашивает подтверждение родным окном Telegram", async () => {
+    const telegram = installTelegram();
+    vi.mocked(unlinkTelegram).mockResolvedValue({ ok: true, unlinked: true });
+    const onLogout = vi.fn();
+    render(<MineTab onUnauthorized={noop} onLogout={onLogout} onProfile={noop} showToast={noop} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Отвязать Telegram" }));
+    await waitFor(() => expect(unlinkTelegram).toHaveBeenCalled());
+    expect(telegram.app.showConfirm).toHaveBeenCalled();
+    expect(onLogout).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Выйти" })).toBeNull();
+  });
+});

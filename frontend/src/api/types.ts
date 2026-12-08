@@ -12,7 +12,22 @@ export type User = {
   admitted_at?: string | null;
   // Учётку завели сами на экране входа (регистрация с 16.11), а не администратор.
   self_registered?: boolean;
+  // Необязательное имя: где платформа показывает автора, там имя, без имени почта.
+  display_name?: string | null;
+  society_id?: number | null;
+  // Список «Пользователи»: общество и связка с Telegram.
+  society?: string | null;
+  telegram_linked?: boolean;
+  telegram_linked_at?: string | null;
+  // Тема интерфейса: как в системе, светлая, тёмная.
+  theme?: ThemePreference;
+  // Кука сайта или токен кабинета.
+  session_kind?: "site" | "cabinet";
+  // Бот кабинета для ссылок в Telegram; пусто: бот не настроен.
+  bot_username?: string | null;
 };
+
+export type ThemePreference = "system" | "light" | "dark";
 
 export type Source = {
   id: number;

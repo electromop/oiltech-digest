@@ -10,6 +10,7 @@ import { disputedWhy, digestClosedText, formatArrival, scoreStep, scoreTitle, sc
 import { SignalConsumerReactions } from "./SignalConsumerReactions";
 import { SignalReturnForm } from "./SignalReturnForm";
 import { usePresence } from "./usePresence";
+import { useBackButton, useMainButton, useNativeButtons, useSecondaryButton } from "../../telegram/buttons";
 
 // Карточка сигнала: одна у витрин сайта и кабинета. Строка: заголовок ведёт на главную публикацию, под ним кто, где и
 // когда; справа номер, балл числом и ступенью и «в дайджест». На компьютере раскрывается в строке, на узком экране
@@ -179,6 +180,9 @@ export function SignalCard(props: SignalCardProps) {
         <CardScreen
           signal={signal}
           leaving={screen.leaving}
+          saving={saving}
+          onSubmitSheet={props.feedback.onSubmit}
+          onDigest={props.onDigest}
           sheetOpen={props.feedback.open}
           onCloseSheet={props.feedback.onToggle}
           onCompany={(name) => {
@@ -209,10 +213,25 @@ const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), selec
 
 // Экран карточки на узком экране: переход вглубь; «Назад» (и Esc) возвращает к строке и фокусу на ней. Фокус не уходит
 // из окна, страница под ним не прокручивается; форма оценки листом снизу: фокус в неё, Esc закрывает только её.
-function CardScreen({ signal, leaving, sheetOpen, onCloseSheet, onBack, onCompany, bottom, children }: {
-  signal: Signal; leaving: boolean; sheetOpen: boolean; onCloseSheet: () => void; onBack: () => void;
+function CardScreen({ signal, leaving, saving, onSubmitSheet, onDigest, sheetOpen, onCloseSheet, onBack, onCompany,
+  bottom, children }: {
+  signal: Signal; leaving: boolean; saving: boolean; onSubmitSheet: () => void; onDigest: (selected: boolean) => void;
+  sheetOpen: boolean; onCloseSheet: () => void; onBack: () => void;
   onCompany: (name: string) => void; bottom: ReactNode; children: ReactNode;
 }) {
+  // В Telegram «Назад» в шапке Telegram, «Оценить» и «Сохранить оценку» главной кнопкой, «В дайджест» второй; свои
+  // кнопки экрана тогда не рисуются. Лист оценки открыт: «Назад» закрывает его.
+  const native = useNativeButtons();
+  const digestOffered = signal.otbor_decision !== "reject" && !(signal.otbor_failure && !signal.otbor_decision)
+    && !signal.digest_locked;
+  const selected = Boolean(signal.selected_for_digest);
+  useBackButton(native ? (sheetOpen ? onCloseSheet : onBack) : null);
+  useMainButton(native ? (sheetOpen
+    ? { text: "Сохранить оценку", onClick: onSubmitSheet, progress: saving }
+    : { text: "Оценить", onClick: onCloseSheet }) : null);
+  useSecondaryButton(native && digestOffered && !sheetOpen
+    ? { text: selected ? "✓ В дайджесте" : "В дайджест", onClick: () => onDigest(!selected), enabled: !saving }
+    : null);
   const rootRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const sheetWasOpen = useRef(false);
@@ -268,9 +287,11 @@ function CardScreen({ signal, leaving, sheetOpen, onCloseSheet, onBack, onCompan
       onKeyDown={keepFocus}
     >
       <div className="signalCardScreenBar">
-        <button ref={backRef} type="button" className="signalCardScreenBack" onClick={onBack}>
-          <span aria-hidden="true">‹</span> Назад
-        </button>
+        {native ? null : (
+          <button ref={backRef} type="button" className="signalCardScreenBack" onClick={onBack}>
+            <span aria-hidden="true">‹</span> Назад
+          </button>
+        )}
         <span className="signalCardScreenTitle">Карточка</span>
       </div>
       <div className="signalCardScreenBody">
@@ -282,7 +303,7 @@ function CardScreen({ signal, leaving, sheetOpen, onCloseSheet, onBack, onCompan
         </div>
         {children}
       </div>
-      <div className="signalCardScreenBottom">{bottom}</div>
+      {native ? null : <div className="signalCardScreenBottom">{bottom}</div>}
     </div>,
     document.body,
   );

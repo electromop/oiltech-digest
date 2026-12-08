@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getMonthlyAnalytics, getMonthlyStats } from "../../api/stats";
 import type { MonthlyAnalytics, MonthlyStats } from "../../api/types";
 import { AnalyticsOverview } from "./AnalyticsOverview";
+import { InterestPanel } from "./InterestPanel";
 import { monthLabel, trimLeadingEmpty } from "./analytics";
 import styles from "./Statistics.module.css";
 
@@ -316,6 +317,10 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
               </div>
             )}
           </section>
+
+          <InterestPanel onError={(error) => {
+            if ((error as { status?: number } | null)?.status === 401) onUnauthorized();
+          }} />
         </>
       )}
     </section>

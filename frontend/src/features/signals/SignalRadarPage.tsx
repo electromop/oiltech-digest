@@ -4,6 +4,7 @@ import { getSignalDictionaries, getSignalSearchHealth } from "../../api/signals"
 import type {
   SignalDictionaries, SignalFilters, SignalMonth, SignalSearchHealth, SignalShowcase, SignalSort, SignalTile,
 } from "../../api/signals";
+import type { Signal } from "../../api/types";
 import { SkeletonList } from "../shared/Skeleton";
 import { SignalCard } from "./SignalCard";
 import { CARD_EVIDENCE_LIMIT } from "./SignalCardDetail";
@@ -15,6 +16,8 @@ import { ShowcaseToolbar } from "./ShowcaseToolbar";
 import { useNarrowScreen } from "./useNarrowScreen";
 import { useShowcaseData } from "./useShowcaseData";
 import { useSignalCardActions } from "./useSignalCardActions";
+import { queueInterest } from "../../cabinet/interestQueue";
+import { haptic, inTelegram, shareCard } from "../../telegram/webApp";
 
 export { feedbackToast } from "./useSignalCardActions";
 
@@ -33,6 +36,13 @@ type Props = {
   showcase?: SignalShowcase;
   // Раздел «Гипотеза для Компании» включён (сессия): выключенный блок гипотезы на карточке не рисуется.
   hypothesisEnabled?: boolean;
+  // Телефонная раскладка кабинета: карточка открывается своим экраном при любой ширине окна.
+  cabinet?: boolean;
+  // Бот кабинета: ссылка «Отправить коллеге» вне Telegram.
+  botUsername?: string | null;
+  // Открыть сразу: карточку по номеру (ссылка в кабинет) или режим «Не оценено мной».
+  openCard?: number | null;
+  startUnrated?: boolean;
 };
 
 const SCREENS: Record<SignalShowcase, { heading: string; catalog: string; searchIn: string; loadError: string; summary: string }> = {
@@ -97,14 +107,19 @@ function searchHealthNotice(health: SignalSearchHealth | null): string {
 }
 
 export function SignalRadarPage({
-  onUnauthorized, showToast, isAdmin = false, showcase = "technology", hypothesisEnabled = false,
+  onUnauthorized, showToast, isAdmin = false, showcase = "technology", hypothesisEnabled = false, cabinet = false,
+  botUsername = null, openCard = null, startUnrated = false,
 }: Props) {
   const business = showcase === "business";
   const screenText = SCREENS[showcase];
-  const narrow = useNarrowScreen();
-  const [search, setSearch] = useState(searchFromUrl);
+  const narrowScreen = useNarrowScreen();
+  const narrow = narrowScreen || cabinet;
+  const initialSearch = openCard ? `#${openCard}` : searchFromUrl();
+  const [search, setSearch] = useState(initialSearch);
   // Ссылка с поиском в адресе открывает «Все месяцы»: карточка найдётся, в каком бы месяце она ни была.
-  const [month, setMonth] = useState(() => (searchFromUrl() ? ALL_MONTHS : ""));
+  const [month, setMonth] = useState(() => (initialSearch ? ALL_MONTHS : ""));
+  // «Не оценено мной»: карточки без моей отметки ОС; после сохранения отметки открывается следующая.
+  const [unrated, setUnrated] = useState(startUnrated);
   const [maturity, setMaturity] = useState("");
   const [theme, setTheme] = useState("");
   const [sort, setSort] = useState<SignalSort>(DEFAULT_SORT);
@@ -137,7 +152,8 @@ export function SignalRadarPage({
     feedback: cardFilters.feedback || undefined,
     collectedVia: cardFilters.collectedVia.length ? cardFilters.collectedVia : undefined,
     tile: !showHidden && tile ? tile : undefined,
-  }), [business, month, search, theme, maturity, isAdmin, showHidden, cardFilters, tile]);
+    unrated: !showHidden && unrated ? true : undefined,
+  }), [business, month, search, theme, maturity, isAdmin, showHidden, cardFilters, tile, unrated]);
 
   function handleError(error: unknown, fallback: string) {
     if (error instanceof ApiError && error.status === 401) {
@@ -150,8 +166,50 @@ export function SignalRadarPage({
   const data = useShowcaseData({
     filters, sort, evidenceLimit: CARD_EVIDENCE_LIMIT, onError: handleError, loadError: screenText.loadError,
   });
-  const actions = useSignalCardActions(data, showToast, handleError);
+  const actions = useSignalCardActions(data, showToast, handleError, { onFeedbackSaved: openNextUnrated });
   const summary = data.summary;
+
+  // Карточки в порядке экрана: группы тем сводки, в каждой загруженные строки.
+  function orderedCards(): Signal[] {
+    return (data.summary?.themes ?? []).flatMap((item) => data.groups[item.theme]?.rows ?? []);
+  }
+
+  // Отметка сохранена в режиме «Не оценено мной»: карточка уходит из выборки, открывается следующая неоценённая.
+  function openNextUnrated(signalId: number) {
+    if (!unrated) return;
+    const cards = orderedCards();
+    const index = cards.findIndex((card) => card.id === signalId);
+    const next = cards.slice(index + 1).find((card) => card.id !== signalId)
+      ?? cards.slice(0, Math.max(0, index)).find((card) => card.id !== signalId);
+    data.dropCard(signalId);
+    if (!next) {
+      setExpanded(new Set());
+      showToast("В выборке всё оценено");
+      return;
+    }
+    queueInterest({ kind: "open_card", signal_id: next.id });
+    setExpanded((current) => {
+      if (narrow) return new Set([next.id]);
+      const updated = new Set(current);
+      updated.delete(signalId);
+      updated.add(next.id);
+      return updated;
+    });
+    if (!narrow) {
+      window.requestAnimationFrame(() => document.querySelector(`.signalCard[data-signal-id="${next.id}"]`)
+        ?.scrollIntoView({ block: "start" }));
+    }
+  }
+
+  // Карточка из ссылки в кабинет: открыть её экран, как только она загрузилась.
+  useEffect(() => {
+    if (!openCard) return;
+    if (orderedCards().some((card) => card.id === openCard)) {
+      setExpanded(new Set([openCard]));
+      queueInterest({ kind: "open_card", signal_id: openCard });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openCard, data.groups]);
 
   useEffect(() => {
     // Справочники не пришли: нет списков атрибутов; поиск по компании работает и без них.
@@ -175,7 +233,7 @@ export function SignalRadarPage({
   }, [allThemes, theme]);
   // Без фильтров группы свёрнуты; поиск, тема, фильтры панели, нажатая плашка и «Отклонённые» раскрывают их сами.
   const forcedOpen = Boolean(search.trim()) || narrowedByCard || Boolean(maturity) || Boolean(tile) || showHidden
-    || shownThemes.length === 1;
+    || unrated || shownThemes.length === 1;
 
   function isOpen(group: string) {
     return !collapsedGroups.has(group) && (expandedGroups.has(group) || forcedOpen || theme === group);
@@ -215,6 +273,17 @@ export function SignalRadarPage({
     setMaturity("");
     setCardFilters(EMPTY_CARD_FILTERS);
     setTile("");
+    setUnrated(false);
+  }
+
+  // «Отправить коллеге»: в Telegram окно выбора чата, в браузере окно «поделиться» Telegram.
+  const canShare = inTelegram() || Boolean(botUsername);
+  function share(signal: Signal) {
+    if (shareCard(signal.id, signal.title_ru || signal.title, botUsername)) {
+      queueInterest({ kind: "share_card", signal_id: signal.id });
+    } else {
+      showToast("Бот кабинета не настроен: отправить в Telegram пока нельзя", "error");
+    }
   }
 
   function resetFilters() {
@@ -229,6 +298,7 @@ export function SignalRadarPage({
   }
 
   function toggleExpanded(signalId: number) {
+    if (!expanded.has(signalId)) queueInterest({ kind: "open_card", signal_id: signalId });
     setExpanded((current) => {
       // На узком экране карточка открывается своим экраном: раскрыта одна за раз.
       if (narrow) return current.has(signalId) ? new Set() : new Set([signalId]);
@@ -255,6 +325,14 @@ export function SignalRadarPage({
 
   function emptyState() {
     const query = search.trim();
+    if (unrated && !showHidden && !query && !narrowedBesidesTile && !tile) {
+      return (
+        <>
+          <span>Всё в этой выборке вы уже оценили.</span>
+          <button type="button" className="ghostButton compactButton" onClick={() => setUnrated(false)}>Показать все</button>
+        </>
+      );
+    }
     if (tile && !showHidden && !narrowedBesidesTile) {
       return (
         <>
@@ -347,6 +425,17 @@ export function SignalRadarPage({
               </button>
             );
           })}
+          {summary.unrated != null ? (
+            <button type="button" className="statCardReact statCardButton signalUnratedTile" aria-pressed={unrated && !showHidden}
+              onClick={() => {
+                haptic.selection();
+                setShowHidden(false);
+                setUnrated((current) => !current);
+              }}>
+              <span className="statValueReact">{summary.unrated}</span>
+              <span className="metaText">Не оценено мной</span>
+            </button>
+          ) : null}
           {isAdmin && summary.rejected != null ? (
             <button type="button" className="statCardReact statCardButton" aria-pressed={showHidden}
               aria-label={`Отклонённые: ${summary.rejected}`}
@@ -433,6 +522,11 @@ export function SignalRadarPage({
                 returnOpen={actions.returnOpen.has(signal.id)}
                 onToggleReturn={() => actions.toggleReturn(signal.id)}
                 onReturn={(payload) => void actions.returnRejected(signal, payload)}
+                actions={canShare ? (
+                  <button type="button" className="ghostButton compactButton" onClick={() => share(signal)}>
+                    Отправить коллеге
+                  </button>
+                ) : undefined}
               />
             )}
           />

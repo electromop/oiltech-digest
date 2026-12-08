@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from "../shared/passwordRules";
 import { SkeletonList } from "../shared/Skeleton";
 import { createUser, deleteUser, listUsers, updateUser } from "../../api/users";
+import { unlinkUserTelegram } from "../../api/cabinet";
 import type { User } from "../../api/types";
 
 type ToastWriter = (text: string, tone?: "default" | "error") => void;
@@ -115,6 +116,21 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
     }
   }
 
+  // Потерянный телефон: связка с Telegram и сессии кабинета этой учётки закрываются, сессии сайта остаются.
+  async function handleUnlink(target: User) {
+    if (!window.confirm(`Отвязать Telegram от учётки ${target.email}? Кабинет в Telegram попросит войти заново.`)) return;
+    try {
+      setBusy(true);
+      await unlinkUserTelegram(target.id);
+      showToast("Telegram отвязан");
+      await reload();
+    } catch (error) {
+      handleError(error, "Не удалось отвязать Telegram");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleDelete(target: User) {
     if (!window.confirm(`Удалить пользователя ${target.email}?`)) return;
     try {
@@ -198,10 +214,19 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
                       <span>Допуск</span>
                       <input value={admissionLabel(target)} readOnly />
                     </label>
+                    <label className="field">
+                      <span>Telegram</span>
+                      <input value={target.telegram_linked ? `связан с ${formatDay(target.telegram_linked_at || "")}` : "не связан"} readOnly />
+                    </label>
                     <div className="settingsActions">
                       <button type="button" className="ghostButton" onClick={() => void handleResetPassword(target)}>
                         Сменить пароль
                       </button>
+                      {target.telegram_linked ? (
+                        <button type="button" className="ghostButton" disabled={busy} onClick={() => void handleUnlink(target)}>
+                          Отвязать Telegram
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="ghostButton dangerButton"
@@ -213,6 +238,12 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
                       </button>
                     </div>
                   </div>
+                  {target.display_name || target.society ? (
+                    <p className="userRowNote">
+                      {[target.display_name ? `Имя: ${target.display_name}` : "", target.society ? `Общество: ${target.society}` : ""]
+                        .filter(Boolean).join(" · ")}
+                    </p>
+                  ) : null}
                   {target.self_registered ? <p className="userRowNote">{originNote(target)}</p> : null}
                 </div>
               );

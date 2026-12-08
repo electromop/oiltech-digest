@@ -6,6 +6,7 @@ import type { Signal } from "../../api/types";
 import type { FeedbackControls } from "./SignalCardDetail";
 import { EMPTY_FEEDBACK_DRAFT, draftAttributes, duplicateMainId } from "./SignalFeedbackForm";
 import type { FeedbackDraft } from "./SignalFeedbackForm";
+import { haptic } from "../../telegram/webApp";
 
 // Действия с карточкой витрины: «в дайджест», оценка, возврат отклонённого, «Вернуть» убранное людьми, гипотеза.
 // Карточку на экране меняют patchCard и dropCard; числа над списком и раскрытые группы перечитывает витрина.
@@ -79,7 +80,11 @@ function toggled(current: Set<number>, signalId: number): Set<number> {
   return next;
 }
 
-export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter, onError: (error: unknown, fallback: string) => void) {
+// После сохранённой отметки: витрина в режиме «Не оценено мной» открывает следующую неоценённую карточку.
+type ActionOptions = { onFeedbackSaved?: (signalId: number) => void };
+
+export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter,
+  onError: (error: unknown, fallback: string) => void, options: ActionOptions = {}) {
   const [saving, setSaving] = useState<Record<number, boolean>>({});
   const [drafts, setDrafts] = useState<Record<number, FeedbackDraft>>({});
   const [feedbackOpen, setFeedbackOpen] = useState<Set<number>>(new Set());
@@ -92,6 +97,7 @@ export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter,
       setSaving((current) => ({ ...current, [signalId]: true }));
       await action();
     } catch (error) {
+      haptic.error();
       onError(error, fallback);
       // 409: месяц карточки закрылся, пока экран был открыт: выборка заново, кнопка сменится текстом по серверу.
       if (reloadOn409 && error instanceof ApiError && error.status === 409) showcase.reload();
@@ -110,6 +116,7 @@ export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter,
     return guarded(signal.id, "Не удалось обновить статус сигнала", async () => {
       await updateSignal(signal.id, { selected_for_digest: selected });
       showcase.patchCard(signal.id, (card) => ({ ...card, selected_for_digest: selected, user_status: selected ? "digest" : "watch" }));
+      haptic.impact();
       showToast(selected ? "Сигнал добавлен в дайджест" : "Сигнал убран из дайджеста");
       if (selected) {
         setDigestFlash(signal.id);
@@ -212,8 +219,17 @@ export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter,
           ...card, feedback_count: (card.feedback_count || 0) + 1, feedback_blocks: [...(card.feedback_blocks || []), block],
         }));
       }
+      haptic.success();
       showToast(feedbackToast(result, signal.id));
       const away = result.recategorized || result.removed || (result.merged && (result.merged_signal ?? signal.id) === signal.id);
+      if (options.onFeedbackSaved) {
+        // Режим «Не оценено мной»: карточка ушла из выборки, следующую откроет витрина; списки она перечитает сама.
+        options.onFeedbackSaved(signal.id);
+        if (!away && !result.merged && !result.attributes) {
+          afterListChange();
+          return;
+        }
+      }
       if (away) {
         // Карточка ушла из выборки: в другую витрину, в главную карточку или в «Убрано людьми».
         moveFocusFrom(signal.id);

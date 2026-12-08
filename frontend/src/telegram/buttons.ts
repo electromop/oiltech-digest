@@ -1,0 +1,97 @@
+import { useEffect, useRef } from "react";
+import { inTelegram, webApp } from "./webApp";
+import type { TelegramBottomButton } from "./webApp";
+
+// Кнопки Telegram для экранов кабинета: «Назад» в шапке, «Настройки» в меню, главная и вторая нижние кнопки. Вне
+// Telegram хуки ничего не делают, а экран рисует такие же свои кнопки (useNativeButtons() даёт знать, какие рисовать).
+// Обработчик держится в ref: смена функции при каждой отрисовке не переподписывает кнопку.
+
+export function useNativeButtons(): boolean {
+  return inTelegram();
+}
+
+function versionAtLeast(version: string): boolean {
+  try {
+    return Boolean(webApp()?.isVersionAtLeast?.(version));
+  } catch {
+    return false;
+  }
+}
+
+export function useBackButton(onBack: (() => void) | null) {
+  const handler = useRef(onBack);
+  handler.current = onBack;
+  const active = Boolean(onBack);
+  useEffect(() => {
+    const button = inTelegram() && versionAtLeast("6.1") ? webApp()?.BackButton : null;
+    if (!button || !active) return;
+    const click = () => handler.current?.();
+    button.onClick(click);
+    button.show();
+    return () => {
+      button.offClick(click);
+      button.hide();
+    };
+  }, [active]);
+}
+
+export function useSettingsButton(onOpen: (() => void) | null) {
+  const handler = useRef(onOpen);
+  handler.current = onOpen;
+  const active = Boolean(onOpen);
+  useEffect(() => {
+    const button = inTelegram() && versionAtLeast("7.0") ? webApp()?.SettingsButton : null;
+    if (!button || !active) return;
+    const click = () => handler.current?.();
+    button.onClick(click);
+    button.show();
+    return () => {
+      button.offClick(click);
+      button.hide();
+    };
+  }, [active]);
+}
+
+export type BottomButtonSpec = {
+  text: string;
+  onClick: () => void;
+  enabled?: boolean;
+  progress?: boolean;
+};
+
+function useBottomButton(pick: () => TelegramBottomButton | null | undefined, spec: BottomButtonSpec | null) {
+  const handler = useRef(spec?.onClick);
+  handler.current = spec?.onClick;
+  const text = spec?.text ?? null;
+  const enabled = spec?.enabled !== false;
+  const progress = Boolean(spec?.progress);
+  useEffect(() => {
+    const button = inTelegram() ? pick() : null;
+    if (!button || text === null) return;
+    const click = () => handler.current?.();
+    button.onClick(click);
+    return () => {
+      button.offClick(click);
+      button.hideProgress();
+      button.hide();
+    };
+    // pick: функция модуля, одна на кнопку
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text === null]);
+  useEffect(() => {
+    const button = inTelegram() ? pick() : null;
+    if (!button || text === null) return;
+    button.setParams({ text, is_visible: true, is_active: enabled && !progress });
+    if (progress) button.showProgress(false);
+    else button.hideProgress();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, enabled, progress]);
+}
+
+export function useMainButton(spec: BottomButtonSpec | null) {
+  useBottomButton(() => webApp()?.MainButton, spec);
+}
+
+export function useSecondaryButton(spec: BottomButtonSpec | null) {
+  useBottomButton(() => (versionAtLeast("7.10") ? webApp()?.SecondaryButton : null), spec);
+}

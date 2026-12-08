@@ -193,9 +193,10 @@
   --viz-axis: var(--slate-50);
   --viz-context: var(--slate-50);
   --viz-context-ink: var(--slate-70);
-  --viz-s1: var(--blue-70);
-  --viz-s2: var(--teal-50);
-  --viz-s3: var(--orange-60);
+  /* Три категории: проверенная палитра кабинета, общая для всей платформы, только для меток. */
+  --viz-s1: #1f5fcc;
+  --viz-s2: #0f9a90;
+  --viz-s3: #e8530e;
   --viz-tier-light: var(--blue-30);
   --viz-tier-dark: var(--blue-90);
   --viz-good: var(--green-60);

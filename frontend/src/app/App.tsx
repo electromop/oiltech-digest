@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ApiError } from "../api/client";
+import { ApiError, setCabinetToken, setClientPlace } from "../api/client";
 import { admit, getAuthOptions, getSession, login, logout, register } from "../api/auth";
+import { telegramLogin, telegramLogout } from "../api/cabinet";
 import type { AuthResponse, User } from "../api/types";
+import { CabinetShell, startFrom, type CabinetStart } from "../cabinet/CabinetShell";
+import { IssuesTab } from "../cabinet/IssuesTab";
+import { LinkScreen } from "../cabinet/LinkScreen";
+import { MaterialsTab } from "../cabinet/MaterialsTab";
+import { MineTab } from "../cabinet/MineTab";
+import { enableInterest } from "../cabinet/interestQueue";
+import { SocietiesPage } from "../features/users/SocietiesPage";
+import { useNarrowScreen } from "../features/signals/useNarrowScreen";
+import { inTelegram, launchData, setupTelegram, startParam } from "../telegram/webApp";
+import { applyMotion, applyTheme, storedPreference, watchSystemTheme } from "../theme/theme";
 import { CompanyDescriptionPage } from "../features/companies/CompanyDescriptionPage";
 import { CompanyParentsPage } from "../features/companies/CompanyParentsPage";
 import { DigestPage } from "../features/digest/DigestPage";
@@ -30,7 +41,8 @@ const PASSWORD_REPEAT_FIELD_ID = "auth-password-repeat";
 
 type ScreenId =
   | "business-feed" | "signal-radar" | "digest" | "documents" | "colleague-materials" | "sources" | "scoring" | "tags" | "users" | "jobs"
-  | "maintenance" | "company-parents" | "company-description" | "statistics" | "feedback-journal" | "exchange-journal";
+  | "maintenance" | "company-parents" | "company-description" | "statistics" | "feedback-journal" | "exchange-journal"
+  | "mine" | "my-materials" | "issues" | "societies";
 
 // Экраны только для администратора (настройка источников/скоринга/тегов, пользователи, операции).
 const ADMIN_SCREENS = new Set<ScreenId>([
@@ -45,6 +57,8 @@ const ADMIN_SCREENS = new Set<ScreenId>([
   "statistics",
   // Журнал обмена с потребителем выпуска (#198): только администратору, сервер участнику отвечает 403.
   "exchange-journal",
+  // Список обществ ведёт администратор.
+  "societies",
 ]);
 
 type ScreenDef = {
@@ -120,12 +134,21 @@ const screens: ScreenDef[] = [
     id: "statistics",
     label: "Статистика",
   },
+  // Разделы кабинета есть и на сайте: настройки учётки, свои материалы с путём, выпуски закрытых месяцев.
+  { id: "mine", label: "Моё" },
+  { id: "my-materials", label: "Мои материалы" },
+  { id: "issues", label: "Выпуски" },
+  { id: "societies", label: "Общества" },
 ];
 
 const navGroups: NavGroup[] = [
   {
     label: "Работа",
     screens: ["business-feed", "signal-radar", "digest", "colleague-materials", "feedback-journal", "exchange-journal"],
+  },
+  {
+    label: "Моё",
+    screens: ["mine", "my-materials", "issues"],
   },
   {
     label: "Настройки",
@@ -135,7 +158,7 @@ const navGroups: NavGroup[] = [
     // «Справочники» в меню (решение владельца 22.11): списки для людей и фильтров, агенты их не читают. Справочники
     // «Отбора» и «Карточки», которые задают работу агентов, живут в коде, а не здесь.
     label: "Справочники",
-    screens: ["company-parents"],
+    screens: ["company-parents", "societies"],
   },
   {
     label: "Администрирование",
@@ -147,7 +170,7 @@ const navGroups: NavGroup[] = [
 // ?screen=documents (прежний раздел документов) ведёт в «Материалы».
 const URL_ADDRESSABLE: ScreenId[] = ["jobs", "maintenance", "sources", "signal-radar", "business-feed", "digest", "colleague-materials",
   // Значок «ждёт решения в журнале» на карточке ведёт сюда: ?screen=feedback-journal&signal=…&action=… (#189).
-  "feedback-journal", "exchange-journal"];
+  "feedback-journal", "exchange-journal", "mine", "my-materials", "issues"];
 
 // Первый экран: «Бизнес-лента».
 const DEFAULT_SCREEN: ScreenId = "business-feed";
@@ -184,6 +207,12 @@ export function App() {
   const [admissionNotice, setAdmissionNotice] = useState<string | null>(null);
   const [admissionCode, setAdmissionCode] = useState("");
   const [toast, setToast] = useState<{ text: string; tone: "default" | "error" } | null>(null);
+  // Кабинет в Telegram: номер не связан с учёткой (экран связки) и с чего начать после входа.
+  const [linkReason, setLinkReason] = useState<string | null>(null);
+  const [cabinetStart, setCabinetStart] = useState<CabinetStart>(() => startFrom(startParam()));
+  // Телефонная раскладка: в Telegram всегда, в браузере на узком экране.
+  const narrowScreen = useNarrowScreen();
+  const phone = inTelegram() || narrowScreen;
   const active = screens.find((screen) => screen.id === activeScreen) ?? screens[0];
   const isAdmin = (user?.role ?? "user") === "admin";
   // Раздел «Гипотеза для Компании» (сессия, hypothesis_enabled): выключен решением владельца 22.11, тогда нет ни экрана
@@ -197,8 +226,26 @@ export function App() {
     || (!ADMIN_SCREENS.has(screenId) && (screenId !== "feedback-journal" || user?.feedback_tab !== false)));
 
   useEffect(() => {
+    // Тема и движение до первого ответа сервера: последний выбор хранит браузер, в Telegram его тема.
+    applyTheme(storedPreference());
+    applyMotion();
+    const stopTelegram = setupTelegram(() => applyTheme(storedPreference()));
+    const stopSystem = watchSystemTheme(() => applyTheme(storedPreference()));
     void loadSession();
+    return () => {
+      stopTelegram();
+      stopSystem();
+    };
   }, []);
+
+  // Место событий интереса и тема из учётки.
+  useEffect(() => {
+    setClientPlace(phone ? "cabinet" : "site");
+  }, [phone]);
+  useEffect(() => {
+    enableInterest(Boolean(user));
+    if (user?.theme) applyTheme(user.theme);
+  }, [user?.id, user?.theme]);
 
   // Экран входа: открыта ли регистрация. Сбой запроса оставляет ссылку: закрытую сервер всё равно не пустит (403).
   useEffect(() => {
@@ -316,6 +363,27 @@ export function App() {
     currentScreen = <StatisticsPage onUnauthorized={resetSession} showToast={showToast} />;
   }
 
+  if (activeScreen === "mine") {
+    currentScreen = (
+      <MineTab onUnauthorized={resetSession} onLogout={() => void handleLogout()} showToast={showToast}
+        onProfile={(profile) => setUser((current) => (current ? {
+          ...current, display_name: profile.display_name, society_id: profile.society_id, theme: profile.theme,
+        } : current))} />
+    );
+  }
+
+  if (activeScreen === "my-materials") {
+    currentScreen = <MaterialsTab isAdmin={isAdmin} onUnauthorized={resetSession} showToast={showToast} />;
+  }
+
+  if (activeScreen === "issues") {
+    currentScreen = <IssuesTab onUnauthorized={resetSession} showToast={showToast} />;
+  }
+
+  if (activeScreen === "societies") {
+    currentScreen = <SocietiesPage onUnauthorized={resetSession} showToast={showToast} />;
+  }
+
   // Защита: не-админ не должен видеть админ-экраны даже по прямой ссылке ?screen=.
   if (!isAdmin && ADMIN_SCREENS.has(activeScreen)) {
     currentScreen = (
@@ -348,6 +416,26 @@ export function App() {
   async function loadSession() {
     try {
       setAuthLoading(true);
+      // В Telegram вход по подписи данных запуска: номер связан, токен кабинета; нет, экран связки. Подпись не
+      // приняли (устарела, не настроено): вход как на сайте.
+      const initData = launchData();
+      if (initData) {
+        try {
+          const response = await telegramLogin(initData);
+          if ("token" in response) {
+            setCabinetToken(response.token);
+            setCabinetStart(startFrom(response.start_param ?? startParam()));
+            setLinkReason(null);
+            setUser(response.user);
+            return;
+          }
+          setLinkReason(response.detail);
+          setUser(null);
+          return;
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : "Вход из Telegram не удался", "error");
+        }
+      }
       const payload = await getSession();
       setUser(payload.user);
     } catch (error) {
@@ -426,11 +514,21 @@ export function App() {
 
   // Сброс сессии при 401: данные экранов живут в самих экранах и уходят вместе с ними.
   function resetSession() {
+    // Токен кабинета истёк (12 часов) или сессию закрыли: в Telegram входим заново по подписи, если она свежая.
+    setCabinetToken(null);
     setUser(null);
+    if (launchData()) void loadSession();
   }
 
   async function handleLogout() {
     try {
+      if (user?.session_kind === "cabinet") {
+        await telegramLogout();
+        setCabinetToken(null);
+        setUser(null);
+        void loadSession();
+        return;
+      }
       await logout();
       setUser(null);
       showToast("Сессия завершена");
@@ -451,6 +549,45 @@ export function App() {
         <span className="spinnerReact" aria-hidden="true" />
         Проверяем сессию…
       </div>
+    );
+  }
+
+  if (!user && linkReason !== null && launchData()) {
+    return (
+      <div className="authShellReact">
+        <LinkScreen
+          initData={launchData()}
+          reason={linkReason}
+          registrationOpen={registrationOpen}
+          showToast={showToast}
+          onLinked={(response) => {
+            setCabinetToken(response.token);
+            setCabinetStart(startFrom(response.start_param ?? startParam()));
+            setLinkReason(null);
+            setUser(response.user);
+            showToast("Telegram связан с учёткой");
+          }}
+        />
+        {toastRegion}
+      </div>
+    );
+  }
+
+  if (user && phone) {
+    return (
+      <CabinetShell
+        user={user}
+        isAdmin={isAdmin}
+        hypothesisEnabled={hypothesisEnabled}
+        start={cabinetStart}
+        onUnauthorized={resetSession}
+        onLogout={() => void handleLogout()}
+        onProfile={(profile) => setUser((current) => (current ? {
+          ...current, display_name: profile.display_name, society_id: profile.society_id, theme: profile.theme,
+        } : current))}
+        showToast={showToast}
+        toastRegion={toastRegion}
+      />
     );
   }
 

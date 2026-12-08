@@ -1,0 +1,268 @@
+/* Кабинет: платформа в телефонной раскладке и в мини-приложении Telegram. Роли дизайн-системы v2, своих цветов нет.
+   Внизу четыре вкладки; поля ввода 16 px (меньше iOS увеличивает страницу при вводе); зоны касания от 44 px; поля
+   страницы 16 px, горизонтальной прокрутки нет. */
+
+.cabinet {
+  --cabinet-tabs-height: 3.5rem;
+  min-height: 100dvh;
+  background: var(--ot-background);
+  color: var(--ot-text-primary);
+  padding-bottom: calc(var(--cabinet-tabs-height) + env(safe-area-inset-bottom, 0px));
+  overflow-x: hidden;
+}
+
+.cabinetContent {
+  max-width: 45rem;
+  margin: 0 auto;
+  padding: var(--ot-space-05);
+  display: grid;
+  gap: var(--ot-space-05);
+  outline: none;
+}
+
+.cabinet input,
+.cabinet select,
+.cabinet textarea,
+.cabinetLink input {
+  font-size: 1rem;
+}
+
+/* --- Нижняя панель вкладок --- */
+.cabinetTabs {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--ot-layer-01);
+  border-top: 1px solid var(--ot-border-subtle);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.cabinetTab {
+  position: relative;
+  min-height: var(--cabinet-tabs-height);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+  line-height: var(--ot-leading-caption);
+  cursor: pointer;
+  transition: color var(--ot-duration-fast-02) var(--ot-ease-standard);
+}
+
+.cabinetTab.active {
+  color: var(--ot-text-primary);
+  font-weight: var(--ot-weight-bold);
+}
+
+/* «Где я сейчас»: оранжевая метка над текущей вкладкой, как у текущего раздела меню. */
+.cabinetTab.active::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 25%;
+  right: 25%;
+  height: 3px;
+  background: var(--ot-marker-current);
+}
+
+.cabinetTab:focus-visible {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: -2px;
+}
+
+/* --- Переключатель (витрина, мои и все) --- */
+.cabinetSegment {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  border: 1px solid var(--ot-border-strong);
+}
+
+.cabinetSegmentButton {
+  min-height: 2.75rem;
+  padding: var(--ot-space-03) var(--ot-space-04);
+  border: 0;
+  background: var(--ot-layer-01);
+  color: var(--ot-text-secondary);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--ot-duration-fast-02) var(--ot-ease-standard),
+    color var(--ot-duration-fast-02) var(--ot-ease-standard);
+}
+
+.cabinetSegmentButton + .cabinetSegmentButton {
+  border-left: 1px solid var(--ot-border-strong);
+}
+
+.cabinetSegmentButton.active {
+  background: var(--ot-layer-selected);
+  color: var(--ot-text-primary);
+  font-weight: var(--ot-weight-bold);
+  box-shadow: inset 0 -3px 0 var(--ot-marker-current);
+}
+
+.cabinetSegmentButton:focus-visible {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: -2px;
+}
+
+/* --- Заголовок раздела --- */
+.cabinetSectionHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ot-space-03);
+}
+
+.cabinetSectionHeader h1 {
+  margin: 0;
+  font-family: var(--ot-font-display);
+  font-size: var(--ot-size-heading-03);
+  line-height: var(--ot-leading-heading);
+}
+
+/* --- Состояния экрана --- */
+.cabinetState {
+  display: grid;
+  gap: var(--ot-space-04);
+}
+
+.cabinetStateText {
+  justify-items: start;
+  padding: var(--ot-space-05);
+  background: var(--ot-layer-01);
+  color: var(--ot-text-secondary);
+}
+
+/* --- Списки: материалы и выпуски --- */
+.cabinetList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--ot-space-04);
+}
+
+.cabinetMaterial,
+.cabinetIssue {
+  display: grid;
+  gap: var(--ot-space-03);
+  margin: 0;
+}
+
+.cabinetMaterial h2,
+.cabinetIssue h2 {
+  margin: 0;
+  font-size: var(--ot-size-body-lg);
+  line-height: var(--ot-leading-body);
+  overflow-wrap: anywhere;
+}
+
+.cabinetIssue {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.cabinetPath {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--ot-space-02);
+}
+
+.cabinetPathStep {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--ot-space-02);
+}
+
+.cabinetPathMark {
+  font-weight: var(--ot-weight-bold);
+}
+
+.cabinetPathStep.done .cabinetPathMark { color: var(--ot-support-success); }
+.cabinetPathStep.waiting .cabinetPathMark { color: var(--ot-text-helper); }
+.cabinetPathStep.stopped .cabinetPathMark { color: var(--ot-support-error); }
+
+/* --- Формы --- */
+.cabinetForm {
+  display: grid;
+  gap: var(--ot-space-04);
+}
+
+.cabinetForm h2 {
+  margin: 0;
+  font-size: var(--ot-size-body-lg);
+}
+
+.cabinetChoice {
+  display: grid;
+  gap: var(--ot-space-02);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.cabinetChoice legend {
+  margin-bottom: var(--ot-space-02);
+  font-weight: var(--ot-weight-bold);
+}
+
+fieldset.panel.cabinetChoice {
+  padding: var(--ot-space-05);
+}
+
+.cabinetChoiceItem {
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+  cursor: pointer;
+}
+
+.cabinetChoiceItem input {
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: var(--ot-interactive);
+}
+
+.cabinetLogout {
+  justify-self: start;
+}
+
+.cabinetLink {
+  width: min(100%, 28rem);
+}
+
+/* Плашка «Не оценено мной» среди плашек месяца. */
+.signalUnratedTile .metaText {
+  white-space: nowrap;
+}
+
+/* Слабый Android в Telegram (класс LOW): движения нет совсем, как при «уменьшить движение». */
+:root.reduce-motion *,
+:root.reduce-motion *::before,
+:root.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (max-width: 22.5rem) {
+  .cabinetIssue {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

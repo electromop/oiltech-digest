@@ -22,8 +22,31 @@ export function readableErrorMessage(text: string): string {
   return text;
 }
 
+// Сессия кабинета в Telegram: токен только в памяти (кука сайта в рамке веб-версии Telegram не доходит), уходит в
+// заголовке Authorization. Место для событий интереса: «cabinet» в телефонной раскладке и в Telegram, иначе «site».
+let cabinetToken: string | null = null;
+let clientPlace: "cabinet" | "site" = "site";
+
+export function setCabinetToken(token: string | null) {
+  cabinetToken = token;
+}
+
+export function hasCabinetToken(): boolean {
+  return cabinetToken !== null;
+}
+
+export function setClientPlace(place: "cabinet" | "site") {
+  clientPlace = place;
+}
+
+function withSession(headers: Headers): Headers {
+  if (cabinetToken && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${cabinetToken}`);
+  headers.set("X-Oiltech-Place", clientPlace);
+  return headers;
+}
+
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers ?? {});
+  const headers = withSession(new Headers(init.headers ?? {}));
   // FormData: ИСКЛЮЧЕНИЕ: Content-Type у многочастного тела содержит boundary, который
   // знает только браузер. Подставив здесь application/json (или даже голый
   // multipart/form-data без boundary), мы получим на сервере неразбираемое тело.
@@ -58,7 +81,7 @@ export async function apiFetchText(path: string, init: RequestInit = {}) {
   const response = await fetch(path, {
     ...init,
     credentials: "same-origin",
-    headers: init.headers,
+    headers: withSession(new Headers(init.headers ?? {})),
   });
 
   if (!response.ok) {
@@ -81,7 +104,7 @@ export async function apiDownload(path: string, init: RequestInit = {}) {
   const response = await fetch(path, {
     ...init,
     credentials: "same-origin",
-    headers: init.headers,
+    headers: withSession(new Headers(init.headers ?? {})),
   });
 
   if (!response.ok) {

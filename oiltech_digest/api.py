@@ -92,6 +92,9 @@ app.include_router(downloads_api.router)
 app.include_router(bot_api.router)
 if (FRONTEND_DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST_DIR / "assets"), name="frontend-assets")
+# Библиотека мини-приложений Telegram своей закреплённой копией (frontend/public/vendor): не с telegram.org.
+if (FRONTEND_DIST_DIR / "vendor").exists():
+    app.mount("/vendor", StaticFiles(directory=FRONTEND_DIST_DIR / "vendor"), name="frontend-vendor")
 
 
 @app.middleware("http")

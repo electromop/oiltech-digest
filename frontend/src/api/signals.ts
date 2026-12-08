@@ -35,6 +35,8 @@ export type SignalFilters = {
   collectedVia?: string[];
   // Месяц витрины, тот же, что у выпуска: «ГГГГ-ММ» или «all» (все месяцы); без него сервер берёт текущий по Москве.
   month?: string;
+  // «Не оценено мной»: карточки без моей отметки ОС.
+  unrated?: boolean;
 };
 
 export type SignalFeedbackFilter = "with" | "without";
@@ -74,6 +76,7 @@ function filterParams(filters: SignalFilters) {
   if (filters.feedback) params.set("feedback", filters.feedback);
   for (const code of filters.collectedVia ?? []) params.append("collected_via", code);
   if (filters.month) params.set("month", filters.month);
+  if (filters.unrated) params.set("unrated", "true");
   return params;
 }
 
@@ -138,6 +141,8 @@ export type SignalSummary = {
   // Фильтр «всё про компанию»: кого он показывает: сама компания первой, затем её дочки по списку
   // «дочка → мать» (экран «Группы компаний»). Без фильтра по компании поля нет.
   company_group?: string[];
+  // Сколько в той же выборке карточек без моей отметки ОС («Не оценено мной: N»).
+  unrated?: number | null;
 };
 
 export type SignalMonth = { month: string; open: boolean; open_until: string | null };

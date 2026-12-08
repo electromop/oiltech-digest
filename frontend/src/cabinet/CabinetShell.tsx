@@ -1,0 +1,117 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Profile } from "../api/cabinet";
+import type { User } from "../api/types";
+import { useSettingsButton } from "../telegram/buttons";
+import { haptic } from "../telegram/webApp";
+import { FeedTab } from "./FeedTab";
+import { IssuesTab } from "./IssuesTab";
+import { MaterialsTab } from "./MaterialsTab";
+import { MineTab } from "./MineTab";
+import { flushInterest, queueInterest } from "./interestQueue";
+
+// Кабинет: платформа в телефонной раскладке. Внизу четыре вкладки: «Лента», «Материалы», «Моё», «Выпуски»; разделов
+// для компьютера здесь нет. Смена вкладки без движения содержимого, вкладка подсвечивается.
+
+export type CabinetTab = "feed" | "materials" | "mine" | "issues";
+
+export type CabinetStart = { tab: CabinetTab; card: number | null; unrated: boolean };
+
+// Параметр запуска из ссылки в кабинет: «s123» карточка, «unrated» режим «Не оценено мной», имя вкладки.
+export function startFrom(param: string | null): CabinetStart {
+  const card = param?.match(/^s(\d{1,12})$/);
+  if (card) return { tab: "feed", card: Number(card[1]), unrated: false };
+  if (param === "unrated") return { tab: "feed", card: null, unrated: true };
+  if (param === "materials" || param === "mine" || param === "issues") return { tab: param, card: null, unrated: false };
+  return { tab: "feed", card: null, unrated: false };
+}
+
+const TABS: Array<{ id: CabinetTab; label: string }> = [
+  { id: "feed", label: "Лента" },
+  { id: "materials", label: "Материалы" },
+  { id: "mine", label: "Моё" },
+  { id: "issues", label: "Выпуски" },
+];
+
+type Props = {
+  user: User;
+  isAdmin: boolean;
+  hypothesisEnabled: boolean;
+  start: CabinetStart;
+  onUnauthorized: () => void;
+  onLogout: () => void;
+  onProfile: (profile: Profile) => void;
+  showToast: (text: string, tone?: "default" | "error") => void;
+  toastRegion: ReactNode;
+};
+
+export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauthorized, onLogout, onProfile, showToast,
+  toastRegion }: Props) {
+  const [tab, setTab] = useState<CabinetTab>(start.tab);
+  const [openCard, setOpenCard] = useState<number | null>(start.card);
+  const mainRef = useRef<HTMLElement>(null);
+  useSettingsButton(() => switchTab("mine"));
+
+  useEffect(() => {
+    queueInterest({ kind: "open_cabinet" });
+    void flushInterest();
+  }, []);
+
+  function switchTab(next: CabinetTab) {
+    if (next !== tab) haptic.selection();
+    setTab(next);
+    window.requestAnimationFrame(() => mainRef.current?.focus({ preventScroll: true }));
+  }
+
+  let content: ReactNode = null;
+  if (tab === "feed") {
+    content = (
+      <FeedTab key={openCard ?? "feed"} user={user} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
+        onUnauthorized={onUnauthorized} showToast={showToast} openCard={openCard}
+        startUnrated={start.unrated && openCard === start.card} />
+    );
+  } else if (tab === "materials") {
+    content = (
+      <MaterialsTab isAdmin={isAdmin} onUnauthorized={onUnauthorized} showToast={showToast}
+        onOpenCard={(signalId) => {
+          setOpenCard(signalId);
+          switchTab("feed");
+        }} />
+    );
+  } else if (tab === "mine") {
+    content = <MineTab onUnauthorized={onUnauthorized} onLogout={onLogout} onProfile={onProfile} showToast={showToast} />;
+  } else {
+    content = <IssuesTab onUnauthorized={onUnauthorized} showToast={showToast} />;
+  }
+
+  return (
+    <div className="cabinet">
+      <a className="skipLink" href="#main-content">Перейти к содержимому</a>
+      <main id="main-content" ref={mainRef} className="cabinetContent" tabIndex={-1}>{content}</main>
+      <nav className="cabinetTabs" aria-label="Разделы кабинета">
+        {TABS.map((item) => (
+          <button key={item.id} type="button" className={item.id === tab ? "cabinetTab active" : "cabinetTab"}
+            aria-current={item.id === tab ? "page" : undefined} onClick={() => switchTab(item.id)}>
+            <TabIcon tab={item.id} />
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
+      {toastRegion}
+    </div>
+  );
+}
+
+function TabIcon({ tab }: { tab: CabinetTab }) {
+  const common = { width: 22, height: 22, viewBox: "0 0 22 22", fill: "none", stroke: "currentColor", strokeWidth: 1.7,
+    "aria-hidden": true, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+  if (tab === "feed") {
+    return <svg {...common}><rect x="3.5" y="4" width="15" height="5" /><rect x="3.5" y="12" width="15" height="6" /></svg>;
+  }
+  if (tab === "materials") {
+    return <svg {...common}><path d="M6 3.5h7l4 4v11H6z" /><path d="M13 3.5v4h4M9 12h5M9 15h5" /></svg>;
+  }
+  if (tab === "mine") {
+    return <svg {...common}><circle cx="11" cy="8" r="3.5" /><path d="M4.5 18.5c.6-3.3 3.2-5 6.5-5s5.9 1.7 6.5 5" /></svg>;
+  }
+  return <svg {...common}><path d="M5 3.5h12v15l-6-3.5-6 3.5z" /></svg>;
+}
