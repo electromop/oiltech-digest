@@ -34,7 +34,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from oiltech_digest import colleague_materials as cm
-from oiltech_digest import config, contract, tg_materials_notices
+from oiltech_digest import config, contract, tg_cabinet, tg_materials_notices
 
 logger = logging.getLogger(__name__)
 
@@ -209,6 +209,15 @@ class CoreClient:
                                      json={"material_id": material_id, "outcome": outcome}, timeout=20)
         response.raise_for_status()
 
+    def shared_card(self, tg_user_id: int, signal_id: int) -> dict[str, Any] | None:
+        """Открытые поля карточки для «Отправить коллеге»; номер не связан или карточки нет в витринах: None."""
+        response = self.session.get(f"{self.url}/api/external-worker/cabinet/card",
+                                    params={"tg_user_id": tg_user_id, "signal_id": signal_id}, timeout=10)
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        return response.json()["card"]
+
     def history(self, tg_user_id: int, limit: int = 10, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
         """Материалы автора, новые первыми, и сколько их всего; ядро старее бота total не отдаёт: тогда счёт по странице."""
         response = self.session.get(f"{self.url}/api/external-worker/materials",
@@ -326,6 +335,8 @@ class MaterialsBot:
                 self._on_callback(update["callback_query"])
             elif "message" in update:
                 self._on_message(update["message"])
+            elif "inline_query" in update:
+                tg_cabinet.answer_inline(self.tg, self.core, update["inline_query"], bot_username=self.username)
         except TelegramError as exc:
             logger.warning("tg_materials_update_failed update=%s error=%s", update.get("update_id"), exc)
         except Exception:  # noqa: BLE001 - упавший процесс получил бы это обновление снова: петля перезапусков
@@ -389,6 +400,9 @@ class MaterialsBot:
                                        "Попросите администратора добавить вас в группу.")
             return
         key = (int(chat["id"]), int(user["id"]))
+        if command == "start" and chat.get("type") == "private" and tg_cabinet.start_markup():
+            self._send(chat["id"], tg_cabinet.START_TEXT, markup=tg_cabinet.start_markup())
+            return
         if command in {"start", "help"}:
             self._send(chat["id"], _help_text(), reply_to=message.get("message_id"))
             return
@@ -727,7 +741,8 @@ class MaterialsBot:
 
 def configure_profile(tg: TelegramApi) -> str:
     """Имя, описание и меню команд бота: их видно в профиле и в пустом чате до /start."""
-    me = tg.call("getMe") or {}
+    me = tg.call("getMe")
+    me = me if isinstance(me, dict) else {}
     for method, params in (
         ("setMyDescription", {"description": DESCRIPTION}),
         ("setMyShortDescription", {"short_description": SHORT_DESCRIPTION}),
@@ -737,6 +752,7 @@ def configure_profile(tg: TelegramApi) -> str:
             tg.call(method, **params)
         except TelegramError as exc:
             logger.warning("tg_materials_profile_failed method=%s error=%s", method, exc)
+    tg_cabinet.configure(tg)
     return str(me.get("username") or "")
 
 
@@ -792,7 +808,7 @@ def run(*, core_api_url: str | None = None, token: str | None = None, worker_id:
             last_notices = time.monotonic()
         try:
             updates = tg.call("getUpdates", http_timeout=_POLL_SECONDS + 15, timeout=_POLL_SECONDS,
-                              offset=offset, allowed_updates=["message", "callback_query"])
+                              offset=offset, allowed_updates=["message", "callback_query", "inline_query"])
             pause = 1.0
         except TelegramError as exc:
             logger.warning("tg_materials_poll_failed error=%s", exc)

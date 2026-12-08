@@ -37,7 +37,8 @@ from oiltech_digest import (contract, feedback_agent, feedback_changes, feedback
 from oiltech_digest import material_readiness, material_signals, summary_text
 from oiltech_digest import exchange_api, exchange_reactions, feedback_journal_api
 from oiltech_digest import request_guard, security_headers, session_info
-from oiltech_digest import cabinet_api, downloads_api, interest, interest_api, materials_api, profile_api
+from oiltech_digest import (bot_api, cabinet_api, downloads_api, interest, interest_api, materials_api,
+                            profile_api)
 from oiltech_digest.db import telegram_links_store
 from oiltech_digest.api_access import external_worker_refusal, optional_user, require_admin, require_user
 from oiltech_digest.processing.pipeline import (
@@ -88,6 +89,7 @@ app.include_router(profile_api.router)
 app.include_router(materials_api.router)
 app.include_router(interest_api.router)
 app.include_router(downloads_api.router)
+app.include_router(bot_api.router)
 if (FRONTEND_DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST_DIR / "assets"), name="frontend-assets")
 

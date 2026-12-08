@@ -46,3 +46,6 @@ INTEREST_RETENTION_DAYS = _int("INTEREST_RETENTION_DAYS", 365, 30)
 CABINET_LAUNCH_DATE = os.environ.get("CABINET_LAUNCH_DATE", "").strip()
 # Попытки входа по подписи хранятся столько дней.
 TELEGRAM_LOGIN_ATTEMPTS_RETENTION_DAYS = _int("TELEGRAM_LOGIN_ATTEMPTS_RETENTION_DAYS", 30, 1)
+# Адрес кабинета (мини-приложения): читает бот на внешнем узле (.env.external-worker) для кнопки меню «Кабинет» и кнопки
+# на /start. Пусто: кнопок нет, бот принимает материалы как раньше.
+CABINET_URL = os.environ.get("CABINET_URL", "").strip()
