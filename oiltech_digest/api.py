@@ -37,7 +37,7 @@ from oiltech_digest import (contract, feedback_agent, feedback_changes, feedback
 from oiltech_digest import material_readiness, material_signals, summary_text
 from oiltech_digest import exchange_api, exchange_reactions, feedback_journal_api
 from oiltech_digest import request_guard, session_info
-from oiltech_digest import cabinet_api
+from oiltech_digest import cabinet_api, profile_api
 from oiltech_digest.api_access import external_worker_refusal, optional_user, require_admin, require_user
 from oiltech_digest.processing.pipeline import (
     make_client,
@@ -81,6 +81,7 @@ app.include_router(feedback_journal_api.router)
 app.include_router(exchange_api.router)
 # Кабинет: вход из Telegram по подписи и связка с учёткой, профиль и общества (cabinet_api.py).
 app.include_router(cabinet_api.router)
+app.include_router(profile_api.router)
 if (FRONTEND_DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST_DIR / "assets"), name="frontend-assets")
 

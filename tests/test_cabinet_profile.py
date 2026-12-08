@@ -1,0 +1,113 @@
+"""Учётка: имя, общество из списка администратора, тема; автор на сайте именем, без имени почтой."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from oiltech_digest import admission, api
+from oiltech_digest.db import profile_store, repository
+from tests.digest_user_path_support import issue  # noqa: F401: фикстура
+from tests.os_journal_support import business, cards, mark
+from tests.test_admission import _sql
+
+PASSWORD = "Kx7#pLm2qRt9"
+
+
+def _signed_in(email, role="user"):
+    user = repository.create_user(email, PASSWORD, role)
+    admission.admit(int(user["id"]))
+    client = TestClient(api.app)
+    assert client.post("/api/auth/login", json={"email": email, "password": PASSWORD}).status_code == 200
+    return client, user
+
+
+@pytest.fixture()
+def member(isolated_db):
+    return _signed_in("member@example.test")
+
+
+@pytest.fixture()
+def admin(isolated_db):
+    return _signed_in("chief@example.test", "admin")
+
+
+def test_name_society_and_theme_are_saved_and_returned_by_the_session(member, admin):
+    admin_client, _ = admin
+    society = admin_client.post("/api/societies", json={"name": "  Сервисное   общество  "}).json()["society"]
+    assert society["name"] == "Сервисное общество"
+    client, _ = member
+    saved = client.put("/api/profile", json={"display_name": " Анна  Котова ", "society_id": society["id"],
+                                             "theme": "dark"}).json()["profile"]
+    assert (saved["display_name"], saved["society"], saved["theme"]) == ("Анна Котова", "Сервисное общество", "dark")
+    me = client.get("/api/auth/me").json()["user"]
+    assert (me["display_name"], me["society_id"], me["theme"]) == ("Анна Котова", society["id"], "dark")
+    assert client.get("/api/profile").json()["societies"] == [{"id": society["id"], "name": "Сервисное общество"}]
+
+
+@pytest.mark.parametrize("patch, word", [
+    ({"theme": "neon"}, "Тема"),
+    ({"society_id": 999999}, "не из списка"),
+    ({"display_name": "x" * 81}, "не длиннее 80"),
+    ({"display_name": "<b>Иван</b>"}, "< и >"),
+    ({"display_name": "Иван‮навИ"}, "видимые"),
+])
+def test_wrong_profile_values_are_refused(member, patch, word):
+    client, _ = member
+    response = client.put("/api/profile", json=patch)
+    assert response.status_code == 422 and word in response.json()["detail"]
+
+
+def test_empty_name_clears_it_and_society_can_be_removed(member, admin):
+    admin_client, _ = admin
+    society = admin_client.post("/api/societies", json={"name": "Общество Север"}).json()["society"]
+    client, _ = member
+    client.put("/api/profile", json={"display_name": "Иван", "society_id": society["id"]})
+    cleared = client.put("/api/profile", json={"display_name": "   ", "society_id": None}).json()["profile"]
+    assert cleared["display_name"] is None and cleared["society_id"] is None
+
+
+def test_participant_cannot_edit_the_societies_list(member):
+    client, _ = member
+    assert client.post("/api/societies", json={"name": "Своё общество"}).status_code == 403
+    assert client.get("/api/societies").status_code == 200
+
+
+def test_admin_keeps_the_list_one_name_once_and_removal_clears_members(member, admin):
+    admin_client, _ = admin
+    first = admin_client.post("/api/societies", json={"name": "Общество Юг"}).json()["society"]
+    assert admin_client.post("/api/societies", json={"name": "Общество Юг"}).status_code == 409
+    renamed = admin_client.patch(f"/api/societies/{first['id']}", json={"name": "Общество Юго-Запад"}).json()
+    assert renamed["society"]["name"] == "Общество Юго-Запад"
+    client, user = member
+    client.put("/api/profile", json={"society_id": first["id"]})
+    assert admin_client.delete(f"/api/societies/{first['id']}").status_code == 200
+    assert _sql("SELECT society_id FROM users WHERE id = %s", (user["id"],)) == [(None,)]
+    assert admin_client.delete(f"/api/societies/{first['id']}").status_code == 404
+
+
+def test_users_screen_shows_name_society_and_telegram_link(member, admin):
+    admin_client, _ = admin
+    client, user = member
+    society = admin_client.post("/api/societies", json={"name": "Общество Восток"}).json()["society"]
+    client.put("/api/profile", json={"display_name": "Пётр", "society_id": society["id"]})
+    _sql("INSERT INTO telegram_links (user_id, tg_user_id) VALUES (%s, 555)", (user["id"],))
+    row = next(item for item in admin_client.get("/api/users").json()["users"] if item["id"] == user["id"])
+    assert (row["display_name"], row["society"], row["telegram_linked"]) == ("Пётр", "Общество Восток", True)
+
+
+def test_feedback_author_is_the_name_and_the_email_without_a_name(issue):
+    colleague = issue["colleague"]
+    feed = business(issue["a"]["hi"])
+    mark(colleague, feed, verdict="approved")
+
+    def author():
+        return cards(colleague)[feed]["feedback_blocks"][0]["author"]
+
+    assert author() == "colleague@example.test"
+    assert colleague.put("/api/profile", json={"display_name": "Мария"}).status_code == 200
+    assert author() == "Мария"
+
+
+def test_public_name_never_gives_an_email():
+    assert profile_store.public_name("  Анна  ") == "Анна"
+    assert profile_store.public_name(None) == "коллега"
+    assert profile_store.public_name("") == "коллега"

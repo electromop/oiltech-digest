@@ -1770,7 +1770,8 @@ _FEEDBACK_IS_BLOCK_SQL = (
 # стало с правкой участника по этой отметке (ждёт администратора, принято, отклонено, устарело).
 _FEEDBACK_BLOCKS_SQL = f"""(
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
-           'id', sfe.id, 'author', COALESCE(u.email, sfe.author), 'verdict', NULLIF(sfe.verdict, ''),
+           'id', sfe.id, 'author', COALESCE(NULLIF(btrim(u.display_name), ''), u.email, sfe.author),
+           'verdict', NULLIF(sfe.verdict, ''),
            'reason', NULLIF(sfe.reason, ''), 'comment', NULLIF(sfe.comment, ''),
            'proposed_title', CASE WHEN NOT sfe.applied THEN NULLIF(btrim(sfe.corrected_title), '') END,
            'proposed_thesis', CASE WHEN NOT sfe.applied THEN NULLIF(btrim(sfe.corrected_thesis), '') END,
@@ -2757,7 +2758,17 @@ def list_users() -> list[dict]:
     # завёл ли учётку сам на экране входа (регистрация с 16.11).
     with get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
-        cur.execute("SELECT id, email, role, created_at, admitted_at, self_registered FROM users ORDER BY id")
+        cur.execute(
+            """
+            SELECT u.id, u.email, u.role, u.created_at, u.admitted_at, u.self_registered, u.display_name,
+                   u.society_id, s.name AS society, l.tg_user_id IS NOT NULL AS telegram_linked,
+                   l.linked_at AS telegram_linked_at
+            FROM users u
+            LEFT JOIN societies s ON s.id = u.society_id
+            LEFT JOIN telegram_links l ON l.user_id = u.id
+            ORDER BY u.id
+            """
+        )
         return cur.fetchall()
 
 
