@@ -49,6 +49,7 @@ def test_name_society_and_theme_are_saved_and_returned_by_the_session(member, ad
     ({"display_name": "x" * 81}, "не длиннее 80"),
     ({"display_name": "<b>Иван</b>"}, "< и >"),
     ({"display_name": "Иван‮навИ"}, "видимые"),
+    ({"display_name": "expert@example.test"}, "без знака @"),
 ])
 def test_wrong_profile_values_are_refused(member, patch, word):
     client, _ = member
@@ -65,10 +66,23 @@ def test_empty_name_clears_it_and_society_can_be_removed(member, admin):
     assert cleared["display_name"] is None and cleared["society_id"] is None
 
 
-def test_participant_cannot_edit_the_societies_list(member):
+def test_name_cannot_copy_another_accounts_name_or_email(member, admin):
+    admin_client, _ = admin
+    assert admin_client.put("/api/profile", json={"display_name": "Мария Эксперт"}).status_code == 200
+    client, _ = member
+    for name in ("мария  эксперт", "Мария Эксперт"):
+        refused = client.put("/api/profile", json={"display_name": name})
+        assert refused.status_code == 422 and "другой учётки" in refused.json()["detail"]
+    # Своё же имя можно сохранить снова.
+    assert admin_client.put("/api/profile", json={"display_name": "Мария Эксперт"}).status_code == 200
+
+
+def test_participant_cannot_edit_or_read_the_societies_list(member):
     client, _ = member
     assert client.post("/api/societies", json={"name": "Своё общество"}).status_code == 403
-    assert client.get("/api/societies").status_code == 200
+    # Число людей в обществах видит только администратор; список для выбора приходит в /api/profile.
+    assert client.get("/api/societies").status_code == 403
+    assert "societies" in client.get("/api/profile").json()
 
 
 def test_admin_keeps_the_list_one_name_once_and_removal_clears_members(member, admin):
@@ -105,6 +119,9 @@ def test_feedback_author_is_the_name_and_the_email_without_a_name(issue):
     assert author() == "colleague@example.test"
     assert colleague.put("/api/profile", json={"display_name": "Мария"}).status_code == 200
     assert author() == "Мария"
+    # Почта рядом с именем только администратору: участнику её не отдают.
+    assert "author_email" not in cards(colleague)[feed]["feedback_blocks"][0]
+    assert cards(issue["admin"])[feed]["feedback_blocks"][0]["author_email"] == "colleague@example.test"
 
 
 def test_public_name_never_gives_an_email():

@@ -60,6 +60,25 @@ def test_cabinet_token_is_always_the_cabinet_place(member, telegram_bot):
     assert _events() == [("open_card", "cabinet", None)]
 
 
+def test_repeated_opening_of_the_same_card_within_a_minute_is_one_event(member):
+    client, _ = member
+    events = [{"kind": "open_card", "signal_id": 15}, {"kind": "open_card", "signal_id": 15},
+              {"kind": "open_card", "signal_id": 16}]
+    assert client.post("/api/interest/events", json={"events": events}).json()["written"] == 2
+    assert client.post("/api/interest/events", json={"events": events[:1]}).json()["written"] == 0
+    assert [row[2] for row in _events()] == [15, 16]
+
+
+def test_batch_rate_is_limited_per_day(member, monkeypatch):
+    monkeypatch.setattr(cabinet_config, "INTEREST_EVENTS_PER_DAY", 3)
+    client, _ = member
+    _sql("INSERT INTO interest_events (user_id, kind, place, created_at)"
+         " SELECT id, 'open_cabinet', 'site', now() - interval '2 hours' FROM users")
+    assert client.post("/api/interest/events", json={"events": [{"kind": "share_card"}] * 2}).status_code == 200
+    refused = client.post("/api/interest/events", json={"events": [{"kind": "share_card"}]})
+    assert refused.status_code == 429 and refused.headers["Retry-After"] == "3600"
+
+
 def test_batch_rate_is_limited_per_minute(member, monkeypatch):
     monkeypatch.setattr(cabinet_config, "INTEREST_EVENTS_PER_MINUTE", 3)
     client, _ = member

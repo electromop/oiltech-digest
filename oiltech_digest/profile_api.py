@@ -41,7 +41,8 @@ def update_profile(payload: ProfilePatch, user: dict[str, Any] = Depends(require
 
 
 @router.get("/api/societies")
-def list_societies(_: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+def list_societies(_: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """Справочник обществ с числом людей: экран администратора. Участнику для выбора хватает /api/profile."""
     return {"ok": True, "societies": profile_store.societies()}
 
 

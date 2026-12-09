@@ -48,9 +48,11 @@ CABINET_MATERIAL_MB_PER_DAY = _int("CABINET_MATERIAL_MB_PER_DAY", 200, 1)
 # Одноразовая ссылка скачивания: срок (секунды) и сколько ссылок одной учётке за час.
 DOWNLOAD_LINK_SECONDS = _int("DOWNLOAD_LINK_SECONDS", 300, 30)
 DOWNLOAD_LINKS_PER_HOUR = _int("DOWNLOAD_LINKS_PER_HOUR", 30, 1)
-# События интереса: пачка не больше стольких событий, учётке не больше стольких в минуту; хранятся столько дней.
+# События интереса от клиента: пачка не больше стольких событий, учётке не больше стольких в минуту и в сутки;
+# хранятся столько дней.
 INTEREST_BATCH_MAX = _int("INTEREST_BATCH_MAX", 50, 1)
-INTEREST_EVENTS_PER_MINUTE = _int("INTEREST_EVENTS_PER_MINUTE", 120, 1)
+INTEREST_EVENTS_PER_MINUTE = _int("INTEREST_EVENTS_PER_MINUTE", 60, 1)
+INTEREST_EVENTS_PER_DAY = _int("INTEREST_EVENTS_PER_DAY", 2000, 1)
 INTEREST_RETENTION_DAYS = _int("INTEREST_RETENTION_DAYS", 365, 30)
 # День запуска кабинета (ГГГГ-ММ-ДД) для «до и после запуска» в разделе «Интерес»; пусто: день первого события из
 # кабинета или бота.

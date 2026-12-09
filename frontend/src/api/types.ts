@@ -238,8 +238,10 @@ export type IssueMaterialPatch = {
 
 export type SignalFeedbackBlock = {
   id: number | null;
-  // Почта учётки автора: другого имени у неё нет.
+  // Автор: имя учётки, без имени почта; у оценки автора материала его имя.
   author: string | null;
+  // Почта учётки автора: приходит только администратору (имя пишет сам человек, почту подделать нельзя).
+  author_email?: string | null;
   verdict: string | null;
   reason: string | null;
   comment: string | null;

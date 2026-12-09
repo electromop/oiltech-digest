@@ -42,7 +42,6 @@ KINDS: dict[str, str] = {
 # Что шлёт клиент: просмотры и «Отправить коллеге». Остальное пишет сервер.
 CLIENT_KINDS = frozenset({"open_cabinet", "open_card", "share_card"})
 PLACES = ("cabinet", "site", "bot")
-PLACE_HEADER = "x-oiltech-place"
 
 
 class TooMany(Exception):
@@ -77,24 +76,41 @@ def record(user_id: int | None, kind: str, place: str, *, signal_id: int | None 
 
 def record_batch(user_id: int, place: str, events: list[dict[str, Any]]) -> int:
     """Пачка событий от клиента: только CLIENT_KINDS, не больше INTEREST_BATCH_MAX, учётке не больше
-    INTEREST_EVENTS_PER_MINUTE в минуту (сверх TooMany). Сколько записано."""
+    INTEREST_EVENTS_PER_MINUTE в минуту и INTEREST_EVENTS_PER_DAY в сутки (сверх TooMany). «Открыл карточку» той же
+    карточки чаще раза в минуту не пишется: это одно открытие. Сколько записано."""
     rows = [(user_id, str(event.get("kind")), place, _signal(event.get("signal_id")))
             for event in events[:cabinet_config.INTEREST_BATCH_MAX] if event.get("kind") in CLIENT_KINDS]
     if not rows:
         return 0
     with connection.get_connection() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (21101, int(user_id) % 2_000_000_000))
-        recent = conn.execute(
-            "SELECT count(*) FROM interest_events WHERE user_id = %s AND created_at > now() - interval '1 minute'",
+        minute, day = conn.execute(
+            "SELECT count(*) FILTER (WHERE created_at > now() - interval '1 minute'), count(*)"
+            " FROM interest_events WHERE user_id = %s AND created_at > now() - interval '1 day'",
             (user_id,),
-        ).fetchone()[0]
-        if int(recent) + len(rows) > cabinet_config.INTEREST_EVENTS_PER_MINUTE:
+        ).fetchone()
+        if int(minute) + len(rows) > cabinet_config.INTEREST_EVENTS_PER_MINUTE:
             raise TooMany(60)
-        with conn.cursor() as cur:
-            cur.executemany(
-                "INSERT INTO interest_events (user_id, kind, place, signal_id) VALUES (%s, %s, %s, %s)", rows)
+        if int(day) + len(rows) > cabinet_config.INTEREST_EVENTS_PER_DAY:
+            raise TooMany(3600)
+        opened = {row[0] for row in conn.execute(
+            "SELECT DISTINCT signal_id FROM interest_events WHERE user_id = %s AND kind = 'open_card'"
+            " AND created_at > now() - interval '1 minute' AND signal_id IS NOT NULL",
+            (user_id,),
+        ).fetchall()}
+        fresh = []
+        for row in rows:
+            if row[1] == "open_card" and row[3] is not None:
+                if row[3] in opened:
+                    continue
+                opened.add(row[3])
+            fresh.append(row)
+        if fresh:
+            with conn.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO interest_events (user_id, kind, place, signal_id) VALUES (%s, %s, %s, %s)", fresh)
         conn.commit()
-    return len(rows)
+    return len(fresh)
 
 
 def _signal(value: Any) -> int | None:
@@ -160,60 +176,63 @@ def _week_start(moment: datetime) -> date:
     return day - timedelta(days=day.weekday())
 
 
+# Неделя по Москве с понедельника (date_trunc('week') в PostgreSQL начинает с понедельника).
+_WEEK_SQL = "(date_trunc('week', {column} AT TIME ZONE 'Europe/Moscow'))::date"
+
+
 def summary(*, weeks: int = 12, now: datetime | None = None) -> dict[str, Any]:
-    """Люди и действия по неделям и видам, по обществам за последние 4 недели, до и после запуска (по 4 недели)."""
+    """Люди и действия по неделям и видам, по обществам за последние 4 недели, до и после запуска (по 4 недели).
+    Считает база группировкой: в память приходят итоги, а не строки событий."""
     current = _week_start(now or datetime.now(MSK))
     first = current - timedelta(weeks=max(1, weeks) - 1)
     since = datetime.combine(first, datetime.min.time(), tzinfo=MSK)
+    recent = current - timedelta(weeks=3)
+    recent_since = datetime.combine(recent, datetime.min.time(), tzinfo=MSK)
+    week = _WEEK_SQL.format(column="a.created_at")
+    params = {"since": since, "recent": recent_since}
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
+        cur.execute(f"WITH actions AS ({_ACTIONS_SQL}) SELECT {week} AS week, a.kind, count(*) AS n"
+                    " FROM actions a GROUP BY 1, 2", params)
+        kinds = cur.fetchall()
+        cur.execute(f"WITH actions AS ({_ACTIONS_SQL}) SELECT {week} AS week, count(DISTINCT a.user_id) AS people"
+                    " FROM actions a WHERE a.user_id IS NOT NULL GROUP BY 1", params)
+        people = {row["week"]: int(row["people"]) for row in cur.fetchall()}
+        # Место знают только события интереса: действия с местом пишет сервер, просмотры шлёт клиент.
+        cur.execute(f"SELECT {_WEEK_SQL.format(column='created_at')} AS week, place, count(*) AS n"
+                    " FROM interest_events WHERE created_at >= %(since)s GROUP BY 1, 2", params)
+        places = cur.fetchall()
         cur.execute(
             f"""
             WITH actions AS ({_ACTIONS_SQL})
-            SELECT a.user_id, a.kind, a.created_at, s.name AS society
+            SELECT COALESCE(s.name, 'Без общества') AS society, count(DISTINCT a.user_id) AS people, count(*) AS actions
             FROM actions a
             LEFT JOIN users u ON u.id = a.user_id
             LEFT JOIN societies s ON s.id = u.society_id
+            WHERE a.created_at >= %(recent)s
+            GROUP BY 1
             """,
-            {"since": since},
+            params,
         )
-        rows = cur.fetchall()
-        # Место знают только события интереса: действия с местом пишет сервер, просмотры шлёт клиент.
-        cur.execute("SELECT place, created_at FROM interest_events WHERE created_at >= %(since)s", {"since": since})
-        placed = cur.fetchall()
+        societies = [{"society": row["society"], "people": int(row["people"]), "actions": int(row["actions"])}
+                     for row in cur.fetchall()]
     by_week: dict[date, dict[str, Any]] = {
-        first + timedelta(weeks=index): {"people": set(), "kinds": {}, "places": {}} for index in range(weeks)}
-    societies: dict[str, dict[str, Any]] = {}
-    recent = current - timedelta(weeks=3)
-    for row in rows:
-        week = _week_start(row["created_at"])
-        if week not in by_week:
-            continue
-        bucket = by_week[week]
-        if row["user_id"] is not None:
-            bucket["people"].add(row["user_id"])
-        bucket["kinds"][row["kind"]] = bucket["kinds"].get(row["kind"], 0) + 1
-        if week >= recent:
-            name = row["society"] or "Без общества"
-            entry = societies.setdefault(name, {"people": set(), "actions": 0})
-            entry["actions"] += 1
-            if row["user_id"] is not None:
-                entry["people"].add(row["user_id"])
-    for row in placed:
-        week = _week_start(row["created_at"])
-        if week in by_week:
-            places = by_week[week]["places"]
-            places[row["place"]] = places.get(row["place"], 0) + 1
+        first + timedelta(weeks=index): {"kinds": {}, "places": {}} for index in range(weeks)}
+    for row in kinds:
+        if row["week"] in by_week:
+            by_week[row["week"]]["kinds"][row["kind"]] = int(row["n"])
+    for row in places:
+        if row["week"] in by_week:
+            by_week[row["week"]]["places"][row["place"]] = int(row["n"])
     launch = launch_date()
-    weeks_out = [{"week": week.isoformat(), "people": len(bucket["people"]), "kinds": bucket["kinds"],
-                  "places": bucket["places"], "after_launch": bool(launch and week >= _monday(launch))}
-                 for week, bucket in sorted(by_week.items())]
+    weeks_out = [{"week": day.isoformat(), "people": people.get(day, 0), "kinds": bucket["kinds"],
+                  "places": bucket["places"], "after_launch": bool(launch and day >= _monday(launch))}
+                 for day, bucket in sorted(by_week.items())]
     return {
         "launch_date": launch.isoformat() if launch else None,
         "kinds": KINDS,
         "weeks": weeks_out,
-        "societies": sorted(({"society": name, "people": len(entry["people"]), "actions": entry["actions"]}
-                             for name, entry in societies.items()), key=lambda item: (-item["actions"], item["society"])),
+        "societies": sorted(societies, key=lambda item: (-item["actions"], item["society"])),
         "before_after": _before_after(weeks_out, launch),
     }
 

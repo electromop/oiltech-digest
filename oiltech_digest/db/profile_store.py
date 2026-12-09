@@ -55,6 +55,30 @@ def clean_text(value: str | None, *, maximum: int, what: str) -> str:
     return text
 
 
+def _name_key(value: str) -> str:
+    return " ".join(value.split()).lower()
+
+
+def _check_name_is_own(user_id: int, name: str) -> None:
+    """Имя подписывает отметки и правки вместо почты: в нём нет «@», и оно не совпадает с именем или почтой другой
+    учётки (без учёта регистра и пробелов). Иначе участник подписался бы как эксперт."""
+    if "@" in name:
+        raise InvalidProfile("Имя: без знака @, почта в имя не пишется")
+    key = _name_key(name)
+    with connection.get_connection() as conn:
+        taken = conn.execute(
+            """
+            SELECT 1 FROM users
+            WHERE id <> %s AND (lower(regexp_replace(btrim(COALESCE(display_name, '')), '\\s+', ' ', 'g')) = %s
+                                OR lower(email) = %s)
+            LIMIT 1
+            """,
+            (user_id, key, key),
+        ).fetchone()
+    if taken:
+        raise InvalidProfile("Имя: такое уже у другой учётки, выберите другое")
+
+
 def profile(user_id: int) -> dict[str, Any] | None:
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
@@ -80,6 +104,8 @@ def update_profile(user_id: int, changes: dict[str, Any]) -> dict[str, Any] | No
     fields: dict[str, Any] = {}
     if "display_name" in changes:
         fields["display_name"] = clean_text(changes["display_name"], maximum=NAME_MAX, what="Имя") or None
+        if fields["display_name"]:
+            _check_name_is_own(user_id, fields["display_name"])
     if "theme" in changes:
         if changes["theme"] not in THEMES:
             raise InvalidProfile("Тема: как в системе, светлая или тёмная")

@@ -147,7 +147,10 @@ function PeopleMarks({ blocks }: { blocks: SignalFeedbackBlock[] }) {
       <ul aria-label="Оценки людей">
         {blocks.map((block, index) => (
           <li key={block.id ?? `block-${index}`}>
-            <span className="metaText">{[block.author, formatDay(block.created_at)].filter(Boolean).join(" · ")}</span>
+            <span className="metaText">
+              {[block.author, block.author_email && block.author_email !== block.author ? block.author_email : null,
+                formatDay(block.created_at)].filter(Boolean).join(" · ")}
+            </span>
             {block.verdict ? <strong>{verdictName(block.verdict)}</strong> : null}
             {block.reason ? <span>Причина: {block.reason}</span> : null}
             {block.comment ? <span>{block.comment}</span> : null}

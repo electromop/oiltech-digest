@@ -1771,6 +1771,7 @@ _FEEDBACK_IS_BLOCK_SQL = (
 _FEEDBACK_BLOCKS_SQL = f"""(
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
            'id', sfe.id, 'author', COALESCE(NULLIF(btrim(u.display_name), ''), u.email, sfe.author),
+           'author_email', u.email,
            'verdict', NULLIF(sfe.verdict, ''),
            'reason', NULLIF(sfe.reason, ''), 'comment', NULLIF(sfe.comment, ''),
            'proposed_title', CASE WHEN NOT sfe.applied THEN NULLIF(btrim(sfe.corrected_title), '') END,
