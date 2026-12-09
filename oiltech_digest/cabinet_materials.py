@@ -132,7 +132,9 @@ def submit(user: dict[str, Any], material: dict[str, Any], *, file: tuple[str, b
         file_fields = {"file_name": (file[0] or "файл")[:300], "file_path": str(path), "file_size": len(file[1])}
     user_id = int(user["id"])
     link = telegram_links_store.link_of_user(user_id) or {}
-    author = " ".join(str(user.get("display_name") or "").split()) or str(user["email"])
+    # Снимок подписи (карточка в группе, «Ход решения»): имя или «коллега», без почты: на экранах подпись берётся по
+    # учётке материала, и вписанное позже имя ляжет на неё.
+    author = " ".join(str(user.get("display_name") or "").split()) or "коллега"
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
         # Повтор формы, подсчёт потолков и запись под замком учётки: две формы одновременно потолок не обходят.

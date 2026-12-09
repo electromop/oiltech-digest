@@ -108,7 +108,7 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
     const byUser = new Map<string, Record<string, number>>();
     const total: Record<string, number> = {};
     for (const row of data?.activity ?? []) {
-      const key = row.email || `id ${row.user_id}`;
+      const key = row.person || row.email || `id ${row.user_id}`;
       const bucket = byUser.get(key) ?? {};
       bucket[row.status] = (bucket[row.status] ?? 0) + row.marks;
       byUser.set(key, bucket);

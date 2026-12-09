@@ -1763,15 +1763,16 @@ _FEEDBACK_IS_BLOCK_SQL = (
     f" OR {_NOT_APPLIED_PROPOSAL_SQL}))"
 )
 # Блоки ОС сигнала (#130, решение владельца 22.10): каждый человек добавляет свой блок (оценка, причина,
-# комментарий), чужие не перезаписываются; показываются списком, на отбор и показ не влияют. Автор: почта
-# учётки (другого имени у неё нет); у оценки автора материала коллеги (#131) учётки нет: его имя в Telegram. У
+# комментарий), чужие не перезаписываются; показываются списком, на отбор и показ не влияют. Автор: имя учётки, без
+# имени почта; у оценки автора материала (#131) своей учётки у блока нет: подпись по учётке материала, если номер
+# связан, иначе имя из Telegram на момент отправки. У
 # отметки участника без прав администратора (#188) её неприменённые правки и «Дубль»: proposed_title,
 # proposed_thesis, duplicate_of_signal_id; applied: применены ли явные действия отметки; edit_status (ОС v2): что
 # стало с правкой участника по этой отметке (ждёт администратора, принято, отклонено, устарело).
 _FEEDBACK_BLOCKS_SQL = f"""(
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
-           'id', sfe.id, 'author', {profile_store.author_sql("u", "sfe.author")},
-           'author_email', u.email,
+           'id', sfe.id, 'author', COALESCE({profile_store.author_sql("u")}, {profile_store.author_sql("mu")}, sfe.author),
+           'author_email', COALESCE(u.email, mu.email),
            'verdict', NULLIF(sfe.verdict, ''),
            'reason', NULLIF(sfe.reason, ''), 'comment', NULLIF(sfe.comment, ''),
            'proposed_title', CASE WHEN NOT sfe.applied THEN NULLIF(btrim(sfe.corrected_title), '') END,
@@ -1784,6 +1785,10 @@ _FEEDBACK_BLOCKS_SQL = f"""(
          '[]'::jsonb)
   FROM signal_feedback_events sfe
   LEFT JOIN users u ON u.id = sfe.user_id
+  LEFT JOIN LATERAL (
+    SELECT mu.display_name, mu.email FROM colleague_materials cm JOIN users mu ON mu.id = cm.user_id
+    WHERE sfe.user_id IS NULL AND cm.signal_id = sfe.signal_id AND cm.tg_author IS NOT DISTINCT FROM sfe.author
+    ORDER BY cm.id LIMIT 1) mu ON TRUE
   WHERE {_FEEDBACK_OF_SIGNAL_SQL} AND {_FEEDBACK_IS_BLOCK_SQL})"""
 
 
@@ -4514,6 +4519,7 @@ def monthly_user_activity(months: int = 6, user_id: int | None = None) -> list[d
             SELECT to_char(COALESCE(a.published_at, a.collected_at), 'YYYY-MM') AS month,
                    s.user_id,
                    u.email,
+                   {profile_store.admin_author_sql("u")} AS person,
                    s.status,
                    count(*) AS marks
             FROM user_article_states s
@@ -4522,8 +4528,8 @@ def monthly_user_activity(months: int = 6, user_id: int | None = None) -> list[d
             WHERE COALESCE(a.published_at, a.collected_at)
                   >= date_trunc('month', now()) - make_interval(months => %s)
               {user_clause}
-            GROUP BY 1, 2, 3, 4
-            ORDER BY 1 DESC, 5 DESC
+            GROUP BY 1, 2, 3, 4, 5
+            ORDER BY 1 DESC, 6 DESC
             """,
             params,
         )

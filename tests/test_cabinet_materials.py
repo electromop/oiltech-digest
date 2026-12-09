@@ -66,11 +66,35 @@ def test_cabinet_material_goes_the_bot_way_into_a_signal_with_the_authors_rating
     assert signal == ("material", "otbor")
     # Оценка автора блоком без учётки, как у бота: в эталон правил и в действия «Интереса» не идёт.
     block = _sql("SELECT verdict, user_id, author FROM signal_feedback_events WHERE signal_id = %s", (row[3],))
-    assert block == [("approved", None, "member@example.test")]
+    assert block == [("approved", None, "коллега")]
     # Свой материал «Не оценено мной» считает оценённым.
     unrated = client.get("/api/signals/summary", params={"showcase": "business", "month": "all"}).json()["unrated"]
     queue = client.get("/api/signals", params={"showcase": "business", "month": "all", "unrated": "true"}).json()
     assert row[3] not in [card["id"] for card in queue] and unrated == len(queue)
+
+
+def test_authors_rating_follows_the_account_and_the_snapshot_has_no_email(people):
+    # Подпись оценки автора берётся по учётке материала при показе: имя, вписанное позже, ложится и на старую оценку;
+    # в снимке подписи (карточка в группе, «Ход решения») почты нет.
+    from tests.os_journal_support import card
+
+    client, _ = people["member"]
+    assert _submit(client, _form(), key="form-4000").status_code == 200
+    signal_id = _sql("SELECT signal_id FROM colleague_materials")[0][0]
+    card(signal_id)
+    admin, _ = people["admin"]
+    other, _ = people["other"]
+
+    def block(person):
+        rows = person.get("/api/signals", params={"showcase": "business", "month": "all", "limit": 50}).json()
+        [found] = [row for row in rows if row["id"] == signal_id]
+        return found["feedback_blocks"][0]
+
+    assert (block(admin)["author"], block(admin)["author_email"]) == ("member@example.test", "member@example.test")
+    assert client.put("/api/profile", json={"display_name": "Анна"}).status_code == 200
+    assert (block(admin)["author"], block(admin)["author_email"]) == ("Анна", "member@example.test")
+    assert block(other)["author"] == "Анна" and "author_email" not in block(other)
+    assert _sql("SELECT tg_author FROM colleague_materials")[0][0] == "коллега"
 
 
 def test_repeat_of_the_form_returns_the_same_material(people):

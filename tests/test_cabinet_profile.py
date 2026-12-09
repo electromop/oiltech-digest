@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from oiltech_digest import admission, api
 from oiltech_digest.db import profile_store, repository
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
-from tests.os_journal_support import business, cards, mark
+from tests.os_journal_support import business, cards, journal, mark
 from tests.test_admission import _sql
 
 PASSWORD = "Kx7#pLm2qRt9"
@@ -133,6 +133,22 @@ def test_feedback_author_is_the_name_and_the_email_without_a_name(issue):
     # Почта рядом с именем только администратору: участнику её не отдают.
     assert "author_email" not in cards(colleague)[feed]["feedback_blocks"][0]
     assert cards(issue["admin"])[feed]["feedback_blocks"][0]["author_email"] == "colleague@example.test"
+
+
+def test_admin_screens_sign_with_the_name_and_the_email(member, admin):
+    _, chief = admin
+    _sql("UPDATE users SET display_name = 'Мария' WHERE id = %s", (chief["id"],))
+    rows = _sql(f"SELECT u.email, {profile_store.admin_author_sql('u')} FROM users u ORDER BY u.id")
+    assert dict(rows) == {"member@example.test": "member@example.test", "chief@example.test": "Мария (chief@example.test)"}
+
+
+def test_feedback_journal_shows_the_name_with_the_email(issue):
+    colleague = issue["colleague"]
+    feed = business(issue["a"]["hi"])
+    assert colleague.put("/api/profile", json={"display_name": "Мария"}).status_code == 200
+    mark(colleague, feed, verdict="approved")
+    authors = {row.get("author") for row in journal(issue["admin"], week="all")}
+    assert "Мария (colleague@example.test)" in authors
 
 
 def test_public_name_never_gives_an_email():

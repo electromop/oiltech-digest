@@ -37,6 +37,16 @@ def author_sql(user_alias: str = "u", fallback: str | None = None) -> str:
     return f"COALESCE({', '.join(parts)})"
 
 
+def admin_author_sql(user_alias: str = "u", fallback: str | None = None) -> str:
+    """Автор на экранах для администратора: «Имя (почта)», без имени почта, без учётки запасное поле. Имя человек задаёт
+    сам, оно может совпасть с чужим; почта рядом: подпись, которую не подменить."""
+    name = f"NULLIF(btrim({user_alias}.display_name), '')"
+    parts = [f"{name} || ' (' || {user_alias}.email || ')'", f"{user_alias}.email"]
+    if fallback:
+        parts.append(fallback)
+    return f"COALESCE({', '.join(parts)})"
+
+
 def public_name(display_name: str | None) -> str:
     """Как назвать человека в сообщении Telegram: имя или «коллега», почта никогда."""
     name = " ".join((display_name or "").split())

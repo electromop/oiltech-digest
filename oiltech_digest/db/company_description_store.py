@@ -12,7 +12,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from oiltech_digest.db import connection
+from oiltech_digest.db import connection, profile_store
 
 # Сколько прежних правок показывает экран.
 HISTORY_LIMIT = 20
@@ -24,8 +24,8 @@ def current() -> dict[str, Any]:
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
-            """
-            SELECT d.id, d.text, d.created_at AS updated_at, u.email AS updated_by
+            f"""
+            SELECT d.id, d.text, d.created_at AS updated_at, {profile_store.admin_author_sql("u")} AS updated_by
             FROM company_descriptions d
             LEFT JOIN users u ON u.id = d.created_by
             ORDER BY d.id DESC

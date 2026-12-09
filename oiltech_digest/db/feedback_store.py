@@ -59,8 +59,9 @@ MARK_AGENTS_SQL = (
     f"CASE WHEN sfe.verdict IN ({', '.join(repr(one) for one in RATING_VERDICTS)}) THEN 'scores' END, "
     f"CASE WHEN {_HAS_CORRECTION_SQL} THEN 'summary' END]::text[], NULL)"
 )
-# Автор отметки: имя учётки, без имени почта, без учётки имя автора материала в Telegram.
-_AUTHOR_SQL = profile_store.author_sql("u", "sfe.author")
+# Автор отметки в журнале (вкладка администратора): «Имя (почта)», без имени почта, без учётки имя автора
+# материала в Telegram.
+_AUTHOR_SQL = profile_store.admin_author_sql("u", "sfe.author")
 _MARK_FIELDS = ("sfe.id, sfe.signal_id, sfe.created_at, sfe.verdict, sfe.reason, sfe.comment, sfe.corrected_title,"
                 " sfe.corrected_thesis, sfe.duplicate_of_signal_id, sfe.applied, sfe.correction_undone_at, u.role")
 

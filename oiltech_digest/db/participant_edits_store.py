@@ -25,8 +25,8 @@ from oiltech_digest.db.feedback_journal_store import _TITLE_SQL, SHOWCASE_SQL, _
 from oiltech_digest.db.feedback_store import (APPLIED, DECISION, IMMEDIATE, PARTICIPANT_EDIT, PENDING, PROPOSAL,
                                               UNDO)
 
-# Автор правки: имя учётки участника, без имени почта, как у отметок в журнале.
-_AUTHOR_SQL = profile_store.author_sql("u", "fa.author")
+# Автор правки: «Имя (почта)» учётки участника, без имени почта, как у отметок в журнале.
+_AUTHOR_SQL = profile_store.admin_author_sql("u", "fa.author")
 _MARK_COLUMNS = ("sfe.verdict, sfe.reason, sfe.comment, sfe.corrected_title, sfe.corrected_thesis,"
                  " sfe.duplicate_of_signal_id, sfe.attributes_json, sfe.created_at AS mark_at")
 

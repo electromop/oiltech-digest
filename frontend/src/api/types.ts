@@ -826,6 +826,8 @@ export type MonthlyActivityRow = {
   month: string;
   user_id: number;
   email: string;
+  // «Имя (почта)», без имени почта: подпись человека на экранах администратора.
+  person?: string | null;
   status: string;
   marks: number;
 };
