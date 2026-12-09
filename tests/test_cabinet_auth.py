@@ -128,6 +128,14 @@ def test_stale_and_empty_signatures_do_not_close_the_address(member, monkeypatch
     assert _login(init_data()).status_code == 200
 
 
+def test_refusals_outside_the_limit_leave_no_rows(member):
+    # Пустые, устаревшие и «из будущего» данные запуска не идут в лимит адреса и в базу не пишутся: иначе запросы без
+    # входа растили бы таблицу попыток без предела.
+    for raw in [""] * 30 + [init_data(auth_date=time.time() - 4000), init_data(auth_date=time.time() + 3600)]:
+        assert _login(raw).status_code == 401
+    assert _sql("SELECT count(*) FROM telegram_login_attempts")[0][0] == 0
+
+
 def test_logins_of_one_number_are_capped_per_hour(linked, monkeypatch):
     monkeypatch.setattr(cabinet_config, "TELEGRAM_LOGINS_PER_USER_HOUR", 2)
     assert _login(init_data()).status_code == 200
@@ -285,6 +293,22 @@ def test_admin_password_change_closes_cabinet_sessions_and_unlinks_telegram(link
     admission.admit(int(member["id"]))
     assert _sql("SELECT count(*) FROM telegram_links")[0][0] == 0
     assert _login(init_data()).json()["link_required"] is True
+
+
+def test_own_password_change_closes_other_sessions_and_unlinks_telegram(isolated_db, telegram_bot):
+    # Администратор меняет свой пароль: остальные его сессии закрываются, связанный Telegram отвязывается (к учётке
+    # могли привязать чужой Telegram), допуск остаётся; сессия, из которой меняли, работает дальше.
+    chief = "chief@example.test"
+    admin = repository.create_user(chief, PASSWORD, "admin")
+    admission.admit(int(admin["id"]))
+    token = _login(init_data(start_param=_start(_code(chief)))).json()["token"]
+    here, elsewhere = _site(chief), _site(chief)
+    assert here.patch(f"/api/users/{admin['id']}", json={"password": "Zq8!vNb3wLe5"}).status_code == 200
+    assert here.get("/api/auth/me").status_code == 200
+    assert elsewhere.get("/api/auth/me").status_code == 401
+    assert _client().get("/api/auth/me", headers=_bearer(token)).status_code == 401
+    assert _sql("SELECT count(*) FROM telegram_links")[0][0] == 0
+    assert admission.is_admitted(int(admin["id"]))
 
 
 def test_self_unlink_closes_cabinet_sessions_and_keeps_the_site_session(linked):

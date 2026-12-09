@@ -73,6 +73,17 @@ def revoke(user_id: int) -> None:
         conn.commit()
 
 
+def after_own_password_change(user_id: int, keep_session: str | None) -> None:
+    """Свой пароль сменён: остальные сессии учётки закрываются, связка с Telegram и код связки снимаются (пока пароль был
+    прежним, к учётке могли войти или привязать чужой Telegram). Сессия, из которой меняли, и допуск остаются."""
+    with connection.get_connection() as conn:
+        conn.execute("DELETE FROM user_sessions WHERE user_id = %s AND session_token IS DISTINCT FROM %s",
+                     (user_id, keep_session))
+        conn.execute("DELETE FROM telegram_links WHERE user_id = %s", (user_id,))
+        conn.execute("DELETE FROM telegram_link_codes WHERE user_id = %s", (user_id,))
+        conn.commit()
+
+
 def issue_code(user_id: int, *, force: bool = False) -> tuple[str, datetime] | None:
     """Новый код учётке; None, выдавать рано: прежний ещё действует или выдан меньше 10 минут назад.
 

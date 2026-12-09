@@ -53,4 +53,19 @@ describe("UsersPage", () => {
 
     expect(await screen.findByDisplayValue("ждёт кода")).toBeInTheDocument();
   });
+
+  it("окно смены своего пароля предупреждает: сессии на других устройствах закроются, Telegram отвяжется", async () => {
+    const users = [{ id: 1, email: "chief@example.com", role: "admin", created_at: "2026-10-01T09:00:00Z",
+      admitted_at: "2026-10-19T08:52:00Z", self_registered: false, telegram_linked: true }];
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({ users }), { status: 200 }))));
+    const prompt = vi.fn((_message?: string) => null);
+    vi.stubGlobal("prompt", prompt);
+    const user = userEvent.setup();
+
+    render(<UsersPage onUnauthorized={() => undefined} showToast={() => undefined} currentUserId={1} />);
+    await user.click(await screen.findByRole("button", { name: "Сменить пароль" }));
+
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(String(prompt.mock.calls[0][0])).toContain("Сессии на других устройствах закроются. Связанный Telegram отвяжется.");
+  });
 });

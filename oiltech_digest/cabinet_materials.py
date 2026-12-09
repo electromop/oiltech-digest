@@ -87,6 +87,10 @@ def check_form(material: dict[str, Any], *, has_file: bool) -> dict[str, Any]:
     }
 
 
+# Ключ pg_advisory_xact_lock(int, int) записи материала учётки (21101: интерес, 21102: ссылки скачивания).
+_QUOTA_LOCK = 21103
+
+
 def _check_quota(cur, user_id: int, size: int) -> None:
     """Потолки учётки за час и за сутки; сверх: TooMany с ожиданием до освобождения места."""
     cur.execute(
@@ -131,6 +135,8 @@ def submit(user: dict[str, Any], material: dict[str, Any], *, file: tuple[str, b
     author = " ".join(str(user.get("display_name") or "").split()) or str(user["email"])
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
+        # Повтор формы, подсчёт потолков и запись под замком учётки: две формы одновременно потолок не обходят.
+        cur.execute("SELECT pg_advisory_xact_lock(%s, %s)", (_QUOTA_LOCK, user_id % 2_000_000_000))
         if client_key is not None:
             cur.execute("SELECT * FROM colleague_materials WHERE user_id = %s AND client_key = %s",
                         (user_id, client_key))

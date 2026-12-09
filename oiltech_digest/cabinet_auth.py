@@ -66,7 +66,10 @@ def _verified(init_data: str, ip: str | None) -> telegram_init_data.Launch:
         raise Denied(503, NOT_CONFIGURED) from None
     except telegram_init_data.Refused as exc:
         logger.info("cabinet: подпись Telegram не принята: %s", exc)
-        telegram_links_store.record_attempt(ip, None, "bad_signature" if exc.counted else "stale_signature")
+        # Пустые, устаревшие и «из будущего» данные запуска не пишутся: в лимит они не идут, и строки росли бы без
+        # предела от запросов без входа.
+        if exc.counted:
+            telegram_links_store.record_attempt(ip, None, "bad_signature")
         raise Denied(401, SIGNATURE_REFUSED) from None
 
 

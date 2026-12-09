@@ -77,6 +77,17 @@ def test_name_cannot_copy_another_accounts_name_or_email(member, admin):
     assert admin_client.put("/api/profile", json={"display_name": "Мария Эксперт"}).status_code == 200
 
 
+def test_name_with_lookalike_letters_or_another_case_is_still_taken(member, admin):
+    # Латинские буквы, похожие на русские, и регистр правило не обходят; сравнение не зависит от локали базы.
+    admin_client, _ = admin
+    assert admin_client.put("/api/profile", json={"display_name": "Мария Эксперт"}).status_code == 200
+    client, _ = member
+    for name in ("М\u0061рия Эксперт", "МАРИЯ ЭКСПЕРТ", "\u004d\u0061\u0070ия Э\u006bсперт"):
+        refused = client.put("/api/profile", json={"display_name": name})
+        assert refused.status_code == 422 and "другой учётки" in refused.json()["detail"], name
+    assert client.put("/api/profile", json={"display_name": "Мария Экспертова"}).status_code == 200
+
+
 def test_participant_cannot_edit_or_read_the_societies_list(member):
     client, _ = member
     assert client.post("/api/societies", json={"name": "Своё общество"}).status_code == 403

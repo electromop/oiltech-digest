@@ -55,27 +55,27 @@ def clean_text(value: str | None, *, maximum: int, what: str) -> str:
     return text
 
 
+# Латинские буквы, похожие на русские, в ключе сравнения русские: «Мaрия» с латинской «a» совпадает с «Мария». Регистр
+# снимает casefold в Python, поэтому сравнение не зависит от локали базы.
+_LOOKALIKE_UPPER = str.maketrans("ABCEHKMOPTXY", "АВСЕНКМОРТХУ")
+_LOOKALIKE_LOWER = str.maketrans("aceopxykё", "асеорхуке")
+
+
 def _name_key(value: str) -> str:
-    return " ".join(value.split()).lower()
+    return " ".join(value.translate(_LOOKALIKE_UPPER).casefold().translate(_LOOKALIKE_LOWER).split())
 
 
 def _check_name_is_own(user_id: int, name: str) -> None:
-    """Имя подписывает отметки и правки вместо почты: в нём нет «@», и оно не совпадает с именем или почтой другой
-    учётки (без учёта регистра и пробелов). Иначе участник подписался бы как эксперт."""
+    """Имя подписывает отметки и правки вместо почты: в нём нет «@», и оно не совпадает с именем другой учётки (без
+    учёта регистра, пробелов и похожих латинских букв). Иначе участник подписался бы как эксперт."""
     if "@" in name:
         raise InvalidProfile("Имя: без знака @, почта в имя не пишется")
     key = _name_key(name)
     with connection.get_connection() as conn:
-        taken = conn.execute(
-            """
-            SELECT 1 FROM users
-            WHERE id <> %s AND (lower(regexp_replace(btrim(COALESCE(display_name, '')), '\\s+', ' ', 'g')) = %s
-                                OR lower(email) = %s)
-            LIMIT 1
-            """,
-            (user_id, key, key),
-        ).fetchone()
-    if taken:
+        cur = conn.cursor(row_factory=dict_row)
+        cur.execute("SELECT display_name FROM users WHERE id <> %s AND display_name IS NOT NULL", (user_id,))
+        names = [row["display_name"] for row in cur.fetchall()]
+    if any(_name_key(str(other)) == key for other in names):
         raise InvalidProfile("Имя: такое уже у другой учётки, выберите другое")
 
 

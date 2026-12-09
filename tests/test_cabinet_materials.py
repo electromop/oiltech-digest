@@ -118,6 +118,41 @@ def test_materials_of_one_account_stop_at_the_hourly_limit(people, monkeypatch):
     assert _submit(other, _form(), key="form-2000").status_code == 200
 
 
+def test_two_forms_at_once_do_not_pass_the_hourly_limit_together(people, monkeypatch):
+    # Подсчёт и запись идут под замком учётки: две формы одновременно у предела не проходят обе. Пауза после подсчёта
+    # делает гонку верной, без замка оба подсчёта видели бы ноль.
+    import threading
+    import time
+
+    from oiltech_digest import cabinet_materials
+
+    monkeypatch.setattr(cabinet_config, "CABINET_MATERIALS_PER_HOUR", 1)
+    counted = cabinet_materials._check_quota
+
+    def slow(cur, user_id, size):
+        counted(cur, user_id, size)
+        time.sleep(0.3)
+
+    monkeypatch.setattr(cabinet_materials, "_check_quota", slow)
+    _, user = people["member"]
+    barrier, outcomes = threading.Barrier(2), []
+
+    def send(key):
+        barrier.wait()
+        try:
+            cabinet_materials.submit(user, _form(), client_key=key)
+            outcomes.append("ok")
+        except cabinet_materials.TooMany:
+            outcomes.append("limit")
+
+    threads = [threading.Thread(target=send, args=(f"form-30{number}0",)) for number in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+    assert sorted(outcomes) == ["limit", "ok"]
+
+
 def test_daily_file_volume_of_one_account_is_capped(people, monkeypatch):
     monkeypatch.setattr(cabinet_config, "CABINET_MATERIAL_MB_PER_DAY", 1)
     client, _ = people["member"]

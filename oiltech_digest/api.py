@@ -592,7 +592,12 @@ def create_user_endpoint(payload: UserCreate, user: dict[str, Any] = Depends(req
 
 
 @app.patch("/api/users/{user_id}")
-def update_user_endpoint(user_id: int, payload: UserUpdate, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+def update_user_endpoint(
+    user_id: int,
+    payload: UserUpdate,
+    user: dict[str, Any] = Depends(require_admin),
+    session_token: str | None = Cookie(default=None, alias=config.AUTH_COOKIE_NAME),
+) -> dict[str, Any]:
     target = repository.get_user_by_id(user_id)
     if target is None:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
@@ -611,6 +616,8 @@ def update_user_endpoint(user_id: int, payload: UserUpdate, user: dict[str, Any]
         if int(user["id"]) != user_id:
             # Чужой пароль сменён, под ним мог войти кто угодно: снова через код допуска (#113).
             admission.revoke(user_id)
+        else:
+            admission.after_own_password_change(user_id, keep_session=session_token)
     return {"ok": True, "user": _clean(repository.get_user_by_id(user_id))}
 
 
