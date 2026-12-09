@@ -97,7 +97,13 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
   }
 
   async function handleResetPassword(target: User) {
-    const next = window.prompt(`Новый пароль для ${target.email} (не короче ${MIN_PASSWORD_LENGTH} символов):`, "");
+    // Смена чужого пароля снимает допуск и связку с Telegram: администратор знает об этом до смены.
+    const other = target.id !== currentUserId;
+    const note = other
+      ? ` Вход снова через код допуска.${target.telegram_linked ? " Связанный Telegram отвяжется." : ""}`
+      : "";
+    const next = window.prompt(
+      `Новый пароль для ${target.email} (не короче ${MIN_PASSWORD_LENGTH} символов).${note}`, "");
     if (next === null) return;
     if (next.length < MIN_PASSWORD_LENGTH) {
       showToast(PASSWORD_TOO_SHORT, "error");
