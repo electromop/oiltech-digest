@@ -40,6 +40,9 @@ CABINET_SESSION_HOURS = _int("CABINET_SESSION_HOURS", 12, 1)
 TELEGRAM_LINK_CODE_SECONDS = _int("TELEGRAM_LINK_CODE_SECONDS", 600, 60)
 TELEGRAM_LINK_MAX_AGE = _int("TELEGRAM_LINK_MAX_AGE", 600, 60)
 TELEGRAM_LINK_FAILURES_PER_HOUR = _int("TELEGRAM_LINK_FAILURES_PER_HOUR", 10, 1)
+# Код связки без повторного пароля только в первые столько секунд после входа на сайт: чужой открытый браузер не даёт
+# бессрочного входа из Telegram.
+TELEGRAM_LINK_FRESH_LOGIN_SECONDS = int(os.getenv("TELEGRAM_LINK_FRESH_LOGIN_SECONDS", "900"))
 # Материалы из кабинета на одну учётку: в час, в сутки и мегабайт файлов в сутки (каждый материал идёт в платный
 # «Отбор», файлы ложатся на диск ядра).
 CABINET_MATERIALS_PER_HOUR = _int("CABINET_MATERIALS_PER_HOUR", 20, 1)

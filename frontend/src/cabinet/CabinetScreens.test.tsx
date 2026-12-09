@@ -172,6 +172,25 @@ describe("«Моё»", () => {
     expect(screen.getByText(/Код действует ещё 10:00/)).toBeInTheDocument();
   });
 
+  it("код связки после давнего входа на сайт: сначала пароль ещё раз, потом код", async () => {
+    const { ApiError } = await import("../api/client");
+    vi.mocked(getProfile).mockResolvedValue({ ok: true, profile: { ...PROFILE, telegram_linked: false, telegram_username: null },
+      societies: [] });
+    vi.mocked(createLinkCode)
+      .mockRejectedValueOnce(new ApiError(428, "Введите пароль ещё раз: вход на сайт был давно."))
+      .mockResolvedValueOnce({ ok: true, code: "ABCD-EFGH", start_param: "link_ABCDEFGH", link: null, expires_in: 600 });
+    render(<MineTab onUnauthorized={noop} onLogout={noop} onProfile={noop} showToast={noop} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Связать Telegram" }));
+    expect(await screen.findByText("Введите пароль ещё раз: вход на сайт был давно.")).toBeInTheDocument();
+    const field = screen.getByLabelText("Пароль");
+    expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: "Kx7#pLm2qRt9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Получить код" }));
+    expect(await screen.findByText("ABCD-EFGH")).toBeInTheDocument();
+    expect(vi.mocked(createLinkCode)).toHaveBeenLastCalledWith("Kx7#pLm2qRt9");
+    expect(screen.queryByLabelText("Пароль")).toBeNull();
+  });
+
   it("отвязка Telegram спрашивает подтверждение родным окном Telegram", async () => {
     const telegram = installTelegram();
     vi.mocked(unlinkTelegram).mockResolvedValue({ ok: true, unlinked: true });

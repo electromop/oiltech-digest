@@ -207,6 +207,20 @@ def test_number_linked_elsewhere_is_refused_for_another_accounts_code(linked):
     assert _login(init_data(start_param="link_ABCDEFGH")).status_code == 200
 
 
+def test_code_after_a_long_site_session_needs_the_password_again(member):
+    # Чужой открытый браузер не должен давать бессрочный вход из Telegram: вход на сайт давнее 15 минут, пароль ещё раз.
+    site = _site()
+    _sql("UPDATE user_sessions SET created_at = now() - interval '20 minutes'")
+    asked = site.post("/api/auth/telegram/link-code")
+    assert asked.status_code == 428 and "пароль" in asked.json()["detail"]
+    wrong = site.post("/api/auth/telegram/link-code", json={"password": "Wrong#pass42x"})
+    assert wrong.status_code == 401
+    right = site.post("/api/auth/telegram/link-code", json={"password": PASSWORD})
+    assert right.status_code == 200 and right.json()["code"]
+    # Неверный пароль считается, как неудачный вход: те же лимиты.
+    assert _sql("SELECT count(*) FROM auth_attempts WHERE outcome = 'bad_password'")[0][0] == 1
+
+
 def test_code_answer_has_the_launch_link_and_the_term(member):
     body = _site().post("/api/auth/telegram/link-code").json()
     assert body["start_param"] == _start(body["code"])

@@ -2740,6 +2740,18 @@ def create_user_session(user_id: int, kind: str = "site", started_at: datetime |
     return token
 
 
+def session_started_at(session_token: str | None) -> datetime | None:
+    """Когда открыта действующая сессия сайта (вход почтой и паролем); нет такой: None."""
+    if not session_token:
+        return None
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT created_at FROM user_sessions WHERE session_token = %s AND kind = 'site' AND expires_at > now()",
+            (session_token,),
+        ).fetchone()
+    return row[0] if row else None
+
+
 def get_user_by_session(session_token: str, kind: str = "site") -> dict | None:
     """Учётка по сессии своего вида: кука сайта не пускает токеном кабинета, заголовок кабинета: кукой сайта."""
     with get_connection() as conn:

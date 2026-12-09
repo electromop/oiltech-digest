@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from oiltech_digest import auth_limits, cabinet_auth, session_info
+from oiltech_digest import auth_limits, cabinet_auth, config, session_info
 from oiltech_digest.api_access import bearer_token, require_admin, require_user
 from oiltech_digest.db import repository, telegram_links_store
 
@@ -54,11 +54,23 @@ def telegram_login(payload: TelegramLogin, request: Request) -> dict[str, Any]:
         raise _http(exc) from None
 
 
+class LinkCodeRequest(BaseModel):
+    # Пароль ещё раз, если вход на сайт был давно (ответ 428).
+    password: str = Field(default="", max_length=256)
+
+
 @router.post("/api/auth/telegram/link-code")
-def telegram_link_code(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
-    """Одноразовый код связки Telegram для вошедшей учётки: код, ссылка в Telegram и срок. Уже связана: 409."""
+def telegram_link_code(
+    request: Request,
+    payload: LinkCodeRequest | None = None,
+    user: dict[str, Any] = Depends(require_user),
+    session_token: str | None = Cookie(default=None, alias=config.AUTH_COOKIE_NAME),
+) -> dict[str, Any]:
+    """Одноразовый код связки Telegram для вошедшей учётки: код, ссылка в Telegram и срок. Уже связана: 409. Вход на
+    сайт давний: сначала пароль ещё раз (428)."""
     try:
-        return cabinet_auth.issue_code(user)
+        return cabinet_auth.issue_code(user, session_token=session_token,
+                                       password=payload.password if payload else "", ip=_client_ip(request))
     except cabinet_auth.Denied as exc:
         raise _http(exc) from None
 

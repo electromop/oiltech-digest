@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from oiltech_digest import admission, cabinet_config, telegram_init_data
+from oiltech_digest import admission, auth_limits, cabinet_config, telegram_init_data
 from oiltech_digest.db import repository, telegram_links_store
 
 logger = logging.getLogger(__name__)
@@ -34,6 +34,8 @@ LINK_STALE = "Данные Telegram устарели: закройте каби�
 LINKED_ELSEWHERE = ("Этот Telegram уже связан с другой учёткой платформы. Чтобы связать его с этой, сначала отвяжите "
                     "его в «Моё» той учётки.")
 CONFIRM = "Проверьте, что это ваша учётка: ссылку или код из «Моё» могли прислать чужие."
+PASSWORD_AGAIN = "Введите пароль ещё раз: вход на сайт был больше 15 минут назад, а код связки открывает вход из Telegram."
+WRONG_PASSWORD = "Пароль не подошёл."
 LINK_PREFIX = "link_"
 
 
@@ -188,18 +190,35 @@ def _link(launch: telegram_init_data.Launch, code: str, ip: str | None) -> dict[
     except telegram_links_store.LinkConflict as exc:
         raise Denied(409, str(exc)) from None
     telegram_links_store.record_attempt(ip, launch.tg_user_id, "ok")
+    # Новая связка видна администратору: строка в журнале ядра и колонка Telegram в «Пользователях».
+    logger.info("cabinet: учётка %s связана с Telegram %s", user_id, launch.tg_user_id)
     linked = telegram_links_store.user_of_telegram(launch.tg_user_id)
     if linked is None:  # связку только что удалили параллельно (отвязка)
         raise Denied(409, CODE_REFUSED)
     return _session(linked, launch)
 
 
-def issue_code(user: dict[str, Any]) -> dict[str, Any]:
+def issue_code(user: dict[str, Any], *, session_token: str | None = None, password: str = "",
+               ip: str | None = None) -> dict[str, Any]:
     """Код связки для вошедшей учётки: код, параметр запуска, ссылка в Telegram (если имя бота задано) и срок.
-    Учётка уже связана: отказ (сначала отвязать)."""
+    Учётка уже связана: отказ (сначала отвязать). Вход на сайт давнее TELEGRAM_LINK_FRESH_LOGIN_SECONDS: сначала пароль
+    ещё раз (428), с теми же лимитами, что у входа."""
     user_id = int(user["id"])
     if telegram_links_store.link_of_user(user_id) is not None:
         raise Denied(409, telegram_links_store.USER_TAKEN)
+    started = repository.session_started_at(session_token)
+    fresh = started is not None and (datetime.now(timezone.utc) - started).total_seconds() < \
+        cabinet_config.TELEGRAM_LINK_FRESH_LOGIN_SECONDS
+    if not fresh:
+        if not password:
+            raise Denied(428, PASSWORD_AGAIN)
+        try:
+            checked, attempt = auth_limits.authenticate(auth_limits.LOGIN, ip, str(user["email"]), password)
+        except auth_limits.Refused as exc:
+            raise Denied(429, exc.detail, exc.retry_after) from None
+        if checked is None or int(checked["id"]) != user_id:
+            raise Denied(401, WRONG_PASSWORD)
+        auth_limits.finish_sign_in(attempt, auth_limits.OK)
     code = telegram_links_store.issue_link_code(user_id)
     start = f"{LINK_PREFIX}{code}"
     bot = cabinet_config.TELEGRAM_BOT_USERNAME

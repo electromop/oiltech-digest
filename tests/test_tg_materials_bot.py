@@ -335,18 +335,16 @@ def test_abandoned_dialog_expires(env):
     assert bot.dialogs == {}
 
 
-def test_other_group_and_strangers_in_private_are_ignored(env):
+def test_other_group_is_ignored_and_any_linked_person_is_served_in_private(env):
+    # Чужая группа бота не слышит. В личке бот обслуживает любую связанную допущенную учётку: членство в рабочей группе
+    # ничего не открывает и не нужно.
     bot, tg, _, _ = env
     say(bot, 1, "/add", chat=-100999)
     assert tg.sent() == []
 
     say(bot, 5, "/add", chat=5)
-    assert "участников рабочей группы" in tg.last()["text"]
-    assert (5, 5) not in bot.dialogs
-
-    tg.members[6] = "member"
-    say(bot, 6, "/add", chat=6)
-    assert (6, 6) in bot.dialogs
+    assert (5, 5) in bot.dialogs
+    assert "рабочей группы" not in tg.last()["text"]
 
 
 def test_private_chat_needs_no_reply(env):

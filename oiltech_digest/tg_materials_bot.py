@@ -43,7 +43,6 @@ _MSK = ZoneInfo("Europe/Moscow")
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 _POLL_SECONDS = 50
 _HELLO_EVERY_SECONDS = 300
-_MEMBER_CACHE_SECONDS = 600
 # Связан ли номер Telegram с учёткой: «да» держится 5 минут, «нет» 30 секунд.
 _LINKED_CACHE_SECONDS = 300
 _UNLINKED_CACHE_SECONDS = 30
@@ -334,7 +333,6 @@ class MaterialsBot:
         self.clock = clock
         self.dialogs: dict[tuple[int, int], Dialog] = {}
         self.username = ""
-        self._members: dict[int, tuple[bool, float]] = {}
         self._linked: dict[int, tuple[bool, float]] = {}
         self._later: list[tuple[float, int, int]] = []  # (когда, чат, сообщение): стереть позже, tick()
 
@@ -391,27 +389,12 @@ class MaterialsBot:
         sent = self._send(chat["id"], tg_cabinet.REFUSAL_SHORT, reply_to=message.get("message_id"))
         self._delete_later(int(chat["id"]), [message.get("message_id"), (sent or {}).get("message_id")])
 
-    def _allowed(self, chat: dict[str, Any], user: dict[str, Any]) -> bool:
+    def _allowed(self, chat: dict[str, Any]) -> bool:
+        """Где бот работает: в личке со связанной учёткой (её проверка раньше) и в рабочих группах из настройки.
+        Членство в группе в личке ничего не открывает: бот обслуживает всех, кто есть на платформе."""
         if chat.get("type") == "private":
-            return self._is_member(int(user["id"]))
+            return True
         return int(chat["id"]) in self.chat_ids
-
-    def _is_member(self, user_id: int) -> bool:
-        cached = self._members.get(user_id)
-        if cached and self.clock() - cached[1] < _MEMBER_CACHE_SECONDS:
-            return cached[0]
-        member = False
-        for chat_id in self.chat_ids:
-            try:
-                info = self.tg.call("getChatMember", chat_id=chat_id, user_id=user_id)
-            except TelegramError:
-                continue
-            status = (info or {}).get("status")
-            if status in {"creator", "administrator", "member"} or (status == "restricted" and info.get("is_member")):
-                member = True
-                break
-        self._members[user_id] = (member, self.clock())
-        return member
 
     def _command(self, text: str) -> str | None:
         if not text.startswith("/"):
@@ -435,10 +418,7 @@ class MaterialsBot:
         if not self._is_linked(int(user["id"])):
             self._refuse(chat, message)
             return
-        if not self._allowed(chat, user):
-            if chat.get("type") == "private" and command:
-                self._send(chat["id"], "Бот работает для участников рабочей группы материалов. "
-                                       "Попросите администратора добавить вас в группу.")
+        if not self._allowed(chat):
             return
         if command == "start" and chat.get("type") == "private" and tg_cabinet.start_markup():
             self._send(chat["id"], tg_cabinet.START_TEXT, markup=tg_cabinet.start_markup())

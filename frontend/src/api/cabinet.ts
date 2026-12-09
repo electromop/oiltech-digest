@@ -38,9 +38,13 @@ export function telegramLink(initData: string, code: string, confirm = false) {
   });
 }
 
-// Одноразовый код связки для вошедшей учётки (на сайте).
-export function createLinkCode() {
-  return apiFetch<LinkCode>("/api/auth/telegram/link-code", { method: "POST" });
+// Одноразовый код связки для вошедшей учётки (на сайте). Вход на сайт был давно: сервер отвечает 428, и код выдаётся
+// с паролем ещё раз.
+export function createLinkCode(password?: string) {
+  return apiFetch<LinkCode>("/api/auth/telegram/link-code", {
+    method: "POST",
+    ...(password ? { body: JSON.stringify({ password }) } : {}),
+  });
 }
 
 export function telegramLogout() {

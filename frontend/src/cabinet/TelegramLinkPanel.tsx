@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ApiError } from "../api/client";
 import { createLinkCode } from "../api/cabinet";
 import type { LinkCode } from "../api/cabinet";
+import { PasswordField } from "../features/shared/PasswordField";
 
 // Связка Telegram на сайте: вошедшая учётка получает одноразовый код и ссылку в Telegram на 10 минут. На телефоне
 // ссылка открывает кабинет в Telegram и связывает сама; на компьютере код вводится в кабинете Telegram. Ссылку и код
-// не пересылать: по ним чужой Telegram получит вход в учётку.
+// не пересылать: по ним чужой Telegram получит вход в учётку. Вход на сайт был давно: сервер просит пароль ещё раз
+// (чужой открытый браузер не даёт бессрочного входа из Telegram).
 
 type Props = {
   onDone: () => void;
@@ -15,6 +18,14 @@ export function TelegramLinkPanel({ onDone, showToast }: Props) {
   const [code, setCode] = useState<LinkCode | null>(null);
   const [left, setLeft] = useState(0);
   const [busy, setBusy] = useState(false);
+  // Сервер попросил пароль ещё раз: его текст и введённый пароль.
+  const [passwordNote, setPasswordNote] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
+  const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (passwordNote) formRef.current?.querySelector("input")?.focus();
+  }, [passwordNote]);
 
   useEffect(() => {
     if (!code) return undefined;
@@ -25,15 +36,42 @@ export function TelegramLinkPanel({ onDone, showToast }: Props) {
     return () => window.clearInterval(timer);
   }, [code]);
 
-  async function issue() {
+  async function issue(withPassword?: string) {
     setBusy(true);
     try {
-      setCode(await createLinkCode());
+      setCode(await createLinkCode(withPassword));
+      setPasswordNote(null);
+      setPassword("");
     } catch (error) {
-      showToast(error instanceof Error ? error.message : "Не удалось получить код связки", "error");
+      if (error instanceof ApiError && error.status === 428) setPasswordNote(error.message);
+      else showToast(error instanceof Error ? error.message : "Не удалось получить код связки", "error");
     } finally {
       setBusy(false);
     }
+  }
+
+  function submitPassword(event: FormEvent) {
+    event.preventDefault();
+    if (password && !busy) void issue(password);
+  }
+
+  if ((!code || left === 0) && passwordNote) {
+    return (
+      <form ref={formRef} noValidate onSubmit={submitPassword}>
+        <p>{passwordNote}</p>
+        <PasswordField id="telegram-link-password" label="Пароль" name="password" value={password}
+          onChange={setPassword} autoComplete="current-password" />
+        <div className="authActions">
+          <button type="submit" className="primaryButton" disabled={busy || !password}>
+            {busy ? "Проверяем…" : "Получить код"}
+          </button>
+          <button type="button" className="ghostButton" disabled={busy}
+            onClick={() => { setPasswordNote(null); setPassword(""); }}>
+            Отмена
+          </button>
+        </div>
+      </form>
+    );
   }
 
   if (!code || left === 0) {
