@@ -80,8 +80,13 @@ function toggled(current: Set<number>, signalId: number): Set<number> {
   return next;
 }
 
-// После сохранённой отметки: витрина в режиме «Не оценено мной» открывает следующую неоценённую карточку.
-type ActionOptions = { onFeedbackSaved?: (signalId: number) => void };
+// После сохранённой отметки: витрина в режиме «Не оценено мной» открывает следующую неоценённую карточку и отдаёт
+// хвост сообщения («Осталось не оценённых: N.»), вне режима ничего.
+type ActionOptions = { onFeedbackSaved?: (signalId: number) => string | undefined };
+
+function withTail(text: string, tail: string | undefined): string {
+  return tail ? `${text.replace(/[.!]?$/, ".")} ${tail}` : text;
+}
 
 export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter,
   onError: (error: unknown, fallback: string) => void, options: ActionOptions = {}) {
@@ -220,11 +225,11 @@ export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter,
         }));
       }
       haptic.success();
-      showToast(feedbackToast(result, signal.id));
       const away = result.recategorized || result.removed || (result.merged && (result.merged_signal ?? signal.id) === signal.id);
+      // Режим «Не оценено мной»: карточка ушла из выборки, следующую откроет витрина; списки она перечитает сама.
+      const tail = options.onFeedbackSaved?.(signal.id);
+      showToast(withTail(feedbackToast(result, signal.id), tail));
       if (options.onFeedbackSaved) {
-        // Режим «Не оценено мной»: карточка ушла из выборки, следующую откроет витрина; списки она перечитает сама.
-        options.onFeedbackSaved(signal.id);
         if (!away && !result.merged && !result.attributes) {
           afterListChange();
           return;

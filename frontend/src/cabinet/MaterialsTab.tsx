@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import { getMyMaterials } from "../api/cabinet";
 import type { CabinetMaterial, Verdict } from "../api/cabinet";
@@ -34,6 +34,13 @@ export function MaterialsTab({ isAdmin, onUnauthorized, showToast, onOpenCard }:
   const [verdicts, setVerdicts] = useState<Verdict[]>([]);
   const [failed, setFailed] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const formWasOpen = useRef(false);
+  // Форма закрылась («Назад», отправка): фокус на заголовок списка, а не на страницу.
+  useEffect(() => {
+    if (formWasOpen.current && !formOpen) headingRef.current?.focus();
+    formWasOpen.current = formOpen;
+  }, [formOpen]);
   const [attempt, setAttempt] = useState(0);
   useBackButton(formOpen ? () => setFormOpen(false) : null);
 
@@ -86,7 +93,9 @@ export function MaterialsTab({ isAdmin, onUnauthorized, showToast, onOpenCard }:
   return (
     <section className="cabinetMaterials" aria-labelledby="cabinet-materials-heading">
       <div className="cabinetSectionHeader">
-        <h1 id="cabinet-materials-heading">{scope === "all" ? "Все материалы" : "Мои материалы"}</h1>
+        <h1 id="cabinet-materials-heading" ref={headingRef} tabIndex={-1}>
+          {scope === "all" ? "Все материалы" : "Мои материалы"}
+        </h1>
         <button type="button" className="primaryButton" onClick={() => setFormOpen(true)}>Прислать материал</button>
       </div>
       {isAdmin ? (
@@ -108,7 +117,7 @@ export function MaterialsTab({ isAdmin, onUnauthorized, showToast, onOpenCard }:
       ) : rows === null ? (
         <LoadingState label="Загружаем материалы" onRetry={() => setAttempt((value) => value + 1)} />
       ) : !rows.length ? (
-        <EmptyState action={<button type="button" className="ghostButton compactButton" onClick={() => setFormOpen(true)}>Прислать материал</button>}>
+        <EmptyState>
           {scope === "all" ? "Материалов пока нет." : "Материалов пока нет. Пришлите ссылку, файл или событие со своей оценкой."}
         </EmptyState>
       ) : (

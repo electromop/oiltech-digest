@@ -234,10 +234,13 @@ function CardScreen({ signal, leaving, saving, onSubmitSheet, onDigest, sheetOpe
     : null);
   const rootRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const sheetWasOpen = useRef(false);
   const headingId = useId();
   useEffect(() => {
-    backRef.current?.focus();
+    // В Telegram своей «Назад» нет: фокус на заголовок карточки, чтение с экрана начинается с него.
+    if (backRef.current) backRef.current.focus();
+    else headingRef.current?.focus();
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
@@ -247,7 +250,9 @@ function CardScreen({ signal, leaving, saving, onSubmitSheet, onDigest, sheetOpe
   useEffect(() => {
     const root = rootRef.current;
     if (sheetOpen) root?.querySelector(".signalSheet")?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
-    else if (sheetWasOpen.current) root?.querySelector<HTMLElement>(".signalCardScreenBottom button")?.focus();
+    else if (sheetWasOpen.current) {
+      (root?.querySelector<HTMLElement>(".signalCardScreenBottom button") ?? headingRef.current)?.focus();
+    }
     sheetWasOpen.current = sheetOpen;
   }, [sheetOpen]);
 
@@ -295,7 +300,7 @@ function CardScreen({ signal, leaving, saving, onSubmitSheet, onDigest, sheetOpe
         <span className="signalCardScreenTitle">Карточка</span>
       </div>
       <div className="signalCardScreenBody">
-        <h2 className="signalCardScreenHeading" id={headingId}>{title}</h2>
+        <h2 ref={headingRef} className="signalCardScreenHeading" id={headingId} tabIndex={-1}>{title}</h2>
         <SignalCardLine signal={signal} onCompany={onCompany} arrival={formatArrival(signal)} />
         <div className="signalCardScreenScore">
           <span className="signalIdText">№{signal.id}</span>

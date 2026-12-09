@@ -174,18 +174,19 @@ export function SignalRadarPage({
     return (data.summary?.themes ?? []).flatMap((item) => data.groups[item.theme]?.rows ?? []);
   }
 
-  // Отметка сохранена в режиме «Не оценено мной»: карточка уходит из выборки, открывается следующая неоценённая.
-  function openNextUnrated(signalId: number) {
-    if (!unrated) return;
+  // Отметка сохранена в режиме «Не оценено мной»: карточка уходит из выборки, открывается следующая неоценённая;
+  // хвост сообщения называет, сколько осталось (без движения это единственный знак, что открылась другая карточка).
+  function openNextUnrated(signalId: number): string | undefined {
+    if (!unrated) return undefined;
     const cards = orderedCards();
+    const remaining = Math.max(0, (summary?.unrated ?? cards.length) - 1);
     const index = cards.findIndex((card) => card.id === signalId);
     const next = cards.slice(index + 1).find((card) => card.id !== signalId)
       ?? cards.slice(0, Math.max(0, index)).find((card) => card.id !== signalId);
     data.dropCard(signalId);
     if (!next) {
       setExpanded(new Set());
-      showToast("В выборке всё оценено");
-      return;
+      return "В выборке всё оценено.";
     }
     queueInterest({ kind: "open_card", signal_id: next.id });
     setExpanded((current) => {
@@ -199,6 +200,7 @@ export function SignalRadarPage({
       window.requestAnimationFrame(() => document.querySelector(`.signalCard[data-signal-id="${next.id}"]`)
         ?.scrollIntoView({ block: "start" }));
     }
+    return `Осталось не оценённых: ${remaining}.`;
   }
 
   // Карточка из ссылки в кабинет: открыть её экран, как только она загрузилась.

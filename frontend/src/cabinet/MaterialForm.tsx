@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { submitMaterial } from "../api/cabinet";
 import type { MaterialForm as MaterialFields, Verdict } from "../api/cabinet";
 import { useMainButton, useNativeButtons } from "../telegram/buttons";
@@ -30,6 +30,9 @@ type Props = {
 export function MaterialForm({ verdicts, onSent, onCancel, showToast }: Props) {
   const native = useNativeButtons();
   const key = useMemo(newKey, []);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // Новый экран: фокус на его заголовок, чтение с экрана и клавиатура начинают с формы.
+  useEffect(() => headingRef.current?.focus(), []);
   const [kind, setKind] = useState<MaterialFields["kind"]>("link");
   const [url, setUrl] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -69,7 +72,7 @@ export function MaterialForm({ verdicts, onSent, onCancel, showToast }: Props) {
 
   return (
     <form className="cabinetForm panel" noValidate onSubmit={(event) => void send(event)}>
-      <h2>Прислать материал</h2>
+      <h2 ref={headingRef} tabIndex={-1}>Прислать материал</h2>
       <fieldset className="cabinetChoice">
         <legend>Что присылаете</legend>
         {KINDS.map((item) => (

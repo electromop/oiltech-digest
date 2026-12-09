@@ -66,7 +66,10 @@ describe("«Материалы»", () => {
     const toast = vi.fn();
     render(<MaterialsTab isAdmin={false} onUnauthorized={noop} showToast={toast} />);
     expect(await screen.findByText(/Материалов пока нет/)).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole("button", { name: "Прислать материал" })[0]);
+    // Кнопка одна: в пустом списке второй такой же нет.
+    fireEvent.click(screen.getByRole("button", { name: "Прислать материал" }));
+    // Новый экран: фокус на заголовке формы.
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Прислать материал" }));
     fireEvent.change(screen.getByLabelText("Ссылка"), { target: { value: "https://news.example.org/a" } });
     fireEvent.change(screen.getByLabelText("Заголовок одной строкой"), { target: { value: "Подрядчик по ГРП" } });
     fireEvent.change(screen.getByLabelText(/Описание/), { target: { value: "Итог тендера объявлен на совещании." } });
@@ -79,7 +82,9 @@ describe("«Материалы»", () => {
       companies: ["Татнефть", "ТаграС"] });
     expect(key).toMatch(/^[A-Za-z0-9-]{8,64}$/);
     expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Материал отправлен/));
-    expect(await screen.findByRole("heading", { name: "Мои материалы" })).toBeInTheDocument();
+    const heading = await screen.findByRole("heading", { name: "Мои материалы" });
+    // Форма закрылась: фокус на заголовке списка.
+    await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
   it("нет связи: сообщение и «Повторить»", async () => {

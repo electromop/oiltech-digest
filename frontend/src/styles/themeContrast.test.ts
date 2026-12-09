@@ -1,11 +1,9 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import css from "./theme-dark.css?raw";
 import { lowPerformance } from "../telegram/webApp";
 
 // Тёмная тема дизайн-системы v2: текст не ниже 4,5:1 к своим фонам, метки, рамки полей и фокус не ниже 3:1.
 
-const css = readFileSync(resolve(__dirname, "theme-dark.css"), "utf-8");
 const dark = Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)].map((match) => [match[1], match[2]]));
 
 function luminance(hex: string): number {

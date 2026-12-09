@@ -84,6 +84,8 @@ describe("лента кабинета в Telegram", () => {
   it("экран карточки: «Назад» Telegram, «Оценить» главной кнопкой, «В дайджест» второй, своих кнопок нет", async () => {
     renderFeed();
     const dialog = await openCard("Роботизированная буровая");
+    // Своей «Назад» нет: фокус на заголовке карточки.
+    expect(document.activeElement).toBe(within(dialog).getByRole("heading", { name: "Роботизированная буровая" }));
     expect(telegram.back.visible).toBe(true);
     expect(telegram.main.text).toBe("Оценить");
     expect(telegram.secondary.text).toBe("В дайджест");
@@ -108,7 +110,8 @@ describe("лента кабинета в Telegram", () => {
     expect(await screen.findByRole("dialog", { name: "Колтюбинг нового поколения" })).toBeInTheDocument();
     expect(vi.mocked(createSignalFeedback).mock.calls[0][0]).toMatchObject({ signal_id: 21, verdict: "approved" });
     expect(telegram.app.HapticFeedback?.notificationOccurred).toHaveBeenCalledWith("success");
-    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Отметка сохранена/));
+    // Без движения смену карточки называет сообщение: отметка сохранена и сколько осталось.
+    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Отметка сохранена.*\. Осталось не оценённых: 2\.$/));
     await waitFor(() => expect(within(unratedTile()).getByText("2")).toBeInTheDocument());
   });
 
@@ -119,7 +122,7 @@ describe("лента кабинета в Telegram", () => {
     telegram.main.click();
     fireEvent.change(await screen.findByLabelText("Оценка сигнала"), { target: { value: "reject" } });
     telegram.main.click();
-    await waitFor(() => expect(toast).toHaveBeenCalledWith("В выборке всё оценено"));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Отметка сохранена.*\. В выборке всё оценено\.$/)));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 

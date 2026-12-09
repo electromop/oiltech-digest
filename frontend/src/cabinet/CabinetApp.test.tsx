@@ -48,7 +48,8 @@ const BASE: Record<string, Route> = {
 };
 
 function bearer(calls: Array<{ url: string; init?: RequestInit }>, path: string) {
-  const call = calls.filter((item) => item.url.startsWith(path)).at(-1);
+  const matching = calls.filter((item) => item.url.startsWith(path));
+  const call = matching[matching.length - 1];
   return new Headers(call?.init?.headers).get("Authorization");
 }
 
@@ -74,7 +75,7 @@ describe("кабинет в Telegram", () => {
     const login = calls.find((item) => item.url === "/api/auth/telegram");
     expect(JSON.parse(String(login?.init?.body))).toEqual({ init_data: telegram.app.initData });
     await waitFor(() => expect(bearer(calls, "/api/signals/summary")).toBe("Bearer cab-token"));
-    expect(new Headers(calls.at(-1)?.init?.headers).get("X-Oiltech-Place")).toBe("cabinet");
+    expect(new Headers(calls[calls.length - 1]?.init?.headers).get("X-Oiltech-Place")).toBe("cabinet");
     expect(telegram.app.ready).toHaveBeenCalled();
     expect(telegram.app.disableVerticalSwipes).toHaveBeenCalled();
     // Разделов для компьютера в телефонной раскладке нет.

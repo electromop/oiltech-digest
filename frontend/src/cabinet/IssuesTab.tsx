@@ -80,7 +80,8 @@ export function IssuesTab({ onUnauthorized, showToast }: Props) {
           {issues.map((issue) => (
             <li key={issue.month} className="cabinetIssue panel">
               <div>
-                <h2>{issue.label}</h2>
+                {/* Подпись месяца с сервера для текста («октябрь 2026»), в заголовке строки с прописной. */}
+                <h2>{issue.label.charAt(0).toUpperCase() + issue.label.slice(1)}</h2>
                 <span className="metaText">{issue.materials} {materialsWord(issue.materials)}</span>
               </div>
               <button type="button" className="primaryButton" disabled={busy !== null}

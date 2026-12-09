@@ -79,6 +79,16 @@
   outline-offset: -2px;
 }
 
+/* Вкладки: переключатель, заголовок, панели и списки с тем же шагом, что у содержимого вкладки. */
+.cabinetFeed,
+.cabinetMaterials,
+.cabinetMine,
+.cabinetIssues {
+  display: grid;
+  gap: var(--ot-space-05);
+  min-width: 0;
+}
+
 /* --- Переключатель (витрина, мои и все) --- */
 .cabinetSegment {
   display: grid;
@@ -222,6 +232,17 @@
 
 fieldset.panel.cabinetChoice {
   padding: var(--ot-space-05);
+}
+
+/* Подпись группы-панели («Тема») внутри панели, как заголовок соседних панелей, а не на её рамке: обтекаемая легенда
+   перестаёт быть легендой рамки. */
+fieldset.panel.cabinetChoice legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  margin: 0 0 var(--ot-space-02);
+  font-size: var(--ot-size-body-lg);
+  font-weight: var(--ot-weight-regular);
 }
 
 .cabinetChoiceItem {
