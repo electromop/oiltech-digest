@@ -48,6 +48,17 @@ def test_startup_sets_the_menu_button_and_inline_mode(monkeypatch):
     assert calls["setMySettings"]["supports_inline_queries"] is True
 
 
+def test_startup_names_the_bot_and_describes_the_cabinet(monkeypatch):
+    # Имя и тексты профиля бот ставит себе сам при каждом запуске: правку в BotFather он бы затёр.
+    monkeypatch.setattr(cabinet_config, "CABINET_URL", CABINET)
+    tg = FakeTelegram()
+    configure_profile(tg)
+    calls = dict(tg.calls)
+    assert calls["setMyName"] == {"name": "OilTech Digest"}
+    assert calls["setMyShortDescription"]["short_description"].startswith("Кабинет платформы OilTech Digest")
+    assert "Кнопка «Кабинет»" in calls["setMyDescription"]["description"]
+
+
 def test_without_a_cabinet_address_there_is_no_menu_button(monkeypatch):
     monkeypatch.setattr(cabinet_config, "CABINET_URL", "")
     tg = FakeTelegram()

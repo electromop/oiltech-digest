@@ -487,5 +487,8 @@ def test_bot_profile_texts_fit_telegram_limits_and_say_who_the_bot_is_for():
     from oiltech_digest import tg_materials_bot
 
     assert len(tg_materials_bot.DESCRIPTION) <= 512 and len(tg_materials_bot.SHORT_DESCRIPTION) <= 120
+    assert len(tg_materials_bot.BOT_NAME) <= 64
     assert "Только для участников платформы" in tg_materials_bot.DESCRIPTION
+    for text in (tg_materials_bot.BOT_NAME, tg_materials_bot.SHORT_DESCRIPTION, tg_materials_bot.DESCRIPTION):
+        assert not re.search("[–—]", text), text  # профиль виден всем: без длинного и среднего тире
 
