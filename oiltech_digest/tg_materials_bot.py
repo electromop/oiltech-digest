@@ -44,6 +44,9 @@ _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 _POLL_SECONDS = 50
 _HELLO_EVERY_SECONDS = 300
 _MEMBER_CACHE_SECONDS = 600
+# Связан ли номер Telegram с учёткой: «да» держится 5 минут, «нет» 30 секунд.
+_LINKED_CACHE_SECONDS = 300
+_UNLINKED_CACHE_SECONDS = 30
 _HISTORY_PAGE = 10
 # В группе /history и ответ на неё стираются через столько секунд: лента группы: для материалов.
 _GROUP_REPLY_SECONDS = 120
@@ -209,6 +212,13 @@ class CoreClient:
                                      json={"material_id": material_id, "outcome": outcome}, timeout=20)
         response.raise_for_status()
 
+    def linked(self, tg_user_id: int) -> bool:
+        """Связан ли номер Telegram с допущенной учёткой платформы."""
+        response = self.session.get(f"{self.url}/api/external-worker/cabinet/person",
+                                    params={"tg_user_id": tg_user_id}, timeout=10)
+        response.raise_for_status()
+        return bool(response.json().get("linked"))
+
     def shared_card(self, tg_user_id: int, signal_id: int) -> dict[str, Any] | None:
         """Открытые поля карточки для «Отправить коллеге»; номер не связан или карточки нет в витринах: None."""
         response = self.session.get(f"{self.url}/api/external-worker/cabinet/card",
@@ -325,6 +335,7 @@ class MaterialsBot:
         self.dialogs: dict[tuple[int, int], Dialog] = {}
         self.username = ""
         self._members: dict[int, tuple[bool, float]] = {}
+        self._linked: dict[int, tuple[bool, float]] = {}
         self._later: list[tuple[float, int, int]] = []  # (когда, чат, сообщение): стереть позже, tick()
 
     # --- вход ---------------------------------------------------------------------------------
@@ -336,6 +347,7 @@ class MaterialsBot:
             elif "message" in update:
                 self._on_message(update["message"])
             elif "inline_query" in update:
+                # Несвязанному ядро карточку не отдаёт: ответ без карточек, кнопка ведёт в кабинет с отказом.
                 tg_cabinet.answer_inline(self.tg, self.core, update["inline_query"], bot_username=self.username)
         except TelegramError as exc:
             logger.warning("tg_materials_update_failed update=%s error=%s", update.get("update_id"), exc)
@@ -356,6 +368,28 @@ class MaterialsBot:
                     self._send(chat["id"], text, reply_to=message.get("message_id"))
         except Exception:  # noqa: BLE001 - сообщить об ошибке: по возможности, не ценой второго падения
             logger.warning("tg_materials_crash_notice_failed update=%s", update.get("update_id"))
+
+    def _is_linked(self, user_id: int) -> bool:
+        """Номер Telegram связан с допущенной учёткой платформы. Ответ ядра держится недолго: «да» 5 минут, «нет»
+        30 секунд (связавший Telegram не ждёт); ядро не ответило: «нет» без запоминания."""
+        cached = self._linked.get(user_id)
+        if cached and self.clock() - cached[1] < (_LINKED_CACHE_SECONDS if cached[0] else _UNLINKED_CACHE_SECONDS):
+            return cached[0]
+        try:
+            linked = bool(self.core.linked(user_id))
+        except Exception:  # noqa: BLE001 - ядро недоступно: отказ, а не пропуск без проверки
+            logger.warning("tg_materials_link_check_failed user=%s", user_id)
+            return False
+        self._linked[user_id] = (linked, self.clock())
+        return linked
+
+    def _refuse(self, chat: dict[str, Any], message: dict[str, Any]) -> None:
+        """Отказ несвязанному: в личке с кнопкой на платформу, в группе коротким ответом, который потом стирается."""
+        if chat.get("type") == "private":
+            self._send(chat["id"], tg_cabinet.REFUSAL, markup=tg_cabinet.refusal_markup())
+            return
+        sent = self._send(chat["id"], tg_cabinet.REFUSAL_SHORT, reply_to=message.get("message_id"))
+        self._delete_later(int(chat["id"]), [message.get("message_id"), (sent or {}).get("message_id")])
 
     def _allowed(self, chat: dict[str, Any], user: dict[str, Any]) -> bool:
         if chat.get("type") == "private":
@@ -394,12 +428,18 @@ class MaterialsBot:
             return
         text = str(message.get("text") or message.get("caption") or "").strip()
         command = self._command(text)
+        key = (int(chat["id"]), int(user["id"]))
+        # В группе бот отвечает только на свои команды и ответы в своём диалоге: обычную переписку не трогает.
+        if chat.get("type") != "private" and not command and key not in self.dialogs:
+            return
+        if not self._is_linked(int(user["id"])):
+            self._refuse(chat, message)
+            return
         if not self._allowed(chat, user):
             if chat.get("type") == "private" and command:
                 self._send(chat["id"], "Бот работает для участников рабочей группы материалов. "
                                        "Попросите администратора добавить вас в группу.")
             return
-        key = (int(chat["id"]), int(user["id"]))
         if command == "start" and chat.get("type") == "private" and tg_cabinet.start_markup():
             self._send(chat["id"], tg_cabinet.START_TEXT, markup=tg_cabinet.start_markup())
             return
@@ -580,6 +620,9 @@ class MaterialsBot:
         _, owner, action, value = parts
         if str(user.get("id")) != owner:
             self._ack(query, "Это меню другого участника. Чтобы внести свой материал — /add.", alert=True)
+            return
+        if not self._is_linked(int(user["id"])):
+            self._ack(query, tg_cabinet.REFUSAL_SHORT, alert=True)
             return
         if action == "history":  # листание истории: не ввод, диалога у него нет
             self._ack(query)

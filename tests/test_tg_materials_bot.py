@@ -56,6 +56,16 @@ class FakeCore:
         self.saved = []
         self.error = None
         self.history_rows = []
+        # Связка с учёткой платформы: по умолчанию номер связан, несвязанные перечислены здесь.
+        self.unlinked = set()
+        self.link_checks = []
+        self.link_error = None
+
+    def linked(self, tg_user_id):
+        self.link_checks.append(tg_user_id)
+        if self.link_error:
+            raise self.link_error
+        return tg_user_id not in self.unlinked
 
     def save(self, material, file):
         if self.error:

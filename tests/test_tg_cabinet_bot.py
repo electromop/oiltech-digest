@@ -1,11 +1,12 @@
 """Бот кабинета с подставными Telegram и ядром: кнопка меню и инлайн-режим при старте, кнопка мини-приложения на
-/start, «Отправить коллеге» инлайн-режимом только связанному номеру и только открытыми полями."""
+/start, «Отправить коллеге» инлайн-режимом только связанному номеру и только открытыми полями; несвязанному Telegram бот
+отказывает во всём (личка, команды в группе, кнопки), обычную переписку группы не трогает."""
 
 import pytest
 
 from oiltech_digest import cabinet_config, tg_cabinet
 from oiltech_digest.tg_materials_bot import MaterialsBot, configure_profile
-from tests.test_tg_materials_bot import GROUP, Clock, FakeCore, FakeTelegram
+from tests.test_tg_materials_bot import GROUP, Clock, FakeCore, FakeTelegram, press, say
 
 CABINET = "https://platform.example.test/"
 CARD = {"id": 15, "title": "Контракт на ГРП <на> 2027 год", "theme": "Бурение", "score": 82, "score_step": "сильный",
@@ -59,7 +60,8 @@ def test_start_in_private_offers_the_cabinet_button(bot):
                                             "from": {"id": 4242, "first_name": "Иван"}}})
     sent = bot.tg.last()
     assert sent["reply_markup"] == {"inline_keyboard": [[{"text": "Открыть кабинет", "web_app": {"url": CABINET}}]]}
-    assert "почтой и паролем" in sent["text"]
+    # Пароль в Telegram не вводится: бот о нём и не говорит.
+    assert sent["text"] == tg_cabinet.START_TEXT and "пароль" not in sent["text"]
 
 
 def test_inline_share_gives_one_card_with_open_fields_and_a_cabinet_link(bot):
@@ -85,3 +87,65 @@ def test_share_text_escapes_markup_and_skips_missing_fields():
     text = tg_cabinet.share_text({"id": 1, "title": "<b>x</b>", "theme": None, "score": None,
                                   "showcase_label": "Технологический радар"}, "https://t.me/b?startapp=s1")
     assert text.startswith("<b>&lt;b&gt;x&lt;/b&gt;</b>") and "Балл" not in text
+
+
+# --- бот только для тех, кто есть на платформе ------------------------------------------------------------------------
+
+
+def _sent(bot):
+    return [params for method, params in bot.tg.calls if method == "sendMessage"]
+
+
+def test_unlinked_telegram_gets_a_refusal_in_private_for_any_attempt(bot):
+    bot.core.unlinked.add(4242)
+    for text in ("/start", "/add", "/history", "просто текст"):
+        say(bot, 4242, text, chat=4242)
+    sent = _sent(bot)
+    assert [item["text"] for item in sent] == [tg_cabinet.REFUSAL] * 4
+    assert sent[0]["reply_markup"] == {"inline_keyboard": [[{"text": "Открыть платформу", "url": CABINET}]]}
+    assert bot.core.saved == [] and not bot.dialogs
+
+
+def test_unlinked_member_of_the_group_is_refused_briefly_and_the_reply_is_erased(bot):
+    bot.core.unlinked.add(4242)
+    command = say(bot, 4242, "/add")
+    sent = _sent(bot)
+    assert [item["text"] for item in sent] == [tg_cabinet.REFUSAL_SHORT]
+    assert sent[0]["reply_parameters"]["message_id"] == command["message_id"]
+    assert not bot.dialogs
+    bot.clock.now += 10_000
+    bot.tick()
+    deleted = {params["message_id"] for method, params in bot.tg.calls if method == "deleteMessage"}
+    assert command["message_id"] in deleted
+
+
+def test_ordinary_group_chatter_is_not_checked_or_answered(bot):
+    bot.core.unlinked.add(4242)
+    say(bot, 4242, "Коллеги, всем привет")
+    assert _sent(bot) == [] and bot.core.link_checks == []
+
+
+def test_unlinked_button_press_gets_a_refusal_alert(bot):
+    bot.core.unlinked.add(4242)
+    press(bot, bot.tg, 4242, "m:4242:kind:link")
+    acks = bot.tg.acks()
+    assert acks[-1]["text"] == tg_cabinet.REFUSAL_SHORT and acks[-1]["show_alert"] is True
+
+
+def test_core_down_means_refusal_and_is_not_remembered(bot):
+    bot.core.link_error = RuntimeError("ядро недоступно")
+    say(bot, 4242, "/add", chat=4242)
+    assert _sent(bot)[-1]["text"] == tg_cabinet.REFUSAL
+    bot.core.link_error = None
+    say(bot, 4242, "/add", chat=4242)
+    assert bot.dialogs
+
+
+def test_link_answer_is_remembered_briefly(bot):
+    say(bot, 4242, "/help", chat=4242)
+    say(bot, 4242, "/help", chat=4242)
+    assert bot.core.link_checks == [4242]
+    bot.core.unlinked.add(4242)
+    bot.clock.now += 301
+    say(bot, 4242, "/help", chat=4242)
+    assert _sent(bot)[-1]["text"] == tg_cabinet.REFUSAL

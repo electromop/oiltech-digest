@@ -22,7 +22,11 @@ logger = logging.getLogger(__name__)
 
 MENU_TEXT = "Кабинет"
 START_TEXT = ("Кабинет платформы: лента сигналов, оценка, материалы и выпуски. Откройте его кнопкой ниже или кнопкой "
-              "«Кабинет» рядом с полем ввода. В первый раз войдите почтой и паролем платформы, дальше без пароля.")
+              "«Кабинет» рядом с полем ввода.")
+# Бот только для тех, кто уже есть на платформе: несвязанному Telegram он отказывает во всём.
+REFUSAL = ("Бот работает только для участников платформы OilTech Digest. Сначала зарегистрируйтесь или войдите на "
+           "платформе, затем в разделе «Моё» нажмите «Связать Telegram». После этого бот и кабинет откроются.")
+REFUSAL_SHORT = "Только для участников платформы: свяжите Telegram в «Моё» на сайте платформы."
 SHARE_QUERY = re.compile(r"s(\d{1,12})")
 INLINE_PLACEHOLDER = "номер карточки"
 
@@ -57,6 +61,14 @@ def start_markup() -> dict[str, Any] | None:
     if not url:
         return None
     return {"inline_keyboard": [[{"text": "Открыть кабинет", "web_app": {"url": url}}]]}
+
+
+def refusal_markup() -> dict[str, Any] | None:
+    """Под отказом несвязанному: обычная ссылка на платформу (вход, регистрация, «Связать Telegram»)."""
+    url = cabinet_url()
+    if not url:
+        return None
+    return {"inline_keyboard": [[{"text": "Открыть платформу", "url": url}]]}
 
 
 def share_text(card: dict[str, Any], link: str) -> str:
