@@ -31,10 +31,6 @@ export function setCabinetToken(token: string | null) {
   cabinetToken = token;
 }
 
-export function hasCabinetToken(): boolean {
-  return cabinetToken !== null;
-}
-
 export function setClientPlace(place: "cabinet" | "site") {
   clientPlace = place;
 }

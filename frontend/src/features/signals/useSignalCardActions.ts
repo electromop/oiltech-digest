@@ -229,12 +229,6 @@ export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter,
       // Режим «Не оценено мной»: карточка ушла из выборки, следующую откроет витрина; списки она перечитает сама.
       const tail = options.onFeedbackSaved?.(signal.id);
       showToast(withTail(feedbackToast(result, signal.id), tail));
-      if (options.onFeedbackSaved) {
-        if (!away && !result.merged && !result.attributes) {
-          afterListChange();
-          return;
-        }
-      }
       if (away) {
         // Карточка ушла из выборки: в другую витрину, в главную карточку или в «Убрано людьми».
         moveFocusFrom(signal.id);

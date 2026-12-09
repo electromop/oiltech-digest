@@ -20,7 +20,7 @@ from psycopg.types.json import Json
 from oiltech_digest import (auth, cabinet_config, config, contract, expert_rules, feed_window, lanes, summary_text,
                             word_forms)
 from oiltech_digest.ingestion import normalize, verdicts
-from oiltech_digest.db import article_tail_store, collection_methods, expert_rules_store, marks, showcase_cards
+from oiltech_digest.db import article_tail_store, collection_methods, expert_rules_store, marks, profile_store, showcase_cards
 from oiltech_digest.db.connection import get_connection
 from oiltech_digest.feed_window import FeedWindow, period_month_sql, signal_month_sql, visible_sql
 from oiltech_digest.scoring_profiles import ARTICLE_SCORING_PROFILE, check_profile
@@ -1770,7 +1770,7 @@ _FEEDBACK_IS_BLOCK_SQL = (
 # стало с правкой участника по этой отметке (ждёт администратора, принято, отклонено, устарело).
 _FEEDBACK_BLOCKS_SQL = f"""(
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
-           'id', sfe.id, 'author', COALESCE(NULLIF(btrim(u.display_name), ''), u.email, sfe.author),
+           'id', sfe.id, 'author', {profile_store.author_sql("u", "sfe.author")},
            'author_email', u.email,
            'verdict', NULLIF(sfe.verdict, ''),
            'reason', NULLIF(sfe.reason, ''), 'comment', NULLIF(sfe.comment, ''),

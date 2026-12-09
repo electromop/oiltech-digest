@@ -15,9 +15,9 @@ import { ShowcaseToolbar } from "./ShowcaseToolbar";
 import { useNarrowScreen } from "./useNarrowScreen";
 import { useShowcaseData } from "./useShowcaseData";
 import { useSignalCardActions } from "./useSignalCardActions";
-import { queueInterest } from "../../cabinet/interestQueue";
+import { useCardFlow } from "./useCardFlow";
 import { ErrorState, LoadingState } from "../../cabinet/ScreenState";
-import { haptic, inTelegram, shareCard } from "../../telegram/webApp";
+import { haptic } from "../../telegram/webApp";
 
 export { feedbackToast } from "./useSignalCardActions";
 
@@ -137,7 +137,6 @@ export function SignalRadarPage({
   const [cardFilters, setCardFilters] = useState<CardFilterValues>(EMPTY_CARD_FILTERS);
   const [dictionaries, setDictionaries] = useState<SignalDictionaries | null>(null);
   const [searchHealth, setSearchHealth] = useState<SignalSearchHealth | null>(null);
-  const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   // Свёрнутые вручную: сильнее авто-раскрытия при поиске и фильтрах.
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
@@ -174,52 +173,12 @@ export function SignalRadarPage({
   const data = useShowcaseData({
     filters, sort, evidenceLimit: CARD_EVIDENCE_LIMIT, onError: handleError, loadError: screenText.loadError,
   });
-  const actions = useSignalCardActions(data, showToast, handleError, { onFeedbackSaved: openNextUnrated });
+  const flow = useCardFlow({
+    summary: data.summary, groups: data.groups, dropCard: data.dropCard, narrow, unrated, openCard,
+    botUsername: botUsername ?? null, showToast,
+  });
+  const actions = useSignalCardActions(data, showToast, handleError, { onFeedbackSaved: flow.openNextUnrated });
   const summary = data.summary;
-
-  // Карточки в порядке экрана: группы тем сводки, в каждой загруженные строки.
-  function orderedCards(): Signal[] {
-    return (data.summary?.themes ?? []).flatMap((item) => data.groups[item.theme]?.rows ?? []);
-  }
-
-  // Отметка сохранена в режиме «Не оценено мной»: карточка уходит из выборки, открывается следующая неоценённая;
-  // хвост сообщения называет, сколько осталось (без движения это единственный знак, что открылась другая карточка).
-  function openNextUnrated(signalId: number): string | undefined {
-    if (!unrated) return undefined;
-    const cards = orderedCards();
-    const remaining = Math.max(0, (summary?.unrated ?? cards.length) - 1);
-    const index = cards.findIndex((card) => card.id === signalId);
-    const next = cards.slice(index + 1).find((card) => card.id !== signalId)
-      ?? cards.slice(0, Math.max(0, index)).find((card) => card.id !== signalId);
-    data.dropCard(signalId);
-    if (!next) {
-      setExpanded(new Set());
-      return "В выборке всё оценено.";
-    }
-    queueInterest({ kind: "open_card", signal_id: next.id });
-    setExpanded((current) => {
-      if (narrow) return new Set([next.id]);
-      const updated = new Set(current);
-      updated.delete(signalId);
-      updated.add(next.id);
-      return updated;
-    });
-    if (!narrow) {
-      window.requestAnimationFrame(() => document.querySelector(`.signalCard[data-signal-id="${next.id}"]`)
-        ?.scrollIntoView({ block: "start" }));
-    }
-    return `Осталось не оценённых: ${remaining}.`;
-  }
-
-  // Карточка из ссылки в кабинет: открыть её экран, как только она загрузилась.
-  useEffect(() => {
-    if (!openCard) return;
-    if (orderedCards().some((card) => card.id === openCard)) {
-      setExpanded(new Set([openCard]));
-      queueInterest({ kind: "open_card", signal_id: openCard });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openCard, data.groups]);
 
   useEffect(() => {
     // Справочники не пришли: нет списков атрибутов; поиск по компании работает и без них.
@@ -286,16 +245,6 @@ export function SignalRadarPage({
     setUnrated(false);
   }
 
-  // «Отправить коллеге»: в Telegram окно выбора чата, в браузере окно «поделиться» Telegram.
-  const canShare = inTelegram() || Boolean(botUsername);
-  function share(signal: Signal) {
-    if (shareCard(signal.id, signal.title_ru || signal.title, botUsername)) {
-      queueInterest({ kind: "share_card", signal_id: signal.id });
-    } else {
-      showToast("Бот кабинета не настроен: отправить в Telegram пока нельзя", "error");
-    }
-  }
-
   function resetFilters() {
     clearFilters();
     setSort(DEFAULT_SORT);
@@ -305,18 +254,6 @@ export function SignalRadarPage({
   function showCompany(name: string) {
     clearFilters();
     setCardFilters({ ...EMPTY_CARD_FILTERS, company: name });
-  }
-
-  function toggleExpanded(signalId: number) {
-    if (!expanded.has(signalId)) queueInterest({ kind: "open_card", signal_id: signalId });
-    setExpanded((current) => {
-      // На узком экране карточка открывается своим экраном: раскрыта одна за раз.
-      if (narrow) return current.has(signalId) ? new Set() : new Set([signalId]);
-      const next = new Set(current);
-      if (next.has(signalId)) next.delete(signalId);
-      else next.add(signalId);
-      return next;
-    });
   }
 
   const months = summary?.months ?? [];
@@ -522,8 +459,8 @@ export function SignalRadarPage({
                 isAdmin={isAdmin}
                 hypothesisEnabled={hypothesisEnabled}
                 narrow={narrow}
-                expanded={expanded.has(signal.id)}
-                onToggle={() => toggleExpanded(signal.id)}
+                expanded={flow.expanded.has(signal.id)}
+                onToggle={() => flow.toggleExpanded(signal.id)}
                 saving={Boolean(actions.saving[signal.id])}
                 digestFlash={actions.digestFlash === signal.id}
                 dictionaries={dictionaries}
@@ -535,8 +472,8 @@ export function SignalRadarPage({
                 returnOpen={actions.returnOpen.has(signal.id)}
                 onToggleReturn={() => actions.toggleReturn(signal.id)}
                 onReturn={(payload) => void actions.returnRejected(signal, payload)}
-                actions={canShare ? (
-                  <button type="button" className="ghostButton compactButton" onClick={() => share(signal)}>
+                actions={flow.canShare ? (
+                  <button type="button" className="ghostButton compactButton" onClick={() => flow.share(signal)}>
                     Отправить коллеге
                   </button>
                 ) : undefined}
