@@ -276,6 +276,15 @@ def test_wrong_codes_from_one_number_stop_at_the_limit(member, monkeypatch):
     assert refused.status_code == 429 and refused.headers.get("Retry-After")
 
 
+def test_wrong_codes_from_different_numbers_close_the_address(member, monkeypatch):
+    # Подбор кода с разных номеров Telegram за одним адресом упирается в лимит адреса.
+    monkeypatch.setattr(cabinet_config, "TELEGRAM_LOGIN_FAILURES_PER_IP_HOUR", 3)
+    for number in range(3):
+        assert _link(init_data(user_id=TG_USER + 10 + number), "ABCD-EFGH", confirm=False).status_code == 400
+    refused = _link(init_data(user_id=TG_USER + 20), _code(), confirm=False)
+    assert refused.status_code == 429 and refused.headers.get("Retry-After")
+
+
 def test_link_binds_one_to_one_in_both_directions(member):
     other = repository.create_user(OTHER_EMAIL, PASSWORD, "user")
     admission.admit(int(other["id"]))

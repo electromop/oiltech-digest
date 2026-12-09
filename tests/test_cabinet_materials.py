@@ -177,6 +177,15 @@ def test_two_forms_at_once_do_not_pass_the_hourly_limit_together(people, monkeyp
     assert sorted(outcomes) == ["limit", "ok"]
 
 
+def test_materials_of_one_account_stop_at_the_daily_limit(people, monkeypatch):
+    monkeypatch.setattr(cabinet_config, "CABINET_MATERIALS_PER_DAY", 2)
+    client, _ = people["member"]
+    for number in range(2):
+        assert _submit(client, _form(), key=f"form-50{number}0").status_code == 200
+    refused = _submit(client, _form(), key="form-5020")
+    assert refused.status_code == 429 and "Суточный предел" in refused.json()["detail"]
+
+
 def test_daily_file_volume_of_one_account_is_capped(people, monkeypatch):
     monkeypatch.setattr(cabinet_config, "CABINET_MATERIAL_MB_PER_DAY", 1)
     client, _ = people["member"]

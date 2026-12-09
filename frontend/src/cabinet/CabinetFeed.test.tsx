@@ -157,6 +157,17 @@ describe("лента кабинета в Telegram", () => {
     expect(telegram.app.switchInlineQuery).toHaveBeenCalledWith("s22", ["users", "groups"]);
   });
 
+  it("инлайн-режим бота выключен: «Отправить коллеге» открывает окно «Поделиться» Telegram со ссылкой в кабинет", async () => {
+    vi.mocked(telegram.app.switchInlineQuery!).mockImplementationOnce(() => {
+      throw new Error("WebAppInlineModeDisabled");
+    });
+    renderFeed();
+    const dialog = await openCard("Колтюбинг нового поколения");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Отправить коллеге" }));
+    expect(telegram.app.openTelegramLink).toHaveBeenCalledWith(
+      expect.stringContaining(`https://t.me/share/url?url=${encodeURIComponent("https://t.me/oiltech_test_bot?startapp=s22")}`));
+  });
+
   it("ссылка в кабинет открывает экран своей карточки", async () => {
     renderFeed({ openCard: 23 });
     expect(await screen.findByRole("dialog", { name: "Цифровой двойник куста" })).toBeInTheDocument();
@@ -178,6 +189,28 @@ describe("лента кабинета в браузере телефона", () 
     expect(within(bottom).getByRole("button", { name: "В дайджест" })).toBeInTheDocument();
     fireEvent.click(within(bottom).getByRole("button", { name: "Оценить" }));
     expect(await within(dialog).findByRole("button", { name: "Сохранить" })).toBeInTheDocument();
+  });
+
+  it("лист оценки тянется вниз за полоску: недалеко встаёт на место, дальше 96 px закрывается", async () => {
+    renderFeed();
+    const dialog = await openCard("Роботизированная буровая");
+    fireEvent.click(within(dialog.querySelector(".signalCardScreenBottom") as HTMLElement)
+      .getByRole("button", { name: "Оценить" }));
+    await within(dialog).findByRole("button", { name: "Сохранить" });
+    const grabber = dialog.querySelector(".signalSheetGrabber") as HTMLElement;
+    // Медленное движение (секунда между касанием и отпусканием): решает только расстояние.
+    const drag = (to: number) => {
+      const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+      fireEvent.touchStart(grabber, { touches: [{ clientY: 100 }] });
+      fireEvent.touchMove(grabber, { touches: [{ clientY: to }] });
+      now.mockReturnValue(2_000);
+      fireEvent.touchEnd(grabber);
+      now.mockRestore();
+    };
+    drag(140);
+    expect(within(dialog).getByRole("button", { name: "Сохранить" })).toBeInTheDocument();
+    drag(260);
+    await waitFor(() => expect(within(dialog).queryByRole("button", { name: "Сохранить" })).toBeNull());
   });
 
   it("«Отправить коллеге» открывает окно «поделиться» Telegram со ссылкой в кабинет", async () => {

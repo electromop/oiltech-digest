@@ -98,6 +98,17 @@ describe("«Материалы»", () => {
     expect(screen.getByRole("button", { name: "Прислать материал" })).toBeEnabled();
   });
 
+  it("ошибка сервера: состояние ошибки с «Повторить», а не «пусто»", async () => {
+    const { ApiError } = await import("../api/client");
+    vi.mocked(getMyMaterials).mockRejectedValueOnce(new ApiError(500, "Внутренняя ошибка"))
+      .mockResolvedValue({ ok: true, materials: [MATERIAL], total: 1, verdicts: VERDICTS });
+    render(<MaterialsTab isAdmin={false} onUnauthorized={noop} showToast={noop} />);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText(/Материалов пока нет/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    expect(await screen.findByText("Контракт на ГРП")).toBeInTheDocument();
+  });
+
   it("старый клиент Telegram без кнопки «Назад»: форма рисует свою «Отмену», отправка главной кнопкой", async () => {
     installTelegram({ version: "6.0" });
     vi.mocked(getMyMaterials).mockResolvedValue({ ok: true, materials: [], total: 0, verdicts: VERDICTS });
@@ -148,6 +159,19 @@ describe("«Выпуски»", () => {
     });
     fireEvent.click(button);
     await waitFor(() => expect(showToast).toHaveBeenCalledWith("Окно скачивания уже открыто.", "error"));
+  });
+
+  it("ошибка сервера: состояние ошибки с «Повторить»; у пустого списка «Обновить» перечитывает", async () => {
+    const { ApiError } = await import("../api/client");
+    vi.mocked(getIssues).mockRejectedValueOnce(new ApiError(500, "Внутренняя ошибка"))
+      .mockResolvedValueOnce({ ok: true, issues: [] })
+      .mockResolvedValueOnce({ ok: true, issues: [{ month: "2026-10", label: "Октябрь 2026", materials: 21 }] });
+    render(<IssuesTab onUnauthorized={noop} showToast={noop} />);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    expect(await screen.findByText(/Выпусков закрытых месяцев пока нет/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Обновить" }));
+    expect(await screen.findByText("21 материал")).toBeInTheDocument();
   });
 
   it("пусто: выпусков закрытых месяцев нет", async () => {

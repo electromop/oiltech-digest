@@ -168,6 +168,24 @@ describe("кабинет в Telegram", () => {
     expect(screen.queryByRole("dialog", { name: "Выберите общество" })).toBeNull();
   });
 
+  it("токен кабинета истёк: пачка ответов 401 даёт один повторный вход по подписи", async () => {
+    let logins = 0;
+    const expired = () => logins < 2;
+    const refused = () => json({ detail: "Not authenticated" }, 401);
+    const calls = serve({ ...BASE,
+      "POST /api/auth/telegram": () => {
+        logins += 1;
+        return { ok: true, user: { ...USER, society_id: 1 }, token: `t${logins}`, expires_in: 43200 };
+      },
+      "GET /api/signals/summary": () => (expired() ? refused() : SUMMARY),
+      "GET /api/signals/dictionaries": () => (expired() ? refused() : {}),
+      "GET /api/signals": () => (expired() ? refused() : []),
+    });
+    render(<App />);
+    await waitFor(() => expect(bearer(calls, "/api/signals/summary")).toBe("Bearer t2"));
+    expect(calls.filter((item) => item.url === "/api/auth/telegram")).toHaveLength(2);
+  });
+
   it("подпись не принята: кабинет просит открыть его заново, без кода и без входа сайта", async () => {
     serve({ ...BASE, "POST /api/auth/telegram": () => json({ detail: "Вход из Telegram не подтверждён." }, 401) });
     render(<App />);
