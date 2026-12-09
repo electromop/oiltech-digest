@@ -106,6 +106,36 @@
 выкат NL по умолчанию (все сервисы) не встаёт, пока бот не настроен. Контейнер бота: один процесс Python без
 Chromium.
 
+## Кабинет (мини-приложение бота)
+
+Бот материалов открывает кабинет платформы: мини-приложение на домене платформы, тот же фронт, что у сайта, в
+телефонной раскладке. Вход по подписи Telegram проверяет ядро открытым ключом Telegram, токен бота на ядро не нужен.
+Номер Telegram один раз связывается с учёткой почтой и паролем (те же лимиты попыток и допуск по коду, что у входа на
+сайт).
+
+- Кнопка меню «Кабинет» в личке с ботом и кнопка на `/start` в личке; бот ставит их сам при старте, если на внешнем
+  узле задан `CABINET_URL` (адрес кабинета, например `https://<домен платформы>/`).
+- «Отправить коллеге»: кабинет зовёт инлайн-запрос `s<номер>` с выбором чата, бот отвечает карточкой только с
+  открытыми полями (заголовок, витрина и тема, балл, ссылка в кабинет). Сигнал не в витринах: ответа нет, только кнопка
+  «Открыть кабинет». Данные карточки бот берёт у ядра (`GET /api/external-worker/cabinet/card`).
+- Инлайн-режим бот включает себе сам (`setMySettings`). Если в журнале бота ошибка этого вызова, включить вручную:
+  `@BotFather` → `/setinline` → подсказка «номер карточки».
+
+Настройка владельцем (один раз, до выката):
+
+1. `@BotFather` → бот → Bot Settings → Configure Mini App: включить мини-приложение и задать главное (Main App) с
+   адресом кабинета. Без главного мини-приложения не работают ссылки `https://t.me/<бот>?startapp=…`.
+2. `.env` ядра: `TELEGRAM_BOT_ID` (число до двоеточия в токене бота), `TELEGRAM_BOT_USERNAME`, по желанию
+   `CABINET_LAUNCH_DATE`; затем пересоздать `app`.
+3. `.env.external-worker` на внешнем узле: `CABINET_URL`; затем `sh scripts/deploy-nl.sh tg-materials-bot`.
+
+Проверка: в личке с ботом кнопка «Кабинет» открывает кабинет; первый вход просит почту и пароль платформы, следующий
+открывает ленту сразу.
+
+Библиотека мини-приложений Telegram лежит своей закреплённой копией `frontend/public/vendor/telegram-web-app.js`:
+заголовки безопасности пускают скрипты только с домена платформы. Новую версию класть отдельным коммитом и проверять
+кабинет на стенде.
+
 ## Где что в коде
 
 | Что | Где |
@@ -116,7 +146,8 @@ Chromium.
 | Адреса ядра | `POST /api/external-worker/materials` и `…/materials/hello`, `GET /api/external-worker/materials`, `GET` и `POST /api/external-worker/materials/notices`, `GET /api/materials`, `PATCH` и `DELETE /api/materials/{id}` (админ), `GET /api/materials/{id}/file` |
 | Таблица | `colleague_materials` в `oiltech_digest/db/schema.sql` |
 | Экран | `frontend/src/features/materials/MaterialsPage.tsx` |
-| Тесты | `tests/test_tg_materials_bot.py`, `tests/test_colleague_materials_api.py`, `tests/test_otbor_materials.py` |
+| Кабинет в боте | `oiltech_digest/tg_cabinet.py` (кнопка меню, `/start`, инлайн-ответ), `oiltech_digest/bot_api.py` и `oiltech_digest/cabinet_share.py` (точки ядра для бота) |
+| Тесты | `tests/test_tg_materials_bot.py`, `tests/test_colleague_materials_api.py`, `tests/test_otbor_materials.py`, `tests/test_tg_cabinet_bot.py`, `tests/test_cabinet_bot_api.py` |
 
 ## Дальше (не сделано)
 
