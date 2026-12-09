@@ -32,7 +32,8 @@ type SimpleButton = {
 
 export type TelegramWebApp = {
   initData: string;
-  initDataUnsafe?: { start_param?: string; auth_date?: number; user?: { id: number; first_name?: string } };
+  // auth_date библиотека Telegram отдаёт строкой (разбирает данные запуска как адресную строку).
+  initDataUnsafe?: { start_param?: string; auth_date?: string | number; user?: { id: number; first_name?: string } };
   version: string;
   platform: string;
   colorScheme: "light" | "dark";
@@ -93,10 +94,10 @@ export function inTelegram(): boolean {
   return Boolean(app && app.platform && app.platform !== "unknown" && genuineTelegram());
 }
 
-// Сколько секунд назад Telegram подписал данные запуска; не знаем: null.
+// Сколько секунд назад Telegram подписал данные запуска; не знаем: null. Время подписи приходит строкой.
 export function launchAgeSeconds(now = Date.now()): number | null {
-  const signed = webApp()?.initDataUnsafe?.auth_date;
-  return typeof signed === "number" && signed > 0 ? Math.max(0, now / 1000 - signed) : null;
+  const signed = Number(webApp()?.initDataUnsafe?.auth_date);
+  return Number.isFinite(signed) && signed > 0 ? Math.max(0, now / 1000 - signed) : null;
 }
 
 // Сайт платформы из кабинета Telegram: внешним браузером (в Telegram), иначе новой вкладкой.
@@ -203,12 +204,25 @@ export function confirmAction(message: string): Promise<boolean> {
   return askConfirm(message);
 }
 
-// Скачивание: в Telegram системным окном по одноразовой ссылке, в браузере переходом по ней.
+// Ошибки библиотеки Telegram при скачивании приходят кодом по-английски: человеку свой текст.
+const DOWNLOAD_ERRORS: Record<string, string> = {
+  WebAppDownloadFilePopupOpened: "Окно скачивания уже открыто.",
+};
+
+// Скачивание: в Telegram системным окном по одноразовой ссылке (false: человек отказался в окне), в браузере
+// переходом по ней.
 export function downloadFile(url: string, fileName: string): Promise<boolean> {
   const absolute = new URL(url, window.location.origin).toString();
   const app = webApp();
   if (app && inTelegram() && supports("8.0") && app.downloadFile) {
-    return new Promise((resolve) => app.downloadFile?.({ url: absolute, file_name: fileName }, (accepted) => resolve(Boolean(accepted))));
+    return new Promise((resolve, reject) => {
+      try {
+        app.downloadFile?.({ url: absolute, file_name: fileName }, (accepted) => resolve(Boolean(accepted)));
+      } catch (error) {
+        const code = error instanceof Error ? error.message : "";
+        reject(new Error(DOWNLOAD_ERRORS[code] ?? "Telegram не смог начать скачивание. Попробуйте ещё раз."));
+      }
+    });
   }
   window.location.assign(absolute);
   return Promise.resolve(true);

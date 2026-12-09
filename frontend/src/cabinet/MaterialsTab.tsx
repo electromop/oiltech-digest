@@ -94,7 +94,10 @@ export function MaterialsTab({ isAdmin, onUnauthorized, showToast, onOpenCard }:
         <h1 id="cabinet-materials-heading" ref={headingRef} tabIndex={-1}>
           {scope === "all" ? "Все материалы" : "Мои материалы"}
         </h1>
-        <button type="button" className="primaryButton" onClick={() => setFormOpen(true)}>Прислать материал</button>
+        {/* Шкала оценок приходит со списком: пока её нет, форма открылась бы с пустой «Вашей оценкой». */}
+        <button type="button" className="primaryButton" disabled={!verdicts.length} onClick={() => setFormOpen(true)}>
+          Прислать материал
+        </button>
       </div>
       {isAdmin ? (
         <div className="cabinetSegment" role="group" aria-label="Чьи материалы">

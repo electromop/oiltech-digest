@@ -5,7 +5,7 @@ import type { Profile, Society } from "../api/cabinet";
 import type { ThemePreference } from "../api/types";
 import { applyTheme } from "../theme/theme";
 import { confirmAction, haptic, inTelegram } from "../telegram/webApp";
-import { LoadingState, OfflineState, isOffline } from "./ScreenState";
+import { ErrorState, LoadingState, failureOf, type LoadFailure } from "./ScreenState";
 import { TelegramLinkPanel } from "./TelegramLinkPanel";
 
 // «Моё»: настройки учётки (имя по желанию, общество из списка администратора, тема), связка с Telegram и выход.
@@ -28,13 +28,13 @@ export function MineTab({ onUnauthorized, onLogout, onProfile, showToast }: Prop
   const [profile, setProfile] = useState<Profile | null>(null);
   const [societies, setSocieties] = useState<Society[]>([]);
   const [name, setName] = useState("");
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<LoadFailure | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    setFailed(false);
+    setFailed(null);
     getProfile()
       .then((body) => {
         if (cancelled) return;
@@ -48,8 +48,7 @@ export function MineTab({ onUnauthorized, onLogout, onProfile, showToast }: Prop
           onUnauthorized();
           return;
         }
-        if (isOffline(error)) setFailed(true);
-        else showToast(error instanceof Error ? error.message : "Не удалось загрузить учётку", "error");
+        setFailed(failureOf(error));
       });
     return () => {
       cancelled = true;
@@ -85,7 +84,9 @@ export function MineTab({ onUnauthorized, onLogout, onProfile, showToast }: Prop
     }
   }
 
-  if (failed) return <OfflineState what="настройки" onRetry={() => setAttempt((value) => value + 1)} />;
+  if (failed) {
+    return <ErrorState what="настройки" offline={failed === "offline"} onRetry={() => setAttempt((value) => value + 1)} />;
+  }
   if (!profile) return <LoadingState label="Загружаем настройки" onRetry={() => setAttempt((value) => value + 1)} />;
 
   return (

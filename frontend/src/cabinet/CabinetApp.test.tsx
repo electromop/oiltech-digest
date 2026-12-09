@@ -149,9 +149,10 @@ describe("кабинет в Telegram", () => {
     expect(telegram.app.close).toHaveBeenCalled();
   });
 
-  it("устаревшую подпись кабинет не шлёт", async () => {
+  it("устаревшую подпись кабинет не шлёт (время подписи строкой, как его отдаёт библиотека Telegram)", async () => {
     uninstallTelegram();
-    telegram = installTelegram({ initDataUnsafe: { user: { id: 4242 }, auth_date: Math.floor(Date.now() / 1000) - 7200 } });
+    telegram = installTelegram({ initDataUnsafe: { user: { id: 4242 },
+      auth_date: String(Math.floor(Date.now() / 1000) - 7200) } });
     const calls = serve({ ...BASE });
     render(<App />);
     expect(await screen.findByRole("button", { name: "Закрыть кабинет" })).toBeInTheDocument();

@@ -87,12 +87,26 @@ describe("«Материалы»", () => {
     await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 
-  it("нет связи: сообщение и «Повторить»", async () => {
+  it("нет связи: сообщение и «Повторить»; без шкалы оценок форма не открывается", async () => {
     vi.mocked(getMyMaterials).mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValue({ ok: true, materials: [MATERIAL], total: 1, verdicts: VERDICTS });
     render(<MaterialsTab isAdmin={false} onUnauthorized={noop} showToast={noop} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Повторить" }));
+    const retry = await screen.findByRole("button", { name: "Повторить" });
+    expect(screen.getByRole("button", { name: "Прислать материал" })).toBeDisabled();
+    fireEvent.click(retry);
     expect(await screen.findByText("Контракт на ГРП")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Прислать материал" })).toBeEnabled();
+  });
+
+  it("старый клиент Telegram без кнопки «Назад»: форма рисует свою «Отмену», отправка главной кнопкой", async () => {
+    installTelegram({ version: "6.0" });
+    vi.mocked(getMyMaterials).mockResolvedValue({ ok: true, materials: [], total: 0, verdicts: VERDICTS });
+    render(<MaterialsTab isAdmin={false} onUnauthorized={noop} showToast={noop} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Прислать материал" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Прислать материал" }));
+    expect(await screen.findByRole("button", { name: "Отмена" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Отправить материал" })).toBeNull();
+    uninstallTelegram();
   });
 });
 
@@ -114,6 +128,26 @@ describe("«Выпуски»", () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith(`${window.location.origin}/api/downloads/tok`));
     expect(createDownload).toHaveBeenCalledWith("issue_pdf", "2026-10");
     vi.unstubAllGlobals();
+  });
+
+  it("в Telegram отказ в окне скачивания не успех, ошибка библиотеки Telegram своим текстом", async () => {
+    const telegram = installTelegram();
+    vi.mocked(getIssues).mockResolvedValue({ ok: true, issues: [{ month: "2026-10", label: "Октябрь 2026", materials: 21 }] });
+    vi.mocked(createDownload).mockResolvedValue({ ok: true, url: "/api/downloads/tok", file_name: "a.pdf", expires_in: 300 });
+    const download = vi.mocked(telegram.app.downloadFile!);
+    download.mockImplementationOnce((_params, callback) => callback?.(false));
+    const showToast = vi.fn();
+    render(<IssuesTab onUnauthorized={noop} showToast={showToast} />);
+    const button = await screen.findByRole("button", { name: "Скачать PDF выпуска: Октябрь 2026" });
+    fireEvent.click(button);
+    await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(button).not.toBeDisabled());
+    expect(telegram.app.HapticFeedback?.notificationOccurred).not.toHaveBeenCalledWith("success");
+    download.mockImplementationOnce(() => {
+      throw new Error("WebAppDownloadFilePopupOpened");
+    });
+    fireEvent.click(button);
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("Окно скачивания уже открыто.", "error"));
   });
 
   it("пусто: выпусков закрытых месяцев нет", async () => {
@@ -189,6 +223,17 @@ describe("«Моё»", () => {
     expect(await screen.findByText("ABCD-EFGH")).toBeInTheDocument();
     expect(vi.mocked(createLinkCode)).toHaveBeenLastCalledWith("Kx7#pLm2qRt9");
     expect(screen.queryByLabelText("Пароль")).toBeNull();
+  });
+
+  it("ошибка сервера при загрузке: состояние ошибки с «Повторить», а не вечная загрузка", async () => {
+    const { ApiError } = await import("../api/client");
+    vi.mocked(getProfile).mockRejectedValueOnce(new ApiError(500, "Внутренняя ошибка"))
+      .mockResolvedValueOnce({ ok: true, profile: PROFILE, societies: [] });
+    render(<MineTab onUnauthorized={noop} onLogout={noop} onProfile={noop} showToast={noop} />);
+    const retry = await screen.findByRole("button", { name: "Повторить" });
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    fireEvent.click(retry);
+    expect(await screen.findByRole("heading", { name: "Моё" })).toBeInTheDocument();
   });
 
   it("отвязка Telegram спрашивает подтверждение родным окном Telegram", async () => {

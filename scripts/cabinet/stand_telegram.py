@@ -68,7 +68,9 @@ def main() -> None:
     for person in PEOPLE:
         for start in starts:
             raw, user = _init_data(key, args.bot_id, person, start)
-            variants[f"{person}:{start}"] = {"raw": raw, "user": user, "start": start}
+            # Время подписи строкой, как его отдаёт настоящая библиотека Telegram.
+            auth_date = dict(pair.split("=", 1) for pair in raw.split("&"))["auth_date"]
+            variants[f"{person}:{start}"] = {"raw": raw, "user": user, "start": start, "auth_date": auth_date}
     out = args.dist / "vendor"
     out.mkdir(parents=True, exist_ok=True)
     (out / "telegram-web-app.js").write_text(LIBRARY.replace("__VARIANTS__", json.dumps(variants, ensure_ascii=False)),
@@ -104,7 +106,7 @@ LIBRARY = """// СТЕНД: поддельная библиотека Telegram, 
   function cmp(a, b) { a = a.split(".").map(Number); b = b.split(".").map(Number);
     for (var i = 0; i < Math.max(a.length, b.length); i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0); } return true; }
   var app = {
-    initData: v.raw, initDataUnsafe: { user: v.user, start_param: v.start || undefined },
+    initData: v.raw, initDataUnsafe: { user: v.user, auth_date: v.auth_date, start_param: v.start || undefined },
     version: "10.4", platform: "ios", colorScheme: q.get("stand_theme") === "dark" ? "dark" : "light",
     isVersionAtLeast: function (x) { return cmp(app.version, x); },
     ready: function () { log.push(["ready"]); }, expand: function () { log.push(["expand"]); },

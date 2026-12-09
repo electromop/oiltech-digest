@@ -20,11 +20,18 @@
   outline: none;
 }
 
-.cabinet input,
-.cabinet select,
-.cabinet textarea,
-.cabinetLink input {
+/* Поле меньше 16 px iPhone при фокусе увеличивает, и страница уезжает: в кабинете, на экране и листе карточки (они
+   рисуются вне .cabinet) и на экране входа телефона поля 16 px. Вес селектора равен весу .field input:not(...) из
+   components.css, а этот файл подключён позже, поэтому правило не проигрывает. */
+:is(.cabinet, .cabinetLink, .signalCardScreen, .signalSheet)
+  :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select, textarea) {
   font-size: 1rem;
+}
+
+@media (max-width: 720px) {
+  .authShellReact :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select, textarea) {
+    font-size: 1rem;
+  }
 }
 
 /* --- Нижняя панель вкладок --- */

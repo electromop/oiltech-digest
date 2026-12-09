@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { submitMaterial } from "../api/cabinet";
 import type { MaterialForm as MaterialFields, Verdict } from "../api/cabinet";
-import { useMainButton, useNativeButtons } from "../telegram/buttons";
+import { useMainButton, useNativeButtonSet } from "../telegram/buttons";
 import { haptic } from "../telegram/webApp";
 
 // Форма материала в кабинете: те же поля и та же шкала из девяти оценок, что у бота; запись тем же путём. Ключ формы
@@ -28,7 +28,9 @@ type Props = {
 };
 
 export function MaterialForm({ verdicts, onSent, onCancel, showToast }: Props) {
-  const native = useNativeButtons();
+  // Кнопки Telegram по каждой: «Отправить» главной кнопкой, «Отмена» кнопкой «Назад» (её ставит вкладка); чего клиент
+  // Telegram не умеет, форма рисует своей кнопкой.
+  const native = useNativeButtonSet();
   const key = useMemo(newKey, []);
   const headingRef = useRef<HTMLHeadingElement>(null);
   // Новый экран: фокус на его заголовок, чтение с экрана и клавиатура начинают с формы.
@@ -68,7 +70,7 @@ export function MaterialForm({ verdicts, onSent, onCancel, showToast }: Props) {
     }
   }
 
-  useMainButton(native ? { text: "Отправить материал", onClick: () => void send(), progress: busy } : null);
+  useMainButton(native.main ? { text: "Отправить материал", onClick: () => void send(), progress: busy } : null);
 
   return (
     <form className="cabinetForm panel" noValidate onSubmit={(event) => void send(event)}>
@@ -120,10 +122,10 @@ export function MaterialForm({ verdicts, onSent, onCancel, showToast }: Props) {
         <span>Комментарий к оценке (можно пусто)</span>
         <input value={comment} onChange={(event) => setComment(event.target.value)} maxLength={1000} />
       </label>
-      {native ? null : (
+      {native.main && native.back ? null : (
         <div className="authActions">
-          <button type="submit" className="primaryButton" disabled={busy}>Отправить материал</button>
-          <button type="button" className="ghostButton" onClick={onCancel}>Отмена</button>
+          {native.main ? null : <button type="submit" className="primaryButton" disabled={busy}>Отправить материал</button>}
+          {native.back ? null : <button type="button" className="ghostButton" onClick={onCancel}>Отмена</button>}
         </div>
       )}
     </form>

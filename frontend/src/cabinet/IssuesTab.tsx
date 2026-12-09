@@ -52,8 +52,8 @@ export function IssuesTab({ onUnauthorized, showToast }: Props) {
     setBusy(issue.month);
     try {
       const link = await createDownload("issue_pdf", issue.month);
-      await downloadFile(link.url, link.file_name);
-      haptic.success();
+      // Отказ в системном окне Telegram: ничего не скачано, отклика успеха нет.
+      if (await downloadFile(link.url, link.file_name)) haptic.success();
     } catch (error) {
       haptic.error();
       showToast(error instanceof Error ? error.message : "Не удалось скачать выпуск", "error");

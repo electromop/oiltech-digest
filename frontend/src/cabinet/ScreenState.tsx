@@ -41,10 +41,6 @@ export function ErrorState({ what, offline, onRetry }: { what: string; offline: 
   );
 }
 
-export function OfflineState({ what, onRetry }: { what: string; onRetry: () => void }) {
-  return <ErrorState what={what} offline onRetry={onRetry} />;
-}
-
 export type LoadFailure = "offline" | "server" | null;
 
 export function failureOf(error: unknown): LoadFailure {
