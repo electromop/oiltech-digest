@@ -16,6 +16,13 @@ export type CabinetTab = "feed" | "materials" | "mine" | "issues";
 
 export type CabinetStart = { tab: CabinetTab; card: number | null; unrated: boolean };
 
+// Адрес раздела сайта в телефонной раскладке браузера («Открыть платформу» из Telegram ведёт в «Моё»): та же вкладка.
+const SCREEN_TABS: Record<string, string> = { mine: "mine", "my-materials": "materials", issues: "issues" };
+
+export function screenStart(search = typeof window !== "undefined" ? window.location.search : ""): string | null {
+  return SCREEN_TABS[new URLSearchParams(search).get("screen") ?? ""] ?? null;
+}
+
 // Параметр запуска из ссылки в кабинет: «s123» карточка, «unrated» режим «Не оценено мной», имя вкладки.
 export function startFrom(param: string | null): CabinetStart {
   const card = param?.match(/^s(\d{1,12})$/);

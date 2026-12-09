@@ -88,7 +88,7 @@ def test_valid_signature_of_a_linked_number_gives_a_cabinet_token_without_cookie
 def test_unlinked_number_is_refused_without_a_session(member):
     body = _login(init_data()).json()
     assert body == {"ok": False, "link_required": True, "start_param": None,
-                    "detail": body["detail"]} and "«Связать Telegram»" in body["detail"]
+                    "detail": body["detail"]} and "только участникам платформы" in body["detail"]
     assert _sql("SELECT count(*) FROM user_sessions")[0][0] == 0
 
 

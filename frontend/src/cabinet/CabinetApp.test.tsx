@@ -191,6 +191,19 @@ describe("кабинет в браузере телефона", () => {
     expect(calls.some((item) => item.url === "/api/auth/telegram")).toBe(false);
   });
 
+  it("адрес раздела «Моё» открывает вкладку «Моё» (ссылка «Открыть платформу» из Telegram)", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width"), media: query, addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    window.history.replaceState(null, "", "/?screen=mine");
+    serve({ ...BASE, "GET /api/auth/me": () => ({ ok: true, user: { ...USER, session_kind: "site" } }) });
+    render(<App />);
+    const tabs = await screen.findByRole("navigation", { name: "Разделы кабинета" });
+    expect(within(tabs).getByRole("button", { name: "Моё" })).toHaveAttribute("aria-current", "page");
+    window.history.replaceState(null, "", "/");
+  });
+
   it("на узком экране та же раскладка из четырёх вкладок, вход по куке", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("max-width"), media: query, addEventListener: () => undefined,
