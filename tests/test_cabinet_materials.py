@@ -186,6 +186,41 @@ def test_materials_of_one_account_stop_at_the_daily_limit(people, monkeypatch):
     assert refused.status_code == 429 and "Суточный предел" in refused.json()["detail"]
 
 
+def _from_bot(message_id, tg_user_id=9001, *, file=None, **changes):
+    """Материал, как его шлёт бот материалов (токен воркера)."""
+    material = {"kind": "file" if file else "event", "title": "Событие из бота от связанного номера",
+                "description": "Описание события, присланного ботом после связки.", "companies": [],
+                "verdict": "watch_later", "tg_chat_id": -100, "tg_message_id": message_id, "tg_user_id": tg_user_id,
+                "tg_author": "Иван"}
+    material.update(changes)
+    return TestClient(api.app).post(
+        "/api/external-worker/materials", headers=WORKER, files={"file": file} if file else None,
+        data={"worker_id": "nl-tg-bot-1", "material": json.dumps(material, ensure_ascii=False)})
+
+
+def test_bot_materials_of_a_linked_number_share_the_accounts_limits_with_the_cabinet(people, monkeypatch, tmp_path):
+    # Бот в личке принимает материалы любой связанной учётки: у них те же потолки учётки, что у формы кабинета, общим
+    # счётом; сверх потолка материал не пишется, и файл на диск не ложится.
+    monkeypatch.setattr(cabinet_config, "CABINET_MATERIALS_PER_HOUR", 2)
+    client, user = people["member"]
+    _sql("INSERT INTO telegram_links (user_id, tg_user_id) VALUES (%s, 9001)", (user["id"],))
+    assert _submit(client, _form(), key="form-6000").status_code == 200
+    assert _from_bot(11).status_code == 200
+    files_before = sorted(path.name for path in tmp_path.rglob("*") if path.is_file())
+    refused = _from_bot(12, file=("doc.pdf", b"%PDF-1.4 over the limit", "application/pdf"))
+    assert refused.status_code == 429 and refused.headers.get("Retry-After"), refused.text
+    assert "в час" in refused.json()["detail"]
+    assert _sql("SELECT count(*) FROM colleague_materials WHERE tg_message_id = 12")[0][0] == 0
+    assert sorted(path.name for path in tmp_path.rglob("*") if path.is_file()) == files_before
+    # Повтор уже принятой отправки бота у предела отвечает прежним материалом, а не отказом.
+    again = _from_bot(11)
+    assert again.status_code == 200 and again.json()["created"] is False
+    # Форма кабинета упирается в тот же счёт.
+    assert _submit(client, _form(), key="form-6010").status_code == 429
+    # Номер без связки потолков учётки не имеет: такому бот отказывает раньше, ядро пишет как прежде.
+    assert _from_bot(13, tg_user_id=9002).status_code == 200
+
+
 def test_daily_file_volume_of_one_account_is_capped(people, monkeypatch):
     monkeypatch.setattr(cabinet_config, "CABINET_MATERIAL_MB_PER_DAY", 1)
     client, _ = people["member"]

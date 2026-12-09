@@ -654,7 +654,7 @@ class MaterialsBot:
         except (TelegramError, CoreError) as exc:
             retry = not isinstance(exc, CoreError) or exc.retryable
             hint = "Нажмите «Отправить» ещё раз чуть позже." if retry else "Нажмите «Заново» и поправьте материал."
-            self._ack(query, f"Не сохранено: {exc}. {hint}"[:200], alert=True)
+            self._ack(query, f"Не сохранено: {str(exc).rstrip('.')}. {hint}"[:200], alert=True)
             logger.warning("tg_materials_submit_failed chat=%s user=%s error=%s", dialog.chat_id, dialog.user_id, exc)
             return
         self._ack(query, "Материал принят")

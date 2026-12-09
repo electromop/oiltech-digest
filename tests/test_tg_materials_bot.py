@@ -283,6 +283,19 @@ def test_core_failure_keeps_dialog_for_retry(env):
     assert len(core.saved) == 1 and bot.dialogs == {}
 
 
+def test_account_limit_on_the_platform_is_shown_as_is_and_keeps_the_dialog(env):
+    # Потолок материалов учётки (ядро отвечает 429): человек видит текст платформы и может отправить позже.
+    bot, tg, core, _ = env
+    walk_event(bot, tg)
+    core.error = CoreError("Не больше 20 материалов в час. Попробуйте через 12 мин.", retryable=True)
+
+    press(bot, tg, 1, "m:1:send:", message_id=tg.next_id)
+
+    alert = tg.acks()[-1]["text"]
+    assert alert.startswith("Не сохранено: Не больше 20 материалов в час. Попробуйте через 12 мин. Нажмите")
+    assert ".." not in alert and (GROUP, 1) in bot.dialogs
+
+
 def test_unexpected_error_does_not_stop_the_bot_and_tells_the_author(env):
     """Ошибка не от Telegram не роняет процесс: иначе Telegram пришлёт то же обновление после перезапуска
     и бот уйдёт в петлю перезапусков."""

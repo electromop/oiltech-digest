@@ -202,37 +202,48 @@ def download_name(name: str | None, path: Path) -> str:
     return f"{stem[:120]}{path.suffix.lower()}"
 
 
+def insert(cur, fields: dict[str, Any], *, user_id: int | None = None, file_name: str | None = None,
+           file_path: str | None = None, file_size: int | None = None) -> tuple[dict[str, Any], bool]:
+    """Вставка материала на курсоре вызывающего (его транзакция и замок). Повтор той же отправки (то же сообщение
+    бота): прежняя строка и False. user_id: учётка связанного номера автора, если она уже известна."""
+    cur.execute(
+        """
+        INSERT INTO colleague_materials (
+          kind, title, description, url, companies_json, verdict, verdict_comment,
+          file_name, file_path, file_size,
+          tg_chat_id, tg_message_id, tg_user_id, tg_username, tg_author, user_id)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (tg_chat_id, tg_message_id) DO NOTHING
+        RETURNING *
+        """,
+        (fields["kind"], fields["title"], fields["description"], fields["url"],
+         Jsonb(fields["companies"]), fields["verdict"], fields["verdict_comment"],
+         file_name, file_path, file_size,
+         fields["tg_chat_id"], fields["tg_message_id"], fields["tg_user_id"],
+         fields["tg_username"], fields["tg_author"], user_id),
+    )
+    row = cur.fetchone()
+    if row is not None:
+        return dict(row), True
+    return dict(earlier(cur, fields)), False
+
+
+def earlier(cur, fields: dict[str, Any]) -> dict[str, Any] | None:
+    """Материал той же отправки бота (то же сообщение), если он уже записан."""
+    cur.execute("SELECT * FROM colleague_materials WHERE tg_chat_id = %s AND tg_message_id = %s",
+                (fields["tg_chat_id"], fields["tg_message_id"]))
+    row = cur.fetchone()
+    return dict(row) if row else None
+
+
 def save(fields: dict[str, Any], *, file_name: str | None = None, file_path: str | None = None,
          file_size: int | None = None) -> tuple[dict[str, Any], bool]:
-    """Записать материал. Повтор той же отправки (то же сообщение бота): прежняя строка и False."""
+    """Записать материал своей транзакцией. Повтор той же отправки (то же сообщение бота): прежняя строка и False."""
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
-        cur.execute(
-            """
-            INSERT INTO colleague_materials (
-              kind, title, description, url, companies_json, verdict, verdict_comment,
-              file_name, file_path, file_size,
-              tg_chat_id, tg_message_id, tg_user_id, tg_username, tg_author)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (tg_chat_id, tg_message_id) DO NOTHING
-            RETURNING *
-            """,
-            (fields["kind"], fields["title"], fields["description"], fields["url"],
-             Jsonb(fields["companies"]), fields["verdict"], fields["verdict_comment"],
-             file_name, file_path, file_size,
-             fields["tg_chat_id"], fields["tg_message_id"], fields["tg_user_id"],
-             fields["tg_username"], fields["tg_author"]),
-        )
-        row = cur.fetchone()
-        created = row is not None
-        if row is None:
-            cur.execute(
-                "SELECT * FROM colleague_materials WHERE tg_chat_id = %s AND tg_message_id = %s",
-                (fields["tg_chat_id"], fields["tg_message_id"]),
-            )
-            row = cur.fetchone()
+        row, created = insert(cur, fields, file_name=file_name, file_path=file_path, file_size=file_size)
         conn.commit()
-    return dict(row), created
+    return row, created
 
 
 # Автор на экранах: у материала учётки (из кабинета или со связанного номера Telegram) имя учётки, без имени почта, как

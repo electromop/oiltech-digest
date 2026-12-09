@@ -34,7 +34,7 @@ from oiltech_digest import (contract, feedback_agent, feedback_changes, feedback
                             rule_check,
                             network_policy, otbor, signal_card, signal_card_filters, signal_scores, signal_scoring,
                             signal_summary)
-from oiltech_digest import material_readiness, material_signals, summary_text
+from oiltech_digest import cabinet_materials, material_readiness, material_signals, summary_text
 from oiltech_digest import exchange_api, exchange_reactions, feedback_journal_api
 from oiltech_digest import request_guard, security_headers, session_info
 from oiltech_digest import (bot_api, cabinet_api, downloads_api, interest, interest_api, materials_api,
@@ -3143,11 +3143,15 @@ async def external_worker_save_material(
         fields = colleague_materials.validate(data, has_file=bool(content))
     except colleague_materials.InvalidMaterial as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    file_fields: dict[str, Any] = {}
-    if content:
-        path = colleague_materials.store_file(content, file.filename or "")
-        file_fields = {"file_name": (file.filename or "файл")[:300], "file_path": str(path), "file_size": len(content)}
-    row, created = colleague_materials.save(fields, **file_fields)
+    # Номер автора связан с учёткой: у материала те же потолки учётки, что у формы кабинета (общий счёт), сверх 429 с
+    # Retry-After; бот покажет текст и предложит отправить позже.
+    owner = telegram_links_store.user_of_telegram(int(fields["tg_user_id"]))
+    try:
+        row, created = cabinet_materials.save_from_bot(
+            fields, (file.filename or "файл", content) if content and file is not None else None,
+            int(owner["id"]) if owner else None)
+    except cabinet_materials.TooMany as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": str(exc.retry_after)}) from None
     if created:
         # Сбой после записи приём не ломает: материал записан, автору важен ответ бота. Номер Telegram автора связан с
         # учёткой: материал сразу её, и это её действие в «Интересе». Сигнал третьего происхождения (#131) решит

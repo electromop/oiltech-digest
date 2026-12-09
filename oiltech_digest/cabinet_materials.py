@@ -92,7 +92,8 @@ _QUOTA_LOCK = 21103
 
 
 def _check_quota(cur, user_id: int, size: int) -> None:
-    """Потолки учётки за час и за сутки; сверх: TooMany с ожиданием до освобождения места."""
+    """Потолки учётки за час и за сутки, материалы из кабинета и из бота связанного номера одним счётом; сверх: TooMany
+    с ожиданием до освобождения места."""
     cur.execute(
         """
         SELECT count(*) FILTER (WHERE created_at > now() - interval '1 hour') AS hour,
@@ -101,7 +102,7 @@ def _check_quota(cur, user_id: int, size: int) -> None:
                                   + interval '1 hour' - now()) AS hour_wait,
                extract(epoch FROM min(created_at) + interval '1 day' - now()) AS day_wait
         FROM colleague_materials
-        WHERE user_id = %s AND origin = 'cabinet' AND created_at > now() - interval '1 day'
+        WHERE user_id = %s AND created_at > now() - interval '1 day'
         """,
         (user_id,),
     )
@@ -180,6 +181,36 @@ def submit(user: dict[str, Any], material: dict[str, Any], *, file: tuple[str, b
             row["signal_id"] = material_signals.to_signal(row)
         except Exception:  # noqa: BLE001 - материал записан; сигнал доберёт otbor-materials
             logger.exception("cabinet_material_signal_failed material=%s", row.get("id"))
+    return row, created
+
+
+def save_from_bot(fields: dict[str, Any], file: tuple[str, bytes] | None,
+                  user_id: int | None) -> tuple[dict[str, Any], bool]:
+    """Материал от бота. У связанного номера (user_id) те же потолки учётки, что у формы кабинета, общим счётом и под
+    тем же замком; повтор той же отправки отвечает прежним материалом и до потолка. Файл ложится на диск только вместе с
+    новой строкой. Номер без связки (бот такому отказывает раньше) пишется как прежде, без потолков учётки."""
+    file_fields: dict[str, Any] = {"file_name": None, "file_path": None, "file_size": None}
+    path: Path | None = None
+    if file is not None:
+        path = cm.file_path(file[1], file[0])
+        file_fields = {"file_name": (file[0] or "файл")[:300], "file_path": str(path), "file_size": len(file[1])}
+    with connection.get_connection() as conn:
+        cur = conn.cursor(row_factory=dict_row)
+        if user_id is not None:
+            cur.execute("SELECT pg_advisory_xact_lock(%s, %s)", (_QUOTA_LOCK, user_id % 2_000_000_000))
+            earlier = cm.earlier(cur, fields)
+            if earlier is not None:
+                conn.commit()
+                return earlier, False
+            _check_quota(cur, user_id, file_fields["file_size"] or 0)
+        row, created = cm.insert(cur, fields, user_id=user_id, **file_fields)
+        if created and path is not None and file is not None and not path.exists():
+            try:
+                path.write_bytes(file[1])
+            except OSError:
+                conn.rollback()
+                raise
+        conn.commit()
     return row, created
 
 
