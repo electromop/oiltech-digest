@@ -72,6 +72,30 @@ describe("лента кабинета в Telegram", () => {
   });
   afterEach(uninstallTelegram);
 
+  it("старый клиент Telegram без второй нижней кнопки: «В дайджест» своей кнопкой на экране карточки", async () => {
+    uninstallTelegram();
+    telegram = installTelegram({ version: "7.0" });
+    renderFeed();
+    const dialog = await openCard("Роботизированная буровая");
+    expect(telegram.main.text).toBe("Оценить");
+    expect(telegram.secondary.visible).toBe(false);
+    const bottom = dialog.querySelector(".signalCardScreenBottom") as HTMLElement;
+    expect(within(bottom).getByRole("button", { name: "В дайджест" })).toBeInTheDocument();
+    expect(within(bottom).queryByRole("button", { name: "Оценить" })).toBeNull();
+  });
+
+  it("нет связи при первой загрузке: ошибка на месте списка с «Повторить», а не «карточек нет»", async () => {
+    const answer = vi.mocked(getSignalSummary).getMockImplementation();
+    vi.mocked(getSignalSummary).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const toast = renderFeed();
+    expect(await screen.findByText(/Нет связи с платформой: сигналы не загрузились/)).toBeInTheDocument();
+    expect(screen.queryByText(/карточек нет/)).toBeNull();
+    expect(toast).not.toHaveBeenCalled();
+    vi.mocked(getSignalSummary).mockImplementation(answer!);
+    fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    await waitFor(() => expect(within(unratedTile()).getByText("3")).toBeInTheDocument());
+  });
+
   it("плашка «Не оценено мной» показывает, сколько осталось, и включает фильтр", async () => {
     renderFeed();
     await waitFor(() => expect(within(unratedTile()).getByText("3")).toBeInTheDocument());

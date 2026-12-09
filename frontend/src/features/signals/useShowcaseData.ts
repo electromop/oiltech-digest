@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { getSignalSummary, listSignals } from "../../api/signals";
 import type { SignalFilters, SignalSort, SignalSummary } from "../../api/signals";
 import type { Signal } from "../../api/types";
+import { ApiError } from "../../api/client";
+import { failureOf, type LoadFailure } from "../../cabinet/ScreenState";
 
 // Данные витрины: сводка месяца с сервера (плашки, группы тем с числом и средним баллом, месяцы) и карточки раскрытых
 // групп: каждая группа догружает свои карточки сама, выборкой с фильтром темы, страницами «Показать ещё».
@@ -29,6 +31,9 @@ type Options = {
 
 export function useShowcaseData({ filters, sort, evidenceLimit, onError, loadError }: Options) {
   const [summary, setSummary] = useState<SignalSummary | null>(null);
+  // Сводка не загрузилась, а прежней нет: вместо «карточек нет» экран показывает ошибку с «Повторить».
+  const [failure, setFailure] = useState<LoadFailure>(null);
+  const hasSummary = useRef(false);
   const [groups, setGroups] = useState<Record<string, GroupState>>({});
   // Первый ответ ещё не пришёл: вместо списка «Загружаем».
   const [loaded, setLoaded] = useState(false);
@@ -52,7 +57,11 @@ export function useShowcaseData({ filters, sort, evidenceLimit, onError, loadErr
   function fetchSummary(seq: number) {
     const own = ++summarySeq.current;
     return getSignalSummary(latest.current.filters).then((counts) => {
-      if (seq === generation.current && own === summarySeq.current) setSummary(counts);
+      if (seq === generation.current && own === summarySeq.current) {
+        hasSummary.current = true;
+        setFailure(null);
+        setSummary(counts);
+      }
     });
   }
 
@@ -69,7 +78,10 @@ export function useShowcaseData({ filters, sort, evidenceLimit, onError, loadErr
       ])));
       fetchSummary(seq)
         .catch((error) => {
-          if (seq === generation.current) onError(error, loadError);
+          if (seq !== generation.current) return;
+          // Нет прежней сводки: ошибка на месте списка; есть: она остаётся, ошибка всплывающим сообщением.
+          if (!hasSummary.current && !(error instanceof ApiError && error.status === 401)) setFailure(failureOf(error));
+          else onError(error, loadError);
         })
         .finally(() => {
           if (seq !== generation.current) return;
@@ -150,5 +162,5 @@ export function useShowcaseData({ filters, sort, evidenceLimit, onError, loadErr
     ])));
   }
 
-  return { summary, groups, loaded, searching, busy, loadGroup, reload, refreshSummary, patchCard, dropCard };
+  return { summary, failure, groups, loaded, searching, busy, loadGroup, reload, refreshSummary, patchCard, dropCard };
 }

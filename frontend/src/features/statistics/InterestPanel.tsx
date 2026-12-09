@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getInterestSummary } from "../../api/cabinet";
 import type { InterestAverage, InterestSummary } from "../../api/cabinet";
 import { ColumnChart, LineChart } from "./charts";
+import { ErrorState, LoadingState, failureOf, type LoadFailure } from "../../cabinet/ScreenState";
 
 // Раздел «Интерес» (только администратору): кто заходил и что делал по неделям, действия по видам, по обществам, до и
 // после запуска кабинета. Действия (обратная связь, «в дайджест», материалы) считаются и до запуска, по их записям;
@@ -30,12 +31,29 @@ function Average({ title, value }: { title: string; value: InterestAverage }) {
 
 export function InterestPanel({ onError }: { onError: (error: unknown) => void }) {
   const [data, setData] = useState<InterestSummary | null>(null);
+  const [failed, setFailed] = useState<LoadFailure>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    getInterestSummary(12).then(setData).catch(onError);
-  }, []);
+    setFailed(null);
+    getInterestSummary(12).then(setData).catch((error) => {
+      if ((error as { status?: number } | null)?.status === 401) onError(error);
+      else setFailed(failureOf(error));
+    });
+  }, [attempt]);
 
-  if (!data) return null;
+  if (!data) {
+    return (
+      <section className="panel" aria-labelledby="interest-heading">
+        <div className="panelHeader"><h3 id="interest-heading">Интерес</h3></div>
+        {failed ? (
+          <ErrorState what="данные интереса" offline={failed === "offline"} onRetry={() => setAttempt((value) => value + 1)} />
+        ) : (
+          <LoadingState label="Считаем интерес" onRetry={() => setAttempt((value) => value + 1)} />
+        )}
+      </section>
+    );
+  }
   const categories = data.weeks.map((week) => ({ key: week.week, label: weekLabel(week.week) }));
   const places = Object.keys(PLACE_LABELS);
   const kinds = Object.keys(data.kinds).filter((kind) => data.weeks.some((week) => week.kinds[kind]));

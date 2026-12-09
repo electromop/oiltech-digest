@@ -6,8 +6,22 @@ import type { TelegramBottomButton } from "./webApp";
 // Telegram хуки ничего не делают, а экран рисует такие же свои кнопки (useNativeButtons() даёт знать, какие рисовать).
 // Обработчик держится в ref: смена функции при каждой отрисовке не переподписывает кнопку.
 
+// Какие кнопки рисует сам Telegram: «Назад» с Bot API 6.1, главная нижняя с 6.0, вторая нижняя с 7.10. Чего клиент
+// Telegram не умеет, экран рисует своей кнопкой: на старом клиенте «В дайджест» не пропадает.
+export type NativeButtons = { back: boolean; main: boolean; secondary: boolean };
+
+export function useNativeButtonSet(): NativeButtons {
+  const telegram = inTelegram();
+  return {
+    back: telegram && versionAtLeast("6.1"),
+    main: telegram && Boolean(webApp()?.MainButton),
+    secondary: telegram && versionAtLeast("7.10"),
+  };
+}
+
+// Главная нижняя кнопка Telegram есть: экран не рисует своей кнопки отправки.
 export function useNativeButtons(): boolean {
-  return inTelegram();
+  return useNativeButtonSet().main;
 }
 
 function versionAtLeast(version: string): boolean {

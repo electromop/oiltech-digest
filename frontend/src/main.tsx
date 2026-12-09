@@ -11,6 +11,12 @@ import "./styles/globals.css";
 import "./styles/signalCard.css";
 import "./styles/cabinet.css";
 import "./styles/motion.css";
+import { applyMotion, applyTheme } from "./theme/theme";
+
+// Тема и движение до первой отрисовки: в тёмной теме (своей, устройства или Telegram) первый кадр не светлый. Встроенный
+// скрипт в странице политика источников не пустит, поэтому здесь, до createRoot.
+applyTheme();
+applyMotion();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

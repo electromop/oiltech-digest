@@ -5,7 +5,7 @@ import type { CabinetMaterial, Verdict } from "../api/cabinet";
 import { useBackButton } from "../telegram/buttons";
 import { haptic } from "../telegram/webApp";
 import { MaterialForm } from "./MaterialForm";
-import { EmptyState, LoadingState, OfflineState, isOffline } from "./ScreenState";
+import { EmptyState, ErrorState, LoadingState, failureOf, type LoadFailure } from "./ScreenState";
 
 // «Материалы»: свои материалы (из кабинета и из бота связанного номера) с путём «прислан, «Отбор», сигнал, выпуск»,
 // форма нового материала; администратор переключается на все материалы.
@@ -32,7 +32,7 @@ export function MaterialsTab({ isAdmin, onUnauthorized, showToast, onOpenCard }:
   const [rows, setRows] = useState<CabinetMaterial[] | null>(null);
   const [total, setTotal] = useState(0);
   const [verdicts, setVerdicts] = useState<Verdict[]>([]);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<LoadFailure>(null);
   const [formOpen, setFormOpen] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const formWasOpen = useRef(false);
@@ -47,7 +47,7 @@ export function MaterialsTab({ isAdmin, onUnauthorized, showToast, onOpenCard }:
   useEffect(() => {
     let cancelled = false;
     setRows(null);
-    setFailed(false);
+    setFailed(null);
     getMyMaterials(scope)
       .then((body) => {
         if (cancelled) return;
@@ -61,9 +61,7 @@ export function MaterialsTab({ isAdmin, onUnauthorized, showToast, onOpenCard }:
           onUnauthorized();
           return;
         }
-        if (isOffline(error)) setFailed(true);
-        else showToast(error instanceof Error ? error.message : "Не удалось загрузить материалы", "error");
-        setRows([]);
+        setFailed(failureOf(error));
       });
     return () => {
       cancelled = true;
@@ -113,7 +111,7 @@ export function MaterialsTab({ isAdmin, onUnauthorized, showToast, onOpenCard }:
         </div>
       ) : null}
       {failed ? (
-        <OfflineState what="материалы" onRetry={() => setAttempt((value) => value + 1)} />
+        <ErrorState what="материалы" offline={failed === "offline"} onRetry={() => setAttempt((value) => value + 1)} />
       ) : rows === null ? (
         <LoadingState label="Загружаем материалы" onRetry={() => setAttempt((value) => value + 1)} />
       ) : !rows.length ? (

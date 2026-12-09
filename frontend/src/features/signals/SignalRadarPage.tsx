@@ -5,7 +5,6 @@ import type {
   SignalDictionaries, SignalFilters, SignalMonth, SignalSearchHealth, SignalShowcase, SignalSort, SignalTile,
 } from "../../api/signals";
 import type { Signal } from "../../api/types";
-import { SkeletonList } from "../shared/Skeleton";
 import { SignalCard } from "./SignalCard";
 import { CARD_EVIDENCE_LIMIT } from "./SignalCardDetail";
 import { EMPTY_CARD_FILTERS, anyCardFilter } from "./SignalCardFilters";
@@ -17,6 +16,7 @@ import { useNarrowScreen } from "./useNarrowScreen";
 import { useShowcaseData } from "./useShowcaseData";
 import { useSignalCardActions } from "./useSignalCardActions";
 import { queueInterest } from "../../cabinet/interestQueue";
+import { ErrorState, LoadingState } from "../../cabinet/ScreenState";
 import { haptic, inTelegram, shareCard } from "../../telegram/webApp";
 
 export { feedbackToast } from "./useSignalCardActions";
@@ -505,7 +505,7 @@ export function SignalRadarPage({
         />
 
         {!data.loaded ? (
-          <SkeletonList rows={5} label="Загружаем сигналы" />
+          <LoadingState label="Загружаем сигналы" onRetry={data.reload} />
         ) : shownThemes.length ? (
           <ShowcaseGroups
             themes={shownThemes}
@@ -543,6 +543,8 @@ export function SignalRadarPage({
               />
             )}
           />
+        ) : data.failure ? (
+          <ErrorState what="сигналы" offline={data.failure === "offline"} onRetry={data.reload} />
         ) : (
           <div className="emptyState">{emptyState()}</div>
         )}

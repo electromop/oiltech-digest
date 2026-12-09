@@ -3,7 +3,7 @@ import { ApiError } from "../api/client";
 import { createDownload, getIssues } from "../api/cabinet";
 import type { ClosedIssue } from "../api/cabinet";
 import { downloadFile, haptic } from "../telegram/webApp";
-import { EmptyState, LoadingState, OfflineState, isOffline } from "./ScreenState";
+import { EmptyState, ErrorState, LoadingState, failureOf, type LoadFailure } from "./ScreenState";
 
 // «Выпуски»: PDF выпусков закрытых месяцев, тот же, что на экране «Дайджест». Скачивание по одноразовой ссылке: в
 // Telegram системным окном, в браузере обычным скачиванием; через чат файлы не идут.
@@ -23,14 +23,14 @@ function materialsWord(count: number): string {
 
 export function IssuesTab({ onUnauthorized, showToast }: Props) {
   const [issues, setIssues] = useState<ClosedIssue[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<LoadFailure>(null);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setIssues(null);
-    setFailed(false);
+    setFailed(null);
     getIssues()
       .then((body) => {
         if (!cancelled) setIssues(body.issues);
@@ -41,9 +41,7 @@ export function IssuesTab({ onUnauthorized, showToast }: Props) {
           onUnauthorized();
           return;
         }
-        if (isOffline(error)) setFailed(true);
-        else showToast(error instanceof Error ? error.message : "Не удалось загрузить выпуски", "error");
-        setIssues([]);
+        setFailed(failureOf(error));
       });
     return () => {
       cancelled = true;
@@ -70,11 +68,17 @@ export function IssuesTab({ onUnauthorized, showToast }: Props) {
         <h1 id="cabinet-issues-heading">Выпуски</h1>
       </div>
       {failed ? (
-        <OfflineState what="выпуски" onRetry={() => setAttempt((value) => value + 1)} />
+        <ErrorState what="выпуски" offline={failed === "offline"} onRetry={() => setAttempt((value) => value + 1)} />
       ) : issues === null ? (
         <LoadingState label="Загружаем выпуски" onRetry={() => setAttempt((value) => value + 1)} />
       ) : !issues.length ? (
-        <EmptyState>Выпусков закрытых месяцев пока нет. Выпуск месяца появится здесь после его закрытия.</EmptyState>
+        <EmptyState action={
+          <button type="button" className="ghostButton compactButton" onClick={() => setAttempt((value) => value + 1)}>
+            Обновить
+          </button>
+        }>
+          Выпусков закрытых месяцев пока нет. Выпуск месяца появится здесь после его закрытия.
+        </EmptyState>
       ) : (
         <ul className="cabinetList">
           {issues.map((issue) => (

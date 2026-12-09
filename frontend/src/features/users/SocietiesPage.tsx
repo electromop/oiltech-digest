@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createSociety, deleteSociety, listSocieties, renameSociety } from "../../api/cabinet";
 import type { Society } from "../../api/cabinet";
-import { SkeletonList } from "../shared/Skeleton";
+import { ErrorState, LoadingState, failureOf, type LoadFailure } from "../../cabinet/ScreenState";
 
 // «Общества»: список ведёт администратор, человек выбирает своё в настройках учётки. Вклад обществ виден только в
 // «Статистике» администратора. Удаление очищает общество у учёток.
@@ -20,6 +20,7 @@ function peopleWord(count: number): string {
 
 export function SocietiesPage({ onUnauthorized, showToast }: Props) {
   const [rows, setRows] = useState<Society[] | null>(null);
+  const [failed, setFailed] = useState<LoadFailure>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -32,11 +33,15 @@ export function SocietiesPage({ onUnauthorized, showToast }: Props) {
   }
 
   async function reload() {
+    setFailed(null);
     try {
       setRows((await listSocieties()).societies);
     } catch (error) {
-      handleError(error, "Не удалось загрузить общества");
-      setRows([]);
+      if ((error as { status?: number } | null)?.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setFailed(failureOf(error));
     }
   }
 
@@ -77,8 +82,10 @@ export function SocietiesPage({ onUnauthorized, showToast }: Props) {
         </form>
       </section>
       <section className="panel">
-        {rows === null ? (
-          <SkeletonList rows={3} label="Загружаем общества" />
+        {failed && rows === null ? (
+          <ErrorState what="общества" offline={failed === "offline"} onRetry={() => void reload()} />
+        ) : rows === null ? (
+          <LoadingState label="Загружаем общества" onRetry={() => void reload()} />
         ) : !rows.length ? (
           <div className="emptyState">Список пуст. Добавьте общества: люди выберут своё в «Моё», в панели «Учётка».</div>
         ) : (

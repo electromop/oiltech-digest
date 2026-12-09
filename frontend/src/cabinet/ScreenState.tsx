@@ -26,13 +26,29 @@ export function LoadingState({ label, onRetry }: { label: string; onRetry: () =>
   );
 }
 
-export function OfflineState({ what, onRetry }: { what: string; onRetry: () => void }) {
+// Ошибка загрузки: нет связи (проверить интернет) или ошибка на платформе (повторить позже). «Пусто» здесь не
+// показывается: пустой список и несостоявшаяся загрузка для человека разные вещи.
+export function ErrorState({ what, offline, onRetry }: { what: string; offline: boolean; onRetry: () => void }) {
   return (
     <div className="cabinetState cabinetStateText" role="alert">
-      <span>Нет связи с платформой: {what} не загрузились. Проверьте интернет.</span>
+      <span>
+        {offline
+          ? `Нет связи с платформой: ${what} не загрузились. Проверьте интернет.`
+          : `Не удалось загрузить ${what}: ошибка на платформе. Попробуйте ещё раз.`}
+      </span>
       <button type="button" className="primaryButton" onClick={onRetry}>Повторить</button>
     </div>
   );
+}
+
+export function OfflineState({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return <ErrorState what={what} offline onRetry={onRetry} />;
+}
+
+export type LoadFailure = "offline" | "server" | null;
+
+export function failureOf(error: unknown): LoadFailure {
+  return isOffline(error) ? "offline" : "server";
 }
 
 export function EmptyState({ children, action }: { children: ReactNode; action?: ReactNode }) {
