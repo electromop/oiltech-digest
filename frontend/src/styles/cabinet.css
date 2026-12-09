@@ -2,8 +2,16 @@
    Внизу четыре вкладки; поля ввода 16 px (меньше iOS увеличивает страницу при вводе); зоны касания от 44 px; поля
    страницы 16 px, горизонтальной прокрутки нет. */
 
-.cabinet {
+:root {
   --cabinet-tabs-height: 3.5rem;
+}
+
+/* Поле в фокусе не уходит под закреплённую снизу панель вкладок. */
+:root:has(.cabinet) {
+  scroll-padding-block-end: calc(var(--cabinet-tabs-height) + var(--ot-space-03));
+}
+
+.cabinet {
   min-height: 100dvh;
   background: var(--ot-background);
   color: var(--ot-text-primary);
@@ -342,6 +350,11 @@ fieldset.panel.cabinetChoice legend {
 
 .cabinetLink {
   width: min(100%, 28rem);
+}
+
+/* Оставшееся время кода: цифры одной ширины, строка не дёргается каждую секунду. */
+.cabinetCountdown {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Учётка в вопросе о связке: длинная почта переносится, а не уходит вбок. */

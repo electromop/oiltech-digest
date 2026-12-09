@@ -6,17 +6,18 @@ import { ConfirmHost, askConfirm } from "./confirm";
 // браузера, поэтому здесь отдельно).
 
 describe("окно подтверждения платформы", () => {
-  it("«Да» отвечает true, «Отмена» false; второе окно закрывает первое отказом", async () => {
+  it("заголовок называет действие, кнопка глаголом; подтверждение true, «Отмена» false; второе окно закрывает первое", async () => {
     render(<ConfirmHost />);
-    const first = askConfirm("Отвязать Telegram?", "Отвязать");
-    expect(await screen.findByText("Отвязать Telegram?")).toBeInTheDocument();
-    const second = askConfirm("Удалить общество?");
+    const first = askConfirm("Кабинет откроется снова после новой связки.", { title: "Отвязать Telegram?", confirm: "Отвязать" });
+    expect(await screen.findByRole("heading", { name: "Отвязать Telegram?" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Отвязать" })).toBeInTheDocument();
+    const second = askConfirm("У людей с этим обществом оно станет пустым.", { title: "Убрать общество?", confirm: "Убрать" });
     await expect(first).resolves.toBe(false);
-    fireEvent.click(await screen.findByRole("button", { name: "Да" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Убрать" }));
     await expect(second).resolves.toBe(true);
-    const third = askConfirm("Снять отметку?");
+    const third = askConfirm("Отметка уйдёт из выпуска.", { title: "Снять отметку?", confirm: "Снять" });
     fireEvent.click(await screen.findByRole("button", { name: "Отмена" }));
     await expect(third).resolves.toBe(false);
-    await waitFor(() => expect(screen.queryByText("Снять отметку?")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Отметка уйдёт из выпуска.")).toBeNull());
   });
 });

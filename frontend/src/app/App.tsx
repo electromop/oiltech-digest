@@ -87,7 +87,7 @@ export function App() {
 
   // Заголовок вкладки браузера называет текущий экран.
   useEffect(() => {
-    document.title = user ? `${active.label} · OilTech Digest` : "Вход · OilTech Digest";
+    document.title = user ? `${active.label} · OilTech Digest` : inTelegram() ? "Кабинет · OilTech Digest" : "Вход · OilTech Digest";
   }, [user, active.label]);
 
   // Escape закрывает мобильное меню и возвращает фокус на кнопку меню.
@@ -200,6 +200,7 @@ export function App() {
       <ConfirmHost />
       {user ? (
         <SocietyPrompt userId={user.id} societyId={user.society_id} showToast={showToast}
+          hold={phone && cabinetStart.card !== null}
           onChosen={(profile) => setUser((current) => (current ? { ...current, society_id: profile.society_id } : current))} />
       ) : null}
     </>

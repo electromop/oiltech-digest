@@ -104,7 +104,8 @@ export function SocietiesPage({ onUnauthorized, showToast }: Props) {
                 </label>
                 <span className="metaText">{row.members ?? 0} {peopleWord(row.members ?? 0)}</span>
                 <button type="button" className="ghostButton dangerButton" disabled={busy} onClick={async () => {
-                  if (await askConfirm(`Убрать «${row.name}» из списка? У людей с этим обществом оно станет пустым.`, "Убрать")) {
+                  if (await askConfirm(`У людей с обществом «${row.name}» оно станет пустым.`,
+                    { title: "Убрать общество из списка?", confirm: "Убрать" })) {
                     void run(() => deleteSociety(row.id), "Общество убрано", "Не удалось убрать общество");
                   }
                 }}>

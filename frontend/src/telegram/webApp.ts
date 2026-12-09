@@ -1,4 +1,4 @@
-import { askConfirm } from "../features/shared/confirm";
+import { askConfirm, type ConfirmWording } from "../features/shared/confirm";
 
 // Мини-приложение Telegram: объект Telegram.WebApp из библиотеки Telegram (своя закреплённая копия с домена платформы,
 // /vendor/telegram-web-app.js). Вне Telegram объекта нет или его платформа «unknown»: кабинет работает в браузере
@@ -196,17 +196,17 @@ export const haptic = {
 };
 
 // Подтверждение: в Telegram родное окно, в браузере окно платформы (askConfirm).
-export function confirmAction(message: string): Promise<boolean> {
+export function confirmAction(message: string, wording: ConfirmWording): Promise<boolean> {
   const app = webApp();
   if (app && inTelegram() && supports("6.2") && app.showConfirm) {
     return new Promise((resolve) => app.showConfirm?.(message, (ok) => resolve(Boolean(ok))));
   }
-  return askConfirm(message);
+  return askConfirm(message, wording);
 }
 
 // Ошибки библиотеки Telegram при скачивании приходят кодом по-английски: человеку свой текст.
 const DOWNLOAD_ERRORS: Record<string, string> = {
-  WebAppDownloadFilePopupOpened: "Окно скачивания уже открыто.",
+  WebAppDownloadFilePopupOpened: "Окно скачивания уже открыто: закончите скачивание в нём.",
 };
 
 // Скачивание: в Telegram системным окном по одноразовой ссылке (false: человек отказался в окне), в браузере

@@ -158,7 +158,7 @@ describe("«Выпуски»", () => {
       throw new Error("WebAppDownloadFilePopupOpened");
     });
     fireEvent.click(button);
-    await waitFor(() => expect(showToast).toHaveBeenCalledWith("Окно скачивания уже открыто.", "error"));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("Окно скачивания уже открыто: закончите скачивание в нём.", "error"));
   });
 
   it("ошибка сервера: состояние ошибки с «Повторить»; у пустого списка «Обновить» перечитывает", async () => {
@@ -227,7 +227,8 @@ describe("«Моё»", () => {
     expect(screen.getByRole("link", { name: "Открыть в Telegram" })).toHaveAttribute(
       "href", "https://t.me/oiltech_test_bot?startapp=link_ABCDEFGH");
     expect(screen.getByText(/Никому его не пересылайте/)).toBeInTheDocument();
-    expect(screen.getByText(/Код действует ещё 10:00/)).toBeInTheDocument();
+    expect(screen.getByText((_, element) => element?.tagName === "P"
+      && /Код действует ещё 10:00/.test(element.textContent ?? ""))).toBeInTheDocument();
   });
 
   it("код связки после давнего входа на сайт: сначала пароль ещё раз, потом код", async () => {

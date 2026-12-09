@@ -94,7 +94,7 @@ export function TelegramLinkPanel({ onDone, showToast }: Props) {
   return (
     <>
       <p>
-        Код действует ещё {minutes}:{seconds}. Никому его не пересылайте: по нему чужой Telegram получит вход в вашу
+        Код действует ещё <span className="cabinetCountdown">{minutes}:{seconds}</span>. Никому его не пересылайте: по нему чужой Telegram получит вход в вашу
         учётку.
       </p>
       <p className="cabinetLinkCode" aria-label={`Код связки: ${code.code.split("").join(" ")}`}>{code.code}</p>

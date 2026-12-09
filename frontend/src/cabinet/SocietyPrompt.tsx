@@ -5,11 +5,14 @@ import { Dialog } from "../features/shared/Dialog";
 
 // Общество выбирается в «Моё»: список обществ не уходит без входа. Пока общество не выбрано, после входа один раз
 // окно «Выберите общество»; «Позже» больше не спрашивает на этом устройстве, выбор остаётся в «Моё». Списка обществ
-// нет (администратор его не завёл): окна нет.
+// нет (администратор его не завёл): окна нет. Кабинет открыт на карточке (ссылка «Отправить коллеге»): не перебивать,
+// спросить при следующем входе.
 
 type Props = {
   userId: number;
   societyId: number | null | undefined;
+  // Не спрашивать сейчас (кабинет открыт ссылкой на карточку).
+  hold?: boolean;
   onChosen: (profile: Profile) => void;
   showToast: (text: string, tone?: "default" | "error") => void;
 };
@@ -32,11 +35,11 @@ function remember(userId: number) {
   }
 }
 
-export function SocietyPrompt({ userId, societyId, onChosen, showToast }: Props) {
+export function SocietyPrompt({ userId, societyId, hold = false, onChosen, showToast }: Props) {
   const [societies, setSocieties] = useState<Society[] | null>(null);
   const [choice, setChoice] = useState("");
   const [busy, setBusy] = useState(false);
-  const due = societyId == null && !asked(userId);
+  const due = !hold && societyId == null && !asked(userId);
 
   useEffect(() => {
     if (!due) return undefined;

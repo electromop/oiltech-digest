@@ -155,6 +155,16 @@ describe("кабинет в Telegram", () => {
     expect(JSON.parse(String(saved?.init?.body))).toEqual({ society_id: 1 });
   });
 
+  it("кабинет открыт ссылкой на карточку: окно общества её не перебивает", async () => {
+    window.localStorage.clear();
+    serve({ ...BASE, "POST /api/auth/telegram": () => ({ ok: true, user: USER, token: "t", expires_in: 43200,
+      start_param: "s15" }) });
+    render(<App />);
+    expect(await screen.findByRole("navigation", { name: "Разделы кабинета" })).toBeInTheDocument();
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+    expect(screen.queryByRole("dialog", { name: "Выберите общество" })).toBeNull();
+  });
+
   it("«Позже» больше не спрашивает об обществе на этом устройстве", async () => {
     window.localStorage.clear();
     serve({ ...BASE, "POST /api/auth/telegram": () => ({ ok: true, user: USER, token: "t", expires_in: 43200 }) });

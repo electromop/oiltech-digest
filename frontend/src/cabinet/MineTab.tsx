@@ -72,7 +72,8 @@ export function MineTab({ onUnauthorized, onLogout, onProfile, showToast }: Prop
   }
 
   async function unlink() {
-    const ok = await confirmAction("Отвязать Telegram от учётки? Чтобы снова открыть кабинет в Telegram, свяжите его здесь заново.");
+    const ok = await confirmAction("Чтобы снова открыть кабинет в Telegram, свяжите его здесь заново.",
+      { title: "Отвязать Telegram от учётки?", confirm: "Отвязать" });
     if (!ok) return;
     try {
       await unlinkTelegram();

@@ -219,6 +219,8 @@
 .signalCardScreenBody {
   flex: 1;
   overflow-y: auto;
+  /* Дойдя до конца карточки, прокрутка не уходит в ленту за экраном. */
+  overscroll-behavior: contain;
   padding: 16px;
   display: grid;
   align-content: start;

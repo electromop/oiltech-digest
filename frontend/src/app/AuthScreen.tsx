@@ -150,11 +150,11 @@ export function AuthScreen({ onEnter, showToast, toastRegion }: Props) {
     <div className="authShellReact">
       <main className="authCardReact">
         <div className="eyebrow">OilTech Digest</div>
-        <h1>{registering ? "Регистрация" : "Вход в админ-панель"}</h1>
+        <h1>{registering ? "Регистрация" : "Вход на платформу"}</h1>
         <p>
           {registering
-            ? "Создайте аккаунт. После регистрации понадобится код допуска: его передадут подтверждающие."
-            : "Войдите в аккаунт, чтобы продолжить работу с редакторской панелью."}
+            ? "Создайте учётку. После регистрации понадобится код допуска: его передадут подтверждающие."
+            : "Войдите в учётку, чтобы продолжить работу с платформой."}
         </p>
         {/* Форма: Enter в поле пароля отправляет вход (раньше срабатывала только кнопка). */}
         <form noValidate onSubmit={(event) => void submitAuth(event)}>
@@ -211,7 +211,7 @@ export function AuthScreen({ onEnter, showToast, toastRegion }: Props) {
             допуска (#113), а не закрытый путь регистрации (#33). Флаг на сервере её закрывает, и ссылки нет. */}
         {registrationOpen ? (
           <div className="authSwitchText">
-            {registering ? "Уже есть аккаунт?" : "Нет аккаунта?"}{" "}
+            {registering ? "Уже есть учётка?" : "Нет учётки?"}{" "}
             <button type="button" className="authSwitchLink" onClick={switchAuthMode}>
               {registering ? "Войдите" : "Зарегистрируйтесь"}
             </button>
