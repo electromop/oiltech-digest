@@ -188,11 +188,13 @@ def materials(user_id: int | None, *, limit: int = 50, offset: int = 0) -> tuple
         cur.execute(
             f"""
             WITH counted AS ({otbor_store.SIGNAL_TRIES_SQL})
-            SELECT m.*, s.otbor_decision, s.signal_category, s.reject_reason, s.human_removal IS NOT NULL AS removed,
+            SELECT m.*, {cm.AUTHOR_SHOWN_SQL}, s.otbor_decision, s.signal_category, s.reject_reason,
+                   s.human_removal IS NOT NULL AS removed,
                    s.archived_at IS NOT NULL AS archived, {material_signals._OUTCOME_SQL} AS outcome,
                    CASE WHEN s.id IS NULL THEN FALSE ELSE {signal_digest_sql('s')} END AS in_digest,
                    CASE WHEN s.id IS NULL THEN NULL ELSE {month} END AS digest_month
             FROM colleague_materials m
+            {cm.AUTHOR_JOIN_SQL}
             LEFT JOIN signals s ON s.id = m.signal_id
             LEFT JOIN counted t ON t.id = s.id
             {where}

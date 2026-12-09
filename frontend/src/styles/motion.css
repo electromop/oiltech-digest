@@ -100,6 +100,43 @@
   :is(.primaryButton, .ghostButton, .dangerButton):not(:disabled):active {
     scale: 0.96;
   }
+
+  /* Вкладки кабинета, переключатель витрины и плашки сжимаются так же. */
+  :is(.cabinetTab, .cabinetSegmentButton) {
+    transition: color var(--ot-duration-fast-02) var(--ot-ease-standard),
+      background-color var(--ot-duration-fast-02) var(--ot-ease-standard), scale 150ms ease-out;
+  }
+
+  .statCardButton {
+    transition: background-color var(--ot-duration-fast-02) var(--ot-ease-standard),
+      box-shadow var(--ot-duration-fast-02) var(--ot-ease-standard), scale 150ms ease-out;
+  }
+
+  :is(.cabinetTab, .cabinetSegmentButton, .statCardButton):not(:disabled):active {
+    scale: 0.96;
+  }
+
+  /* Лист оценки, отпущенный пальцем, встаёт на место плавно; пока его тянут, он идёт за пальцем без задержки. */
+  .signalSheet:not(.dragging) {
+    transition: transform var(--ot-duration-sheet-out) var(--ot-ease-push);
+  }
+}
+
+/* Слабый Android в Telegram (класс LOW): движения нет совсем, как при «уменьшить движение» в системе. */
+:root.reduce-motion *,
+:root.reduce-motion *::before,
+:root.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Смена темы без переходов цвета: класс ставит theme.ts на два кадра. */
+:root.theme-swap *,
+:root.theme-swap *::before,
+:root.theme-swap *::after {
+  transition: none !important;
 }
 
 @keyframes otFadeIn {

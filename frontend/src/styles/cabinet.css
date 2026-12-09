@@ -55,7 +55,6 @@
   font-size: var(--ot-size-caption);
   line-height: var(--ot-leading-caption);
   cursor: pointer;
-  transition: color var(--ot-duration-fast-02) var(--ot-ease-standard);
 }
 
 .cabinetTab.active {
@@ -178,8 +177,6 @@
   color: var(--ot-text-secondary);
   font: inherit;
   cursor: pointer;
-  transition: background-color var(--ot-duration-fast-02) var(--ot-ease-standard),
-    color var(--ot-duration-fast-02) var(--ot-ease-standard);
 }
 
 .cabinetSegmentButton + .cabinetSegmentButton {
@@ -365,16 +362,6 @@ fieldset.panel.cabinetChoice legend {
 /* Плашка «Не оценено мной» среди плашек месяца. */
 .signalUnratedTile .metaText {
   white-space: nowrap;
-}
-
-/* Слабый Android в Telegram (класс LOW): движения нет совсем, как при «уменьшить движение». */
-:root.reduce-motion *,
-:root.reduce-motion *::before,
-:root.reduce-motion *::after {
-  animation-duration: 0.01ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
-  scroll-behavior: auto !important;
 }
 
 @media (max-width: 22.5rem) {

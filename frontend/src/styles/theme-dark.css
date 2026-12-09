@@ -139,10 +139,3 @@
 :root[data-theme="dark"] .dialog::backdrop {
   background: rgba(0, 0, 0, 0.6);
 }
-
-/* Смена темы без переходов цвета: класс ставит theme.ts на один кадр. */
-:root.theme-swap *,
-:root.theme-swap *::before,
-:root.theme-swap *::after {
-  transition: none !important;
-}

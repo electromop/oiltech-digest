@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { createSociety, deleteSociety, listSocieties, renameSociety } from "../../api/cabinet";
 import type { Society } from "../../api/cabinet";
 import { ErrorState, LoadingState, failureOf, type LoadFailure } from "../../cabinet/ScreenState";
+import { askConfirm } from "../shared/confirm";
 
 // «Общества»: список ведёт администратор, человек выбирает своё в настройках учётки. Вклад обществ виден только в
 // «Статистике» администратора. Удаление очищает общество у учёток.
@@ -102,8 +103,8 @@ export function SocietiesPage({ onUnauthorized, showToast }: Props) {
                   }} />
                 </label>
                 <span className="metaText">{row.members ?? 0} {peopleWord(row.members ?? 0)}</span>
-                <button type="button" className="ghostButton dangerButton" disabled={busy} onClick={() => {
-                  if (window.confirm(`Убрать «${row.name}» из списка? У людей с этим обществом оно станет пустым.`)) {
+                <button type="button" className="ghostButton dangerButton" disabled={busy} onClick={async () => {
+                  if (await askConfirm(`Убрать «${row.name}» из списка? У людей с этим обществом оно станет пустым.`, "Убрать")) {
                     void run(() => deleteSociety(row.id), "Общество убрано", "Не удалось убрать общество");
                   }
                 }}>

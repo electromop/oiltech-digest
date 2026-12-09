@@ -6,6 +6,7 @@ import type { AuthResponse, User } from "../api/types";
 import { CabinetShell, startFrom, type CabinetStart } from "../cabinet/CabinetShell";
 import { IssuesTab } from "../cabinet/IssuesTab";
 import { LinkScreen } from "../cabinet/LinkScreen";
+import { ConfirmHost } from "../features/shared/confirm";
 import { MaterialsTab } from "../cabinet/MaterialsTab";
 import { MineTab } from "../cabinet/MineTab";
 import { enableInterest } from "../cabinet/interestQueue";
@@ -561,7 +562,13 @@ export function App() {
     setToast({ text, tone });
   }
 
-  const toastRegion = <ToastRegion toast={toast} onClose={() => setToast(null)} />;
+  // Уведомления и окно подтверждения платформы: одно на приложение, рядом с уведомлениями в любой раскладке.
+  const toastRegion = (
+    <>
+      <ToastRegion toast={toast} onClose={() => setToast(null)} />
+      <ConfirmHost />
+    </>
+  );
 
   if (authLoading) {
     return (

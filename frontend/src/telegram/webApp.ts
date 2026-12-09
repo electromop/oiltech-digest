@@ -1,3 +1,5 @@
+import { askConfirm } from "../features/shared/confirm";
+
 // Мини-приложение Telegram: объект Telegram.WebApp из библиотеки Telegram (своя закреплённая копия с домена платформы,
 // /vendor/telegram-web-app.js). Вне Telegram объекта нет или его платформа «unknown»: кабинет работает в браузере
 // телефона со своими кнопками. Методы зовутся, только если версия Bot API в приложении человека их знает.
@@ -192,13 +194,13 @@ export const haptic = {
   },
 };
 
-// Подтверждение: в Telegram родное окно, в браузере своё (window.confirm как запасное).
+// Подтверждение: в Telegram родное окно, в браузере окно платформы (askConfirm).
 export function confirmAction(message: string): Promise<boolean> {
   const app = webApp();
   if (app && inTelegram() && supports("6.2") && app.showConfirm) {
     return new Promise((resolve) => app.showConfirm?.(message, (ok) => resolve(Boolean(ok))));
   }
-  return Promise.resolve(window.confirm(message));
+  return askConfirm(message);
 }
 
 // Скачивание: в Telegram системным окном по одноразовой ссылке, в браузере переходом по ней.

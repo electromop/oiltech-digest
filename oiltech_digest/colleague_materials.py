@@ -235,12 +235,20 @@ def save(fields: dict[str, Any], *, file_name: str | None = None, file_path: str
     return dict(row), created
 
 
+# Автор на экранах: у материала учётки (из кабинета или со связанного номера Telegram) имя учётки, без имени почта, как
+# у отметок; иначе имя из Telegram. Берётся при показе: имя, вписанное позже, ложится и на прежние материалы.
+AUTHOR_SHOWN_SQL = ("CASE WHEN m.user_id IS NOT NULL THEN COALESCE(NULLIF(btrim(au.display_name), ''), au.email, "
+                    "m.tg_author) ELSE m.tg_author END AS author_shown")
+AUTHOR_JOIN_SQL = "LEFT JOIN users au ON au.id = m.user_id"
+
+
 def list_materials(*, limit: int = 200, tg_user_id: int | None = None, offset: int = 0) -> list[dict[str, Any]]:
-    where, params = ("WHERE tg_user_id = %s", [tg_user_id]) if tg_user_id is not None else ("", [])
+    where, params = ("WHERE m.tg_user_id = %s", [tg_user_id]) if tg_user_id is not None else ("", [])
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
-            f"SELECT * FROM colleague_materials {where} ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
+            f"SELECT m.*, {AUTHOR_SHOWN_SQL} FROM colleague_materials m {AUTHOR_JOIN_SQL} {where}"
+            " ORDER BY m.created_at DESC, m.id DESC LIMIT %s OFFSET %s",
             (*params, max(1, min(int(limit), 500)), max(0, int(offset))),
         )
         return [dict(row) for row in cur.fetchall()]
@@ -285,7 +293,8 @@ def as_publication(row: dict[str, Any]) -> dict[str, Any]:
 def get_material(material_id: int) -> dict[str, Any] | None:
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
-        cur.execute("SELECT * FROM colleague_materials WHERE id = %s", (material_id,))
+        cur.execute(f"SELECT m.*, {AUTHOR_SHOWN_SQL} FROM colleague_materials m {AUTHOR_JOIN_SQL} WHERE m.id = %s",
+                    (material_id,))
         row = cur.fetchone()
     return dict(row) if row else None
 
@@ -387,7 +396,7 @@ def brief(row: dict[str, Any]) -> dict[str, Any]:
         "file_name": row.get("file_name"),
         "file_size": row.get("file_size"),
         "has_file": bool(row.get("file_path")),
-        "author": row["tg_author"],
+        "author": row.get("author_shown") or row["tg_author"],
         "author_username": row.get("tg_username"),
         "signal_id": row.get("signal_id"),
         "status": state,

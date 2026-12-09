@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { askConfirm } from "../shared/confirm";
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from "../shared/passwordRules";
 import { SkeletonList } from "../shared/Skeleton";
 import { createUser, deleteUser, listUsers, updateUser } from "../../api/users";
@@ -124,7 +125,7 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
 
   // Потерянный телефон: связка с Telegram и сессии кабинета этой учётки закрываются, сессии сайта остаются.
   async function handleUnlink(target: User) {
-    if (!window.confirm(`Отвязать Telegram от учётки ${target.email}? Кабинет в Telegram попросит войти заново.`)) return;
+    if (!(await askConfirm(`Отвязать Telegram от учётки ${target.email}? Кабинет в Telegram откроется ему снова только после новой связки в «Моё».`, "Отвязать"))) return;
     try {
       setBusy(true);
       await unlinkUserTelegram(target.id);
