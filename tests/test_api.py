@@ -927,7 +927,9 @@ def test_auth_register_login_me_and_logout(monkeypatch, no_auth_limits):
     monkeypatch.setattr(api.admission, "request_code", request_code)
     monkeypatch.setattr(api.repository, "authenticate_user", lambda email, password: users.get(email))
     monkeypatch.setattr(api.repository, "create_user_session", lambda user_id: f"session-{user_id}")
-    monkeypatch.setattr(api.repository, "get_user_by_session", lambda token: sessions.get(token))
+    # Кука сайта: сессия вида site; токен кабинета этим путём не входит (вид cabinet).
+    monkeypatch.setattr(api.repository, "get_user_by_session",
+                        lambda token, kind="site": sessions.get(token) if kind == "site" else None)
     monkeypatch.setattr(api.repository, "delete_user_session", lambda token: sessions.pop(token, None))
     # Настройки контура ОС без базы: умолчания, вкладка «Обратная связь» открыта всем (закрытую участнику проверяет
     # tests/test_os_journal_slice.py).

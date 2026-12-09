@@ -1888,13 +1888,13 @@ def cmd_scheduler_lock(args: argparse.Namespace) -> None:
 
 
 def cmd_maintenance_cleanup(args: argparse.Namespace) -> None:
-    """Шаг планировщика (docker-scheduler.sh): сессии, задачи, выгрузки и попытки входа старше срока хранения. Чистит то
-    же, что /api/maintenance/cleanup (maintenance.maintenance_cleanup), вывод прежний."""
+    """Шаг планировщика (docker-scheduler.sh): сессии, задачи, выгрузки, попытки входа, события интереса и ссылки
+    скачивания старше срока хранения. Чистит то же, что /api/maintenance/cleanup (maintenance.maintenance_cleanup)."""
     from oiltech_digest.maintenance import maintenance_cleanup
 
     result = maintenance_cleanup(background_job_days=args.background_job_days, export_job_days=args.export_job_days)
     keys = ("expired_sessions", "background_jobs", "background_job_days", "export_jobs", "export_job_days",
-            "auth_attempts")
+            "auth_attempts", "interest_events", "telegram_login_attempts", "download_links")
     print("maintenance-cleanup: " + ", ".join(f"{key}={result[key]}" for key in keys))
 
 
