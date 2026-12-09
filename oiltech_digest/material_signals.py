@@ -210,7 +210,9 @@ def retire(cur, signal_id: int) -> None:
 
 
 def _author_block(cur, signal_id: int, material: dict[str, Any]) -> None:
-    """Оценка автора: блок ОС с его именем из Telegram (учётки платформы у него нет)."""
+    """Оценка автора: блок ОС с его именем (из Telegram или из учётки), без учётки, у материала из бота и из кабинета
+    одинаково: оценка автора на решения не влияет, в эталон правил и в действия «Интереса» не идёт. Свой материал для
+    «Не оценено мной» считается оценённым по самому материалу (repository.SIGNAL_RATED_BY_SQL)."""
     cur.execute(
         """
         INSERT INTO signal_feedback_events (signal_id, signal_title, event_type, verdict, comment, author, created_at)
@@ -283,6 +285,8 @@ def pending_notices(*, limit: int = 20) -> list[dict[str, Any]]:
               FROM colleague_materials m
               JOIN signals s ON s.id = m.signal_id
               LEFT JOIN counted t ON t.id = s.id
+              -- Ответ на карточку материала в чате: у материала из кабинета её нет.
+              WHERE m.tg_chat_id IS NOT NULL AND m.tg_message_id IS NOT NULL AND m.tg_user_id IS NOT NULL
             )
             SELECT * FROM outcomes
             WHERE outcome IS NOT NULL AND outcome IS DISTINCT FROM notified_outcome

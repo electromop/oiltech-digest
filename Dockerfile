@@ -8,6 +8,8 @@ COPY frontend/tsconfig.node.json ./tsconfig.node.json
 COPY frontend/vite.config.ts ./vite.config.ts
 COPY frontend/index.html ./index.html
 COPY frontend/src ./src
+# Свои копии сторонних скриптов (библиотека мини-приложений Telegram): сборка кладёт их в dist как есть.
+COPY frontend/public ./public
 
 RUN npm ci
 RUN npm exec vite build

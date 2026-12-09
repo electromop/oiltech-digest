@@ -56,6 +56,16 @@ class FakeCore:
         self.saved = []
         self.error = None
         self.history_rows = []
+        # Связка с учёткой платформы: по умолчанию номер связан, несвязанные перечислены здесь.
+        self.unlinked = set()
+        self.link_checks = []
+        self.link_error = None
+
+    def linked(self, tg_user_id):
+        self.link_checks.append(tg_user_id)
+        if self.link_error:
+            raise self.link_error
+        return tg_user_id not in self.unlinked
 
     def save(self, material, file):
         if self.error:
@@ -273,6 +283,19 @@ def test_core_failure_keeps_dialog_for_retry(env):
     assert len(core.saved) == 1 and bot.dialogs == {}
 
 
+def test_account_limit_on_the_platform_is_shown_as_is_and_keeps_the_dialog(env):
+    # Потолок материалов учётки (ядро отвечает 429): человек видит текст платформы и может отправить позже.
+    bot, tg, core, _ = env
+    walk_event(bot, tg)
+    core.error = CoreError("Не больше 20 материалов в час. Попробуйте через 12 мин.", retryable=True)
+
+    press(bot, tg, 1, "m:1:send:", message_id=tg.next_id)
+
+    alert = tg.acks()[-1]["text"]
+    assert alert.startswith("Не сохранено: Не больше 20 материалов в час. Попробуйте через 12 мин. Нажмите")
+    assert ".." not in alert and (GROUP, 1) in bot.dialogs
+
+
 def test_unexpected_error_does_not_stop_the_bot_and_tells_the_author(env):
     """Ошибка не от Telegram не роняет процесс: иначе Telegram пришлёт то же обновление после перезапуска
     и бот уйдёт в петлю перезапусков."""
@@ -325,18 +348,16 @@ def test_abandoned_dialog_expires(env):
     assert bot.dialogs == {}
 
 
-def test_other_group_and_strangers_in_private_are_ignored(env):
+def test_other_group_is_ignored_and_any_linked_person_is_served_in_private(env):
+    # Чужая группа бота не слышит. В личке бот обслуживает любую связанную допущенную учётку: членство в рабочей группе
+    # ничего не открывает и не нужно.
     bot, tg, _, _ = env
     say(bot, 1, "/add", chat=-100999)
     assert tg.sent() == []
 
     say(bot, 5, "/add", chat=5)
-    assert "участников рабочей группы" in tg.last()["text"]
-    assert (5, 5) not in bot.dialogs
-
-    tg.members[6] = "member"
-    say(bot, 6, "/add", chat=6)
-    assert (6, 6) in bot.dialogs
+    assert (5, 5) in bot.dialogs
+    assert "рабочей группы" not in tg.last()["text"]
 
 
 def test_private_chat_needs_no_reply(env):
@@ -459,3 +480,12 @@ def test_long_card_fits_telegram_message_limit():
     plain = html.unescape(re.sub(r"<[^>]+>", "", text))
     assert len(plain.encode("utf-16-le")) // 2 <= 4096
     assert "о" * 1500 in plain  # описание урезано, но не выброшено
+
+
+def test_bot_profile_texts_fit_telegram_limits_and_say_who_the_bot_is_for():
+    # Telegram принимает описание бота до 512 знаков, краткое описание до 120.
+    from oiltech_digest import tg_materials_bot
+
+    assert len(tg_materials_bot.DESCRIPTION) <= 512 and len(tg_materials_bot.SHORT_DESCRIPTION) <= 120
+    assert "Только для участников платформы" in tg_materials_bot.DESCRIPTION
+

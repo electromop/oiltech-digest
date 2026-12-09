@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getMonthlyAnalytics, getMonthlyStats } from "../../api/stats";
 import type { MonthlyAnalytics, MonthlyStats } from "../../api/types";
 import { AnalyticsOverview } from "./AnalyticsOverview";
+import { InterestPanel } from "./InterestPanel";
 import { monthLabel, trimLeadingEmpty } from "./analytics";
 import styles from "./Statistics.module.css";
 
@@ -107,7 +108,7 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
     const byUser = new Map<string, Record<string, number>>();
     const total: Record<string, number> = {};
     for (const row of data?.activity ?? []) {
-      const key = row.email || `id ${row.user_id}`;
+      const key = row.person || row.email || `id ${row.user_id}`;
       const bucket = byUser.get(key) ?? {};
       bucket[row.status] = (bucket[row.status] ?? 0) + row.marks;
       byUser.set(key, bucket);
@@ -316,6 +317,10 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
               </div>
             )}
           </section>
+
+          <InterestPanel onError={(error) => {
+            if ((error as { status?: number } | null)?.status === 401) onUnauthorized();
+          }} />
         </>
       )}
     </section>

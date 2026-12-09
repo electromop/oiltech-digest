@@ -7,6 +7,8 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: "./src/test/setup.ts",
     globals: true,
+    // Тест контраста читает тёмную тему текстом (?raw): остальной CSS в тестах по-прежнему пустой.
+    css: { include: [/theme-dark\.css/, /tokens\.css/] },
   },
   build: {
     outDir: "dist",

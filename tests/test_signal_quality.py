@@ -175,8 +175,10 @@ def test_filtered_and_hidden_cards_are_for_admin_only(monkeypatch):
 
     seen = {}
     monkeypatch.setattr(api.repository, "list_signals", lambda **kwargs: seen.update(kwargs) or [])
+    # Как настоящая сводка: «Отклонённые» считаются только по with_rejected (администратору).
     monkeypatch.setattr(api.repository, "signal_radar_summary",
-                        lambda **kwargs: {"total": 1, "rejected": 3, "matching": 1, "themes": []})
+                        lambda with_rejected=True, **kwargs: {"total": 1, "matching": 1, "themes": [],
+                                                              **({"rejected": 3} if with_rejected else {})})
     monkeypatch.setattr(api.repository, "radar_weekly_summary", lambda **kwargs: {
         "days": 7, "on_radar": 2, "filtered": 5, "filtered_reasons": [{"reason": "отсеяно (судья)", "count": 5}],
         "top": [], "awaiting_review": 1, "feedback": 0, "feedback_verdicts": []})

@@ -61,12 +61,26 @@ def admit(user_id: int) -> None:
 
 
 def revoke(user_id: int) -> None:
-    """Снять допуск: сессии закрываются, прежний код пропадает: новый можно выдать сразу.
-    Данные учётки не трогаются."""
+    """Снять допуск: сессии закрываются, прежний код пропадает: новый можно выдать сразу. Связка с Telegram и код
+    связки снимаются: иначе номер, который привязали к учётке до смены пароля, после нового допуска снова входил бы
+    в кабинет без пароля. Остальные данные учётки не трогаются."""
     with connection.get_connection() as conn:
         conn.execute("UPDATE users SET admitted_at = NULL, updated_at = now() WHERE id = %s", (user_id,))
         conn.execute("DELETE FROM user_sessions WHERE user_id = %s", (user_id,))
         conn.execute("DELETE FROM admission_codes WHERE user_id = %s", (user_id,))
+        conn.execute("DELETE FROM telegram_links WHERE user_id = %s", (user_id,))
+        conn.execute("DELETE FROM telegram_link_codes WHERE user_id = %s", (user_id,))
+        conn.commit()
+
+
+def after_own_password_change(user_id: int, keep_session: str | None) -> None:
+    """Свой пароль сменён: остальные сессии учётки закрываются, связка с Telegram и код связки снимаются (пока пароль был
+    прежним, к учётке могли войти или привязать чужой Telegram). Сессия, из которой меняли, и допуск остаются."""
+    with connection.get_connection() as conn:
+        conn.execute("DELETE FROM user_sessions WHERE user_id = %s AND session_token IS DISTINCT FROM %s",
+                     (user_id, keep_session))
+        conn.execute("DELETE FROM telegram_links WHERE user_id = %s", (user_id,))
+        conn.execute("DELETE FROM telegram_link_codes WHERE user_id = %s", (user_id,))
         conn.commit()
 
 

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from oiltech_digest import auth_limits, config
-from oiltech_digest.db import repository
+from oiltech_digest import auth_limits, config, downloads, interest
+from oiltech_digest.db import repository, telegram_links_store
 
 
 def maintenance_status(
@@ -30,6 +30,7 @@ def maintenance_status(
         },
         "expired_sessions": repository.count_expired_user_sessions(),
         "auth_attempts_to_prune": auth_limits.count_prunable(),
+        "interest_events_to_prune": interest.count_prunable(),
         "stale_running_jobs": repository.count_stale_running_background_jobs(stale_minutes),
         "cleanup_candidates": {
             "background_jobs": repository.count_finished_background_jobs_eligible_for_cleanup(
@@ -57,6 +58,10 @@ def maintenance_cleanup(
         "expired_sessions": repository.delete_expired_user_sessions(),
         # Попытки входа и регистрации (адрес и почта) старше AUTH_ATTEMPTS_RETENTION_DAYS (защита входа 16.11.2026).
         "auth_attempts": auth_limits.prune(),
+        # Кабинет: события интереса старше INTEREST_RETENTION_DAYS, попытки входа по подписи, истёкшие ссылки.
+        "interest_events": interest.prune(),
+        "telegram_login_attempts": telegram_links_store.prune_attempts(),
+        "download_links": downloads.prune(),
         "background_jobs": repository.cleanup_finished_background_jobs(background_job_days),
         "background_job_days": background_job_days,
         "export_jobs": repository.cleanup_finished_export_jobs(export_job_days),

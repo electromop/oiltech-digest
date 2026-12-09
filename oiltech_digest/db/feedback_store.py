@@ -19,7 +19,7 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from oiltech_digest.db import connection
+from oiltech_digest.db import connection, profile_store
 from oiltech_digest.db.repository import _FEEDBACK_IS_BLOCK_SQL
 
 # Виды действий ОС.
@@ -59,7 +59,9 @@ MARK_AGENTS_SQL = (
     f"CASE WHEN sfe.verdict IN ({', '.join(repr(one) for one in RATING_VERDICTS)}) THEN 'scores' END, "
     f"CASE WHEN {_HAS_CORRECTION_SQL} THEN 'summary' END]::text[], NULL)"
 )
-_AUTHOR_SQL = "COALESCE(u.email, sfe.author)"
+# Автор отметки в журнале (вкладка администратора): «Имя (почта)», без имени почта, без учётки имя автора
+# материала в Telegram.
+_AUTHOR_SQL = profile_store.admin_author_sql("u", "sfe.author")
 _MARK_FIELDS = ("sfe.id, sfe.signal_id, sfe.created_at, sfe.verdict, sfe.reason, sfe.comment, sfe.corrected_title,"
                 " sfe.corrected_thesis, sfe.duplicate_of_signal_id, sfe.applied, sfe.correction_undone_at, u.role")
 

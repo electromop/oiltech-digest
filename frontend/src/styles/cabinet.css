@@ -1,0 +1,396 @@
+/* Кабинет: платформа в телефонной раскладке и в мини-приложении Telegram. Роли дизайн-системы v2, своих цветов нет.
+   Внизу четыре вкладки; поля ввода 16 px (меньше iOS увеличивает страницу при вводе); зоны касания от 44 px; поля
+   страницы 16 px, горизонтальной прокрутки нет. */
+
+:root {
+  --cabinet-tabs-height: 3.5rem;
+}
+
+/* Поле в фокусе не уходит под закреплённую снизу панель вкладок. */
+:root:has(.cabinet) {
+  scroll-padding-block-end: calc(var(--cabinet-tabs-height) + var(--ot-space-03));
+}
+
+.cabinet {
+  min-height: 100dvh;
+  background: var(--ot-background);
+  color: var(--ot-text-primary);
+  padding-bottom: calc(var(--cabinet-tabs-height) + env(safe-area-inset-bottom, 0px));
+  overflow-x: hidden;
+}
+
+.cabinetContent {
+  max-width: 45rem;
+  margin: 0 auto;
+  padding: var(--ot-space-05);
+  display: grid;
+  gap: var(--ot-space-05);
+  outline: none;
+}
+
+/* Поле меньше 16 px iPhone при фокусе увеличивает, и страница уезжает: в кабинете, на экране и листе карточки (они
+   рисуются вне .cabinet) и на экране входа телефона поля 16 px. Вес селектора равен весу .field input:not(...) из
+   components.css, а этот файл подключён позже, поэтому правило не проигрывает. */
+:is(.cabinet, .cabinetLink, .signalCardScreen, .signalSheet)
+  :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select, textarea) {
+  font-size: 1rem;
+}
+
+@media (max-width: 720px) {
+  .authShellReact :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select, textarea) {
+    font-size: 1rem;
+  }
+}
+
+/* --- Нижняя панель вкладок --- */
+.cabinetTabs {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--ot-layer-01);
+  border-top: 1px solid var(--ot-border-subtle);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.cabinetTab {
+  position: relative;
+  min-height: var(--cabinet-tabs-height);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+  line-height: var(--ot-leading-caption);
+  cursor: pointer;
+}
+
+.cabinetTab.active {
+  color: var(--ot-text-primary);
+  font-weight: var(--ot-weight-bold);
+}
+
+/* «Где я сейчас»: оранжевая метка над текущей вкладкой, как у текущего раздела меню. */
+.cabinetTab.active::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 25%;
+  right: 25%;
+  height: 3px;
+  background: var(--ot-marker-current);
+}
+
+.cabinetTab:focus-visible {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: -2px;
+}
+
+/* Вкладки: переключатель, заголовок, панели и списки с тем же шагом, что у содержимого вкладки. */
+.cabinetFeed,
+.cabinetMaterials,
+.cabinetMine,
+.cabinetIssues {
+  display: grid;
+  gap: var(--ot-space-05);
+  min-width: 0;
+}
+
+/* --- Лента кабинета: карточки с первого экрана телефона ---
+   Заголовок витрины повторяет переключатель, подписи месяца и поиска понятны по самому полю, заголовок каталога
+   очевиден: они остаются только для чтения с экрана. Плашки одной строкой с прокруткой вбок, действия каталога одной
+   строкой. Сайт в узкой раскладке не меняется. */
+.cabinetFeed .showcaseHeader > h1,
+.cabinetFeed .showcaseMonth > span,
+.cabinetFeed .screenStack > .panel > .panelHeader > h2,
+.cabinetFeed .signalToolbarNarrow > label.field > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cabinetFeed .showcaseMonth {
+  min-width: 0;
+  width: 100%;
+}
+
+.cabinetFeed .signalTiles {
+  display: flex;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.cabinetFeed .signalTiles::-webkit-scrollbar {
+  display: none;
+}
+
+.cabinetFeed .signalTiles > .statCardReact {
+  flex: 0 0 auto;
+  padding: var(--ot-space-03) var(--ot-space-04);
+  scroll-snap-align: start;
+}
+
+.cabinetFeed .signalTiles .statValueReact {
+  margin-bottom: 0;
+  font-size: var(--ot-size-heading-03);
+}
+
+.cabinetFeed .signalTiles .metaText {
+  white-space: nowrap;
+}
+
+.cabinetFeed .signalRadarPanelActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ot-space-03);
+  width: 100%;
+}
+
+.cabinetFeed .signalRadarPanelActions .badge {
+  margin-right: auto;
+}
+
+/* «Обновить» значком: квадрат высотой с соседние кнопки. */
+.cabinetFeed .signalRadarRefreshIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  min-width: 2.5rem;
+  padding: 0;
+}
+
+/* --- Переключатель (витрина, мои и все) --- */
+.cabinetSegment {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  border: 1px solid var(--ot-border-strong);
+}
+
+.cabinetSegmentButton {
+  min-height: 2.75rem;
+  padding: var(--ot-space-03) var(--ot-space-04);
+  border: 0;
+  background: var(--ot-layer-01);
+  color: var(--ot-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.cabinetSegmentButton + .cabinetSegmentButton {
+  border-left: 1px solid var(--ot-border-strong);
+}
+
+.cabinetSegmentButton.active {
+  background: var(--ot-layer-selected);
+  color: var(--ot-text-primary);
+  font-weight: var(--ot-weight-bold);
+  box-shadow: inset 0 -3px 0 var(--ot-marker-current);
+}
+
+.cabinetSegmentButton:focus-visible {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: -2px;
+}
+
+/* --- Заголовок раздела --- */
+.cabinetSectionHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ot-space-03);
+}
+
+.cabinetSectionHeader h1 {
+  margin: 0;
+  font-family: var(--ot-font-display);
+  font-size: var(--ot-size-heading-03);
+  line-height: var(--ot-leading-heading);
+}
+
+/* --- Состояния экрана --- */
+.cabinetState {
+  display: grid;
+  gap: var(--ot-space-04);
+}
+
+.cabinetStateText {
+  justify-items: start;
+  padding: var(--ot-space-05);
+  background: var(--ot-layer-01);
+  color: var(--ot-text-secondary);
+}
+
+/* --- Списки: материалы и выпуски --- */
+.cabinetList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--ot-space-04);
+}
+
+.cabinetMaterial,
+.cabinetIssue {
+  display: grid;
+  gap: var(--ot-space-03);
+  margin: 0;
+}
+
+.cabinetMaterial h2,
+.cabinetIssue h2 {
+  margin: 0;
+  font-size: var(--ot-size-body-lg);
+  line-height: var(--ot-leading-body);
+  overflow-wrap: anywhere;
+}
+
+.cabinetIssue {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.cabinetPath {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--ot-space-02);
+}
+
+.cabinetPathStep {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--ot-space-02);
+}
+
+.cabinetPathMark {
+  font-weight: var(--ot-weight-bold);
+}
+
+.cabinetPathStep.done .cabinetPathMark { color: var(--ot-support-success); }
+.cabinetPathStep.waiting .cabinetPathMark { color: var(--ot-text-helper); }
+.cabinetPathStep.stopped .cabinetPathMark { color: var(--ot-support-error); }
+
+/* --- Формы --- */
+.cabinetForm {
+  display: grid;
+  gap: var(--ot-space-04);
+}
+
+.cabinetForm h2 {
+  margin: 0;
+  font-size: var(--ot-size-body-lg);
+}
+
+.cabinetChoice {
+  display: grid;
+  gap: var(--ot-space-02);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.cabinetChoice legend {
+  margin-bottom: var(--ot-space-02);
+  font-weight: var(--ot-weight-bold);
+}
+
+fieldset.panel.cabinetChoice {
+  padding: var(--ot-space-05);
+}
+
+/* Подпись группы-панели («Тема») внутри панели, как заголовок соседних панелей, а не на её рамке: обтекаемая легенда
+   перестаёт быть легендой рамки. */
+fieldset.panel.cabinetChoice legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  margin: 0 0 var(--ot-space-02);
+  font-size: var(--ot-size-body-lg);
+  font-weight: var(--ot-weight-regular);
+}
+
+.cabinetChoiceItem {
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+  cursor: pointer;
+}
+
+.cabinetChoiceItem input {
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: var(--ot-interactive);
+}
+
+.cabinetLogout {
+  justify-self: start;
+}
+
+.cabinetLink {
+  width: min(100%, 28rem);
+}
+
+/* Оставшееся время кода: цифры одной ширины, строка не дёргается каждую секунду. */
+.cabinetCountdown {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Учётка в вопросе о связке: длинная почта переносится, а не уходит вбок. */
+.cabinetLinkAccount {
+  overflow-wrap: anywhere;
+}
+
+.cabinetLinkSteps {
+  margin: 0 0 var(--ot-space-04);
+  padding-left: var(--ot-space-06);
+  display: grid;
+  gap: var(--ot-space-02);
+}
+
+/* Код связки: крупно и разборчиво, чтобы переписать в Telegram с другого устройства. */
+.cabinetLinkCode {
+  margin: 0;
+  font-family: var(--ot-font-mono);
+  font-size: var(--ot-size-heading-04);
+  font-weight: var(--ot-weight-bold);
+  letter-spacing: 0.12em;
+  color: var(--ot-text-primary);
+}
+
+.cabinetLinkOpen {
+  justify-self: start;
+  text-decoration: none;
+}
+
+/* Плашка «Не оценено мной» среди плашек месяца. */
+.signalUnratedTile .metaText {
+  white-space: nowrap;
+}
+
+@media (max-width: 22.5rem) {
+  .cabinetIssue {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

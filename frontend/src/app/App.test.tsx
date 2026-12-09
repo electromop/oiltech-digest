@@ -557,7 +557,7 @@ describe("App smoke", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Вход в админ-панель" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Вход на платформу" })).toBeInTheDocument();
 
     // Регистрация снова открыта (решение владельца 16.11): ссылка под формой входа.
     expect(screen.getByRole("button", { name: "Зарегистрируйтесь" })).toBeInTheDocument();
@@ -641,7 +641,7 @@ describe("App smoke", () => {
     await user.click(screen.getByRole("button", { name: "Войти" }));
     await user.click(await screen.findByRole("button", { name: "Назад ко входу" }));
 
-    expect(screen.getByRole("heading", { name: "Вход в админ-панель" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Вход на платформу" })).toBeInTheDocument();
     expect(screen.getByPlaceholderText("Не короче 8 символов")).toHaveValue("");
   });
 
@@ -669,7 +669,7 @@ describe("App smoke", () => {
     await user.type(screen.getByLabelText("Эл. почта"), "new.person@example.com");
     await user.type(screen.getByLabelText("Пароль"), "12345678");
     await user.click(screen.getByRole("button", { name: "Войдите" }));
-    expect(screen.getByRole("heading", { name: "Вход в админ-панель" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Вход на платформу" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Повторите пароль")).not.toBeInTheDocument();
     expect(screen.queryByText(PASSWORD_HINT)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Зарегистрируйтесь" }));
@@ -710,7 +710,7 @@ describe("App smoke", () => {
 
     // Учётка уже заведена: назад значит ко входу, а не к новой регистрации.
     await user.click(screen.getByRole("button", { name: "Назад ко входу" }));
-    expect(screen.getByRole("heading", { name: "Вход в админ-панель" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Вход на платформу" })).toBeInTheDocument();
   });
 
   it("занятая почта: честный ответ сервера, форма регистрации остаётся", async () => {
@@ -776,7 +776,7 @@ describe("App smoke", () => {
     });
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Вход в админ-панель" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Вход на платформу" })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("button", { name: "Зарегистрируйтесь" })).not.toBeInTheDocument());
     expect(fetchMock.mock.calls.some(([input]) => String(input) === "/api/auth/options")).toBe(true);
   });
@@ -963,9 +963,9 @@ describe("App smoke", () => {
     return { all: items(sidebar), settings: items(group("Настройки")), references: items(group("Справочники")) };
   }
 
-  it("«Группы компаний» в «Справочниках»; «Описания Компании» нет, пока раздел гипотезы выключен", async () => {
+  it("«Группы компаний» и «Общества» в «Справочниках»; «Описания Компании» нет, пока раздел гипотезы выключен", async () => {
     const menu = await adminSidebar();
-    expect(menu.references).toEqual(["Группы компаний"]);
+    expect(menu.references).toEqual(["Группы компаний", "Общества"]);
     expect(menu.settings).not.toContain("Группы компаний");
     expect(menu.all).not.toContain("Дочерние общества");
     expect(menu.all).not.toContain("Описание Компании");

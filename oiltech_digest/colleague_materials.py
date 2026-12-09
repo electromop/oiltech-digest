@@ -23,7 +23,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from oiltech_digest import config
-from oiltech_digest.db import connection
+from oiltech_digest.db import connection, profile_store
 
 KINDS = {
     "link": "Ссылка + описание",
@@ -163,55 +163,103 @@ def files_dir() -> Path:
     return directory
 
 
-def store_file(data: bytes, filename: str) -> Path:
-    """Имя на диске, отпечаток и расширение (только [a-z0-9]): имя от пользователя в путь не идёт."""
+def file_path(data: bytes, filename: str) -> Path:
+    """Где файл лежит на диске: отпечаток и расширение (только [a-z0-9]); имя от пользователя в путь не идёт."""
     suffix = Path(filename or "").suffix.lower().lstrip(".")
     suffix = suffix if re.fullmatch(r"[a-z0-9]{1,8}", suffix) else "bin"
-    path = files_dir() / f"{hashlib.sha256(data).hexdigest()}.{suffix}"
+    return files_dir() / f"{hashlib.sha256(data).hexdigest()}.{suffix}"
+
+
+def store_file(data: bytes, filename: str) -> Path:
+    path = file_path(data, filename)
     if not path.exists():
         path.write_bytes(data)
     return path
 
 
+# Тип ответа при выдаче файла задаёт сервер по расширению на диске, а не имя файла от человека: имя вроде
+# «data:text/javascript,a.webp» не сделает из файла скрипт со своего домена. Чего нет в списке: скачивание как есть.
+DOWNLOAD_TYPES = {
+    "pdf": "application/pdf",
+    "doc": "application/msword",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xls": "application/vnd.ms-excel",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "ppt": "application/vnd.ms-powerpoint",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp",
+}
+
+
+def download_type(path: Path) -> str:
+    return DOWNLOAD_TYPES.get(path.suffix.lower().lstrip("."), "application/octet-stream")
+
+
+def download_name(name: str | None, path: Path) -> str:
+    """Имя файла при скачивании: без управляющих знаков, разделителей пути и кавычек, расширение как на диске."""
+    clean = re.sub(r"[\x00-\x1f\x7f\\/:\"*?<>|]+", " ", name or "").strip(" .")
+    stem = Path(clean).stem.strip() or "файл"
+    return f"{stem[:120]}{path.suffix.lower()}"
+
+
+def insert(cur, fields: dict[str, Any], *, user_id: int | None = None, file_name: str | None = None,
+           file_path: str | None = None, file_size: int | None = None) -> tuple[dict[str, Any], bool]:
+    """Вставка материала на курсоре вызывающего (его транзакция и замок). Повтор той же отправки (то же сообщение
+    бота): прежняя строка и False. user_id: учётка связанного номера автора, если она уже известна."""
+    cur.execute(
+        """
+        INSERT INTO colleague_materials (
+          kind, title, description, url, companies_json, verdict, verdict_comment,
+          file_name, file_path, file_size,
+          tg_chat_id, tg_message_id, tg_user_id, tg_username, tg_author, user_id)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (tg_chat_id, tg_message_id) DO NOTHING
+        RETURNING *
+        """,
+        (fields["kind"], fields["title"], fields["description"], fields["url"],
+         Jsonb(fields["companies"]), fields["verdict"], fields["verdict_comment"],
+         file_name, file_path, file_size,
+         fields["tg_chat_id"], fields["tg_message_id"], fields["tg_user_id"],
+         fields["tg_username"], fields["tg_author"], user_id),
+    )
+    row = cur.fetchone()
+    if row is not None:
+        return dict(row), True
+    return dict(earlier(cur, fields)), False
+
+
+def earlier(cur, fields: dict[str, Any]) -> dict[str, Any] | None:
+    """Материал той же отправки бота (то же сообщение), если он уже записан."""
+    cur.execute("SELECT * FROM colleague_materials WHERE tg_chat_id = %s AND tg_message_id = %s",
+                (fields["tg_chat_id"], fields["tg_message_id"]))
+    row = cur.fetchone()
+    return dict(row) if row else None
+
+
 def save(fields: dict[str, Any], *, file_name: str | None = None, file_path: str | None = None,
          file_size: int | None = None) -> tuple[dict[str, Any], bool]:
-    """Записать материал. Повтор той же отправки (то же сообщение бота): прежняя строка и False."""
+    """Записать материал своей транзакцией. Повтор той же отправки (то же сообщение бота): прежняя строка и False."""
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
-        cur.execute(
-            """
-            INSERT INTO colleague_materials (
-              kind, title, description, url, companies_json, verdict, verdict_comment,
-              file_name, file_path, file_size,
-              tg_chat_id, tg_message_id, tg_user_id, tg_username, tg_author)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (tg_chat_id, tg_message_id) DO NOTHING
-            RETURNING *
-            """,
-            (fields["kind"], fields["title"], fields["description"], fields["url"],
-             Jsonb(fields["companies"]), fields["verdict"], fields["verdict_comment"],
-             file_name, file_path, file_size,
-             fields["tg_chat_id"], fields["tg_message_id"], fields["tg_user_id"],
-             fields["tg_username"], fields["tg_author"]),
-        )
-        row = cur.fetchone()
-        created = row is not None
-        if row is None:
-            cur.execute(
-                "SELECT * FROM colleague_materials WHERE tg_chat_id = %s AND tg_message_id = %s",
-                (fields["tg_chat_id"], fields["tg_message_id"]),
-            )
-            row = cur.fetchone()
+        row, created = insert(cur, fields, file_name=file_name, file_path=file_path, file_size=file_size)
         conn.commit()
-    return dict(row), created
+    return row, created
+
+
+# Автор на экранах: у материала учётки (из кабинета или со связанного номера Telegram) имя учётки, без имени почта, как
+# у отметок; иначе имя из Telegram. Берётся при показе: имя, вписанное позже, ложится и на прежние материалы.
+AUTHOR_SHOWN_SQL = (f"CASE WHEN m.user_id IS NOT NULL THEN {profile_store.author_sql('au', 'm.tg_author')} "
+                    "ELSE m.tg_author END AS author_shown")
+AUTHOR_JOIN_SQL = "LEFT JOIN users au ON au.id = m.user_id"
 
 
 def list_materials(*, limit: int = 200, tg_user_id: int | None = None, offset: int = 0) -> list[dict[str, Any]]:
-    where, params = ("WHERE tg_user_id = %s", [tg_user_id]) if tg_user_id is not None else ("", [])
+    where, params = ("WHERE m.tg_user_id = %s", [tg_user_id]) if tg_user_id is not None else ("", [])
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
-            f"SELECT * FROM colleague_materials {where} ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
+            f"SELECT m.*, {AUTHOR_SHOWN_SQL} FROM colleague_materials m {AUTHOR_JOIN_SQL} {where}"
+            " ORDER BY m.created_at DESC, m.id DESC LIMIT %s OFFSET %s",
             (*params, max(1, min(int(limit), 500)), max(0, int(offset))),
         )
         return [dict(row) for row in cur.fetchall()]
@@ -256,7 +304,8 @@ def as_publication(row: dict[str, Any]) -> dict[str, Any]:
 def get_material(material_id: int) -> dict[str, Any] | None:
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
-        cur.execute("SELECT * FROM colleague_materials WHERE id = %s", (material_id,))
+        cur.execute(f"SELECT m.*, {AUTHOR_SHOWN_SQL} FROM colleague_materials m {AUTHOR_JOIN_SQL} WHERE m.id = %s",
+                    (material_id,))
         row = cur.fetchone()
     return dict(row) if row else None
 
@@ -358,7 +407,7 @@ def brief(row: dict[str, Any]) -> dict[str, Any]:
         "file_name": row.get("file_name"),
         "file_size": row.get("file_size"),
         "has_file": bool(row.get("file_path")),
-        "author": row["tg_author"],
+        "author": row.get("author_shown") or row["tg_author"],
         "author_username": row.get("tg_username"),
         "signal_id": row.get("signal_id"),
         "status": state,

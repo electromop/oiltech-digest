@@ -12,6 +12,7 @@ import { SignalFeedbackForm, attributesText, verdictName } from "./SignalFeedbac
 import type { FeedbackDraft } from "./SignalFeedbackForm";
 import { SignalHypothesis } from "./SignalHypothesis";
 import { usePresence } from "./usePresence";
+import { useSheetDrag } from "./useSheetDrag";
 
 // Публикаций в раскрытой карточке: первые пять, остальные числом «и ещё N» (обе витрины одинаково).
 export const CARD_EVIDENCE_LIMIT = 5;
@@ -49,6 +50,9 @@ export function SignalCardDetail({
   const why = whyBlock(signal, business);
   // Лист оценки на узком экране закрывается с анимацией (каталог анимаций кабинета), при «уменьшить движение» сразу.
   const sheet = usePresence(narrow && feedback.open, "--ot-duration-sheet-out");
+  const drag = useSheetDrag(() => {
+    if (feedback.open) feedback.onToggle();
+  });
   const form = (narrow ? sheet.mounted : feedback.open) ? (
     <SignalFeedbackForm
       signal={signal}
@@ -74,7 +78,9 @@ export function SignalCardDetail({
       )}
       {narrow ? (
         form ? (
-          <div className={sheet.leaving ? "signalSheet leaving" : "signalSheet"} role="dialog" aria-label="Оценка карточки">
+          <div className={[sheet.leaving ? "signalSheet leaving" : "signalSheet", drag.dragging ? "dragging" : ""].join(" ").trim()}
+            role="dialog" aria-label="Оценка карточки" style={drag.style}>
+            <div className="signalSheetGrabber" aria-hidden="true" {...drag.grabber}><span /></div>
             {form}
           </div>
         ) : null
@@ -147,7 +153,10 @@ function PeopleMarks({ blocks }: { blocks: SignalFeedbackBlock[] }) {
       <ul aria-label="Оценки людей">
         {blocks.map((block, index) => (
           <li key={block.id ?? `block-${index}`}>
-            <span className="metaText">{[block.author, formatDay(block.created_at)].filter(Boolean).join(" · ")}</span>
+            <span className="metaText">
+              {[block.author, block.author_email && block.author_email !== block.author ? block.author_email : null,
+                formatDay(block.created_at)].filter(Boolean).join(" · ")}
+            </span>
             {block.verdict ? <strong>{verdictName(block.verdict)}</strong> : null}
             {block.reason ? <span>Причина: {block.reason}</span> : null}
             {block.comment ? <span>{block.comment}</span> : null}

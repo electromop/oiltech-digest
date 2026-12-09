@@ -14,7 +14,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from oiltech_digest.db import connection
+from oiltech_digest.db import connection, profile_store
 
 _COLUMNS = "id, child_name, parent_name, note, created_by, created_at"
 
@@ -25,9 +25,9 @@ def list_rows() -> list[dict[str, Any]]:
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
-            """
+            f"""
             SELECT cp.id, cp.child_name, cp.parent_name, cp.note, cp.created_by, cp.created_at,
-                   u.email AS created_by_email
+                   {profile_store.admin_author_sql("u")} AS created_by_email
             FROM company_parents cp
             LEFT JOIN users u ON u.id = cp.created_by
             ORDER BY cp.parent_name, cp.child_name, cp.id

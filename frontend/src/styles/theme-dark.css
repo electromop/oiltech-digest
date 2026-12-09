@@ -1,0 +1,141 @@
+/* Дизайн-система v2: тёмные значения ролей. Одна система на сайт и кабинет: тема по выбору человека («как в системе»,
+   светлая, тёмная), в Telegram по его теме. Цвета свои, не из темы Telegram. Пары проверены расчётом: текст не ниже
+   4,5:1, метки, рамки полей и фокус не ниже 3:1 (tests: themeContrast.test.ts). Примитивы не меняются: компоненты
+   берут только роли. Тему ставит theme.ts атрибутом data-theme на <html>. */
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* --- Поверхности: холодный тёмно-синий, слои светлее фона --- */
+  --ot-background: #0f1720;
+  --ot-layer-01: #18222e;
+  --ot-layer-02: #1f2b38;
+  --ot-layer-hover: #22303f;
+  --ot-layer-hover-02: #2b3a4c;
+  --ot-layer-selected: #2b3a4c;
+  --ot-layer-accent: #2b3a4c;
+  --ot-field-01: #1d2834;
+  --ot-field-02: #22303f;
+  --ot-field-hover: #2b3a4c;
+  --ot-selected-subtle: #1c2c47;
+  --ot-highlight: #3a4c63;
+  --ot-overlay: rgba(0, 0, 0, 0.6);
+  --ot-overlay-light: rgba(15, 23, 32, 0.8);
+
+  /* --- Текст и иконки --- */
+  --ot-text-primary: #eef3f8;
+  --ot-text-secondary: #c9d6e5;
+  --ot-text-helper: #a7b4c3;
+  --ot-text-placeholder: #a7b4c3;
+  --ot-text-on-color: #ffffff;
+  --ot-text-disabled: #6b7888;
+  --ot-text-error: #ff8b94;
+  --ot-link: #8fb2ee;
+  --ot-link-hover: #b4cdf5;
+  --ot-icon-primary: #eef3f8;
+  --ot-icon-secondary: #c9d6e5;
+
+  /* --- Рамки и фокус --- */
+  --ot-border-subtle: #2f3e50;
+  --ot-border-strong: #7d8da0;
+  --ot-border-inverse: #eef3f8;
+  --ot-border-interactive: #8fb2ee;
+  --ot-border-disabled: #3a4757;
+  --ot-focus: #9bb8eb;
+  --ot-focus-inset: #0f1720;
+  --ot-interactive: #8fb2ee;
+  --ot-marker-current: #ff7a3d;
+
+  /* --- Кнопки: белый текст на заливке --- */
+  --ot-button-primary: #2f62c8;
+  --ot-button-primary-hover: #2a58b4;
+  --ot-button-primary-active: #244c9c;
+  --ot-button-secondary: #3a4c63;
+  --ot-button-secondary-hover: #34455a;
+  --ot-button-secondary-active: #2e3d50;
+  --ot-button-tertiary: #8fb2ee;
+  --ot-button-tertiary-hover: #b4cdf5;
+  --ot-button-tertiary-active: #7ea5ea;
+  --ot-button-danger: #c1304a;
+  --ot-button-danger-hover: #ad2a42;
+  --ot-button-danger-active: #96243a;
+  --ot-button-disabled: #2b3a4c;
+  --ot-button-disabled-text: #8593a4;
+  --ot-tab-selected-hover: #34455a;
+
+  /* --- Каркас и уведомления: уведомление светлое на тёмной странице --- */
+  --ot-shell-bg: #0b1a2b;
+  --ot-shell-hover: #15283d;
+  --ot-shell-active: #1d3450;
+  --ot-shell-text: #eef3f8;
+  --ot-shell-text-secondary: #b5c3d4;
+  --ot-shell-border: #1d2c3d;
+  --ot-inverse-bg: #e9eef4;
+  --ot-inverse-hover: #d6dee8;
+  --ot-inverse-text: #1a2532;
+  --ot-toast-stripe: #2f62c8;
+  --ot-toast-stripe-error: #c1304a;
+
+  /* --- Статусы --- */
+  --ot-support-success: #5cc27a;
+  --ot-support-warning: #e0b23a;
+  --ot-support-warning-fill: #e0b23a;
+  --ot-support-error: #ff8b94;
+  --ot-support-info: #8fb2ee;
+  --ot-support-caution: #ff7a3d;
+
+  --sem-ok-fg: #8fe0a6;
+  --sem-ok-bg: #173523;
+  --sem-ok-border: #2c5a3b;
+  --sem-warn-fg: #f3d392;
+  --sem-warn-bg: #3a2e10;
+  --sem-warn-border: #5e4a1a;
+  --sem-bad-fg: #ffb3ba;
+  --sem-bad-bg: #3d1820;
+  --sem-bad-border: #66283a;
+  --sem-muted-fg: #c9d6e5;
+  --sem-muted-bg: #2b3a4c;
+  --sem-muted-border: #3a4c63;
+  --sem-info-fg: #a9c4f2;
+  --sem-info-bg: #1c2c47;
+  --sem-info-border: #1c2c47;
+  --sem-special-fg: #d3c2f5;
+  --sem-special-bg: #2d2342;
+  --sem-special-border: #4a3a6b;
+
+  /* --- Категории: откуда материал и вид элемента выпуска --- */
+  --ot-origin-telegram: #2bb3a8;
+  --ot-origin-telegram-bg: #0f3330;
+  --ot-origin-telegram-fg: #8fe3da;
+  --ot-origin-upload: #a98ae0;
+  --ot-origin-upload-bg: #2d2342;
+  --ot-origin-upload-fg: #d3c2f5;
+  --ot-kind-technology-bg: #1c2c47;
+  --ot-kind-technology-fg: #a9c4f2;
+  --ot-kind-business-bg: #3a2418;
+  --ot-kind-business-fg: #ffb08a;
+
+  /* --- Графики: проверенная палитра кабинета, тёмные значения --- */
+  --viz-surface: #18222e;
+  --viz-ink: #eef3f8;
+  --viz-ink-2: #c9d6e5;
+  --viz-muted: #a7b4c3;
+  --viz-grid: #2f3e50;
+  --viz-axis: #66778b;
+  --viz-context: #66778b;
+  --viz-context-ink: #a7b4c3;
+  --viz-s1: #4b7fe0;
+  --viz-s2: #1aa99d;
+  --viz-s3: #e2601f;
+  --viz-tier-light: #4b6ca8;
+  --viz-tier-dark: #9bb8eb;
+  --viz-good: #5cc27a;
+  --viz-bad: #ff8b94;
+
+  --ot-shadow-raised: 0 2px 8px rgba(0, 0, 0, 0.6);
+}
+
+/* Затемнение под подокном: :backdrop видит не все переменные :root, значение числом. */
+:root[data-theme="dark"] .dialog::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}

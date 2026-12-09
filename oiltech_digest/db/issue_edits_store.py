@@ -11,7 +11,7 @@ from __future__ import annotations
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from oiltech_digest.db import connection
+from oiltech_digest.db import connection, profile_store
 
 # Выбор картинки материала: своя картинка публикации или заглушка темы (её печать рисует и при своей картинке).
 PICTURE_OWN, PICTURE_PLACEHOLDER = "own", "placeholder"
@@ -51,8 +51,8 @@ def highlights(month: str) -> dict[str, dict]:
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
-            """
-            SELECT h.section, h.text, h.updated_at, u.email AS updated_by_email
+            f"""
+            SELECT h.section, h.text, h.updated_at, {profile_store.admin_author_sql("u")} AS updated_by_email
             FROM issue_highlights h
             LEFT JOIN users u ON u.id = h.updated_by
             WHERE h.month = %s

@@ -324,7 +324,9 @@ def test_changing_someone_elses_password_revokes_admission_and_closes_sessions(a
     assert _sql("SELECT count(*) FROM user_sessions WHERE user_id = %s", (member["id"],))[0][0] == 0
 
 
-def test_changing_own_password_keeps_admission_and_sessions(admin_and_member):
+def test_changing_own_password_keeps_admission_and_closes_other_sessions(admin_and_member):
+    # Свой пароль: допуск остаётся, сессии на других устройствах закрываются (своя сессия, из которой меняли, остаётся:
+    # тест входа кабинета с настоящей кукой).
     admin, _ = admin_and_member
     repository.create_user_session(admin["id"])
 
@@ -332,7 +334,7 @@ def test_changing_own_password_keeps_admission_and_sessions(admin_and_member):
 
     assert response.status_code == 200
     assert _admitted(admin["id"])
-    assert _sql("SELECT count(*) FROM user_sessions WHERE user_id = %s", (admin["id"],))[0][0] == 1
+    assert _sql("SELECT count(*) FROM user_sessions WHERE user_id = %s", (admin["id"],))[0][0] == 0
 
 
 def test_changing_only_role_keeps_admission(admin_and_member):

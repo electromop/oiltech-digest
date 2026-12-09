@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import { useNativeButtons } from "../../telegram/buttons";
 import { listSignals, type SignalDictionaries } from "../../api/signals";
 import type { Signal, SignalFeedbackPayload } from "../../api/types";
 
@@ -290,6 +291,8 @@ type Props = {
 // Форма ОС (документ заказчика 19.09: «сделать поприятнее оформление»): на десктопе две колонки, пары полей одной
 // высоты, подписи как в остальных формах, «Отмена» и «Сохранить» справа.
 export function SignalFeedbackForm({ signal, draft, saving, dictionaries, onChange, onCancel, onSubmit }: Props) {
+  // В Telegram «Сохранить» главная кнопка Telegram, «Отмена» его «Назад»: своих кнопок у формы нет.
+  const native = useNativeButtons();
   return (
     <div className="signalFeedbackBox">
       <div className="signalFeedbackGrid">
@@ -341,14 +344,16 @@ export function SignalFeedbackForm({ signal, draft, saving, dictionaries, onChan
       <AttributesField signal={signal} draft={draft} dictionaries={dictionaries} onChange={onChange} />
       <div className="signalFeedbackActions">
         <span className="metaText">Обратная связь: {signal.feedback_count || 0}</span>
-        <div className="signalFeedbackButtons">
-          <button type="button" className="ghostButton" disabled={saving} onClick={onCancel}>
-            Отмена
-          </button>
-          <button type="button" className="primaryButton" disabled={saving} onClick={onSubmit}>
-            Сохранить
-          </button>
-        </div>
+        {native ? null : (
+          <div className="signalFeedbackButtons">
+            <button type="button" className="ghostButton" disabled={saving} onClick={onCancel}>
+              Отмена
+            </button>
+            <button type="button" className="primaryButton" disabled={saving} onClick={onSubmit}>
+              Сохранить
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

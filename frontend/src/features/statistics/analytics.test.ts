@@ -46,6 +46,13 @@ describe("оформление", () => {
     expect(niceTicks(12894)).toEqual([0, 5000, 10000, 15000]);
   });
 
+  it("ось счёта: деления целые и без повторов", () => {
+    expect(niceTicks(2, 4, true)).toEqual([0, 1, 2]);
+    expect(niceTicks(7, 4, true)).toEqual([0, 2, 4, 6, 8]);
+    expect(niceTicks(1, 4, true)).toEqual([0, 1]);
+    expect(niceTicks(756, 4, true)).toEqual([0, 200, 400, 600, 800]);
+  });
+
   it("часы — минутами, часами или днями", () => {
     expect(formatHours(0.7)).toBe("42 мин");
     expect(formatHours(1)).toBe("1,0 ч");

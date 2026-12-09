@@ -17,9 +17,10 @@ from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from oiltech_digest import auth, config, contract, expert_rules, feed_window, lanes, summary_text, word_forms
+from oiltech_digest import (auth, cabinet_config, config, contract, expert_rules, feed_window, lanes, summary_text,
+                            word_forms)
 from oiltech_digest.ingestion import normalize, verdicts
-from oiltech_digest.db import article_tail_store, collection_methods, expert_rules_store, marks, showcase_cards
+from oiltech_digest.db import article_tail_store, collection_methods, expert_rules_store, marks, profile_store, showcase_cards
 from oiltech_digest.db.connection import get_connection
 from oiltech_digest.feed_window import FeedWindow, period_month_sql, signal_month_sql, visible_sql
 from oiltech_digest.scoring_profiles import ARTICLE_SCORING_PROFILE, check_profile
@@ -1762,14 +1763,17 @@ _FEEDBACK_IS_BLOCK_SQL = (
     f" OR {_NOT_APPLIED_PROPOSAL_SQL}))"
 )
 # Блоки ОС сигнала (#130, решение владельца 22.10): каждый человек добавляет свой блок (оценка, причина,
-# комментарий), чужие не перезаписываются; показываются списком, на отбор и показ не влияют. Автор: почта
-# учётки (другого имени у неё нет); у оценки автора материала коллеги (#131) учётки нет: его имя в Telegram. У
+# комментарий), чужие не перезаписываются; показываются списком, на отбор и показ не влияют. Автор: имя учётки, без
+# имени почта; у оценки автора материала (#131) своей учётки у блока нет: подпись по учётке материала, если номер
+# связан, иначе имя из Telegram на момент отправки. У
 # отметки участника без прав администратора (#188) её неприменённые правки и «Дубль»: proposed_title,
 # proposed_thesis, duplicate_of_signal_id; applied: применены ли явные действия отметки; edit_status (ОС v2): что
 # стало с правкой участника по этой отметке (ждёт администратора, принято, отклонено, устарело).
 _FEEDBACK_BLOCKS_SQL = f"""(
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
-           'id', sfe.id, 'author', COALESCE(u.email, sfe.author), 'verdict', NULLIF(sfe.verdict, ''),
+           'id', sfe.id, 'author', COALESCE({profile_store.author_sql("u")}, {profile_store.author_sql("mu")}, sfe.author),
+           'author_email', COALESCE(u.email, mu.email),
+           'verdict', NULLIF(sfe.verdict, ''),
            'reason', NULLIF(sfe.reason, ''), 'comment', NULLIF(sfe.comment, ''),
            'proposed_title', CASE WHEN NOT sfe.applied THEN NULLIF(btrim(sfe.corrected_title), '') END,
            'proposed_thesis', CASE WHEN NOT sfe.applied THEN NULLIF(btrim(sfe.corrected_thesis), '') END,
@@ -1781,6 +1785,10 @@ _FEEDBACK_BLOCKS_SQL = f"""(
          '[]'::jsonb)
   FROM signal_feedback_events sfe
   LEFT JOIN users u ON u.id = sfe.user_id
+  LEFT JOIN LATERAL (
+    SELECT mu.display_name, mu.email FROM colleague_materials cm JOIN users mu ON mu.id = cm.user_id
+    WHERE sfe.user_id IS NULL AND cm.signal_id = sfe.signal_id AND cm.tg_author IS NOT DISTINCT FROM sfe.author
+    ORDER BY cm.id LIMIT 1) mu ON TRUE
   WHERE {_FEEDBACK_OF_SIGNAL_SQL} AND {_FEEDBACK_IS_BLOCK_SQL})"""
 
 
@@ -1794,6 +1802,18 @@ SIGNAL_HAS_FEEDBACK_SQL = (
 )
 # Фильтр «Наличие ОС»: значение параметра и условие выборки, как у плашек (RADAR_TILE_SQL).
 SIGNAL_FEEDBACK_SQL = {"with": SIGNAL_HAS_FEEDBACK_SQL, "without": f"NOT {SIGNAL_HAS_FEEDBACK_SQL}"}
+# Карточку оценила эта учётка: её сохранённая форма ОС (любая запись comment_added, и правка текста без оценки), её отзыв
+# по адресу публикации карточки или её материал этой карточки. Номер учётки идёт параметром трижды. Фильтр «Не оценено
+# мной» берёт NOT от него.
+SIGNAL_RATED_BY_SQL = (
+    "(EXISTS (SELECT 1 FROM signal_feedback_events sfe WHERE sfe.signal_id = s.id AND sfe.user_id = %s"
+    " AND sfe.event_type = 'comment_added')"
+    " OR EXISTS (SELECT 1 FROM signal_evidence se JOIN signal_feedback_events sfe ON sfe.source_url = se.source_url"
+    f" WHERE se.signal_id = s.id AND sfe.user_id = %s AND sfe.event_type = 'comment_added' AND {_FEEDBACK_SAME_ORIGIN_SQL})"
+    " OR EXISTS (SELECT 1 FROM colleague_materials m WHERE m.signal_id = s.id AND m.user_id = %s))"
+)
+# «Оценено мной» (SIGNAL_RATED_BY_SQL, три раза номер учётки): любая сохранённая форма обратной связи этой учётки
+# (оценка, причина, комментарий или одна правка текста) и свой материал (оценка автора пишется без учётки).
 # «Поступил» на экране: дата первой находки по Москве (сутки радара: московские).
 _RADAR_ARRIVAL_DATE_SQL = "(s.first_seen_at AT TIME ZONE 'Europe/Moscow')::date"
 RADAR_SORTS = {
@@ -1862,7 +1882,8 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
                    technology_maturity: str | None = None, country: str | None = None,
                    company_names: Sequence[str] | None = None, section=None,
                    tile: str | None = None, feedback: str | None = None,
-                   collected_via: Sequence[str] | None = None, month: str | None = None) -> tuple[list[str], list]:
+                   collected_via: Sequence[str] | None = None, month: str | None = None,
+                   unrated_by: int | None = None) -> tuple[list[str], list]:
     """Условия выборки экрана радара. Поиск, по тому, что человек видит в карточке: заголовок
     и суть (с правками людей), тезис, тема, переносимость, заголовки и издатели ссылок, в том
     числе ссылок склеенного дубля; «#123»: номер карточки из поля «ID дубля». Атрибуты карточки
@@ -1873,12 +1894,16 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
     списком (решение владельца 23.10): то же условие, что у её числа в signal_radar_summary. feedback: наличие
     ОС, with значит у карточки есть запись блока ОС, without значит нет. collected_via: способ сбора карточки
     (db/collection_methods.py), любой из кодов списка. month: месяц витрины «ГГГГ-ММ» по правилу выпуска
-    (signal_issue_month_sql), None: все месяцы."""
+    (signal_issue_month_sql), None: все месяцы. unrated_by: «Не оценено мной», карточки без записи блока ОС этой
+    учётки."""
     clauses = [_showcase_visible_sql(showcase, hidden=hidden, section=section)]
     params: list = []
     if month:
         clauses.append(f"{signal_issue_month_sql('s')} = %s")
         params.append(month)
+    if unrated_by is not None:
+        clauses.append(f"NOT {SIGNAL_RATED_BY_SQL}")
+        params.extend([int(unrated_by)] * 3)
     if feedback:
         feedback_sql = SIGNAL_FEEDBACK_SQL.get(feedback)
         if feedback_sql is None:
@@ -1953,7 +1978,7 @@ def list_signals(*, maturity: str | None = None, theme: str | None = None, limit
                  technology_maturity: str | None = None, country: str | None = None,
                  company_names: Sequence[str] | None = None, section=None, tile: str | None = None,
                  feedback: str | None = None, collected_via: Sequence[str] | None = None,
-                 month: str | None = None) -> list[dict]:
+                 month: str | None = None, unrated_by: int | None = None) -> list[dict]:
     """Карточки радара для экрана: выборка и страница: в базе, а не по загруженным на экран
     (замечание заказчика 19.09: поиск находил только среди первых 150 по баллу).
     hidden=True, скрытые правилами качества (для админа), с причиной в hidden_reason; section:
@@ -1965,7 +1990,7 @@ def list_signals(*, maturity: str | None = None, theme: str | None = None, limit
         maturity=maturity, theme=theme, q=q, since=since, until=until, min_score=min_score, max_score=max_score,
         hidden=hidden, showcase=showcase, event_type=event_type, region=region, technology_class=technology_class,
         technology_maturity=technology_maturity, country=country, company_names=company_names, section=section,
-        tile=tile, feedback=feedback, collected_via=collected_via, month=month,
+        tile=tile, feedback=feedback, collected_via=collected_via, month=month, unrated_by=unrated_by,
     )
     order_by = RADAR_SORTS.get(sort)
     if order_by is None:
@@ -2077,12 +2102,13 @@ def rejected_sections_count(cur, month_sql: str, month_params: list) -> int:
     return int(cur.fetchone()["rejected"])
 
 
-def signal_radar_summary(*, with_rejected: bool = True, **filters) -> dict:
+def signal_radar_summary(*, with_rejected: bool = True, unrated_for: int | None = None, **filters) -> dict:
     """Числа над списком витрины за выбранный месяц (month, None: все месяцы), той же видимостью карточки, что и
     список. Плашки и «Отклонённые» считают весь месяц (поиск и фильтры их не меняют); «в дайджесте»: по общей отметке,
     как кнопка на карточке. matching: сколько в текущей выборке (фильтры как у list_signals). themes: группы тем
     текущей выборки без фильтра темы (список «Тема» не сжимается до выбранной) с числом карточек и средним баллом,
-    «Без темы» последней. months: месяцы для выбора с окном отметок (feed_window.showcase_months)."""
+    «Без темы» последней. months: месяцы для выбора с окном отметок (feed_window.showcase_months). unrated: сколько
+    в той же выборке карточек без записи блока ОС учётки unrated_for («Не оценено мной: N»)."""
     clauses, filter_params = _radar_filters(**filters)
     month = filters.get("month")
     showcase = filters.get("showcase") or "technology"
@@ -2120,22 +2146,22 @@ def signal_radar_summary(*, with_rejected: bool = True, **filters) -> dict:
             tiles["rejected"] = rejected_sections_count(cur, month_sql, month_params)
         total = tiles["total"]
         matching = total
+        # Правки людей нужны условиям только при поиске (заголовок и суть с правками): без поиска подсчёты их не
+        # подтягивают. Отметки «в дайджест» условия читают сами, соединение с ними здесь не нужно.
+        corrections = _signal_corrections_lateral("s") if filters.get("q") else ""
         # Скрытые и раздел, своя выборка: «N из M» считается по ним даже без других фильтров.
         if len(clauses) > (2 if month else 1) or filters.get("hidden") or filters.get("section") is not None:
             cur.execute(
                 f"""
                 SELECT COUNT(*) AS matching
                 FROM signals s
-                {_signal_corrections_lateral("s")}
+                {corrections}
                 WHERE {' AND '.join(clauses)}
                 """,
                 filter_params,
             )
             matching = int(cur.fetchone()["matching"])
         theme_clauses, theme_params = _radar_filters(**{**filters, "theme": None})
-        # Правки людей нужны условию только при поиске (заголовок и суть с правками): без поиска подсчёт тем их не
-        # подтягивает. Отметки «в дайджест» условия читают сами, соединение с ними здесь не нужно.
-        corrections = _signal_corrections_lateral("s") if filters.get("q") else ""
         cur.execute(
             f"""
             SELECT CASE WHEN {_RADAR_TOPIC_SQL} THEN s.theme ELSE %s END AS theme, COUNT(*) AS count,
@@ -2153,7 +2179,23 @@ def signal_radar_summary(*, with_rejected: bool = True, **filters) -> dict:
             key=lambda item: (item["theme"] == NO_THEME, item["theme"]),
         )
         months = feed_window.current().showcase_months(_showcase_card_months(cur, showcase, visible))
-    return {**tiles, "matching": matching, "themes": themes, "month": month, "months": months}
+        unrated = None
+        if unrated_for is not None and filters.get("unrated_by") == unrated_for:
+            # Фильтр «Не оценено мной» уже включён: выборка и есть неоценённые, второй подсчёт не нужен.
+            unrated = matching
+        elif unrated_for is not None:
+            unrated_clauses, unrated_params = _radar_filters(**{**filters, "unrated_by": unrated_for})
+            cur.execute(
+                f"""
+                SELECT COUNT(*) AS unrated
+                FROM signals s
+                {corrections}
+                WHERE {' AND '.join(unrated_clauses)}
+                """,
+                unrated_params,
+            )
+            unrated = int(cur.fetchone()["unrated"])
+    return {**tiles, "matching": matching, "themes": themes, "month": month, "months": months, "unrated": unrated}
 
 
 def list_radar_evidence(signal_ids: Sequence[int], *, limit: int) -> dict[int, list[dict]]:
@@ -2679,32 +2721,57 @@ def authenticate_user(email: str, password: str) -> dict | None:
     return {"id": user["id"], "email": user["email"], "role": user["role"], "created_at": user["created_at"]}
 
 
-def create_user_session(user_id: int) -> str:
+# Вид сессии: кука сайта (AUTH_SESSION_DAYS дней) или токен кабинета в заголовке (CABINET_SESSION_HOURS часов).
+SESSION_KINDS = ("site", "cabinet")
+# Поля учётки в ответе входа и проверки сессии: имя (без него автор показан почтой), общество, тема интерфейса.
+SESSION_USER_COLUMNS = "u.id, u.email, u.role, u.created_at, u.display_name, u.society_id, u.theme"
+
+
+def create_user_session(user_id: int, kind: str = "site", started_at: datetime | None = None) -> str:
+    """Новая сессия. started_at: с какого момента считать срок (у кабинета время подписи Telegram, иначе сейчас)."""
+    if kind not in SESSION_KINDS:
+        raise ValueError(f"Неизвестный вид сессии: {kind!r}")
+    lifetime = (f"{cabinet_config.CABINET_SESSION_HOURS} hours" if kind == "cabinet"
+                else f"{config.AUTH_SESSION_DAYS} days")
     token = auth.create_session_token()
     with get_connection() as conn:
         conn.execute(
             """
-            INSERT INTO user_sessions (user_id, session_token, expires_at)
-            VALUES (%s, %s, now() + %s::interval)
+            INSERT INTO user_sessions (user_id, session_token, expires_at, kind)
+            VALUES (%s, %s, LEAST(now(), COALESCE(%s, now())) + %s::interval, %s)
             """,
-            (user_id, token, f"{config.AUTH_SESSION_DAYS} days"),
+            (user_id, token, started_at, lifetime, kind),
         )
         conn.commit()
     return token
 
 
-def get_user_by_session(session_token: str) -> dict | None:
+def session_started_at(session_token: str | None) -> datetime | None:
+    """Когда открыта действующая сессия сайта (вход почтой и паролем); нет такой: None."""
+    if not session_token:
+        return None
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT created_at FROM user_sessions WHERE session_token = %s AND kind = 'site' AND expires_at > now()",
+            (session_token,),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def get_user_by_session(session_token: str, kind: str = "site") -> dict | None:
+    """Учётка по сессии своего вида: кука сайта не пускает токеном кабинета, заголовок кабинета: кукой сайта."""
     with get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
-            """
-            SELECT u.id, u.email, u.role, u.created_at
+            f"""
+            SELECT {SESSION_USER_COLUMNS}
             FROM user_sessions s
             JOIN users u ON u.id = s.user_id
             WHERE s.session_token = %s
+              AND s.kind = %s
               AND s.expires_at > now()
             """,
-            (session_token,),
+            (session_token, kind),
         )
         user = cur.fetchone()
         if user is not None:
@@ -2744,7 +2811,17 @@ def list_users() -> list[dict]:
     # завёл ли учётку сам на экране входа (регистрация с 16.11).
     with get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
-        cur.execute("SELECT id, email, role, created_at, admitted_at, self_registered FROM users ORDER BY id")
+        cur.execute(
+            """
+            SELECT u.id, u.email, u.role, u.created_at, u.admitted_at, u.self_registered, u.display_name,
+                   u.society_id, s.name AS society, l.tg_user_id IS NOT NULL AS telegram_linked,
+                   l.linked_at AS telegram_linked_at
+            FROM users u
+            LEFT JOIN societies s ON s.id = u.society_id
+            LEFT JOIN telegram_links l ON l.user_id = u.id
+            ORDER BY u.id
+            """
+        )
         return cur.fetchall()
 
 
@@ -4443,6 +4520,7 @@ def monthly_user_activity(months: int = 6, user_id: int | None = None) -> list[d
             SELECT to_char(COALESCE(a.published_at, a.collected_at), 'YYYY-MM') AS month,
                    s.user_id,
                    u.email,
+                   {profile_store.admin_author_sql("u")} AS person,
                    s.status,
                    count(*) AS marks
             FROM user_article_states s
@@ -4451,8 +4529,8 @@ def monthly_user_activity(months: int = 6, user_id: int | None = None) -> list[d
             WHERE COALESCE(a.published_at, a.collected_at)
                   >= date_trunc('month', now()) - make_interval(months => %s)
               {user_clause}
-            GROUP BY 1, 2, 3, 4
-            ORDER BY 1 DESC, 5 DESC
+            GROUP BY 1, 2, 3, 4, 5
+            ORDER BY 1 DESC, 6 DESC
             """,
             params,
         )

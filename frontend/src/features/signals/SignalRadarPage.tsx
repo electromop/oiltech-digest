@@ -4,7 +4,6 @@ import { getSignalDictionaries, getSignalSearchHealth } from "../../api/signals"
 import type {
   SignalDictionaries, SignalFilters, SignalMonth, SignalSearchHealth, SignalShowcase, SignalSort, SignalTile,
 } from "../../api/signals";
-import { SkeletonList } from "../shared/Skeleton";
 import { SignalCard } from "./SignalCard";
 import { CARD_EVIDENCE_LIMIT } from "./SignalCardDetail";
 import { EMPTY_CARD_FILTERS, anyCardFilter } from "./SignalCardFilters";
@@ -15,6 +14,9 @@ import { ShowcaseToolbar } from "./ShowcaseToolbar";
 import { useNarrowScreen } from "./useNarrowScreen";
 import { useShowcaseData } from "./useShowcaseData";
 import { useSignalCardActions } from "./useSignalCardActions";
+import { useCardFlow } from "./useCardFlow";
+import { ErrorState, LoadingState } from "../shared/ScreenState";
+import { haptic } from "../../telegram/webApp";
 
 export { feedbackToast } from "./useSignalCardActions";
 
@@ -33,6 +35,13 @@ type Props = {
   showcase?: SignalShowcase;
   // Раздел «Гипотеза для Компании» включён (сессия): выключенный блок гипотезы на карточке не рисуется.
   hypothesisEnabled?: boolean;
+  // Телефонная раскладка кабинета: карточка открывается своим экраном при любой ширине окна.
+  cabinet?: boolean;
+  // Бот кабинета: ссылка «Отправить коллеге» вне Telegram.
+  botUsername?: string | null;
+  // Открыть сразу: карточку по номеру (ссылка в кабинет) или режим «Не оценено мной».
+  openCard?: number | null;
+  startUnrated?: boolean;
 };
 
 const SCREENS: Record<SignalShowcase, { heading: string; catalog: string; searchIn: string; loadError: string; summary: string }> = {
@@ -96,15 +105,28 @@ function searchHealthNotice(health: SignalSearchHealth | null): string {
   return `Прогон${when ? ` ${when}` : ""}: поиск не ответил в ${health.failed} из ${health.topics} ${topicsWord}${cause ? ` (${cause})` : ""}.${noSignals}`;
 }
 
+// «Обновить» значком (кабинет): круговая стрелка 16 px, цвет текста кнопки.
+const REFRESH_ICON = (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden="true">
+    <path d="M13.5 8a5.5 5.5 0 1 1-1.61-3.89" strokeLinecap="round" />
+    <path d="M13.5 2.5v3h-3" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 export function SignalRadarPage({
-  onUnauthorized, showToast, isAdmin = false, showcase = "technology", hypothesisEnabled = false,
+  onUnauthorized, showToast, isAdmin = false, showcase = "technology", hypothesisEnabled = false, cabinet = false,
+  botUsername = null, openCard = null, startUnrated = false,
 }: Props) {
   const business = showcase === "business";
   const screenText = SCREENS[showcase];
-  const narrow = useNarrowScreen();
-  const [search, setSearch] = useState(searchFromUrl);
+  const narrowScreen = useNarrowScreen();
+  const narrow = narrowScreen || cabinet;
+  const initialSearch = openCard ? `#${openCard}` : searchFromUrl();
+  const [search, setSearch] = useState(initialSearch);
   // Ссылка с поиском в адресе открывает «Все месяцы»: карточка найдётся, в каком бы месяце она ни была.
-  const [month, setMonth] = useState(() => (searchFromUrl() ? ALL_MONTHS : ""));
+  const [month, setMonth] = useState(() => (initialSearch ? ALL_MONTHS : ""));
+  // «Не оценено мной»: карточки без моей отметки ОС; после сохранения отметки открывается следующая.
+  const [unrated, setUnrated] = useState(startUnrated);
   const [maturity, setMaturity] = useState("");
   const [theme, setTheme] = useState("");
   const [sort, setSort] = useState<SignalSort>(DEFAULT_SORT);
@@ -114,7 +136,6 @@ export function SignalRadarPage({
   const [cardFilters, setCardFilters] = useState<CardFilterValues>(EMPTY_CARD_FILTERS);
   const [dictionaries, setDictionaries] = useState<SignalDictionaries | null>(null);
   const [searchHealth, setSearchHealth] = useState<SignalSearchHealth | null>(null);
-  const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   // Свёрнутые вручную: сильнее авто-раскрытия при поиске и фильтрах.
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
@@ -137,7 +158,8 @@ export function SignalRadarPage({
     feedback: cardFilters.feedback || undefined,
     collectedVia: cardFilters.collectedVia.length ? cardFilters.collectedVia : undefined,
     tile: !showHidden && tile ? tile : undefined,
-  }), [business, month, search, theme, maturity, isAdmin, showHidden, cardFilters, tile]);
+    unrated: !showHidden && unrated ? true : undefined,
+  }), [business, month, search, theme, maturity, isAdmin, showHidden, cardFilters, tile, unrated]);
 
   function handleError(error: unknown, fallback: string) {
     if (error instanceof ApiError && error.status === 401) {
@@ -150,7 +172,11 @@ export function SignalRadarPage({
   const data = useShowcaseData({
     filters, sort, evidenceLimit: CARD_EVIDENCE_LIMIT, onError: handleError, loadError: screenText.loadError,
   });
-  const actions = useSignalCardActions(data, showToast, handleError);
+  const flow = useCardFlow({
+    summary: data.summary, groups: data.groups, dropCard: data.dropCard, narrow, unrated, openCard,
+    botUsername: botUsername ?? null, showToast,
+  });
+  const actions = useSignalCardActions(data, showToast, handleError, { onFeedbackSaved: flow.openNextUnrated });
   const summary = data.summary;
 
   useEffect(() => {
@@ -175,7 +201,7 @@ export function SignalRadarPage({
   }, [allThemes, theme]);
   // Без фильтров группы свёрнуты; поиск, тема, фильтры панели, нажатая плашка и «Отклонённые» раскрывают их сами.
   const forcedOpen = Boolean(search.trim()) || narrowedByCard || Boolean(maturity) || Boolean(tile) || showHidden
-    || shownThemes.length === 1;
+    || unrated || shownThemes.length === 1;
 
   function isOpen(group: string) {
     return !collapsedGroups.has(group) && (expandedGroups.has(group) || forcedOpen || theme === group);
@@ -215,6 +241,7 @@ export function SignalRadarPage({
     setMaturity("");
     setCardFilters(EMPTY_CARD_FILTERS);
     setTile("");
+    setUnrated(false);
   }
 
   function resetFilters() {
@@ -226,17 +253,6 @@ export function SignalRadarPage({
   function showCompany(name: string) {
     clearFilters();
     setCardFilters({ ...EMPTY_CARD_FILTERS, company: name });
-  }
-
-  function toggleExpanded(signalId: number) {
-    setExpanded((current) => {
-      // На узком экране карточка открывается своим экраном: раскрыта одна за раз.
-      if (narrow) return current.has(signalId) ? new Set() : new Set([signalId]);
-      const next = new Set(current);
-      if (next.has(signalId)) next.delete(signalId);
-      else next.add(signalId);
-      return next;
-    });
   }
 
   const months = summary?.months ?? [];
@@ -255,6 +271,14 @@ export function SignalRadarPage({
 
   function emptyState() {
     const query = search.trim();
+    if (unrated && !showHidden && !query && !narrowedBesidesTile && !tile) {
+      return (
+        <>
+          <span>Всё в этой выборке вы уже оценили.</span>
+          <button type="button" className="ghostButton compactButton" onClick={() => setUnrated(false)}>Показать все</button>
+        </>
+      );
+    }
     if (tile && !showHidden && !narrowedBesidesTile) {
       return (
         <>
@@ -337,6 +361,7 @@ export function SignalRadarPage({
             return (
               <button key={item.label} type="button" className="statCardReact statCardButton" aria-pressed={pressed}
                 onClick={() => {
+                  haptic.selection();
                   setShowHidden(false);
                   setTile(item.tile === "" || pressed ? "" : item.tile);
                 }}>
@@ -347,10 +372,22 @@ export function SignalRadarPage({
               </button>
             );
           })}
+          {summary.unrated != null ? (
+            <button type="button" className="statCardReact statCardButton signalUnratedTile" aria-pressed={unrated && !showHidden}
+              onClick={() => {
+                haptic.selection();
+                setShowHidden(false);
+                setUnrated((current) => !current);
+              }}>
+              <span className="statValueReact">{summary.unrated}</span>
+              <span className="metaText">Не оценено мной</span>
+            </button>
+          ) : null}
           {isAdmin && summary.rejected != null ? (
             <button type="button" className="statCardReact statCardButton" aria-pressed={showHidden}
               aria-label={`Отклонённые: ${summary.rejected}`}
               onClick={() => {
+                haptic.selection();
                 setTile("");
                 setShowHidden((current) => !current);
               }}>
@@ -377,8 +414,11 @@ export function SignalRadarPage({
                 <button type="button" className="ghostButton" onClick={() => setAllGroups(false)}>Свернуть всё</button>
               </>
             ) : null}
-            <button type="button" className="ghostButton signalRadarRefresh" disabled={data.searching} onClick={data.reload}>
-              Обновить
+            {/* В кабинете «Обновить» значком: действия каталога встают в одну строку телефона. */}
+            <button type="button" className={cabinet ? "ghostButton signalRadarRefresh signalRadarRefreshIcon" : "ghostButton signalRadarRefresh"}
+              disabled={data.searching} onClick={data.reload} aria-label={cabinet ? "Обновить" : undefined}
+              title={cabinet ? "Обновить" : undefined}>
+              {cabinet ? REFRESH_ICON : "Обновить"}
             </button>
           </div>
         </div>
@@ -389,9 +429,15 @@ export function SignalRadarPage({
           onSearch={setSearch}
           theme={theme}
           themes={themeNames}
-          onTheme={setTheme}
+          onTheme={(value) => {
+            haptic.selection();
+            setTheme(value);
+          }}
           sort={sort}
-          onSort={setSort}
+          onSort={(value) => {
+            haptic.selection();
+            setSort(value);
+          }}
           maturity={maturity}
           onMaturity={setMaturity}
           cardFilters={cardFilters}
@@ -403,7 +449,7 @@ export function SignalRadarPage({
         />
 
         {!data.loaded ? (
-          <SkeletonList rows={5} label="Загружаем сигналы" />
+          <LoadingState label="Загружаем сигналы" onRetry={data.reload} />
         ) : shownThemes.length ? (
           <ShowcaseGroups
             themes={shownThemes}
@@ -420,8 +466,8 @@ export function SignalRadarPage({
                 isAdmin={isAdmin}
                 hypothesisEnabled={hypothesisEnabled}
                 narrow={narrow}
-                expanded={expanded.has(signal.id)}
-                onToggle={() => toggleExpanded(signal.id)}
+                expanded={flow.expanded.has(signal.id)}
+                onToggle={() => flow.toggleExpanded(signal.id)}
                 saving={Boolean(actions.saving[signal.id])}
                 digestFlash={actions.digestFlash === signal.id}
                 dictionaries={dictionaries}
@@ -433,9 +479,16 @@ export function SignalRadarPage({
                 returnOpen={actions.returnOpen.has(signal.id)}
                 onToggleReturn={() => actions.toggleReturn(signal.id)}
                 onReturn={(payload) => void actions.returnRejected(signal, payload)}
+                actions={flow.canShare ? (
+                  <button type="button" className="ghostButton compactButton" onClick={() => flow.share(signal)}>
+                    Отправить коллеге
+                  </button>
+                ) : undefined}
               />
             )}
           />
+        ) : data.failure ? (
+          <ErrorState what="сигналы" offline={data.failure === "offline"} onRetry={data.reload} />
         ) : (
           <div className="emptyState">{emptyState()}</div>
         )}

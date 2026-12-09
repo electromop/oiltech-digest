@@ -99,11 +99,14 @@ export function formatRub(value: number | null): string {
 }
 
 /** «Красивые» деления оси: 0 / 1 000 / 2 000, а не 0 / 1 137 / 2 274. */
-export function niceTicks(max: number, count = 4): number[] {
+// integer: ось счёта (люди, действия): шаг не меньше 1 и без 2,5, иначе подписи «2, 2, 1, 1, 0».
+export function niceTicks(max: number, count = 4, integer = false): number[] {
   if (max <= 0) return [0];
   const rough = max / count;
   const power = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 2.5, 5, 10].map((k) => k * power).find((candidate) => candidate >= rough) ?? rough;
+  const factors = integer && power <= 1 ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10];
+  const found = factors.map((k) => k * power).find((candidate) => candidate >= rough) ?? rough;
+  const step = integer ? Math.max(1, found) : found;
   const ticks = [];
   for (let value = 0; value <= max + step * 0.001; value += step) ticks.push(Math.round(value * 1000) / 1000);
   if (ticks[ticks.length - 1] < max) ticks.push(ticks[ticks.length - 1] + step);

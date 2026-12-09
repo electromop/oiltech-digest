@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { askConfirm } from "../shared/confirm";
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from "../shared/passwordRules";
 import { SkeletonList } from "../shared/Skeleton";
 import { createUser, deleteUser, listUsers, updateUser } from "../../api/users";
+import { unlinkUserTelegram } from "../../api/cabinet";
 import type { User } from "../../api/types";
 
 type ToastWriter = (text: string, tone?: "default" | "error") => void;
@@ -96,7 +98,15 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
   }
 
   async function handleResetPassword(target: User) {
-    const next = window.prompt(`Новый пароль для ${target.email} (не короче ${MIN_PASSWORD_LENGTH} символов):`, "");
+    // Смена чужого пароля снимает допуск и связку с Telegram, своего: закрывает остальные сессии и снимает связку;
+    // администратор знает об этом до смены.
+    const other = target.id !== currentUserId;
+    const telegram = target.telegram_linked ? " Связанный Telegram отвяжется." : "";
+    const note = other
+      ? ` Вход снова через код допуска.${telegram}`
+      : ` Сессии на других устройствах закроются.${telegram}`;
+    const next = window.prompt(
+      `Новый пароль для ${target.email} (не короче ${MIN_PASSWORD_LENGTH} символов).${note}`, "");
     if (next === null) return;
     if (next.length < MIN_PASSWORD_LENGTH) {
       showToast(PASSWORD_TOO_SHORT, "error");
@@ -110,6 +120,22 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
       await reload();
     } catch (error) {
       handleError(error, "Не удалось сменить пароль");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Потерянный телефон: связка с Telegram и сессии кабинета этой учётки закрываются, сессии сайта остаются.
+  async function handleUnlink(target: User) {
+    if (!(await askConfirm(`Учётка ${target.email}: кабинет в Telegram откроется снова только после новой связки в «Моё».`,
+      { title: "Отвязать Telegram?", confirm: "Отвязать" }))) return;
+    try {
+      setBusy(true);
+      await unlinkUserTelegram(target.id);
+      showToast("Telegram отвязан");
+      await reload();
+    } catch (error) {
+      handleError(error, "Не удалось отвязать Telegram");
     } finally {
       setBusy(false);
     }
@@ -198,10 +224,19 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
                       <span>Допуск</span>
                       <input value={admissionLabel(target)} readOnly />
                     </label>
+                    <label className="field">
+                      <span>Telegram</span>
+                      <input value={target.telegram_linked ? `связан с ${formatDay(target.telegram_linked_at || "")}` : "не связан"} readOnly />
+                    </label>
                     <div className="settingsActions">
                       <button type="button" className="ghostButton" onClick={() => void handleResetPassword(target)}>
                         Сменить пароль
                       </button>
+                      {target.telegram_linked ? (
+                        <button type="button" className="ghostButton" disabled={busy} onClick={() => void handleUnlink(target)}>
+                          Отвязать Telegram
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="ghostButton dangerButton"
@@ -213,6 +248,12 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
                       </button>
                     </div>
                   </div>
+                  {target.display_name || target.society ? (
+                    <p className="userRowNote">
+                      {[target.display_name ? `Имя: ${target.display_name}` : "", target.society ? `Общество: ${target.society}` : ""]
+                        .filter(Boolean).join(" · ")}
+                    </p>
+                  ) : null}
                   {target.self_registered ? <p className="userRowNote">{originNote(target)}</p> : null}
                 </div>
               );
