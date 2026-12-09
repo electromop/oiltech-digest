@@ -27,7 +27,13 @@ _START_PARAM = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 class Refused(Exception):
-    """Подпись не принята; текст для журнала, человеку отвечают общей фразой."""
+    """Подпись не принята; текст для журнала, человеку отвечают общей фразой. counted: неудача идёт в лимит адреса
+    (несошедшаяся или испорченная подпись); пустые данные и подпись не по часам (устарела, из будущего) это свои
+    клиенты после долгой паузы, а не подбор, их лимит адреса не считает."""
+
+    def __init__(self, message: str, *, counted: bool = True) -> None:
+        super().__init__(message)
+        self.counted = counted
 
 
 class NotConfigured(Exception):
@@ -50,7 +56,7 @@ def check_string(bot_id: int, fields: dict[str, str]) -> bytes:
 
 def _fields(raw: str) -> dict[str, str]:
     if not raw or not raw.strip():
-        raise Refused("пустые данные запуска")
+        raise Refused("пустые данные запуска", counted=False)
     if len(raw) > MAX_LENGTH:
         raise Refused("данные запуска слишком длинные")
     try:
@@ -95,9 +101,9 @@ def verify(raw: str, *, bot_id: int, public_key_hex: str, max_age: int, now: flo
         raise Refused("нет времени подписи") from None
     moment = time.time() if now is None else now
     if moment - auth_date > max_age:
-        raise Refused("подпись устарела")
+        raise Refused("подпись устарела", counted=False)
     if auth_date - moment > FUTURE_TOLERANCE_SECONDS:
-        raise Refused("время подписи впереди часов сервера")
+        raise Refused("время подписи впереди часов сервера", counted=False)
     try:
         user = json.loads(fields.get("user", ""))
         tg_user_id = int(user["id"])

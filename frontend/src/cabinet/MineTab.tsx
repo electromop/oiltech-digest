@@ -6,6 +6,7 @@ import type { ThemePreference } from "../api/types";
 import { applyTheme } from "../theme/theme";
 import { confirmAction, haptic, inTelegram } from "../telegram/webApp";
 import { LoadingState, OfflineState, isOffline } from "./ScreenState";
+import { TelegramLinkPanel } from "./TelegramLinkPanel";
 
 // «Моё»: настройки учётки (имя по желанию, общество из списка администратора, тема), связка с Telegram и выход.
 // Подборки, отчёт о вкладе, подписки и вклад встают сюда же следующими разделами.
@@ -72,7 +73,7 @@ export function MineTab({ onUnauthorized, onLogout, onProfile, showToast }: Prop
   }
 
   async function unlink() {
-    const ok = await confirmAction("Отвязать Telegram от учётки? Кабинет в Telegram попросит войти почтой и паролем заново.");
+    const ok = await confirmAction("Отвязать Telegram от учётки? Чтобы снова открыть кабинет в Telegram, свяжите его здесь заново.");
     if (!ok) return;
     try {
       await unlinkTelegram();
@@ -139,7 +140,7 @@ export function MineTab({ onUnauthorized, onLogout, onProfile, showToast }: Prop
             <button type="button" className="dangerButton" onClick={() => void unlink()}>Отвязать Telegram</button>
           </>
         ) : (
-          <p>Не связан. Откройте кабинет кнопкой «Кабинет» в чате с ботом и войдите почтой и паролем один раз.</p>
+          <TelegramLinkPanel showToast={showToast} onDone={() => setAttempt((value) => value + 1)} />
         )}
       </section>
 

@@ -30,7 +30,7 @@ type SimpleButton = {
 
 export type TelegramWebApp = {
   initData: string;
-  initDataUnsafe?: { start_param?: string; user?: { id: number; first_name?: string } };
+  initDataUnsafe?: { start_param?: string; auth_date?: number; user?: { id: number; first_name?: string } };
   version: string;
   platform: string;
   colorScheme: "light" | "dark";
@@ -56,11 +56,14 @@ export type TelegramWebApp = {
   switchInlineQuery?: (query: string, chatTypes?: string[]) => void;
   downloadFile?: (params: { url: string; file_name: string }, callback?: (accepted: boolean) => void) => void;
   openTelegramLink?: (url: string) => void;
+  openLink?: (url: string) => void;
+  close?: () => void;
 };
 
 declare global {
   interface Window {
     Telegram?: { WebApp?: TelegramWebApp };
+    TelegramWebviewProxy?: { postEvent: (eventType: string, eventData: string) => void };
   }
 }
 
@@ -68,10 +71,46 @@ export function webApp(): TelegramWebApp | null {
   return typeof window !== "undefined" ? window.Telegram?.WebApp ?? null : null;
 }
 
+// Страница правда открыта в Telegram: мост приложения Telegram (телефон, компьютер) или рамка веб-версии Telegram.
+// Данные запуска из адреса страницы библиотека Telegram берёт в любом браузере, поэтому её платформы мало: ссылка на
+// платформу с чужими данными запуска в адресе не должна делать из обычного браузера «кабинет в Telegram».
+function genuineTelegram(): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.TelegramWebviewProxy !== undefined) return true;
+  const external = (window as Window & { external?: { notify?: unknown } }).external;
+  if (external && typeof external.notify === "function") return true;
+  if (window.parent === window) return false;
+  const ancestors = window.location.ancestorOrigins;
+  const parent = ancestors && ancestors.length ? ancestors[0] : document.referrer;
+  return /^https:\/\/web\.telegram\.org(\/|$)/.test(parent ?? "");
+}
+
 // Кабинет открыт внутри Telegram (на любой платформе, в том числе с пустыми данными запуска).
 export function inTelegram(): boolean {
   const app = webApp();
-  return Boolean(app && app.platform && app.platform !== "unknown");
+  return Boolean(app && app.platform && app.platform !== "unknown" && genuineTelegram());
+}
+
+// Сколько секунд назад Telegram подписал данные запуска; не знаем: null.
+export function launchAgeSeconds(now = Date.now()): number | null {
+  const signed = webApp()?.initDataUnsafe?.auth_date;
+  return typeof signed === "number" && signed > 0 ? Math.max(0, now / 1000 - signed) : null;
+}
+
+// Сайт платформы из кабинета Telegram: внешним браузером (в Telegram), иначе новой вкладкой.
+export function openPlatform(url: string) {
+  const app = webApp();
+  if (app && inTelegram() && app.openLink) {
+    app.openLink(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+// Закрыть мини-приложение (чтобы Telegram открыл его заново со свежими данными запуска).
+export function closeCabinet() {
+  const app = webApp();
+  if (app && inTelegram()) app.close?.();
 }
 
 function supports(version: string): boolean {
@@ -118,19 +157,23 @@ export function setupTelegram(onTheme: () => void): () => void {
   return () => app.offEvent("themeChanged", handler);
 }
 
-// Шапка, фон и нижняя панель Telegram цветами платформы, а не темы Telegram.
+// Шапка, фон и нижняя панель Telegram цветами платформы, а не темы Telegram. Цвет шапки числом Telegram берёт с 6.9
+// (раньше только ключи темы), фон с 6.1, нижнюю панель с 7.10; отказ клиента не роняет запуск.
 export function paintTelegram(colors: { header: string; background: string; bottomBar: string }) {
   const app = webApp();
   if (!app || !inTelegram()) return;
   const hex = (value: string) => (/^#[0-9a-fA-F]{6}$/.test(value.trim()) ? value.trim() : null);
-  if (supports("6.1")) {
-    const header = hex(colors.header);
-    const background = hex(colors.background);
-    if (header) app.setHeaderColor?.(header);
-    if (background) app.setBackgroundColor?.(background);
-  }
-  const bottom = hex(colors.bottomBar);
-  if (bottom && supports("7.10")) app.setBottomBarColor?.(bottom);
+  const paint = (version: string, color: string | null, apply?: (value: string) => void) => {
+    if (!color || !apply || !supports(version)) return;
+    try {
+      apply(color);
+    } catch {
+      // старый клиент не принял цвет: остаётся цвет Telegram
+    }
+  };
+  paint("6.9", hex(colors.header), app.setHeaderColor);
+  paint("6.1", hex(colors.background), app.setBackgroundColor);
+  paint("7.10", hex(colors.bottomBar), app.setBottomBarColor);
 }
 
 // Тактильный отклик Telegram: выбор вкладки и фильтра, отметки, успех и ошибка сохранения.
@@ -173,12 +216,17 @@ export function downloadFile(url: string, fileName: string): Promise<boolean> {
 export function shareCard(signalId: number, title: string, botUsername: string | null | undefined): boolean {
   const app = webApp();
   if (app && inTelegram() && supports("6.7") && app.switchInlineQuery) {
-    app.switchInlineQuery(`s${signalId}`, ["users", "groups"]);
-    return true;
+    try {
+      app.switchInlineQuery(`s${signalId}`, ["users", "groups"]);
+      return true;
+    } catch {
+      // инлайн-режим бота выключен: окно «Поделиться» Telegram со ссылкой в кабинет
+    }
   }
   if (!botUsername) return false;
   const link = `https://t.me/${botUsername}?startapp=s${signalId}`;
   const share = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(title)}`;
-  window.open(share, "_blank", "noopener,noreferrer");
+  if (app && inTelegram() && app.openTelegramLink) app.openTelegramLink(share);
+  else window.open(share, "_blank", "noopener,noreferrer");
   return true;
 }

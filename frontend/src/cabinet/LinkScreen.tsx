@@ -1,67 +1,41 @@
 import { useState, type FormEvent } from "react";
-import { register } from "../api/auth";
-import { telegramAdmit, telegramLink } from "../api/cabinet";
-import type { TelegramLinkResponse } from "../api/cabinet";
-import { PasswordField } from "../features/shared/PasswordField";
-import { MIN_PASSWORD_LENGTH, PASSWORD_HINT, registrationProblems, type RegistrationErrors } from "../features/shared/passwordRules";
-import { haptic } from "../telegram/webApp";
+import { telegramLink } from "../api/cabinet";
+import type { CabinetSession } from "../api/cabinet";
+import { closeCabinet, haptic, openPlatform } from "../telegram/webApp";
 
-// Связка Telegram с учёткой: один раз почтой и паролем платформы (лимиты попыток и код допуска как на сайте), дальше
-// кабинет открывается без пароля. Учётки нет: регистрация здесь же, затем код допуска, и связка с ним.
-
-type Linked = Extract<TelegramLinkResponse, { token: string }>;
+// Кабинет в Telegram только для тех, кто уже есть на платформе. Несвязанный Telegram видит отказ и путь: войти на
+// сайте платформы (нет учётки: сначала регистрация), в «Моё» нажать «Связать Telegram». На телефоне ссылка из «Моё»
+// откроет кабинет и свяжет сама; на компьютере код из «Моё» вводится здесь. Пароль в Telegram не вводится: ссылка на
+// платформу с чужими данными запуска не привяжет чужой Telegram к учётке.
 
 type Props = {
   initData: string;
-  reason?: string;
-  registrationOpen: boolean;
-  onLinked: (payload: Linked) => void;
+  reason: string;
+  // Подпись Telegram не принята (устарела, пустая): код не поможет, кабинет надо открыть заново.
+  reopen: boolean;
+  onLinked: (payload: CabinetSession) => void;
   showToast: (text: string, tone?: "default" | "error") => void;
 };
 
-const PASSWORD_ID = "link-password";
-const REPEAT_ID = "link-password-repeat";
+const CODE_PATTERN = /^[A-HJ-NP-Z2-9]{8}$/;
 
-export function LinkScreen({ initData, reason, registrationOpen, onLinked, showToast }: Props) {
-  const [mode, setMode] = useState<"link" | "register">("link");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [repeat, setRepeat] = useState("");
-  const [errors, setErrors] = useState<RegistrationErrors>({});
+function cleanCode(value: string): string {
+  return value.replace(/[\s-]/g, "").toUpperCase();
+}
+
+export function LinkScreen({ initData, reason, reopen, onLinked, showToast }: Props) {
   const [code, setCode] = useState("");
-  const [admission, setAdmission] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  function answer(response: TelegramLinkResponse) {
-    if ("admission_required" in response) {
-      setAdmission(response.detail);
-      setCode("");
-      return;
-    }
-    haptic.success();
-    onLinked(response);
-  }
+  const ready = CODE_PATTERN.test(cleanCode(code));
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (mode === "register") {
-      const problems = registrationProblems(password, repeat);
-      setErrors(problems);
-      if (problems.password || problems.repeat) {
-        document.getElementById(problems.password ? PASSWORD_ID : REPEAT_ID)?.focus();
-        return;
-      }
-    }
+    if (!ready || busy) return;
     setBusy(true);
     try {
-      if (mode === "register") {
-        const created = await register(email.trim(), password);
-        if ("admission_required" in created) {
-          setAdmission(created.detail);
-          return;
-        }
-      }
-      answer(await telegramLink(initData, email.trim(), password));
+      const session = await telegramLink(initData, cleanCode(code));
+      haptic.success();
+      onLinked(session);
     } catch (error) {
       haptic.error();
       showToast(error instanceof Error ? error.message : "Не удалось связать Telegram с учёткой", "error");
@@ -70,98 +44,40 @@ export function LinkScreen({ initData, reason, registrationOpen, onLinked, showT
     }
   }
 
-  async function submitCode(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    try {
-      answer(await telegramAdmit(initData, email.trim(), password, code.trim()));
-    } catch (error) {
-      haptic.error();
-      showToast(error instanceof Error ? error.message : "Не удалось проверить код", "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (admission !== null) {
-    return (
-      <main className="authCardReact cabinetLink">
-        <div className="eyebrow">OilTech Digest</div>
-        <h1>Код допуска</h1>
-        <p>{admission}</p>
-        <form noValidate onSubmit={(event) => void submitCode(event)}>
-          <label className="field">
-            <span>Код допуска</span>
-            <input value={code} onChange={(event) => setCode(event.target.value)} placeholder="8 цифр"
-              inputMode="numeric" autoComplete="one-time-code" spellCheck={false} />
-          </label>
-          <div className="authActions">
-            <button type="submit" className="primaryButton" disabled={busy}>Подтвердить и связать</button>
-            <button type="button" className="ghostButton" onClick={() => setAdmission(null)}>Назад</button>
-          </div>
-        </form>
-      </main>
-    );
-  }
-
-  const registering = mode === "register";
   return (
     <main className="authCardReact cabinetLink">
       <div className="eyebrow">OilTech Digest</div>
-      <h1>{registering ? "Регистрация" : "Кабинет в Telegram"}</h1>
-      <p>
-        {registering
-          ? "Создайте учётку платформы. После регистрации нужен код допуска: его передадут подтверждающие."
-          : reason || "Свяжите Telegram с учёткой платформы: войдите почтой и паролем один раз, дальше кабинет открывается без пароля."}
-      </p>
-      <form noValidate onSubmit={(event) => void submit(event)}>
-        <label className="field">
-          <span>Эл. почта</span>
-          <input type="email" name="email" value={email} onChange={(event) => setEmail(event.target.value)}
-            placeholder="you@example.com" autoComplete="username" inputMode="email" spellCheck={false} />
-        </label>
-        <PasswordField
-          key={mode}
-          id={PASSWORD_ID}
-          label="Пароль"
-          name="password"
-          value={password}
-          onChange={(value) => {
-            setPassword(value);
-            setErrors({});
-          }}
-          placeholder={`Не короче ${MIN_PASSWORD_LENGTH} символов`}
-          autoComplete={registering ? "new-password" : "current-password"}
-          error={registering ? errors.password : undefined}
-          hint={registering ? PASSWORD_HINT : undefined}
-        />
-        {registering ? (
-          <PasswordField id={REPEAT_ID} label="Повторите пароль" name="password-repeat" value={repeat}
-            onChange={(value) => {
-              setRepeat(value);
-              setErrors({});
-            }}
-            placeholder="Тот же пароль" autoComplete="new-password" error={errors.repeat} />
-        ) : null}
+      <h1>Кабинет в Telegram</h1>
+      <p role="status">{reason}</p>
+      {reopen ? (
         <div className="authActions">
-          <button type="submit" className="primaryButton" disabled={busy}>
-            {registering ? "Зарегистрироваться" : "Войти и связать"}
-          </button>
+          <button type="button" className="primaryButton" onClick={closeCabinet}>Закрыть кабинет</button>
         </div>
-      </form>
-      {registrationOpen ? (
-        <div className="authSwitchText">
-          {registering ? "Уже есть учётка?" : "Нет учётки?"}{" "}
-          <button type="button" className="authSwitchLink" onClick={() => {
-            setMode(registering ? "link" : "register");
-            setPassword("");
-            setRepeat("");
-            setErrors({});
-          }}>
-            {registering ? "Войдите" : "Зарегистрируйтесь"}
+      ) : (
+        <>
+          <ol className="cabinetLinkSteps">
+            <li>Откройте платформу в браузере и войдите. Нет учётки: зарегистрируйтесь там же.</li>
+            <li>В разделе «Моё» нажмите «Связать Telegram».</li>
+            <li>На телефоне нажмите «Открыть в Telegram». На компьютере введите код ниже.</li>
+          </ol>
+          <button type="button" className="ghostButton"
+            onClick={() => openPlatform(`${window.location.origin}/?screen=mine`)}>
+            Открыть платформу
           </button>
-        </div>
-      ) : null}
+          <form noValidate onSubmit={(event) => void submit(event)}>
+            <label className="field">
+              <span>Код из «Моё»</span>
+              <input value={code} onChange={(event) => setCode(event.target.value)} placeholder="ABCD-EFGH"
+                autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} maxLength={12} />
+            </label>
+            <div className="authActions">
+              <button type="submit" className="primaryButton" disabled={!ready || busy}>
+                {busy ? "Связываем…" : "Связать"}
+              </button>
+            </div>
+          </form>
+        </>
+      )}
     </main>
   );
 }

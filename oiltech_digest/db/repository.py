@@ -2714,7 +2714,8 @@ SESSION_KINDS = ("site", "cabinet")
 SESSION_USER_COLUMNS = "u.id, u.email, u.role, u.created_at, u.display_name, u.society_id, u.theme"
 
 
-def create_user_session(user_id: int, kind: str = "site") -> str:
+def create_user_session(user_id: int, kind: str = "site", started_at: datetime | None = None) -> str:
+    """Новая сессия. started_at: с какого момента считать срок (у кабинета время подписи Telegram, иначе сейчас)."""
     if kind not in SESSION_KINDS:
         raise ValueError(f"Неизвестный вид сессии: {kind!r}")
     lifetime = (f"{cabinet_config.CABINET_SESSION_HOURS} hours" if kind == "cabinet"
@@ -2724,9 +2725,9 @@ def create_user_session(user_id: int, kind: str = "site") -> str:
         conn.execute(
             """
             INSERT INTO user_sessions (user_id, session_token, expires_at, kind)
-            VALUES (%s, %s, now() + %s::interval, %s)
+            VALUES (%s, %s, LEAST(now(), COALESCE(%s, now())) + %s::interval, %s)
             """,
-            (user_id, token, lifetime, kind),
+            (user_id, token, started_at, lifetime, kind),
         )
         conn.commit()
     return token

@@ -340,6 +340,28 @@ fieldset.panel.cabinetChoice legend {
   width: min(100%, 28rem);
 }
 
+.cabinetLinkSteps {
+  margin: 0 0 var(--ot-space-04);
+  padding-left: var(--ot-space-06);
+  display: grid;
+  gap: var(--ot-space-02);
+}
+
+/* Код связки: крупно и разборчиво, чтобы переписать в Telegram с другого устройства. */
+.cabinetLinkCode {
+  margin: 0;
+  font-family: var(--ot-font-mono);
+  font-size: var(--ot-size-heading-04);
+  font-weight: var(--ot-weight-bold);
+  letter-spacing: 0.12em;
+  color: var(--ot-text-primary);
+}
+
+.cabinetLinkOpen {
+  justify-self: start;
+  text-decoration: none;
+}
+
 /* Плашка «Не оценено мной» среди плашек месяца. */
 .signalUnratedTile .metaText {
   white-space: nowrap;

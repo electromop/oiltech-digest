@@ -1,15 +1,16 @@
 import { apiFetch } from "./client";
 import type { AuthResponse, ThemePreference, User } from "./types";
 
-// Кабинет: вход из Telegram по подписи и связка с учёткой, учётка, материалы, выпуски, события интереса.
+// Кабинет: вход из Telegram по подписи и связка с учёткой кодом из «Моё», учётка, материалы, выпуски, события
+// интереса.
+
+export type CabinetSession = AuthResponse & { token: string; expires_in: number; start_param?: string | null };
 
 export type TelegramLoginResponse =
-  | (AuthResponse & { token: string; expires_in: number; start_param?: string | null })
+  | CabinetSession
   | { ok: false; link_required: true; detail: string; start_param?: string | null };
 
-export type TelegramLinkResponse =
-  | (AuthResponse & { token: string; expires_in: number; start_param?: string | null })
-  | { ok: false; admission_required: true; detail: string };
+export type LinkCode = { ok: true; code: string; start_param: string; link: string | null; expires_in: number };
 
 export function telegramLogin(initData: string) {
   return apiFetch<TelegramLoginResponse>("/api/auth/telegram", {
@@ -18,18 +19,17 @@ export function telegramLogin(initData: string) {
   });
 }
 
-export function telegramLink(initData: string, email: string, password: string) {
-  return apiFetch<TelegramLinkResponse>("/api/auth/telegram/link", {
+// Связка кодом из «Моё», введённым в кабинете Telegram.
+export function telegramLink(initData: string, code: string) {
+  return apiFetch<CabinetSession>("/api/auth/telegram/link", {
     method: "POST",
-    body: JSON.stringify({ init_data: initData, email, password }),
+    body: JSON.stringify({ init_data: initData, code }),
   });
 }
 
-export function telegramAdmit(initData: string, email: string, password: string, code: string) {
-  return apiFetch<TelegramLinkResponse>("/api/auth/telegram/admit", {
-    method: "POST",
-    body: JSON.stringify({ init_data: initData, email, password, code }),
-  });
+// Одноразовый код связки для вошедшей учётки (на сайте).
+export function createLinkCode() {
+  return apiFetch<LinkCode>("/api/auth/telegram/link-code", { method: "POST" });
 }
 
 export function telegramLogout() {

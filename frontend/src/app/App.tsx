@@ -11,7 +11,7 @@ import { MineTab } from "../cabinet/MineTab";
 import { enableInterest } from "../cabinet/interestQueue";
 import { SocietiesPage } from "../features/users/SocietiesPage";
 import { useNarrowScreen } from "../features/signals/useNarrowScreen";
-import { inTelegram, launchData, setupTelegram, startParam } from "../telegram/webApp";
+import { inTelegram, launchAgeSeconds, launchData, setupTelegram, startParam } from "../telegram/webApp";
 import { applyMotion, applyTheme, storedPreference, watchSystemTheme } from "../theme/theme";
 import { CompanyDescriptionPage } from "../features/companies/CompanyDescriptionPage";
 import { CompanyParentsPage } from "../features/companies/CompanyParentsPage";
@@ -175,6 +175,10 @@ const URL_ADDRESSABLE: ScreenId[] = ["jobs", "maintenance", "sources", "signal-r
 // Первый экран: «Бизнес-лента».
 const DEFAULT_SCREEN: ScreenId = "business-feed";
 
+// Кабинет в Telegram: подпись данных запуска старше часа не принимается; что сказать, если её нет или она устарела.
+const LAUNCH_MAX_AGE_SECONDS = 3600;
+const REOPEN_TEXT = "Данные Telegram устарели: закройте кабинет и откройте его заново кнопкой «Кабинет» в чате с ботом.";
+
 function screenFromUrl(): ScreenId | null {
   const value = new URLSearchParams(window.location.search).get("screen");
   // Прежние «Материалы» (загрузка документов): теперь часть общего раздела «Материалы».
@@ -207,8 +211,10 @@ export function App() {
   const [admissionNotice, setAdmissionNotice] = useState<string | null>(null);
   const [admissionCode, setAdmissionCode] = useState("");
   const [toast, setToast] = useState<{ text: string; tone: "default" | "error" } | null>(null);
-  // Кабинет в Telegram: номер не связан с учёткой (экран связки) и с чего начать после входа.
-  const [linkReason, setLinkReason] = useState<string | null>(null);
+  // Кабинет в Telegram без сессии: почему (номер не связан, подпись устарела) и можно ли ввести код связки; с чего
+  // начать после входа.
+  const [gate, setGate] = useState<{ reason: string; reopen: boolean } | null>(null);
+  const relogging = useRef(false);
   const [cabinetStart, setCabinetStart] = useState<CabinetStart>(() => startFrom(startParam()));
   // Телефонная раскладка: в Telegram всегда, в браузере на узком экране.
   const narrowScreen = useNarrowScreen();
@@ -418,25 +424,32 @@ export function App() {
   async function loadSession() {
     try {
       setAuthLoading(true);
-      // В Telegram вход по подписи данных запуска: номер связан, токен кабинета; нет, экран связки. Подпись не
-      // приняли (устарела, не настроено): вход как на сайте.
-      const initData = launchData();
-      if (initData) {
+      // В Telegram только вход по подписи данных запуска: номер связан, токен кабинета; нет, отказ с путём связки.
+      // Входа почтой и паролем в Telegram нет. Подпись старше часа сервер всё равно не примет: её не шлём.
+      if (inTelegram()) {
+        const initData = launchData();
+        const age = launchAgeSeconds();
+        if (!initData || (age !== null && age > LAUNCH_MAX_AGE_SECONDS)) {
+          setGate({ reason: REOPEN_TEXT, reopen: true });
+          setUser(null);
+          return;
+        }
         try {
           const response = await telegramLogin(initData);
           if ("token" in response) {
             setCabinetToken(response.token);
             setCabinetStart(startFrom(response.start_param ?? startParam()));
-            setLinkReason(null);
+            setGate(null);
             setUser(response.user);
             return;
           }
-          setLinkReason(response.detail);
-          setUser(null);
-          return;
+          setGate({ reason: response.detail, reopen: false });
         } catch (error) {
-          showToast(error instanceof Error ? error.message : "Вход из Telegram не удался", "error");
+          const reopen = error instanceof ApiError && error.status === 401;
+          setGate({ reason: error instanceof Error && error.message ? error.message : REOPEN_TEXT, reopen });
         }
+        setUser(null);
+        return;
       }
       const payload = await getSession();
       setUser(payload.user);
@@ -516,10 +529,15 @@ export function App() {
 
   // Сброс сессии при 401: данные экранов живут в самих экранах и уходят вместе с ними.
   function resetSession() {
-    // Токен кабинета истёк (12 часов) или сессию закрыли: в Telegram входим заново по подписи, если она свежая.
+    // Токен кабинета истёк (12 часов) или сессию закрыли: в Telegram входим заново по подписи, если она свежая. Пачка
+    // ответов 401 с одного экрана даёт один повторный вход, а не по входу на каждый запрос.
     setCabinetToken(null);
     setUser(null);
-    if (launchData()) void loadSession();
+    if (!inTelegram() || relogging.current) return;
+    relogging.current = true;
+    void loadSession().finally(() => {
+      relogging.current = false;
+    });
   }
 
   async function handleLogout() {
@@ -554,18 +572,18 @@ export function App() {
     );
   }
 
-  if (!user && linkReason !== null && launchData()) {
+  if (!user && gate !== null && inTelegram()) {
     return (
       <div className="authShellReact">
         <LinkScreen
           initData={launchData()}
-          reason={linkReason}
-          registrationOpen={registrationOpen}
+          reason={gate.reason}
+          reopen={gate.reopen}
           showToast={showToast}
           onLinked={(response) => {
             setCabinetToken(response.token);
             setCabinetStart(startFrom(response.start_param ?? startParam()));
-            setLinkReason(null);
+            setGate(null);
             setUser(response.user);
             showToast("Telegram связан с учёткой");
           }}

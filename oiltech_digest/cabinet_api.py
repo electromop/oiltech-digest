@@ -1,8 +1,9 @@
-"""Точки кабинета: вход из Telegram по подписи, связка с учёткой, выход, отвязка.
+"""Точки кабинета: вход из Telegram по подписи, код связки для вошедшей сессии, связка кодом, выход, отвязка.
 
 Пути под /api/auth/: у них предел тела входа (64 КБ) в Caddy и в приложении (request_guard). Ответ входа тот же, что у
 сайта (session_info.payload), и в нём токен кабинета: мини-приложение держит его только в памяти и шлёт в заголовке
-«Authorization: Bearer …»; куку вход из Telegram не ставит."""
+«Authorization: Bearer …»; куку вход из Telegram не ставит. Пароль в Telegram не вводится: связку начинает вошедшая
+сессия платформы кодом (cabinet_auth)."""
 
 from __future__ import annotations
 
@@ -23,12 +24,7 @@ class TelegramLogin(BaseModel):
 
 
 class TelegramLink(TelegramLogin):
-    email: str = Field(max_length=320)
-    password: str = Field(max_length=1024)
-
-
-class TelegramAdmit(TelegramLink):
-    code: str = Field(max_length=32)
+    code: str = Field(default="", max_length=32)
 
 
 def _client_ip(request: Request) -> str | None:
@@ -56,21 +52,20 @@ def telegram_login(payload: TelegramLogin, request: Request) -> dict[str, Any]:
         raise _http(exc) from None
 
 
-@router.post("/api/auth/telegram/link")
-def telegram_link(payload: TelegramLink, request: Request) -> dict[str, Any]:
-    """Связка номера Telegram с учёткой почтой и паролем; учётке без допуска «нужен код допуска»."""
+@router.post("/api/auth/telegram/link-code")
+def telegram_link_code(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    """Одноразовый код связки Telegram для вошедшей учётки: код, ссылка в Telegram и срок. Уже связана: 409."""
     try:
-        return _answer(cabinet_auth.link(payload.init_data, payload.email, payload.password, _client_ip(request)))
+        return cabinet_auth.issue_code(user)
     except cabinet_auth.Denied as exc:
         raise _http(exc) from None
 
 
-@router.post("/api/auth/telegram/admit")
-def telegram_admit(payload: TelegramAdmit, request: Request) -> dict[str, Any]:
-    """Шаг кода допуска при связке: допуск, связка и вход."""
+@router.post("/api/auth/telegram/link")
+def telegram_link(payload: TelegramLink, request: Request) -> dict[str, Any]:
+    """Связка номера Telegram с учёткой кодом из «Моё» (введён руками или пришёл в параметре запуска) и вход."""
     try:
-        return _answer(cabinet_auth.link(payload.init_data, payload.email, payload.password, _client_ip(request),
-                                         code=payload.code))
+        return _answer(cabinet_auth.link(payload.init_data, payload.code, _client_ip(request)))
     except cabinet_auth.Denied as exc:
         raise _http(exc) from None
 

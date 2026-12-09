@@ -1,11 +1,16 @@
-"""Связка номера Telegram с учёткой (один к одному в обе стороны), сессии кабинета и попытки входа по подписи.
+"""Связка номера Telegram с учёткой (один к одному в обе стороны), коды связки, сессии кабинета и попытки входа.
 
-Связка заводится только с действующей подписью Telegram и верным паролем учётки (cabinet_auth). При связке материалы,
-которые этот номер Telegram прислал боту раньше, переходят к учётке (colleague_materials.user_id); отвязка их не
-отбирает. Отвязка закрывает сессии кабинета этой учётки, сессии сайта остаются."""
+Связку начинает вошедшая сессия платформы: она получает одноразовый код (issue_link_code), а связка заводится с
+действующей подписью Telegram и этим кодом (cabinet_auth). Пароль в Telegram не вводится: ссылка с чужими данными
+запуска не привяжет чужой Telegram к учётке. При связке материалы, которые этот номер Telegram прислал боту раньше,
+переходят к учётке (colleague_materials.user_id); отвязка их не отбирает. Отвязка закрывает сессии кабинета этой
+учётки, сессии сайта остаются."""
 
 from __future__ import annotations
 
+import hashlib
+import re
+import secrets
 from typing import Any
 
 from psycopg import errors as pg_errors
@@ -19,9 +24,67 @@ class LinkConflict(Exception):
     """Связка нарушила бы «один к одному»; текст для человека."""
 
 
-TG_TAKEN = "Этот Telegram уже связан с другой учёткой. Отвяжите его там в «Моё → Настройки» или попросите администратора."
-USER_TAKEN = ("Учётка уже связана с другим Telegram. Отвяжите прежний в «Моё → Настройки» на сайте или попросите "
-              "администратора.")
+TG_TAKEN = "Этот Telegram уже связан с другой учёткой. Отвяжите его там в «Моё» или попросите администратора."
+USER_TAKEN = "Учётка уже связана с другим Telegram. Отвяжите прежний в «Моё» на сайте или попросите администратора."
+
+# Код связки: 8 знаков без похожих (нет I, O, 0, 1), показывается как «ABCD-EFGH»; около 8·10¹¹ вариантов, неверных
+# попыток с номера Telegram и с адреса ограниченное число в час.
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+CODE_LENGTH = 8
+
+
+def _code_hash(code: str) -> str:
+    return hashlib.sha256(code.encode("ascii")).hexdigest()
+
+
+def normalize_code(text: str | None) -> str | None:
+    """Код из ввода человека или параметра запуска: без пробелов и дефисов, заглавными; не код: None."""
+    value = re.sub(r"[\s-]", "", text or "").upper()
+    return value if len(value) == CODE_LENGTH and all(ch in CODE_ALPHABET for ch in value) else None
+
+
+def display_code(code: str) -> str:
+    return f"{code[:4]}-{code[4:]}"
+
+
+def issue_link_code(user_id: int) -> str:
+    """Новый код связки учётке (прежний перестаёт действовать), срок TELEGRAM_LINK_CODE_SECONDS."""
+    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+    with connection.get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO telegram_link_codes (user_id, code_hash, expires_at)
+            VALUES (%s, %s, now() + make_interval(secs => %s))
+            ON CONFLICT (user_id) DO UPDATE
+              SET code_hash = EXCLUDED.code_hash, created_at = now(), expires_at = EXCLUDED.expires_at
+            """,
+            (user_id, _code_hash(code), cabinet_config.TELEGRAM_LINK_CODE_SECONDS),
+        )
+        conn.commit()
+    return code
+
+
+def take_link_code(code: str) -> int | None:
+    """Погасить код: учётка, которая его выдала, если код действует; код одноразовый, и истёкший тоже удаляется."""
+    with connection.get_connection() as conn:
+        row = conn.execute(
+            "DELETE FROM telegram_link_codes WHERE code_hash = %s RETURNING user_id, expires_at > now()",
+            (_code_hash(code),),
+        ).fetchone()
+        conn.commit()
+    return int(row[0]) if row and row[1] else None
+
+
+def code_failures_of(tg_user_id: int) -> tuple[int, float]:
+    """Неверных кодов связки с номера Telegram за час и через сколько секунд освободится место."""
+    with connection.get_connection() as conn:
+        row = conn.execute(
+            "SELECT count(*), extract(epoch FROM min(created_at) + interval '1 hour' - now())"
+            " FROM telegram_login_attempts WHERE tg_user_id = %s AND outcome = 'bad_code'"
+            " AND created_at > now() - interval '1 hour'",
+            (tg_user_id,),
+        ).fetchone()
+    return int(row[0]), float(row[1] or 0)
 
 
 def link_of_user(user_id: int) -> dict[str, Any] | None:
@@ -118,12 +181,13 @@ def record_attempt(ip: str | None, tg_user_id: int | None, outcome: str) -> None
 
 
 def failures_from(ip: str) -> tuple[int, float]:
-    """Непринятых подписей с адреса за час и через сколько секунд освободится место. «Нужна связка» не неудача: подпись
-    верная, человек ещё не связал Telegram."""
+    """Неудач с адреса за час и через сколько секунд освободится место: несошедшаяся подпись и неверный код связки.
+    Устаревшая подпись и пустые данные запуска не в счёт (это свои клиенты после долгой паузы, а не подбор); «нужна
+    связка» тоже: подпись верная, человек ещё не связал Telegram."""
     with connection.get_connection() as conn:
         row = conn.execute(
             "SELECT count(*), extract(epoch FROM min(created_at) + interval '1 hour' - now())"
-            " FROM telegram_login_attempts WHERE client_ip = %s AND outcome = 'bad_signature'"
+            " FROM telegram_login_attempts WHERE client_ip = %s AND outcome IN ('bad_signature', 'bad_code')"
             " AND created_at > now() - interval '1 hour'",
             (ip,),
         ).fetchone()
@@ -142,10 +206,12 @@ def logins_of(tg_user_id: int) -> tuple[int, float]:
 
 
 def prune_attempts() -> int:
+    """Попытки входа старше срока хранения; заодно истёкшие коды связки (их и так не примут)."""
     with connection.get_connection() as conn:
         deleted = conn.execute(
             "DELETE FROM telegram_login_attempts WHERE created_at < now() - make_interval(days => %s)",
             (cabinet_config.TELEGRAM_LOGIN_ATTEMPTS_RETENTION_DAYS,),
         ).rowcount
+        conn.execute("DELETE FROM telegram_link_codes WHERE expires_at < now()")
         conn.commit()
     return int(deleted or 0)

@@ -1,8 +1,8 @@
 import { vi } from "vitest";
 import type { TelegramWebApp } from "./webApp";
 
-// Подставной Telegram.WebApp для тестов экранов: кнопки запоминают текст, видимость и обработчики, нажатие кнопки
-// зовёт обработчики, как Telegram. Версия Bot API 10.4, платформа iOS, светлая тема.
+// Подставной Telegram.WebApp и мост приложения Telegram для тестов экранов: кнопки запоминают текст, видимость и
+// обработчики, нажатие кнопки зовёт обработчики, как Telegram. Версия Bot API 10.4, платформа iOS, светлая тема.
 
 export type FakeButton = {
   text: string;
@@ -96,9 +96,14 @@ export function installTelegram(overrides: Partial<TelegramWebApp> = {}): FakeTe
     showConfirm: vi.fn((_message: string, callback: (ok: boolean) => void) => callback(true)),
     switchInlineQuery: vi.fn(),
     downloadFile: vi.fn((_params: { url: string; file_name: string }, callback?: (accepted: boolean) => void) => callback?.(true)),
+    openLink: vi.fn(),
+    openTelegramLink: vi.fn(),
+    close: vi.fn(),
     ...overrides,
   };
   window.Telegram = { WebApp: app };
+  // Мост приложения Telegram: по нему кабинет узнаёт, что страница правда открыта в Telegram.
+  window.TelegramWebviewProxy = { postEvent: vi.fn() };
   return {
     app, main: main.state, secondary: secondary.state, back: back.state, settings: settings.state,
     emit: (event) => events.get(event)?.forEach((handler) => handler()),
@@ -107,4 +112,5 @@ export function installTelegram(overrides: Partial<TelegramWebApp> = {}): FakeTe
 
 export function uninstallTelegram() {
   delete window.Telegram;
+  delete window.TelegramWebviewProxy;
 }

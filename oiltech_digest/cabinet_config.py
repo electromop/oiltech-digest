@@ -32,8 +32,14 @@ TELEGRAM_INIT_DATA_MAX_AGE = _int("TELEGRAM_INIT_DATA_MAX_AGE", 3600, 60)
 TELEGRAM_LOGIN_FAILURES_PER_IP_HOUR = _int("TELEGRAM_LOGIN_FAILURES_PER_IP_HOUR", 20, 1)
 # Входов по подписи одного номера Telegram за час (удачных и нет): мини-приложение входит при каждом открытии.
 TELEGRAM_LOGINS_PER_USER_HOUR = _int("TELEGRAM_LOGINS_PER_USER_HOUR", 60, 1)
-# Срок токена кабинета, часы.
+# Срок токена кабинета, часы; считается от времени подписи Telegram, а не от входа: повтор той же подписи токен не
+# продлевает.
 CABINET_SESSION_HOURS = _int("CABINET_SESSION_HOURS", 12, 1)
+# Код связки Telegram с учёткой: срок (секунды); подпись Telegram для связки не старше этого (секунды); неверных кодов
+# с одного номера Telegram за час.
+TELEGRAM_LINK_CODE_SECONDS = _int("TELEGRAM_LINK_CODE_SECONDS", 600, 60)
+TELEGRAM_LINK_MAX_AGE = _int("TELEGRAM_LINK_MAX_AGE", 600, 60)
+TELEGRAM_LINK_FAILURES_PER_HOUR = _int("TELEGRAM_LINK_FAILURES_PER_HOUR", 10, 1)
 # Одноразовая ссылка скачивания: срок (секунды) и сколько ссылок одной учётке за час.
 DOWNLOAD_LINK_SECONDS = _int("DOWNLOAD_LINK_SECONDS", 300, 30)
 DOWNLOAD_LINKS_PER_HOUR = _int("DOWNLOAD_LINKS_PER_HOUR", 30, 1)

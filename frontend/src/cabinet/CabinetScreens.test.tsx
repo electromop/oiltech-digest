@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createDownload, getIssues, getMyMaterials, getProfile, submitMaterial, unlinkTelegram, updateProfile,
+  createDownload, createLinkCode, getIssues, getMyMaterials, getProfile, submitMaterial, unlinkTelegram, updateProfile,
 } from "../api/cabinet";
 import type { CabinetMaterial, Profile } from "../api/cabinet";
 import { installTelegram, uninstallTelegram } from "../telegram/fakeTelegram";
@@ -14,7 +14,7 @@ import { MineTab } from "./MineTab";
 
 vi.mock("../api/cabinet", () => ({
   getMyMaterials: vi.fn(), submitMaterial: vi.fn(), getIssues: vi.fn(), createDownload: vi.fn(),
-  getProfile: vi.fn(), updateProfile: vi.fn(), unlinkTelegram: vi.fn(),
+  getProfile: vi.fn(), updateProfile: vi.fn(), unlinkTelegram: vi.fn(), createLinkCode: vi.fn(),
 }));
 
 const VERDICTS = [{ value: "approved", label: "Полезный сигнал" }, { value: "reject", label: "Низкая ценность / шум" }];
@@ -156,6 +156,20 @@ describe("«Моё»", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
     await waitFor(() => expect(updateProfile).toHaveBeenCalledWith({ theme: "dark" }));
     expect(onProfile).toHaveBeenCalled();
+  });
+
+  it("несвязанная учётка на сайте получает одноразовый код и ссылку в Telegram с предупреждением", async () => {
+    vi.mocked(getProfile).mockResolvedValue({ ok: true, profile: { ...PROFILE, telegram_linked: false, telegram_username: null },
+      societies: [] });
+    vi.mocked(createLinkCode).mockResolvedValue({ ok: true, code: "ABCD-EFGH", start_param: "link_ABCDEFGH",
+      link: "https://t.me/oiltech_test_bot?startapp=link_ABCDEFGH", expires_in: 600 });
+    render(<MineTab onUnauthorized={noop} onLogout={noop} onProfile={noop} showToast={noop} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Связать Telegram" }));
+    expect(await screen.findByText("ABCD-EFGH")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Открыть в Telegram" })).toHaveAttribute(
+      "href", "https://t.me/oiltech_test_bot?startapp=link_ABCDEFGH");
+    expect(screen.getByText(/Никому его не пересылайте/)).toBeInTheDocument();
+    expect(screen.getByText(/Код действует ещё 10:00/)).toBeInTheDocument();
   });
 
   it("отвязка Telegram спрашивает подтверждение родным окном Telegram", async () => {
