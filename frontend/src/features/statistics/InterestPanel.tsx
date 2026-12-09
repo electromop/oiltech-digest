@@ -52,6 +52,7 @@ export function InterestPanel({ onError }: { onError: (error: unknown) => void }
         categories={categories}
         series={[{ key: "people", label: "Люди", color: "var(--viz-s1)", values: data.weeks.map((week) => week.people) }]}
         format={count}
+        integerAxis
       />
       <ColumnChart
         title="Действия по неделям: обратная связь, «в дайджест», материалы"
@@ -61,6 +62,7 @@ export function InterestPanel({ onError }: { onError: (error: unknown) => void }
           values: data.weeks.map((week) => week.kinds[kind] ?? 0),
         }))}
         format={count}
+        integerAxis
       />
       <ColumnChart
         title="Где действовали (с запуска кабинета)"
@@ -70,6 +72,7 @@ export function InterestPanel({ onError }: { onError: (error: unknown) => void }
           values: data.weeks.map((week) => week.places[place] ?? 0),
         }))}
         format={count}
+        integerAxis
       />
       {data.before_after ? (
         <div className="settingsStack">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, setCabinetToken, setClientPlace } from "../api/client";
 import { admit, getAuthOptions, getSession, login, logout, register } from "../api/auth";
 import { telegramLogin, telegramLogout } from "../api/cabinet";
@@ -238,11 +238,13 @@ export function App() {
     };
   }, []);
 
-  // Место событий интереса и тема из учётки.
-  useEffect(() => {
+  // Место событий интереса и тема из учётки. Эффекты раскладки идут раньше обычных эффектов всех экранов: первое
+  // событие кабинета («открыл кабинет») уходит из эффекта его оболочки и должно застать очередь включённой и место
+  // уже выставленным.
+  useLayoutEffect(() => {
     setClientPlace(phone ? "cabinet" : "site");
   }, [phone]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     enableInterest(Boolean(user));
     if (user?.theme) applyTheme(user.theme);
   }, [user?.id, user?.theme]);

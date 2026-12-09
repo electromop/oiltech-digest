@@ -106,13 +106,15 @@ type ChartProps = {
   axisFormat?: Format;
   reference?: { value: number; label: string };
   footnote?: ReactNode;
+  /** Ось счёта: деления только целые. */
+  integerAxis?: boolean;
 };
 
 /** Столбцы, при нескольких сериях: стопкой (часть целого за месяц). */
-export function ColumnChart({ title, categories, series, format, axisFormat, reference, footnote }: ChartProps) {
+export function ColumnChart({ title, categories, series, format, axisFormat, reference, footnote, integerAxis = false }: ChartProps) {
   const [active, setActive] = useState<number | null>(null);
   const totals = categories.map((_, i) => series.reduce((sum, s) => sum + (s.values[i] ?? 0), 0));
-  const ticks = niceTicks(Math.max(...totals, reference?.value ?? 0, 1));
+  const ticks = niceTicks(Math.max(...totals, reference?.value ?? 0, 1), 4, integerAxis);
   const top = ticks[ticks.length - 1];
   const plotH = H - M.top - M.bottom;
   const y = (v: number) => M.top + plotH - (v / top) * plotH;
@@ -175,10 +177,10 @@ export function ColumnChart({ title, categories, series, format, axisFormat, ref
 }
 
 /** Линии: динамика нескольких однородных мер на одной оси. */
-export function LineChart({ title, categories, series, format, axisFormat, reference, footnote }: ChartProps) {
+export function LineChart({ title, categories, series, format, axisFormat, reference, footnote, integerAxis = false }: ChartProps) {
   const [active, setActive] = useState<number | null>(null);
   const values = series.flatMap((s) => s.values.filter((v): v is number => v != null));
-  const ticks = niceTicks(Math.max(...values, reference?.value ?? 0, 1));
+  const ticks = niceTicks(Math.max(...values, reference?.value ?? 0, 1), 4, integerAxis);
   const top = ticks[ticks.length - 1];
   const plotH = H - M.top - M.bottom;
   const y = (v: number) => M.top + plotH - (v / top) * plotH;

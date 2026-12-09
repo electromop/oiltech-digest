@@ -80,7 +80,7 @@ export function SocietiesPage({ onUnauthorized, showToast }: Props) {
         {rows === null ? (
           <SkeletonList rows={3} label="Загружаем общества" />
         ) : !rows.length ? (
-          <div className="emptyState">Список пуст. Добавьте общества: люди выберут своё в «Моё → Настройки».</div>
+          <div className="emptyState">Список пуст. Добавьте общества: люди выберут своё в «Моё», в панели «Учётка».</div>
         ) : (
           <div className="settingsStack">
             {rows.map((row) => (

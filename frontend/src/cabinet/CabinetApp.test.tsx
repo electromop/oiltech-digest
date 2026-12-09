@@ -76,6 +76,12 @@ describe("кабинет в Telegram", () => {
     expect(JSON.parse(String(login?.init?.body))).toEqual({ init_data: telegram.app.initData });
     await waitFor(() => expect(bearer(calls, "/api/signals/summary")).toBe("Bearer cab-token"));
     expect(new Headers(calls[calls.length - 1]?.init?.headers).get("X-Oiltech-Place")).toBe("cabinet");
+    // «Открыл кабинет» уходит сразу при входе: очередь уже включена, токен и место в заголовках.
+    await waitFor(() => expect(calls.some((item) => item.url === "/api/interest/events")).toBe(true));
+    const opened = calls.find((item) => item.url === "/api/interest/events");
+    expect(JSON.parse(String(opened?.init?.body))).toEqual({ events: [{ kind: "open_cabinet" }] });
+    expect(new Headers(opened?.init?.headers).get("Authorization")).toBe("Bearer cab-token");
+    expect(new Headers(opened?.init?.headers).get("X-Oiltech-Place")).toBe("cabinet");
     expect(telegram.app.ready).toHaveBeenCalled();
     expect(telegram.app.disableVerticalSwipes).toHaveBeenCalled();
     // Разделов для компьютера в телефонной раскладке нет.
