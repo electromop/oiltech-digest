@@ -3,7 +3,7 @@ import { getSignalSummary, listSignals } from "../../api/signals";
 import type { SignalFilters, SignalSort, SignalSummary } from "../../api/signals";
 import type { Signal } from "../../api/types";
 import { ApiError } from "../../api/client";
-import { failureOf, type LoadFailure } from "../../cabinet/ScreenState";
+import { failureOf, type LoadFailure } from "../shared/ScreenState";
 
 // Данные витрины: сводка месяца с сервера (плашки, группы тем с числом и средним баллом, месяцы) и карточки раскрытых
 // групп: каждая группа догружает свои карточки сама, выборкой с фильтром темы, страницами «Показать ещё».

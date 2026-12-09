@@ -467,3 +467,12 @@ def test_long_card_fits_telegram_message_limit():
     plain = html.unescape(re.sub(r"<[^>]+>", "", text))
     assert len(plain.encode("utf-16-le")) // 2 <= 4096
     assert "о" * 1500 in plain  # описание урезано, но не выброшено
+
+
+def test_bot_profile_texts_fit_telegram_limits_and_say_who_the_bot_is_for():
+    # Telegram принимает описание бота до 512 знаков, краткое описание до 120.
+    from oiltech_digest import tg_materials_bot
+
+    assert len(tg_materials_bot.DESCRIPTION) <= 512 and len(tg_materials_bot.SHORT_DESCRIPTION) <= 120
+    assert "Только для участников платформы" in tg_materials_bot.DESCRIPTION
+

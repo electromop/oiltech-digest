@@ -29,14 +29,19 @@ TOO_MANY = "Слишком много попыток входа из Telegram. �
 # Путь связки показывает экран кабинета по шагам (LinkScreen), поэтому здесь одна фраза.
 LINK_REQUIRED = "Кабинет в Telegram открыт только участникам платформы."
 WAITS_ADMISSION = "Учётка ждёт допуска: войдите на сайте платформы и введите код допуска, затем откройте кабинет снова."
-CODE_REFUSED = "Код не подошёл: он одноразовый и действует 10 минут. Получите новый в «Моё» на сайте платформы."
+CODE_REFUSED = "Код не подошёл: он одноразовый и действует {minutes} мин. Получите новый в «Моё» на сайте платформы."
 LINK_STALE = "Данные Telegram устарели: закройте кабинет, откройте его заново и введите код ещё раз."
 LINKED_ELSEWHERE = ("Этот Telegram уже связан с другой учёткой платформы. Чтобы связать его с этой, сначала отвяжите "
                     "его в «Моё» той учётки.")
 CONFIRM = "Проверьте, что это ваша учётка: ссылку или код из «Моё» могли прислать чужие."
-PASSWORD_AGAIN = "Введите пароль ещё раз: вход на сайт был больше 15 минут назад, а код связки открывает вход из Telegram."
+PASSWORD_AGAIN = ("Введите пароль ещё раз: вход на сайт был больше {minutes} мин. назад, а код связки открывает вход "
+                  "из Telegram.")
 WRONG_PASSWORD = "Пароль не подошёл."
 LINK_PREFIX = "link_"
+
+
+def _code_refused() -> str:
+    return CODE_REFUSED.format(minutes=max(1, cabinet_config.TELEGRAM_LINK_CODE_SECONDS // 60))
 
 
 class Denied(Exception):
@@ -129,7 +134,7 @@ def link(init_data: str, code_text: str | None, ip: str | None, *, confirm: bool
     launch = _verified(init_data, ip)
     code = telegram_links_store.normalize_code(code_text) or code_from_start(launch.start_param)
     if code is None:
-        raise Denied(400, CODE_REFUSED)
+        raise Denied(400, _code_refused())
     if not confirm:
         owner = _code_owner(launch, code, ip)
         linked = telegram_links_store.user_of_telegram(launch.tg_user_id)
@@ -154,7 +159,7 @@ def _code_owner(launch: telegram_init_data.Launch, code: str, ip: str | None) ->
     owner = telegram_links_store.owner_of_code(code)
     if owner is None:
         telegram_links_store.record_attempt(ip, launch.tg_user_id, "bad_code")
-        raise Denied(400, CODE_REFUSED)
+        raise Denied(400, _code_refused())
     return owner
 
 
@@ -182,7 +187,7 @@ def _link(launch: telegram_init_data.Launch, code: str, ip: str | None) -> dict[
     user_id = telegram_links_store.take_link_code(code)
     if user_id is None:
         telegram_links_store.record_attempt(ip, launch.tg_user_id, "bad_code")
-        raise Denied(400, CODE_REFUSED)
+        raise Denied(400, _code_refused())
     if not admission.is_admitted(user_id):
         raise Denied(403, WAITS_ADMISSION)
     try:
@@ -194,7 +199,7 @@ def _link(launch: telegram_init_data.Launch, code: str, ip: str | None) -> dict[
     logger.info("cabinet: учётка %s связана с Telegram %s", user_id, launch.tg_user_id)
     linked = telegram_links_store.user_of_telegram(launch.tg_user_id)
     if linked is None:  # связку только что удалили параллельно (отвязка)
-        raise Denied(409, CODE_REFUSED)
+        raise Denied(409, _code_refused())
     return _session(linked, launch)
 
 
@@ -211,7 +216,7 @@ def issue_code(user: dict[str, Any], *, session_token: str | None = None, passwo
         cabinet_config.TELEGRAM_LINK_FRESH_LOGIN_SECONDS
     if not fresh:
         if not password:
-            raise Denied(428, PASSWORD_AGAIN)
+            raise Denied(428, PASSWORD_AGAIN.format(minutes=cabinet_config.TELEGRAM_LINK_FRESH_LOGIN_SECONDS // 60))
         try:
             checked, attempt = auth_limits.authenticate(auth_limits.LOGIN, ip, str(user["email"]), password)
         except auth_limits.Refused as exc:

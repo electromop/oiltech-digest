@@ -23,7 +23,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from oiltech_digest import config
-from oiltech_digest.db import connection
+from oiltech_digest.db import connection, profile_store
 
 KINDS = {
     "link": "Ссылка + описание",
@@ -237,8 +237,8 @@ def save(fields: dict[str, Any], *, file_name: str | None = None, file_path: str
 
 # Автор на экранах: у материала учётки (из кабинета или со связанного номера Telegram) имя учётки, без имени почта, как
 # у отметок; иначе имя из Telegram. Берётся при показе: имя, вписанное позже, ложится и на прежние материалы.
-AUTHOR_SHOWN_SQL = ("CASE WHEN m.user_id IS NOT NULL THEN COALESCE(NULLIF(btrim(au.display_name), ''), au.email, "
-                    "m.tg_author) ELSE m.tg_author END AS author_shown")
+AUTHOR_SHOWN_SQL = (f"CASE WHEN m.user_id IS NOT NULL THEN {profile_store.author_sql('au', 'm.tg_author')} "
+                    "ELSE m.tg_author END AS author_shown")
 AUTHOR_JOIN_SQL = "LEFT JOIN users au ON au.id = m.user_id"
 
 

@@ -5,7 +5,7 @@ import type { CabinetMaterial, Verdict } from "../api/cabinet";
 import { useBackButton } from "../telegram/buttons";
 import { haptic } from "../telegram/webApp";
 import { MaterialForm } from "./MaterialForm";
-import { EmptyState, ErrorState, LoadingState, failureOf, type LoadFailure } from "./ScreenState";
+import { EmptyState, ErrorState, LoadingState, failureOf, type LoadFailure } from "../features/shared/ScreenState";
 
 // «Материалы»: свои материалы (из кабинета и из бота связанного номера) с путём «прислан, «Отбор», сигнал, выпуск»,
 // форма нового материала; администратор переключается на все материалы.

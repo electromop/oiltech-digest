@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { getInterestSummary } from "../../api/cabinet";
 import type { InterestAverage, InterestSummary } from "../../api/cabinet";
 import { ColumnChart, LineChart } from "./charts";
-import { ErrorState, LoadingState, failureOf, type LoadFailure } from "../../cabinet/ScreenState";
+import { ErrorState, LoadingState, failureOf, type LoadFailure } from "../shared/ScreenState";
 
 // Раздел «Интерес» (только администратору): кто заходил и что делал по неделям, действия по видам, по обществам, до и
 // после запуска кабинета. Действия (обратная связь, «в дайджест», материалы) считаются и до запуска, по их записям;

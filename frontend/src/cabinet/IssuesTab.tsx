@@ -3,7 +3,7 @@ import { ApiError } from "../api/client";
 import { createDownload, getIssues } from "../api/cabinet";
 import type { ClosedIssue } from "../api/cabinet";
 import { downloadFile, haptic } from "../telegram/webApp";
-import { EmptyState, ErrorState, LoadingState, failureOf, type LoadFailure } from "./ScreenState";
+import { EmptyState, ErrorState, LoadingState, failureOf, type LoadFailure } from "../features/shared/ScreenState";
 
 // «Выпуски»: PDF выпусков закрытых месяцев, тот же, что на экране «Дайджест». Скачивание по одноразовой ссылке: в
 // Telegram системным окном, в браузере обычным скачиванием; через чат файлы не идут.

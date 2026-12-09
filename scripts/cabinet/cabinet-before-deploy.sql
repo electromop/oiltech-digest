@@ -2,7 +2,8 @@
 -- при каждом входе (вид сессии), на витрине («Не оценено мной»), в материалах и в «Статистике». Старые данные не
 -- меняются; колонки получают значения по умолчанию, у материалов из бота ничего не переписывается. Блок совпадает с
 -- концом db/schema.sql (тест tests/test_cabinet_schema.py).
--- Откат после отката кода: DROP TABLE interest_events, download_links, telegram_login_attempts, telegram_links;
+-- Откат после отката кода: DROP TABLE interest_events, download_links, telegram_login_attempts, telegram_link_codes,
+-- telegram_links;
 -- ALTER TABLE users DROP COLUMN display_name, DROP COLUMN society_id, DROP COLUMN theme; DROP TABLE societies;
 -- ALTER TABLE user_sessions DROP COLUMN kind; колонки user_id, origin, client_key у colleague_materials оставить.
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createSociety, deleteSociety, listSocieties, renameSociety } from "../../api/cabinet";
 import type { Society } from "../../api/cabinet";
-import { ErrorState, LoadingState, failureOf, type LoadFailure } from "../../cabinet/ScreenState";
+import { ErrorState, LoadingState, failureOf, type LoadFailure } from "../shared/ScreenState";
 import { askConfirm } from "../shared/confirm";
 
 // «Общества»: список ведёт администратор, человек выбирает своё в настройках учётки. Вклад обществ виден только в

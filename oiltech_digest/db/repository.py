@@ -1802,8 +1802,9 @@ SIGNAL_HAS_FEEDBACK_SQL = (
 )
 # Фильтр «Наличие ОС»: значение параметра и условие выборки, как у плашек (RADAR_TILE_SQL).
 SIGNAL_FEEDBACK_SQL = {"with": SIGNAL_HAS_FEEDBACK_SQL, "without": f"NOT {SIGNAL_HAS_FEEDBACK_SQL}"}
-# Карточку оценила эта учётка: есть её запись блока ОС, тем же правилом, что SIGNAL_HAS_FEEDBACK_SQL (менять вместе).
-# Номер учётки идёт параметром дважды. Фильтр «Не оценено мной» берёт NOT от него.
+# Карточку оценила эта учётка: её сохранённая форма ОС (любая запись comment_added, и правка текста без оценки), её отзыв
+# по адресу публикации карточки или её материал этой карточки. Номер учётки идёт параметром трижды. Фильтр «Не оценено
+# мной» берёт NOT от него.
 SIGNAL_RATED_BY_SQL = (
     "(EXISTS (SELECT 1 FROM signal_feedback_events sfe WHERE sfe.signal_id = s.id AND sfe.user_id = %s"
     " AND sfe.event_type = 'comment_added')"

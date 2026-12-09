@@ -37,6 +37,11 @@ def author_sql(user_alias: str = "u", fallback: str | None = None) -> str:
     return f"COALESCE({', '.join(parts)})"
 
 
+def author_name(user: dict[str, Any]) -> str:
+    """То же правило в Python (author_sql): имя учётки, без имени почта."""
+    return " ".join(str(user.get("display_name") or "").split()) or str(user.get("email") or "")
+
+
 def admin_author_sql(user_alias: str = "u", fallback: str | None = None) -> str:
     """Автор на экранах для администратора: «Имя (почта)», без имени почта, без учётки запасное поле. Имя человек задаёт
     сам, оно может совпасть с чужим; почта рядом: подпись, которую не подменить."""

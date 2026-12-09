@@ -5,7 +5,7 @@ import type { Profile, Society } from "../api/cabinet";
 import type { ThemePreference } from "../api/types";
 import { applyTheme } from "../theme/theme";
 import { confirmAction, haptic, inTelegram } from "../telegram/webApp";
-import { ErrorState, LoadingState, failureOf, type LoadFailure } from "./ScreenState";
+import { ErrorState, LoadingState, failureOf, type LoadFailure } from "../features/shared/ScreenState";
 import { TelegramLinkPanel } from "./TelegramLinkPanel";
 
 // «Моё»: настройки учётки (имя по желанию, общество из списка администратора, тема), связка с Telegram и выход.
@@ -101,7 +101,7 @@ export function MineTab({ onUnauthorized, onLogout, onProfile, showToast }: Prop
         <h2>Учётка</h2>
         <p className="metaText">{profile.email}</p>
         <label className="field">
-          <span>Имя (по желанию): его видят на ваших отметках и материалах вместо почты</span>
+          <span>Имя (по желанию): его видят на ваших отметках и материалах вместо почты; администратор видит и почту</span>
           <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} autoComplete="name" />
         </label>
         <div className="authActions">

@@ -122,7 +122,8 @@
   }
 }
 
-/* Слабый Android в Telegram (класс LOW): движения нет совсем, как при «уменьшить движение» в системе. */
+/* Слабый Android в Telegram (класс LOW): движения нет совсем, как при «уменьшить движение» в системе. Те же
+   объявления, что у prefers-reduced-motion в base.css (тот работает и без скрипта): менять вместе. */
 :root.reduce-motion *,
 :root.reduce-motion *::before,
 :root.reduce-motion *::after {

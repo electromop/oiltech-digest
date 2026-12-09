@@ -30,7 +30,7 @@ import { SourcesPage } from "../features/sources/SourcesPage";
 import { TagsPage } from "../features/tags/TagsPage";
 import { UsersPage } from "../features/users/UsersPage";
 import { ScreenIcon, MenuIcon, UtilityIcon } from "./icons";
-import { ADMIN_SCREENS, initialScreenFromUrl, navGroups, screens, URL_ADDRESSABLE, type NavGroup, type ScreenId } from "./screens";
+import { ADMIN_SCREENS, initialScreenFromUrl, navGroups, screens, URL_ADDRESSABLE, type ScreenId } from "./screens";
 import { AuthScreen } from "./AuthScreen";
 import { ToastRegion } from "./ToastRegion";
 
@@ -65,7 +65,8 @@ export function App() {
     || (!ADMIN_SCREENS.has(screenId) && (screenId !== "feedback-journal" || user?.feedback_tab !== false)));
 
   useEffect(() => {
-    // Тема и движение до первого ответа сервера: последний выбор хранит браузер, в Telegram его тема.
+    // Тема и движение до первого ответа сервера: последний выбор хранит браузер, в Telegram его тема. main.tsx ставит
+    // их ещё до первой отрисовки; здесь повтор, чтобы приложение не зависело от точки входа (тесты отрисовывают App).
     applyTheme(storedPreference());
     applyMotion();
     const stopTelegram = setupTelegram(() => applyTheme(storedPreference()));

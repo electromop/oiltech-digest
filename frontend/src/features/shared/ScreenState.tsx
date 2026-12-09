@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { SkeletonList } from "../features/shared/Skeleton";
+import { SkeletonList } from "./Skeleton";
 
-// Состояния экрана кабинета: загрузка (заготовки строк, через 10 с «Связь медленная» и «Повторить»), нет связи
+// Состояния экрана кабинета и сайта: загрузка (заготовки строк, через 10 с «Связь медленная» и «Повторить»), нет связи
 // («Повторить»), пусто (что делать дальше). У каждого состояния своё действие.
 
 const SLOW_MS = 10_000;

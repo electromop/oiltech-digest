@@ -39,7 +39,7 @@ from oiltech_digest import exchange_api, exchange_reactions, feedback_journal_ap
 from oiltech_digest import request_guard, security_headers, session_info
 from oiltech_digest import (bot_api, cabinet_api, downloads_api, interest, interest_api, materials_api,
                             profile_api)
-from oiltech_digest.db import telegram_links_store
+from oiltech_digest.db import profile_store, telegram_links_store
 from oiltech_digest.api_access import external_worker_refusal, optional_user, require_admin, require_user
 from oiltech_digest.processing.pipeline import (
     make_client,
@@ -1868,8 +1868,8 @@ def _feedback_block(event_id: Any, payload: SignalFeedbackCreate, user: dict[str
     attributes = None if applied else _block_attributes(payload.attributes)
     if not (verdict or reason or comment or title or thesis or duplicate_of or attributes):
         return None
-    author = " ".join(str(user.get("display_name") or "").split()) or user.get("email")
-    block = {"id": event_id, "author": author, "verdict": verdict, "reason": reason, "comment": comment,
+    block = {"id": event_id, "author": profile_store.author_name(user), "verdict": verdict, "reason": reason,
+             "comment": comment,
              "proposed_title": title, "proposed_thesis": thesis, "duplicate_of_signal_id": duplicate_of,
              "proposed_attributes": attributes, "applied": applied, "edit_status": (edit or {}).get("status"),
              "in_rules": [], "created_at": datetime.now(timezone.utc).isoformat()}

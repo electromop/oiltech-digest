@@ -76,11 +76,19 @@ def test_inline_share_gives_one_card_with_open_fields_and_a_cabinet_link(bot):
     assert "@" not in text
 
 
-@pytest.mark.parametrize("query, user_id", [("s15", 777), ("s999", 4242), ("hello", 4242), ("", 4242)])
-def test_unlinked_unknown_or_odd_queries_get_nothing_but_the_cabinet_button(bot, query, user_id):
-    answer = _inline(bot, query, user_id=user_id)
+@pytest.mark.parametrize("query", ["s999", "hello", ""])
+def test_unknown_or_odd_queries_of_a_linked_person_get_the_cabinet_button(bot, query):
+    answer = _inline(bot, query)
     assert answer["results"] == []
     assert answer["button"] == {"text": "Открыть кабинет", "web_app": {"url": CABINET}}
+
+
+def test_unlinked_inline_query_points_to_the_private_chat_with_the_way_in(bot):
+    # Кабинет несвязанному всё равно откажет: кнопка ведёт в личку с ботом, где отказ сразу с «Открыть платформу».
+    bot.core.unlinked.add(777)
+    answer = _inline(bot, "s15", user_id=777)
+    assert answer["results"] == []
+    assert answer["button"] == {"text": "Как подключиться", "start_parameter": "join"}
 
 
 def test_share_text_escapes_markup_and_skips_missing_fields():

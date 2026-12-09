@@ -4,8 +4,8 @@
 «Отправить коллеге»: мини-приложение зовёт switchInlineQuery("s<номер>"), Telegram открывает выбор чата и вставляет
 запрос боту; бот отвечает одной карточкой: заголовок, витрина, тема, балл со ступенью и ссылка в кабинет
 (https://t.me/<бот>?startapp=s<номер>, главное мини-приложение). Поля берёт у ядра только для связанного номера
-(bot_api), почты и текстов обратной связи в сообщении нет. Несвязанному: пусто и кнопка «Открыть кабинет», где он
-свяжет учётку."""
+(bot_api), почты и текстов обратной связи в сообщении нет. Несвязанному: пусто и кнопка «Как подключиться»: она
+открывает личку с ботом, где отказ сразу с «Открыть платформу» (связка делается в «Моё» на сайте платформы)."""
 
 from __future__ import annotations
 
@@ -84,19 +84,34 @@ def share_text(card: dict[str, Any], link: str) -> str:
     return "\n".join(parts)
 
 
-def _no_results(tg: Any, inline_query: dict[str, Any]) -> None:
-    url = cabinet_url()
-    button = {"text": "Открыть кабинет", "web_app": {"url": url}} if url else None
+def _no_results(tg: Any, inline_query: dict[str, Any], *, linked: bool) -> None:
+    if linked:
+        url = cabinet_url()
+        button = {"text": "Открыть кабинет", "web_app": {"url": url}} if url else None
+    else:
+        button = {"text": "Как подключиться", "start_parameter": "join"}
     tg.call("answerInlineQuery", inline_query_id=inline_query["id"], results=[], cache_time=0, is_personal=True,
             button=button)
 
 
+def _linked(core: Any, tg_user_id: int) -> bool:
+    try:
+        return bool(tg_user_id) and bool(core.linked(tg_user_id))
+    except requests.RequestException as exc:
+        logger.warning("tg_cabinet_person_failed error=%s", type(exc).__name__)
+        return False
+
+
 def answer_inline(tg: Any, core: Any, inline_query: dict[str, Any], *, bot_username: str) -> None:
-    """Ответ на инлайн-запрос «s<номер>»: одна карточка связанному номеру, иначе пусто с кнопкой кабинета."""
+    """Ответ на инлайн-запрос «s<номер>»: одна карточка связанному номеру; связанному без карточки пусто с кнопкой
+    кабинета; несвязанному пусто с кнопкой в личку, где бот объяснит путь через платформу."""
     match = SHARE_QUERY.fullmatch(str(inline_query.get("query") or "").strip())
     tg_user_id = int((inline_query.get("from") or {}).get("id") or 0)
-    if not match or not tg_user_id or not bot_username:
-        _no_results(tg, inline_query)
+    if not _linked(core, tg_user_id):
+        _no_results(tg, inline_query, linked=False)
+        return
+    if not match or not bot_username:
+        _no_results(tg, inline_query, linked=True)
         return
     try:
         card = core.shared_card(tg_user_id, int(match.group(1)))
@@ -104,7 +119,7 @@ def answer_inline(tg: Any, core: Any, inline_query: dict[str, Any], *, bot_usern
         logger.warning("tg_cabinet_card_failed error=%s", type(exc).__name__)
         card = None
     if card is None:
-        _no_results(tg, inline_query)
+        _no_results(tg, inline_query, linked=True)
         return
     link = card_link(bot_username, int(card["id"]))
     description = " · ".join(str(item) for item in (

@@ -4,7 +4,6 @@ import { getSignalDictionaries, getSignalSearchHealth } from "../../api/signals"
 import type {
   SignalDictionaries, SignalFilters, SignalMonth, SignalSearchHealth, SignalShowcase, SignalSort, SignalTile,
 } from "../../api/signals";
-import type { Signal } from "../../api/types";
 import { SignalCard } from "./SignalCard";
 import { CARD_EVIDENCE_LIMIT } from "./SignalCardDetail";
 import { EMPTY_CARD_FILTERS, anyCardFilter } from "./SignalCardFilters";
@@ -16,7 +15,7 @@ import { useNarrowScreen } from "./useNarrowScreen";
 import { useShowcaseData } from "./useShowcaseData";
 import { useSignalCardActions } from "./useSignalCardActions";
 import { useCardFlow } from "./useCardFlow";
-import { ErrorState, LoadingState } from "../../cabinet/ScreenState";
+import { ErrorState, LoadingState } from "../shared/ScreenState";
 import { haptic } from "../../telegram/webApp";
 
 export { feedbackToast } from "./useSignalCardActions";
