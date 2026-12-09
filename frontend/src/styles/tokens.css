@@ -259,6 +259,7 @@
   --ot-duration-pop: 250ms;
   --ot-duration-sheet-in: 400ms;
   --ot-duration-sheet-out: 200ms;
+  --ot-duration-toast-out: 150ms;
   --ot-ease-push: cubic-bezier(0.2, 0, 0, 1);
 
   /* --- Каркас --- */

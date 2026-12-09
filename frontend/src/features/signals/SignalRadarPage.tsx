@@ -361,6 +361,7 @@ export function SignalRadarPage({
             return (
               <button key={item.label} type="button" className="statCardReact statCardButton" aria-pressed={pressed}
                 onClick={() => {
+                  haptic.selection();
                   setShowHidden(false);
                   setTile(item.tile === "" || pressed ? "" : item.tile);
                 }}>
@@ -386,6 +387,7 @@ export function SignalRadarPage({
             <button type="button" className="statCardReact statCardButton" aria-pressed={showHidden}
               aria-label={`Отклонённые: ${summary.rejected}`}
               onClick={() => {
+                haptic.selection();
                 setTile("");
                 setShowHidden((current) => !current);
               }}>
@@ -427,9 +429,15 @@ export function SignalRadarPage({
           onSearch={setSearch}
           theme={theme}
           themes={themeNames}
-          onTheme={setTheme}
+          onTheme={(value) => {
+            haptic.selection();
+            setTheme(value);
+          }}
           sort={sort}
-          onSort={setSort}
+          onSort={(value) => {
+            haptic.selection();
+            setSort(value);
+          }}
           maturity={maturity}
           onMaturity={setMaturity}
           cardFilters={cardFilters}

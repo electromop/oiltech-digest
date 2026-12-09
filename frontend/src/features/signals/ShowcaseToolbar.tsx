@@ -7,6 +7,7 @@ import {
 } from "./SignalCardFilters";
 import type { CardFilterValues } from "./SignalCardFilters";
 import { MATURITY_LABELS } from "./signalCardFormat";
+import { haptic } from "../../telegram/webApp";
 
 type Props = {
   searchIn: string;
@@ -107,7 +108,10 @@ export function ShowcaseToolbar(props: Props) {
           className={open ? "primaryButton signalFiltersButton" : "ghostButton signalFiltersButton"}
           aria-expanded={open}
           aria-controls={panelId}
-          onClick={() => setOpen((current) => !current)}
+          onClick={() => {
+            haptic.selection();
+            setOpen((current) => !current);
+          }}
         >
           {active.length ? `Фильтры · ${active.length}` : "Фильтры"}
         </button>

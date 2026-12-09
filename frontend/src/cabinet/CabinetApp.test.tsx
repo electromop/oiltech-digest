@@ -140,6 +140,34 @@ describe("кабинет в Telegram", () => {
     expect(calls.some((item) => item.url === "/api/auth/telegram/link")).toBe(false);
   });
 
+  it("общество не выбрано: после входа один раз окно «Выберите общество», выбор сохраняется", async () => {
+    window.localStorage.clear();
+    const calls = serve({ ...BASE,
+      "POST /api/auth/telegram": () => ({ ok: true, user: USER, token: "t", expires_in: 43200 }),
+      "PUT /api/profile": () => ({ ok: true, profile: { id: 7, email: "member@example.test", role: "user",
+        display_name: "Анна", society_id: 1, society: "Общество Север", theme: "system" } }) });
+    render(<App />);
+    const dialog = await screen.findByRole("dialog", { name: "Выберите общество" });
+    fireEvent.change(within(dialog).getByLabelText("Общество"), { target: { value: "1" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Выберите общество" })).toBeNull());
+    const saved = calls.find((item) => item.url === "/api/profile" && item.init?.method === "PUT");
+    expect(JSON.parse(String(saved?.init?.body))).toEqual({ society_id: 1 });
+  });
+
+  it("«Позже» больше не спрашивает об обществе на этом устройстве", async () => {
+    window.localStorage.clear();
+    serve({ ...BASE, "POST /api/auth/telegram": () => ({ ok: true, user: USER, token: "t", expires_in: 43200 }) });
+    const first = render(<App />);
+    const dialog = await screen.findByRole("dialog", { name: "Выберите общество" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Позже" }));
+    first.unmount();
+    render(<App />);
+    expect(await screen.findByRole("navigation", { name: "Разделы кабинета" })).toBeInTheDocument();
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+    expect(screen.queryByRole("dialog", { name: "Выберите общество" })).toBeNull();
+  });
+
   it("подпись не принята: кабинет просит открыть его заново, без кода и без входа сайта", async () => {
     serve({ ...BASE, "POST /api/auth/telegram": () => json({ detail: "Вход из Telegram не подтверждён." }, 401) });
     render(<App />);

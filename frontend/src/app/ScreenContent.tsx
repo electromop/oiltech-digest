@@ -1,0 +1,95 @@
+import type { Profile } from "../api/cabinet";
+import { IssuesTab } from "../cabinet/IssuesTab";
+import { MaterialsTab } from "../cabinet/MaterialsTab";
+import { MineTab } from "../cabinet/MineTab";
+import { CompanyDescriptionPage } from "../features/companies/CompanyDescriptionPage";
+import { CompanyParentsPage } from "../features/companies/CompanyParentsPage";
+import { DigestPage } from "../features/digest/DigestPage";
+import { ExchangeJournalPage } from "../features/exchangeJournal/ExchangeJournalPage";
+import { FeedbackJournalPage } from "../features/feedbackJournal/FeedbackJournalPage";
+import { JobsPage } from "../features/jobs/JobsPage";
+import { MaintenancePage } from "../features/maintenance/MaintenancePage";
+import { MaterialsPage } from "../features/materials/MaterialsPage";
+import { ScoringPage } from "../features/scoring/ScoringPage";
+import { SignalRadarPage } from "../features/signals/SignalRadarPage";
+import { SourcesPage } from "../features/sources/SourcesPage";
+import { StatisticsPage } from "../features/statistics/StatisticsPage";
+import { TagsPage } from "../features/tags/TagsPage";
+import { SocietiesPage } from "../features/users/SocietiesPage";
+import { UsersPage } from "../features/users/UsersPage";
+import { ADMIN_SCREENS, type ScreenId } from "./screens";
+
+type Props = {
+  screen: ScreenId;
+  isAdmin: boolean;
+  hypothesisEnabled: boolean;
+  userId: number;
+  onUnauthorized: () => void;
+  onLogout: () => void;
+  onProfile: (profile: Profile) => void;
+  showToast: (text: string, tone?: "default" | "error") => void;
+};
+
+// Экран сайта по пункту меню. Участнику экраны администратора не открываются и по прямой ссылке ?screen=.
+export function ScreenContent(props: Props) {
+  const { screen, isAdmin, hypothesisEnabled, onUnauthorized, showToast } = props;
+  const common = { onUnauthorized, showToast };
+  if (!isAdmin && ADMIN_SCREENS.has(screen)) {
+    return (
+      <section className="screenStack">
+        <header className="screenHeader">
+          <div><h1>Нет доступа</h1></div>
+        </header>
+        <section className="panel">
+          <div className="emptyState">Раздел доступен только администратору. Обратитесь к администратору системы.</div>
+        </section>
+      </section>
+    );
+  }
+  switch (screen) {
+    case "sources":
+      return <SourcesPage {...common} />;
+    case "colleague-materials":
+    case "documents":
+      return <MaterialsPage {...common} isAdmin={isAdmin} />;
+    // Лента и радар: один экран в двух витринах. Ключ, экран: при переходе между ними состояние (фильтры, выборка)
+    // не переезжает из одной витрины в другую.
+    case "signal-radar":
+    case "business-feed":
+      return (
+        <SignalRadarPage key={screen} {...common} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
+          showcase={screen === "business-feed" ? "business" : "technology"} />
+      );
+    case "digest":
+      return <DigestPage {...common} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled} />;
+    case "feedback-journal":
+      return <FeedbackJournalPage {...common} isAdmin={isAdmin} />;
+    case "exchange-journal":
+      return <ExchangeJournalPage {...common} />;
+    case "scoring":
+      return <ScoringPage {...common} />;
+    case "tags":
+      return <TagsPage {...common} />;
+    case "company-parents":
+      return <CompanyParentsPage {...common} />;
+    case "company-description":
+      return hypothesisEnabled ? <CompanyDescriptionPage {...common} /> : null;
+    case "jobs":
+      return <JobsPage {...common} />;
+    case "maintenance":
+      return <MaintenancePage {...common} />;
+    case "users":
+      return <UsersPage {...common} currentUserId={props.userId} />;
+    case "statistics":
+      return <StatisticsPage {...common} />;
+    case "mine":
+      return <MineTab {...common} onLogout={props.onLogout} onProfile={props.onProfile} />;
+    case "my-materials":
+      return <MaterialsTab {...common} isAdmin={isAdmin} />;
+    case "issues":
+      return <IssuesTab {...common} />;
+    case "societies":
+      return <SocietiesPage {...common} />;
+  }
+  return null;
+}

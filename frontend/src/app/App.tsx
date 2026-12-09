@@ -1,38 +1,25 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, setCabinetToken, setClientPlace } from "../api/client";
 import { getSession, logout } from "../api/auth";
 import { telegramLogout } from "../api/cabinet";
 import type { User } from "../api/types";
 import { CabinetShell, screenStart, startFrom, type CabinetStart } from "../cabinet/CabinetShell";
-import { IssuesTab } from "../cabinet/IssuesTab";
 import { LinkScreen } from "../cabinet/LinkScreen";
+import { SocietyPrompt } from "../cabinet/SocietyPrompt";
 import { ConfirmHost } from "../features/shared/confirm";
-import { MaterialsTab } from "../cabinet/MaterialsTab";
-import { MineTab } from "../cabinet/MineTab";
 import { enableInterest } from "../cabinet/interestQueue";
-import { SocietiesPage } from "../features/users/SocietiesPage";
 import { useNarrowScreen } from "../features/signals/useNarrowScreen";
 import { inTelegram, launchData, setupTelegram, startParam } from "../telegram/webApp";
 import { enterFromTelegram, startOf, type TelegramGate } from "../cabinet/telegramEntry";
 import { applyMotion, applyTheme, storedPreference, watchSystemTheme } from "../theme/theme";
-import { CompanyDescriptionPage } from "../features/companies/CompanyDescriptionPage";
-import { CompanyParentsPage } from "../features/companies/CompanyParentsPage";
-import { DigestPage } from "../features/digest/DigestPage";
-import { ExchangeJournalPage } from "../features/exchangeJournal/ExchangeJournalPage";
-import { FeedbackJournalPage } from "../features/feedbackJournal/FeedbackJournalPage";
-import { JobsPage } from "../features/jobs/JobsPage";
-import { MaterialsPage } from "../features/materials/MaterialsPage";
-import { StatisticsPage } from "../features/statistics/StatisticsPage";
-import { MaintenancePage } from "../features/maintenance/MaintenancePage";
-import { ScoringPage } from "../features/scoring/ScoringPage";
-import { SignalRadarPage } from "../features/signals/SignalRadarPage";
-import { SourcesPage } from "../features/sources/SourcesPage";
-import { TagsPage } from "../features/tags/TagsPage";
-import { UsersPage } from "../features/users/UsersPage";
 import { ScreenIcon, MenuIcon, UtilityIcon } from "./icons";
 import { ADMIN_SCREENS, initialScreenFromUrl, navGroups, screens, URL_ADDRESSABLE, type ScreenId } from "./screens";
 import { AuthScreen } from "./AuthScreen";
+import { ScreenContent } from "./ScreenContent";
 import { ToastRegion } from "./ToastRegion";
+
+// Обычное уведомление держится 4 с (каталог движения кабинета), ошибка до закрытия.
+const TOAST_MS = 4000;
 
 export function App() {
   const [activeScreen, setActiveScreen] = useState<ScreenId>(initialScreenFromUrl);
@@ -90,11 +77,11 @@ export function App() {
   }, [user?.id, user?.theme]);
 
 
-  // Обычное уведомление уходит само через 2,8 с; ошибка остаётся, пока её не закроют:
-  // за 2,8 с текст ошибки не всегда успевают прочитать.
+  // Обычное уведомление уходит само через 4 с; ошибка остаётся, пока её не закроют:
+  // за 4 с текст ошибки не всегда успевают прочитать.
   useEffect(() => {
     if (!toast || toast.tone === "error") return;
-    const timer = window.setTimeout(() => setToast(null), 2800);
+    const timer = window.setTimeout(() => setToast(null), TOAST_MS);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -116,113 +103,14 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileNavOpen]);
 
-  // У каждого экрана своя ветка ниже; null только до первой из них.
-  let currentScreen: ReactNode = null;
-
-  if (activeScreen === "sources") {
-    currentScreen = <SourcesPage onUnauthorized={resetSession} showToast={showToast} />;
-  }
-
-  if (activeScreen === "colleague-materials" || activeScreen === "documents") {
-    currentScreen = <MaterialsPage onUnauthorized={resetSession} showToast={showToast} isAdmin={isAdmin} />;
-  }
-
-  // Лента и радар: один экран в двух витринах. Ключ, экран: при переходе между ними состояние
-  // (фильтры, выборка) не переезжает из одной витрины в другую.
-  if (activeScreen === "signal-radar" || activeScreen === "business-feed") {
-    currentScreen = (
-      <SignalRadarPage
-        key={activeScreen}
-        onUnauthorized={resetSession}
-        showToast={showToast}
-        isAdmin={isAdmin}
-        showcase={activeScreen === "business-feed" ? "business" : "technology"}
-        hypothesisEnabled={hypothesisEnabled}
-      />
-    );
-  }
-
-  if (activeScreen === "digest") {
-    currentScreen = (
-      <DigestPage onUnauthorized={resetSession} showToast={showToast} isAdmin={isAdmin}
-        hypothesisEnabled={hypothesisEnabled} />
-    );
-  }
-
-  if (activeScreen === "feedback-journal") {
-    currentScreen = <FeedbackJournalPage onUnauthorized={resetSession} showToast={showToast} isAdmin={isAdmin} />;
-  }
-
-  if (activeScreen === "exchange-journal") {
-    currentScreen = <ExchangeJournalPage onUnauthorized={resetSession} showToast={showToast} />;
-  }
-
-  if (activeScreen === "scoring") {
-    currentScreen = <ScoringPage onUnauthorized={resetSession} showToast={showToast} />;
-  }
-
-  if (activeScreen === "tags") {
-    currentScreen = <TagsPage onUnauthorized={resetSession} showToast={showToast} />;
-  }
-
-  if (activeScreen === "company-parents") {
-    currentScreen = <CompanyParentsPage onUnauthorized={resetSession} showToast={showToast} />;
-  }
-
-  if (activeScreen === "company-description" && screenEnabled(activeScreen)) {
-    currentScreen = <CompanyDescriptionPage onUnauthorized={resetSession} showToast={showToast} />;
-  }
-
-  if (activeScreen === "jobs") {
-    currentScreen = <JobsPage onUnauthorized={resetSession} showToast={showToast} />;
-  }
-
-  if (activeScreen === "maintenance") {
-    currentScreen = <MaintenancePage onUnauthorized={resetSession} showToast={showToast} />;
-  }
-
-  if (activeScreen === "users") {
-    currentScreen = <UsersPage onUnauthorized={resetSession} showToast={showToast} currentUserId={Number(user?.id ?? 0)} />;
-  }
-
-  if (activeScreen === "statistics") {
-    currentScreen = <StatisticsPage onUnauthorized={resetSession} showToast={showToast} />;
-  }
-
-  if (activeScreen === "mine") {
-    currentScreen = (
-      <MineTab onUnauthorized={resetSession} onLogout={() => void handleLogout()} showToast={showToast}
-        onProfile={(profile) => setUser((current) => (current ? {
-          ...current, display_name: profile.display_name, society_id: profile.society_id, theme: profile.theme,
-        } : current))} />
-    );
-  }
-
-  if (activeScreen === "my-materials") {
-    currentScreen = <MaterialsTab isAdmin={isAdmin} onUnauthorized={resetSession} showToast={showToast} />;
-  }
-
-  if (activeScreen === "issues") {
-    currentScreen = <IssuesTab onUnauthorized={resetSession} showToast={showToast} />;
-  }
-
-  if (activeScreen === "societies") {
-    currentScreen = <SocietiesPage onUnauthorized={resetSession} showToast={showToast} />;
-  }
-
-  // Защита: не-админ не должен видеть админ-экраны даже по прямой ссылке ?screen=.
-  if (!isAdmin && ADMIN_SCREENS.has(activeScreen)) {
-    currentScreen = (
-      <section className="screenStack">
-        <header className="screenHeader">
-          <div><h1>Нет доступа</h1></div>
-        </header>
-        <section className="panel">
-          <div className="emptyState">Раздел доступен только администратору. Обратитесь к администратору системы.</div>
-        </section>
-      </section>
-    );
-  }
+  const currentScreen = (
+    <ScreenContent screen={activeScreen} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
+      userId={Number(user?.id ?? 0)} onUnauthorized={resetSession} onLogout={() => void handleLogout()}
+      showToast={showToast}
+      onProfile={(profile) => setUser((current) => (current ? {
+        ...current, display_name: profile.display_name, society_id: profile.society_id, theme: profile.theme,
+      } : current))} />
+  );
 
   function switchScreen(screenId: ScreenId) {
     setActiveScreen(screenId);
@@ -304,11 +192,16 @@ export function App() {
     setToast({ text, tone });
   }
 
-  // Уведомления и окно подтверждения платформы: одно на приложение, рядом с уведомлениями в любой раскладке.
+  // Уведомления и окно подтверждения платформы: одно на приложение, рядом с уведомлениями в любой раскладке; там же
+  // один раз вопрос об обществе, пока оно не выбрано.
   const toastRegion = (
     <>
       <ToastRegion toast={toast} onClose={() => setToast(null)} />
       <ConfirmHost />
+      {user ? (
+        <SocietyPrompt userId={user.id} societyId={user.society_id} showToast={showToast}
+          onChosen={(profile) => setUser((current) => (current ? { ...current, society_id: profile.society_id } : current))} />
+      ) : null}
     </>
   );
 
