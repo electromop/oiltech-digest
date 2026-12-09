@@ -88,10 +88,13 @@ describe("кабинет в Telegram", () => {
     expect(screen.queryByText("Источники")).toBeNull();
   });
 
-  it("несвязанный номер: отказ с путём через сайт, пароля в Telegram нет; код из «Моё» связывает и открывает кабинет", async () => {
+  it("несвязанный номер: отказ с путём через сайт, пароля в Telegram нет; код из «Моё» называет учётку, связывает «Связать»", async () => {
     const calls = serve({
       ...BASE,
-      "POST /api/auth/telegram/link": () => ({ ok: true, user: USER, token: "linked-token", expires_in: 43200 }),
+      "POST /api/auth/telegram/link": (_url, init) => (JSON.parse(String(init?.body)).confirm
+        ? { ok: true, user: USER, token: "linked-token", expires_in: 43200 }
+        : { ok: false, link_required: true, detail: "Проверьте, что это ваша учётка.", code: "ABCD-EFGH",
+          confirm: { account: "Анна (m***@example.test)", telegram: "Анна (@anna)", materials: 2 } }),
       "POST /api/auth/telegram": () => ({ ok: false, link_required: true,
         detail: "Кабинет в Telegram открыт только участникам платформы." }),
     });
@@ -106,10 +109,35 @@ describe("кабинет в Telegram", () => {
     expect(submit).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Код из «Моё»"), { target: { value: "abcd-efgh" } });
     fireEvent.click(submit);
+    const question = await screen.findByRole("heading", { name: "Связать Telegram с учёткой?" });
+    expect(question).toHaveFocus();
+    expect(screen.getByText("Анна (m***@example.test)")).toBeInTheDocument();
+    expect(screen.getByText(/перейдут к этой учётке/)).toBeInTheDocument();
+    const preview = calls.filter((item) => item.url === "/api/auth/telegram/link");
+    expect(JSON.parse(String(preview[0]?.init?.body))).toEqual({ init_data: telegram.app.initData, code: "ABCDEFGH",
+      confirm: false });
+    fireEvent.click(screen.getByRole("button", { name: "Связать" }));
     expect(await screen.findByRole("navigation", { name: "Разделы кабинета" })).toBeInTheDocument();
-    const link = calls.find((item) => item.url === "/api/auth/telegram/link");
-    expect(JSON.parse(String(link?.init?.body))).toEqual({ init_data: telegram.app.initData, code: "ABCDEFGH" });
+    const links = calls.filter((item) => item.url === "/api/auth/telegram/link");
+    expect(JSON.parse(String(links[1]?.init?.body))).toEqual({ init_data: telegram.app.initData, code: "ABCDEFGH",
+      confirm: true });
     await waitFor(() => expect(bearer(calls, "/api/signals/summary")).toBe("Bearer linked-token"));
+  });
+
+  it("ссылка с кодом не связывает сама: сначала вопрос; «Не связывать» оставляет отказ и путь через сайт", async () => {
+    const calls = serve({
+      ...BASE,
+      "POST /api/auth/telegram": () => ({ ok: false, link_required: true, detail: "Проверьте, что это ваша учётка.",
+        code: "ABCD-EFGH", confirm: { account: "Чужой (x***@example.test)", telegram: "Анна (@anna)", materials: 0 } }),
+    });
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Связать Telegram с учёткой?" })).toBeInTheDocument();
+    expect(screen.getByText("Чужой (x***@example.test)")).toBeInTheDocument();
+    expect(screen.queryByText(/перейдут к этой учётке/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Не связывать" }));
+    expect(await screen.findByText("Кабинет в Telegram открыт только участникам платформы.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Код из «Моё»")).toBeInTheDocument();
+    expect(calls.some((item) => item.url === "/api/auth/telegram/link")).toBe(false);
   });
 
   it("подпись не принята: кабинет просит открыть его заново, без кода и без входа сайта", async () => {

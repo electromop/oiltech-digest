@@ -25,6 +25,8 @@ class TelegramLogin(BaseModel):
 
 class TelegramLink(TelegramLogin):
     code: str = Field(default="", max_length=32)
+    # Без подтверждения сервер только называет учётку кода и Telegram; связывает ответ «Да» на экране кабинета.
+    confirm: bool = False
 
 
 def _client_ip(request: Request) -> str | None:
@@ -63,9 +65,10 @@ def telegram_link_code(user: dict[str, Any] = Depends(require_user)) -> dict[str
 
 @router.post("/api/auth/telegram/link")
 def telegram_link(payload: TelegramLink, request: Request) -> dict[str, Any]:
-    """Связка номера Telegram с учёткой кодом из «Моё» (введён руками или пришёл в параметре запуска) и вход."""
+    """Связка номера Telegram с учёткой кодом из «Моё» (введён руками или пришёл в параметре запуска): сначала с какой
+    учёткой будет связка, после подтверждения связка и вход."""
     try:
-        return _answer(cabinet_auth.link(payload.init_data, payload.code, _client_ip(request)))
+        return _answer(cabinet_auth.link(payload.init_data, payload.code, _client_ip(request), confirm=payload.confirm))
     except cabinet_auth.Denied as exc:
         raise _http(exc) from None
 

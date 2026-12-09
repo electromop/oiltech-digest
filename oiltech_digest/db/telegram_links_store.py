@@ -75,6 +75,34 @@ def take_link_code(code: str) -> int | None:
     return int(row[0]) if row and row[1] else None
 
 
+def owner_of_code(code: str) -> int | None:
+    """Учётка, выдавшая действующий код, без траты кода (экран подтверждения связки); код не подходит: None."""
+    with connection.get_connection() as conn:
+        row = conn.execute(
+            "SELECT user_id FROM telegram_link_codes WHERE code_hash = %s AND expires_at > now()",
+            (_code_hash(code),),
+        ).fetchone()
+    return int(row[0]) if row else None
+
+
+def account_of(user_id: int) -> dict[str, Any]:
+    """Почта и имя учётки для экрана подтверждения связки; учётки нет: пусто."""
+    with connection.get_connection() as conn:
+        cur = conn.cursor(row_factory=dict_row)
+        cur.execute("SELECT email, display_name FROM users WHERE id = %s", (user_id,))
+        row = cur.fetchone()
+    return dict(row) if row else {}
+
+
+def unclaimed_materials(tg_user_id: int) -> int:
+    """Сколько материалов этот номер прислал боту до связки: при связке они перейдут к учётке."""
+    with connection.get_connection() as conn:
+        row = conn.execute(
+            "SELECT count(*) FROM colleague_materials WHERE tg_user_id = %s AND user_id IS NULL", (tg_user_id,),
+        ).fetchone()
+    return int(row[0])
+
+
 def code_failures_of(tg_user_id: int) -> tuple[int, float]:
     """Неверных кодов связки с номера Telegram за час и через сколько секунд освободится место."""
     with connection.get_connection() as conn:

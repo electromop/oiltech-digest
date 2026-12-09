@@ -5,7 +5,7 @@
 подписи. Номер не связан: отказ («нужна связка»). Связку начинает вошедшая сессия платформы: «Моё», «Связать Telegram»
 даёт одноразовый код (telegram_links_store.issue_link_code); код приходит в Telegram в подписанных данных запуска
 (ссылка https://t.me/<бот>?startapp=link_<код>) или вводится руками, подпись для связки не старше
-TELEGRAM_LINK_MAX_AGE. Пароль в Telegram не вводится: ссылка на платформу с чужими данными запуска в адресе не может
+TELEGRAM_LINK_MAX_AGE; связка только после подтверждения человеком, увидевшим, с какой учёткой его свяжут. Пароль в Telegram не вводится: ссылка на платформу с чужими данными запуска в адресе не может
 привязать чужой Telegram к учётке того, кто её открыл. Неудач с одного адреса (несошедшаяся подпись, неверный код) не
 больше TELEGRAM_LOGIN_FAILURES_PER_IP_HOUR за час, неверных кодов с номера не больше TELEGRAM_LINK_FAILURES_PER_HOUR,
 входов одного номера не больше TELEGRAM_LOGINS_PER_USER_HOUR."""
@@ -31,6 +31,9 @@ LINK_REQUIRED = "Кабинет в Telegram открыт только участ
 WAITS_ADMISSION = "Учётка ждёт допуска: войдите на сайте платформы и введите код допуска, затем откройте кабинет снова."
 CODE_REFUSED = "Код не подошёл: он одноразовый и действует 10 минут. Получите новый в «Моё» на сайте платформы."
 LINK_STALE = "Данные Telegram устарели: закройте кабинет, откройте его заново и введите код ещё раз."
+LINKED_ELSEWHERE = ("Этот Telegram уже связан с другой учёткой платформы. Чтобы связать его с этой, сначала отвяжите "
+                    "его в «Моё» той учётки.")
+CONFIRM = "Проверьте, что это ваша учётка: ссылку или код из «Моё» могли прислать чужие."
 LINK_PREFIX = "link_"
 
 
@@ -96,8 +99,9 @@ def _refusal(detail: str, start_param: str | None) -> dict[str, Any]:
 
 def login(init_data: str, ip: str | None) -> dict[str, Any]:
     """Вход по подписи: токен кабинета или отказ «нужна связка». Повтор той же подписи, пока она свежая, пускает того
-    же человека: мини-приложение после перезагрузки шлёт те же данные запуска. Несвязанный номер с кодом связки в
-    параметре запуска связывается здесь же."""
+    же человека: мини-приложение после перезагрузки шлёт те же данные запуска. Код связки в параметре запуска у
+    несвязанного номера не связывает сразу: ответ называет учётку кода, связка после подтверждения (link с confirm).
+    Номер уже связан, а код другой учётки: отказ, а не тихий вход в прежнюю."""
     launch = _verified(init_data, ip)
     logins, retry_after = telegram_links_store.logins_of(launch.tg_user_id)
     if logins >= cabinet_config.TELEGRAM_LOGINS_PER_USER_HOUR:
@@ -105,7 +109,11 @@ def login(init_data: str, ip: str | None) -> dict[str, Any]:
     user = telegram_links_store.user_of_telegram(launch.tg_user_id)
     code = code_from_start(launch.start_param)
     if user is None and code is not None:
-        return _link(launch, code, ip)
+        return _confirmation(launch, _code_owner(launch, code, ip), code)
+    if user is not None and code is not None:
+        owner = telegram_links_store.owner_of_code(code)
+        if owner is not None and owner != int(user["id"]):
+            raise Denied(409, LINKED_ELSEWHERE)
     if user is None or user.get("admitted_at") is None:
         telegram_links_store.record_attempt(ip, launch.tg_user_id, "link_required")
         return _refusal(LINK_REQUIRED if user is None else WAITS_ADMISSION, launch.start_param)
@@ -113,22 +121,62 @@ def login(init_data: str, ip: str | None) -> dict[str, Any]:
     return _session(user, launch)
 
 
-def link(init_data: str, code_text: str | None, ip: str | None) -> dict[str, Any]:
-    """Связка кодом, введённым в кабинете Telegram руками (или пришедшим в параметре запуска), и вход."""
+def link(init_data: str, code_text: str | None, ip: str | None, *, confirm: bool = False) -> dict[str, Any]:
+    """Связка кодом, введённым в кабинете Telegram руками или пришедшим в параметре запуска. Без confirm: с какой
+    учёткой будет связка (код не тратится); с confirm: связка и вход."""
     launch = _verified(init_data, ip)
     code = telegram_links_store.normalize_code(code_text) or code_from_start(launch.start_param)
     if code is None:
         raise Denied(400, CODE_REFUSED)
+    if not confirm:
+        owner = _code_owner(launch, code, ip)
+        linked = telegram_links_store.user_of_telegram(launch.tg_user_id)
+        if linked is not None and int(linked["id"]) != owner:
+            raise Denied(409, LINKED_ELSEWHERE)
+        return _confirmation(launch, owner, code)
     return _link(launch, code, ip)
 
 
-def _link(launch: telegram_init_data.Launch, code: str, ip: str | None) -> dict[str, Any]:
-    """Сначала свежесть подписи и лимит неверных кодов, потом код (одноразовый), допуск учётки и «один к одному»."""
+def _code_checks(launch: telegram_init_data.Launch) -> None:
+    """Подпись для связки свежая, неверных кодов с номера меньше предела."""
     if time.time() - launch.auth_date > cabinet_config.TELEGRAM_LINK_MAX_AGE:
         raise Denied(401, LINK_STALE)
     failures, retry_after = telegram_links_store.code_failures_of(launch.tg_user_id)
     if failures >= cabinet_config.TELEGRAM_LINK_FAILURES_PER_HOUR:
         raise _too_many(retry_after)
+
+
+def _code_owner(launch: telegram_init_data.Launch, code: str, ip: str | None) -> int:
+    """Учётка действующего кода без его траты; неверный код идёт в счёт номера и адреса."""
+    _code_checks(launch)
+    owner = telegram_links_store.owner_of_code(code)
+    if owner is None:
+        telegram_links_store.record_attempt(ip, launch.tg_user_id, "bad_code")
+        raise Denied(400, CODE_REFUSED)
+    return owner
+
+
+def _masked_email(email: str) -> str:
+    local, _, domain = email.partition("@")
+    return f"{local[:1]}***@{domain}" if domain else "***"
+
+
+def _confirmation(launch: telegram_init_data.Launch, owner: int, code: str) -> dict[str, Any]:
+    """Что увидит человек перед связкой: учётка кода (имя и почта не целиком), свой Telegram и сколько материалов из
+    бота перейдут к учётке."""
+    user = telegram_links_store.account_of(owner)
+    name = " ".join(str(user.get("display_name") or "").split())
+    masked = _masked_email(str(user.get("email") or ""))
+    telegram = launch.first_name + (f" (@{launch.username})" if launch.username else "")
+    return {"ok": False, "link_required": True, "detail": CONFIRM, "start_param": launch.start_param,
+            "code": telegram_links_store.display_code(code),
+            "confirm": {"account": f"{name} ({masked})" if name else masked, "telegram": telegram,
+                        "materials": telegram_links_store.unclaimed_materials(launch.tg_user_id)}}
+
+
+def _link(launch: telegram_init_data.Launch, code: str, ip: str | None) -> dict[str, Any]:
+    """Сначала свежесть подписи и лимит неверных кодов, потом код (одноразовый), допуск учётки и «один к одному»."""
+    _code_checks(launch)
     user_id = telegram_links_store.take_link_code(code)
     if user_id is None:
         telegram_links_store.record_attempt(ip, launch.tg_user_id, "bad_code")

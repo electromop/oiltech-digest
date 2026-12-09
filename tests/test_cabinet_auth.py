@@ -47,8 +47,9 @@ def _start(code):
     return "link_" + code.replace("-", "")
 
 
-def _link(raw, code, ip=HOME):
-    return _client(ip).post("/api/auth/telegram/link", json={"init_data": raw, "code": code})
+def _link(raw, code, ip=HOME, *, confirm=True):
+    """Код в кабинете Telegram: без confirm сервер только называет учётку, с confirm связывает."""
+    return _client(ip).post("/api/auth/telegram/link", json={"init_data": raw, "code": code, "confirm": confirm})
 
 
 def _bearer(token):
@@ -64,7 +65,10 @@ def member(isolated_db, telegram_bot):
 
 @pytest.fixture()
 def linked(member):
-    response = _login(init_data(start_param=_start(_code())))
+    code = _code()
+    raw = init_data(start_param=_start(code))
+    assert "confirm" in _login(raw).json()
+    response = _link(raw, code)
     assert response.status_code == 200, response.text
     return response.json()["token"]
 
@@ -150,21 +154,57 @@ def test_unconfigured_bot_answers_503(member, monkeypatch):
 # --- связка ---------------------------------------------------------------------------------------------------------
 
 
-def test_code_from_the_site_session_links_through_the_launch_link(member):
+def test_launch_link_names_the_account_and_links_only_after_yes(member):
+    # Ссылку с кодом мог прислать кто угодно: касание только называет учётку и Telegram, связывает «Да».
+    _sql("INSERT INTO colleague_materials (kind, title, description, verdict, tg_chat_id, tg_message_id, tg_user_id,"
+         " tg_author) VALUES ('event', 'Заголовок материала', 'Описание материала коллеги', 'approved', -100, 1, %s,"
+         " 'Иван')", (TG_USER,))
     code = _code()
     assert re.fullmatch(r"[A-Z2-9]{4}-[A-Z2-9]{4}", code)
-    response = _login(init_data(start_param=_start(code)))
-    assert response.status_code == 200 and response.json()["token"]
+    raw = init_data(start_param=_start(code))
+    asked = _login(raw)
+    assert asked.status_code == 200 and "token" not in asked.json()
+    assert asked.json()["confirm"] == {"account": "m***@example.test", "telegram": "Иван (@ivan_test)", "materials": 1}
+    assert _sql("SELECT count(*) FROM telegram_links")[0][0] == 0
+    linked = _link(raw, code)
+    assert linked.status_code == 200 and linked.json()["token"]
     assert _sql("SELECT user_id, tg_user_id FROM telegram_links") == [(member["id"], TG_USER)]
     # Код одноразовый: второй раз (другой номер) не подходит.
     again = _login(init_data(user_id=TG_USER + 3, start_param=_start(code)))
     assert again.status_code == 400 and "одноразовый" in again.json()["detail"]
 
 
-def test_code_typed_in_telegram_links_too(member):
+def test_code_typed_in_telegram_is_shown_first_then_linked(member):
     code = _code()
+    asked = _link(init_data(), code.lower(), confirm=False)
+    assert asked.status_code == 200 and asked.json()["confirm"]["account"] == "m***@example.test"
+    assert _sql("SELECT count(*) FROM telegram_links")[0][0] == 0
     response = _link(init_data(), code.lower())
     assert response.status_code == 200 and response.json()["token"]
+
+
+def test_account_name_is_shown_with_the_masked_email(member):
+    _sql("UPDATE users SET display_name = 'Мария Эксперт' WHERE id = %s", (member["id"],))
+    asked = _link(init_data(username=None), _code(), confirm=False)
+    assert asked.json()["confirm"]["account"] == "Мария Эксперт (m***@example.test)"
+    assert asked.json()["confirm"]["telegram"] == "Иван"
+
+
+def test_wrong_code_on_the_preview_counts_against_the_number(member, monkeypatch):
+    monkeypatch.setattr(cabinet_config, "TELEGRAM_LINK_FAILURES_PER_HOUR", 2)
+    for _ in range(2):
+        assert _link(init_data(), "ABCD-EFGH", confirm=False).status_code == 400
+    assert _link(init_data(), _code(), confirm=False).status_code == 429
+
+
+def test_number_linked_elsewhere_is_refused_for_another_accounts_code(linked):
+    other = repository.create_user(OTHER_EMAIL, PASSWORD, "user")
+    admission.admit(int(other["id"]))
+    refused = _login(init_data(start_param=_start(_code(OTHER_EMAIL))))
+    assert refused.status_code == 409 and "уже связан" in refused.json()["detail"]
+    assert "token" not in refused.json()
+    # Старая ссылка своей учётки (её код уже погашен) просто открывает кабинет.
+    assert _login(init_data(start_param="link_ABCDEFGH")).status_code == 200
 
 
 def test_code_answer_has_the_launch_link_and_the_term(member):
@@ -301,7 +341,8 @@ def test_own_password_change_closes_other_sessions_and_unlinks_telegram(isolated
     chief = "chief@example.test"
     admin = repository.create_user(chief, PASSWORD, "admin")
     admission.admit(int(admin["id"]))
-    token = _login(init_data(start_param=_start(_code(chief)))).json()["token"]
+    code = _code(chief)
+    token = _link(init_data(start_param=_start(code)), code).json()["token"]
     here, elsewhere = _site(chief), _site(chief)
     assert here.patch(f"/api/users/{admin['id']}", json={"password": "Zq8!vNb3wLe5"}).status_code == 200
     assert here.get("/api/auth/me").status_code == 200

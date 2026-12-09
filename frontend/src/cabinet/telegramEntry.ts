@@ -1,6 +1,6 @@
 import { ApiError } from "../api/client";
 import { telegramLogin } from "../api/cabinet";
-import type { CabinetSession } from "../api/cabinet";
+import type { CabinetSession, LinkConfirmation } from "../api/cabinet";
 import { launchAgeSeconds, launchData, startParam } from "../telegram/webApp";
 import { startFrom, type CabinetStart } from "./CabinetShell";
 
@@ -11,7 +11,8 @@ import { startFrom, type CabinetStart } from "./CabinetShell";
 export const LAUNCH_MAX_AGE_SECONDS = 3600;
 export const REOPEN_TEXT = "Данные Telegram устарели: закройте кабинет и откройте его заново кнопкой «Кабинет» в чате с ботом.";
 
-export type TelegramGate = { reason: string; reopen: boolean };
+// Почему кабинета нет: текст, надо ли открыть его заново, и вопрос о связке, если пришёл код из «Моё».
+export type TelegramGate = { reason: string; reopen: boolean; confirm?: LinkConfirmation; code?: string };
 export type TelegramEntry = { session: CabinetSession; start: CabinetStart } | { gate: TelegramGate };
 
 export function startOf(session: { start_param?: string | null }): CabinetStart {
@@ -25,7 +26,7 @@ export async function enterFromTelegram(): Promise<TelegramEntry> {
   try {
     const response = await telegramLogin(initData);
     if ("token" in response) return { session: response, start: startOf(response) };
-    return { gate: { reason: response.detail, reopen: false } };
+    return { gate: { reason: response.detail, reopen: false, confirm: response.confirm, code: response.code } };
   } catch (error) {
     // Подпись не принята (устарела, не сошлась): код связки не поможет, кабинет надо открыть заново.
     const reopen = error instanceof ApiError && error.status === 401;

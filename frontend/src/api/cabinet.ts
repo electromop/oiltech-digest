@@ -6,9 +6,20 @@ import type { AuthResponse, ThemePreference, User } from "./types";
 
 export type CabinetSession = AuthResponse & { token: string; expires_in: number; start_param?: string | null };
 
-export type TelegramLoginResponse =
-  | CabinetSession
-  | { ok: false; link_required: true; detail: string; start_param?: string | null };
+// С какой учёткой будет связка: имя и почта не целиком, свой Telegram, сколько материалов из бота перейдёт.
+export type LinkConfirmation = { account: string; telegram: string; materials: number };
+
+// Ответ без токена: отказ «нужна связка» или, если пришёл код связки, вопрос «связать с этой учёткой?».
+export type LinkRefusal = {
+  ok: false;
+  link_required: true;
+  detail: string;
+  start_param?: string | null;
+  code?: string;
+  confirm?: LinkConfirmation;
+};
+
+export type TelegramLoginResponse = CabinetSession | LinkRefusal;
 
 export type LinkCode = { ok: true; code: string; start_param: string; link: string | null; expires_in: number };
 
@@ -19,11 +30,11 @@ export function telegramLogin(initData: string) {
   });
 }
 
-// Связка кодом из «Моё», введённым в кабинете Telegram.
-export function telegramLink(initData: string, code: string) {
-  return apiFetch<CabinetSession>("/api/auth/telegram/link", {
+// Связка кодом из «Моё»: без confirm сервер только называет учётку кода, с confirm связывает и открывает кабинет.
+export function telegramLink(initData: string, code: string, confirm = false) {
+  return apiFetch<TelegramLoginResponse>("/api/auth/telegram/link", {
     method: "POST",
-    body: JSON.stringify({ init_data: initData, code }),
+    body: JSON.stringify({ init_data: initData, code, confirm }),
   });
 }
 

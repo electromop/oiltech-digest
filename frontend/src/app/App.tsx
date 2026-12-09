@@ -327,6 +327,8 @@ export function App() {
           initData={launchData()}
           reason={gate.reason}
           reopen={gate.reopen}
+          confirm={gate.confirm}
+          code={gate.code}
           showToast={showToast}
           onLinked={(response) => {
             setCabinetToken(response.token);

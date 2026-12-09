@@ -337,6 +337,11 @@ fieldset.panel.cabinetChoice legend {
   width: min(100%, 28rem);
 }
 
+/* Учётка в вопросе о связке: длинная почта переносится, а не уходит вбок. */
+.cabinetLinkAccount {
+  overflow-wrap: anywhere;
+}
+
 .cabinetLinkSteps {
   margin: 0 0 var(--ot-space-04);
   padding-left: var(--ot-space-06);
