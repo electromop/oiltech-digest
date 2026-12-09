@@ -89,6 +89,79 @@
   min-width: 0;
 }
 
+/* --- Лента кабинета: карточки с первого экрана телефона ---
+   Заголовок витрины повторяет переключатель, подписи месяца и поиска понятны по самому полю, заголовок каталога
+   очевиден: они остаются только для чтения с экрана. Плашки одной строкой с прокруткой вбок, действия каталога одной
+   строкой. Сайт в узкой раскладке не меняется. */
+.cabinetFeed .showcaseHeader > h1,
+.cabinetFeed .showcaseMonth > span,
+.cabinetFeed .screenStack > .panel > .panelHeader > h2,
+.cabinetFeed .signalToolbarNarrow > label.field > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cabinetFeed .showcaseMonth {
+  min-width: 0;
+  width: 100%;
+}
+
+.cabinetFeed .signalTiles {
+  display: flex;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.cabinetFeed .signalTiles::-webkit-scrollbar {
+  display: none;
+}
+
+.cabinetFeed .signalTiles > .statCardReact {
+  flex: 0 0 auto;
+  padding: var(--ot-space-03) var(--ot-space-04);
+  scroll-snap-align: start;
+}
+
+.cabinetFeed .signalTiles .statValueReact {
+  margin-bottom: 0;
+  font-size: var(--ot-size-heading-03);
+}
+
+.cabinetFeed .signalTiles .metaText {
+  white-space: nowrap;
+}
+
+.cabinetFeed .signalRadarPanelActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ot-space-03);
+  width: 100%;
+}
+
+.cabinetFeed .signalRadarPanelActions .badge {
+  margin-right: auto;
+}
+
+/* «Обновить» значком: квадрат высотой с соседние кнопки. */
+.cabinetFeed .signalRadarRefreshIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  min-width: 2.5rem;
+  padding: 0;
+}
+
 /* --- Переключатель (витрина, мои и все) --- */
 .cabinetSegment {
   display: grid;

@@ -106,6 +106,14 @@ function searchHealthNotice(health: SignalSearchHealth | null): string {
   return `Прогон${when ? ` ${when}` : ""}: поиск не ответил в ${health.failed} из ${health.topics} ${topicsWord}${cause ? ` (${cause})` : ""}.${noSignals}`;
 }
 
+// «Обновить» значком (кабинет): круговая стрелка 16 px, цвет текста кнопки.
+const REFRESH_ICON = (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden="true">
+    <path d="M13.5 8a5.5 5.5 0 1 1-1.61-3.89" strokeLinecap="round" />
+    <path d="M13.5 2.5v3h-3" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 export function SignalRadarPage({
   onUnauthorized, showToast, isAdmin = false, showcase = "technology", hypothesisEnabled = false, cabinet = false,
   botUsername = null, openCard = null, startUnrated = false,
@@ -468,8 +476,11 @@ export function SignalRadarPage({
                 <button type="button" className="ghostButton" onClick={() => setAllGroups(false)}>Свернуть всё</button>
               </>
             ) : null}
-            <button type="button" className="ghostButton signalRadarRefresh" disabled={data.searching} onClick={data.reload}>
-              Обновить
+            {/* В кабинете «Обновить» значком: действия каталога встают в одну строку телефона. */}
+            <button type="button" className={cabinet ? "ghostButton signalRadarRefresh signalRadarRefreshIcon" : "ghostButton signalRadarRefresh"}
+              disabled={data.searching} onClick={data.reload} aria-label={cabinet ? "Обновить" : undefined}
+              title={cabinet ? "Обновить" : undefined}>
+              {cabinet ? REFRESH_ICON : "Обновить"}
             </button>
           </div>
         </div>
