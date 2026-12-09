@@ -64,3 +64,20 @@ def test_any_saved_form_counts_as_rated_even_a_title_edit_alone(issue):
     hi = business(issue["a"]["hi"])
     mark(admin, hi, corrected_title="Подрядчик по ГРП получил контракт на три года")
     assert hi not in _unrated(admin)
+
+
+def test_unrated_counter_searches_the_title_people_corrected_and_reuses_the_filtered_count(issue):
+    # Поиск идёт и по правкам людей: число по слову из правленого заголовка то же, что и выборка. С включённым
+    # фильтром «Не оценено мной» число оставшихся это и есть выборка. Правка, которая сразу на карточке: заголовок
+    # материала выпуска с экрана «Дайджест» (текст из формы ОС администратора сначала идёт на подгонку).
+    admin, colleague = issue["admin"], issue["colleague"]
+    hi = business(issue["a"]["hi"])
+    business(issue["a"]["mid"])
+    colleague.mark_signal(hi)
+    response = admin.patch(f"/api/signals/{hi}/issue-material", json={"title": "Подрядчик получил мерзлотный контракт"})
+    assert response.status_code == 200, response.text
+    found = _summary(colleague, q="мерзлотный")
+    assert (found["matching"], found["unrated"]) == (1, 1)
+    assert _summary(colleague, q="мерзлотный", unrated="true")["unrated"] == 1
+    filtered = _summary(colleague, unrated="true")
+    assert filtered["unrated"] == filtered["matching"] == 2

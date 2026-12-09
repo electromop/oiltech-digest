@@ -2140,22 +2140,22 @@ def signal_radar_summary(*, with_rejected: bool = True, unrated_for: int | None 
             tiles["rejected"] = rejected_sections_count(cur, month_sql, month_params)
         total = tiles["total"]
         matching = total
+        # Правки людей нужны условиям только при поиске (заголовок и суть с правками): без поиска подсчёты их не
+        # подтягивают. Отметки «в дайджест» условия читают сами, соединение с ними здесь не нужно.
+        corrections = _signal_corrections_lateral("s") if filters.get("q") else ""
         # Скрытые и раздел, своя выборка: «N из M» считается по ним даже без других фильтров.
         if len(clauses) > (2 if month else 1) or filters.get("hidden") or filters.get("section") is not None:
             cur.execute(
                 f"""
                 SELECT COUNT(*) AS matching
                 FROM signals s
-                {_signal_corrections_lateral("s")}
+                {corrections}
                 WHERE {' AND '.join(clauses)}
                 """,
                 filter_params,
             )
             matching = int(cur.fetchone()["matching"])
         theme_clauses, theme_params = _radar_filters(**{**filters, "theme": None})
-        # Правки людей нужны условию только при поиске (заголовок и суть с правками): без поиска подсчёт тем их не
-        # подтягивает. Отметки «в дайджест» условия читают сами, соединение с ними здесь не нужно.
-        corrections = _signal_corrections_lateral("s") if filters.get("q") else ""
         cur.execute(
             f"""
             SELECT CASE WHEN {_RADAR_TOPIC_SQL} THEN s.theme ELSE %s END AS theme, COUNT(*) AS count,
@@ -2174,13 +2174,16 @@ def signal_radar_summary(*, with_rejected: bool = True, unrated_for: int | None 
         )
         months = feed_window.current().showcase_months(_showcase_card_months(cur, showcase, visible))
         unrated = None
-        if unrated_for is not None:
+        if unrated_for is not None and filters.get("unrated_by") == unrated_for:
+            # Фильтр «Не оценено мной» уже включён: выборка и есть неоценённые, второй подсчёт не нужен.
+            unrated = matching
+        elif unrated_for is not None:
             unrated_clauses, unrated_params = _radar_filters(**{**filters, "unrated_by": unrated_for})
             cur.execute(
                 f"""
                 SELECT COUNT(*) AS unrated
                 FROM signals s
-                {_signal_corrections_lateral("s")}
+                {corrections}
                 WHERE {' AND '.join(unrated_clauses)}
                 """,
                 unrated_params,

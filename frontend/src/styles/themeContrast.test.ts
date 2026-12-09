@@ -1,10 +1,28 @@
 import { describe, expect, it } from "vitest";
-import css from "./theme-dark.css?raw";
+import darkCss from "./theme-dark.css?raw";
+import tokensCss from "./tokens.css?raw";
 import { lowPerformance } from "../telegram/webApp";
 
-// Тёмная тема дизайн-системы v2: текст не ниже 4,5:1 к своим фонам, метки, рамки полей и фокус не ниже 3:1.
+// Обе темы дизайн-системы v2: текст не ниже 4,5:1 к своим фонам, метки, рамки полей и фокус не ниже 3:1. Светлая
+// тема это роли tokens.css (через примитивы), тёмная те же роли с заменами из theme-dark.css.
 
-const dark = Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)].map((match) => [match[1], match[2]]));
+function declarations(css: string): Record<string, string> {
+  return Object.fromEntries([...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2].trim()]));
+}
+
+function palette(table: Record<string, string>): Record<string, string> {
+  const resolve = (name: string, seen: Set<string> = new Set()): string | undefined => {
+    const value = table[name];
+    if (!value || seen.has(name)) return undefined;
+    if (/^#[0-9a-fA-F]{6}$/.test(value)) return value;
+    const reference = value.match(/^var\((--[\w-]+)\)$/);
+    return reference ? resolve(reference[1], new Set([...seen, name])) : undefined;
+  };
+  return Object.fromEntries(Object.keys(table).map((name) => [name, resolve(name)]).filter(([, hex]) => hex)) as Record<string, string>;
+}
+
+const light = palette(declarations(tokensCss));
+const dark = palette({ ...declarations(tokensCss), ...declarations(darkCss) });
 
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((index) => parseInt(hex.slice(index, index + 2), 16) / 255)
@@ -32,25 +50,33 @@ const PAIRS: Array<[string, string]> = [
   ["--ot-text-on-color", "--ot-button-secondary"], ["--viz-ink", "--viz-surface"], ["--viz-muted", "--viz-surface"],
 ];
 
-describe("тёмная тема", () => {
-  it("текст читается на всех поверхностях: не ниже 4,5:1", () => {
-    for (const text of TEXT) {
-      for (const surface of SURFACES) {
-        expect(ratio(dark[text], dark[surface]), `${text} на ${surface}`).toBeGreaterThanOrEqual(4.5);
+for (const [name, theme] of [["светлая тема", light], ["тёмная тема", dark]] as const) {
+  describe(name, () => {
+    it("у каждой проверяемой роли есть цвет", () => {
+      for (const role of [...SURFACES, ...TEXT, ...MARKS, ...PAIRS.flat(), "--viz-s1", "--viz-s2", "--viz-s3", "--viz-surface"]) {
+        expect(theme[role], role).toMatch(/^#[0-9a-fA-F]{6}$/);
       }
-    }
-    for (const [text, surface] of PAIRS) expect(ratio(dark[text], dark[surface]), `${text} на ${surface}`).toBeGreaterThanOrEqual(4.5);
-  });
+    });
 
-  it("метки, рамки полей и фокус видны: не ниже 3:1", () => {
-    for (const mark of MARKS) {
-      for (const surface of ["--ot-background", "--ot-layer-01", "--ot-field-01"]) {
-        expect(ratio(dark[mark], dark[surface]), `${mark} на ${surface}`).toBeGreaterThanOrEqual(3);
+    it("текст читается на всех поверхностях: не ниже 4,5:1", () => {
+      for (const text of TEXT) {
+        for (const surface of SURFACES) {
+          expect(ratio(theme[text], theme[surface]), `${text} на ${surface}`).toBeGreaterThanOrEqual(4.5);
+        }
       }
-    }
-    for (const mark of ["--viz-s1", "--viz-s2", "--viz-s3"]) expect(ratio(dark[mark], dark["--viz-surface"])).toBeGreaterThanOrEqual(3);
+      for (const [text, surface] of PAIRS) expect(ratio(theme[text], theme[surface]), `${text} на ${surface}`).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it("метки, рамки полей и фокус видны: не ниже 3:1", () => {
+      for (const mark of MARKS) {
+        for (const surface of ["--ot-background", "--ot-layer-01", "--ot-field-01"]) {
+          expect(ratio(theme[mark], theme[surface]), `${mark} на ${surface}`).toBeGreaterThanOrEqual(3);
+        }
+      }
+      for (const mark of ["--viz-s1", "--viz-s2", "--viz-s3"]) expect(ratio(theme[mark], theme["--viz-surface"]), mark).toBeGreaterThanOrEqual(3);
+    });
   });
-});
+}
 
 describe("класс производительности Telegram", () => {
   it("LOW в строке агента Android выключает движение, остальные нет", () => {

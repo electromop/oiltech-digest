@@ -1862,10 +1862,15 @@ def _feedback_block(event_id: Any, payload: SignalFeedbackCreate, user: dict[str
     if not (verdict or reason or comment or title or thesis or duplicate_of or attributes):
         return None
     author = " ".join(str(user.get("display_name") or "").split()) or user.get("email")
-    return {"id": event_id, "author": author, "verdict": verdict, "reason": reason, "comment": comment,
-            "proposed_title": title, "proposed_thesis": thesis, "duplicate_of_signal_id": duplicate_of,
-            "proposed_attributes": attributes, "applied": applied, "edit_status": (edit or {}).get("status"),
-            "in_rules": [], "created_at": datetime.now(timezone.utc).isoformat()}
+    block = {"id": event_id, "author": author, "verdict": verdict, "reason": reason, "comment": comment,
+             "proposed_title": title, "proposed_thesis": thesis, "duplicate_of_signal_id": duplicate_of,
+             "proposed_attributes": attributes, "applied": applied, "edit_status": (edit or {}).get("status"),
+             "in_rules": [], "created_at": datetime.now(timezone.utc).isoformat()}
+    # Администратору список на карточке показывает рядом с именем почту автора (имя человек задаёт сам), участнику нет:
+    # блок ответа такой же, как в списке у того, кто его сохранил.
+    if (user.get("role") or "user") == "admin":
+        block["author_email"] = user.get("email")
+    return block
 
 
 def _block_attributes(raw: dict[str, str] | None) -> dict[str, str] | None:

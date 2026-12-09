@@ -103,13 +103,22 @@ def test_participant_mark_is_kept_with_its_author_and_shown_as_a_block_but_chang
     assert blocks[1]["duplicate_of_signal_id"] == main
     assert blocks[3]["proposed_title"] == "Только заголовок коллеги"
     assert after[signal_id]["feedback_count"] == 4
-    # Экран кладёт блок из ответа в список, не перечитывая витрину: блок ответа тот же, что в списке. Автор в ответе:
-    # почта сессии (у подставной сессии теста своя), время: часы приложения, а не базы.
-    assert [_content(block) for block in blocks] == [_content(one["block"]) for one in saved]
+    # Экран кладёт блок из ответа в список, не перечитывая витрину: блок ответа тот же, что в списке у того, кто его
+    # сохранил (почту автора видит только администратор). Автор в ответе: почта сессии (у подставной сессии теста своя),
+    # время: часы приложения, а не базы.
+    own = _cards(colleague, "business")[signal_id]["feedback_blocks"]
+    assert all("author_email" not in block for block in own)
+    assert [_content(block) for block in own] == [_content(one["block"]) for one in saved]
+    assert [block["author_email"] for block in blocks] == ["colleague@example.test"] * 4
+    # Блок администратора: в ответе, как в его списке, почта рядом с именем (в ответе почта сессии, как и автор).
+    reply = _mark(admin, signal_id, verdict="approved", comment="Берём")["block"]
+    [listed] = [block for block in _cards(admin, "business")[signal_id]["feedback_blocks"] if block["id"] == reply["id"]]
+    assert _content(listed, "author_email") == _content(reply, "author_email")
+    assert reply["author_email"] and listed["author_email"]
 
 
-def _content(block: dict) -> dict:
-    return {key: value for key, value in block.items() if key not in ("author", "created_at")}
+def _content(block: dict, *also: str) -> dict:
+    return {key: value for key, value in block.items() if key not in ("author", "created_at", *also)}
 
 
 def test_admin_duplicate_merges_into_the_root_of_the_group_and_the_card_chosen_for_the_issue_stays_main(issue):
