@@ -163,14 +163,43 @@ def files_dir() -> Path:
     return directory
 
 
-def store_file(data: bytes, filename: str) -> Path:
-    """Имя на диске, отпечаток и расширение (только [a-z0-9]): имя от пользователя в путь не идёт."""
+def file_path(data: bytes, filename: str) -> Path:
+    """Где файл лежит на диске: отпечаток и расширение (только [a-z0-9]); имя от пользователя в путь не идёт."""
     suffix = Path(filename or "").suffix.lower().lstrip(".")
     suffix = suffix if re.fullmatch(r"[a-z0-9]{1,8}", suffix) else "bin"
-    path = files_dir() / f"{hashlib.sha256(data).hexdigest()}.{suffix}"
+    return files_dir() / f"{hashlib.sha256(data).hexdigest()}.{suffix}"
+
+
+def store_file(data: bytes, filename: str) -> Path:
+    path = file_path(data, filename)
     if not path.exists():
         path.write_bytes(data)
     return path
+
+
+# Тип ответа при выдаче файла задаёт сервер по расширению на диске, а не имя файла от человека: имя вроде
+# «data:text/javascript,a.webp» не сделает из файла скрипт со своего домена. Чего нет в списке: скачивание как есть.
+DOWNLOAD_TYPES = {
+    "pdf": "application/pdf",
+    "doc": "application/msword",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xls": "application/vnd.ms-excel",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "ppt": "application/vnd.ms-powerpoint",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp",
+}
+
+
+def download_type(path: Path) -> str:
+    return DOWNLOAD_TYPES.get(path.suffix.lower().lstrip("."), "application/octet-stream")
+
+
+def download_name(name: str | None, path: Path) -> str:
+    """Имя файла при скачивании: без управляющих знаков, разделителей пути и кавычек, расширение как на диске."""
+    clean = re.sub(r"[\x00-\x1f\x7f\\/:\"*?<>|]+", " ", name or "").strip(" .")
+    stem = Path(clean).stem.strip() or "файл"
+    return f"{stem[:120]}{path.suffix.lower()}"
 
 
 def save(fields: dict[str, Any], *, file_name: str | None = None, file_path: str | None = None,

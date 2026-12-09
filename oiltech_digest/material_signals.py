@@ -210,17 +210,16 @@ def retire(cur, signal_id: int) -> None:
 
 
 def _author_block(cur, signal_id: int, material: dict[str, Any]) -> None:
-    """Оценка автора: блок ОС с его именем из Telegram. У материала из кабинета автор учётка: блок с её номером
-    (на сайте её имя, без имени почта; для «Не оценено мной» это её оценка)."""
-    user_id = material.get("user_id") if material.get("origin") == "cabinet" else None
+    """Оценка автора: блок ОС с его именем (из Telegram или из учётки), без учётки, у материала из бота и из кабинета
+    одинаково: оценка автора на решения не влияет, в эталон правил и в действия «Интереса» не идёт. Свой материал для
+    «Не оценено мной» считается оценённым по самому материалу (repository.SIGNAL_RATED_BY_SQL)."""
     cur.execute(
         """
-        INSERT INTO signal_feedback_events (signal_id, signal_title, event_type, verdict, comment, author, user_id,
-                                            created_at)
-        VALUES (%s, %s, 'comment_added', %s, %s, %s, %s, %s)
+        INSERT INTO signal_feedback_events (signal_id, signal_title, event_type, verdict, comment, author, created_at)
+        VALUES (%s, %s, 'comment_added', %s, %s, %s, %s)
         """,
         (signal_id, material["title"], material["verdict"], material.get("verdict_comment"),
-         material["tg_author"], user_id, material["created_at"]),
+         material["tg_author"], material["created_at"]),
     )
 
 

@@ -44,6 +44,8 @@ async def submit_material(request: Request, user: dict[str, Any] = Depends(requi
         row, created = cabinet_materials.submit(user, material, file=file, client_key=client_key)
     except colleague_materials.InvalidMaterial as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    except cabinet_materials.TooMany as exc:
+        raise HTTPException(status_code=429, detail=exc.detail, headers={"Retry-After": str(exc.retry_after)}) from None
     if created:
         interest.record(int(user["id"]), "material_sent", interest.place_of(user, x_oiltech_place),
                         signal_id=row.get("signal_id"))

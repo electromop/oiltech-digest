@@ -40,6 +40,11 @@ CABINET_SESSION_HOURS = _int("CABINET_SESSION_HOURS", 12, 1)
 TELEGRAM_LINK_CODE_SECONDS = _int("TELEGRAM_LINK_CODE_SECONDS", 600, 60)
 TELEGRAM_LINK_MAX_AGE = _int("TELEGRAM_LINK_MAX_AGE", 600, 60)
 TELEGRAM_LINK_FAILURES_PER_HOUR = _int("TELEGRAM_LINK_FAILURES_PER_HOUR", 10, 1)
+# Материалы из кабинета на одну учётку: в час, в сутки и мегабайт файлов в сутки (каждый материал идёт в платный
+# «Отбор», файлы ложатся на диск ядра).
+CABINET_MATERIALS_PER_HOUR = _int("CABINET_MATERIALS_PER_HOUR", 20, 1)
+CABINET_MATERIALS_PER_DAY = _int("CABINET_MATERIALS_PER_DAY", 100, 1)
+CABINET_MATERIAL_MB_PER_DAY = _int("CABINET_MATERIAL_MB_PER_DAY", 200, 1)
 # Одноразовая ссылка скачивания: срок (секунды) и сколько ссылок одной учётке за час.
 DOWNLOAD_LINK_SECONDS = _int("DOWNLOAD_LINK_SECONDS", 300, 30)
 DOWNLOAD_LINKS_PER_HOUR = _int("DOWNLOAD_LINKS_PER_HOUR", 30, 1)

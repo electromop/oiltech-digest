@@ -7,7 +7,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from oiltech_digest import admission, api, config
+from oiltech_digest import admission, api, cabinet_config, config
 from oiltech_digest.db import repository
 from tests.test_admission import _sql
 
@@ -64,8 +64,13 @@ def test_cabinet_material_goes_the_bot_way_into_a_signal_with_the_authors_rating
     assert row[:3] == ("cabinet", user["id"], None) and row[3]
     signal = _sql("SELECT origin, selector FROM signals WHERE id = %s", (row[3],))[0]
     assert signal == ("material", "otbor")
-    block = _sql("SELECT verdict, user_id FROM signal_feedback_events WHERE signal_id = %s", (row[3],))
-    assert block == [("approved", user["id"])]
+    # Оценка автора блоком без учётки, как у бота: в эталон правил и в действия «Интереса» не идёт.
+    block = _sql("SELECT verdict, user_id, author FROM signal_feedback_events WHERE signal_id = %s", (row[3],))
+    assert block == [("approved", None, "member@example.test")]
+    # Свой материал «Не оценено мной» считает оценённым.
+    unrated = client.get("/api/signals/summary", params={"showcase": "business", "month": "all"}).json()["unrated"]
+    queue = client.get("/api/signals", params={"showcase": "business", "month": "all", "unrated": "true"}).json()
+    assert row[3] not in [card["id"] for card in queue] and unrated == len(queue)
 
 
 def test_repeat_of_the_form_returns_the_same_material(people):
@@ -89,6 +94,62 @@ def test_wrong_form_is_refused_with_a_reason(people, material, file, word):
     response = _submit(client, material, file=file)
     assert response.status_code == 422 and word in response.json()["detail"]
     assert _sql("SELECT count(*) FROM colleague_materials")[0][0] == 0
+
+
+def test_repeat_of_the_form_does_not_write_the_file_again(people, tmp_path):
+    client, _ = people["member"]
+    file = ("отчёт.pdf", b"%PDF-1.4 first", "application/pdf")
+    assert _submit(client, _form(kind="file", url=None), file=file, key="form-0003").status_code == 200
+    other = ("отчёт.pdf", b"%PDF-1.4 second copy", "application/pdf")
+    assert _submit(client, _form(kind="file", url=None), file=other, key="form-0003").status_code == 200
+    assert len(list((tmp_path / "colleague_materials").iterdir())) == 1
+
+
+def test_materials_of_one_account_stop_at_the_hourly_limit(people, monkeypatch):
+    monkeypatch.setattr(cabinet_config, "CABINET_MATERIALS_PER_HOUR", 2)
+    client, _ = people["member"]
+    for number in range(2):
+        assert _submit(client, _form(), key=f"form-10{number}0").status_code == 200
+    refused = _submit(client, _form(), key="form-1020")
+    assert refused.status_code == 429 and refused.headers.get("Retry-After")
+    # Повтор уже отправленной формы не упирается в лимит: прежний материал.
+    assert _submit(client, _form(), key="form-1000").json()["created"] is False
+    other, _ = people["other"]
+    assert _submit(other, _form(), key="form-2000").status_code == 200
+
+
+def test_daily_file_volume_of_one_account_is_capped(people, monkeypatch):
+    monkeypatch.setattr(cabinet_config, "CABINET_MATERIAL_MB_PER_DAY", 1)
+    client, _ = people["member"]
+    big = ("отчёт.pdf", b"%PDF-1.4" + b"x" * 700_000, "application/pdf")
+    assert _submit(client, _form(kind="file", url=None), file=big, key="form-3000").status_code == 200
+    again = ("отчёт2.pdf", b"%PDF-1.4" + b"y" * 700_000, "application/pdf")
+    assert _submit(client, _form(kind="file", url=None), file=again, key="form-3001").status_code == 429
+
+
+def test_material_is_kept_when_its_signal_fails(people, monkeypatch):
+    def broken(row):
+        raise RuntimeError("сигнал не завёлся")
+
+    monkeypatch.setattr("oiltech_digest.material_signals.to_signal", broken)
+    client, _ = people["member"]
+    response = _submit(client, _form(), key="form-4000")
+    assert response.status_code == 200 and response.json()["created"] is True
+    assert _sql("SELECT count(*) FROM colleague_materials")[0][0] == 1
+
+
+def test_material_file_is_served_with_the_servers_type_not_the_uploaders_name(people):
+    client, _ = people["member"]
+    body = b"RIFF\x00\x00\x00\x00WEBPVP8 x=1;alert(1)"
+    response = _submit(client, _form(kind="file", url=None), key="form-5000",
+                       file=("data:text/javascript,a.webp", body, "image/webp"))
+    assert response.status_code == 200, response.text
+    material_id = response.json()["material"]["id"]
+    served = client.get(f"/api/materials/{material_id}/file")
+    assert served.status_code == 200
+    assert served.headers["content-type"] == "image/webp"
+    disposition = served.headers["content-disposition"]
+    assert disposition.startswith("attachment") and disposition.endswith(".webp") and "/" not in disposition
 
 
 def test_file_material_is_stored_under_a_generated_name(people, tmp_path):

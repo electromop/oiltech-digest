@@ -1800,10 +1800,13 @@ SIGNAL_FEEDBACK_SQL = {"with": SIGNAL_HAS_FEEDBACK_SQL, "without": f"NOT {SIGNAL
 # Номер учётки идёт параметром дважды. Фильтр «Не оценено мной» берёт NOT от него.
 SIGNAL_RATED_BY_SQL = (
     "(EXISTS (SELECT 1 FROM signal_feedback_events sfe WHERE sfe.signal_id = s.id AND sfe.user_id = %s"
-    f" AND {_FEEDBACK_IS_BLOCK_SQL})"
+    " AND sfe.event_type = 'comment_added')"
     " OR EXISTS (SELECT 1 FROM signal_evidence se JOIN signal_feedback_events sfe ON sfe.source_url = se.source_url"
-    f" WHERE se.signal_id = s.id AND sfe.user_id = %s AND {_FEEDBACK_IS_BLOCK_SQL} AND {_FEEDBACK_SAME_ORIGIN_SQL}))"
+    f" WHERE se.signal_id = s.id AND sfe.user_id = %s AND sfe.event_type = 'comment_added' AND {_FEEDBACK_SAME_ORIGIN_SQL})"
+    " OR EXISTS (SELECT 1 FROM colleague_materials m WHERE m.signal_id = s.id AND m.user_id = %s))"
 )
+# «Оценено мной» (SIGNAL_RATED_BY_SQL, три раза номер учётки): любая сохранённая форма обратной связи этой учётки
+# (оценка, причина, комментарий или одна правка текста) и свой материал (оценка автора пишется без учётки).
 # «Поступил» на экране: дата первой находки по Москве (сутки радара: московские).
 _RADAR_ARRIVAL_DATE_SQL = "(s.first_seen_at AT TIME ZONE 'Europe/Moscow')::date"
 RADAR_SORTS = {
@@ -1893,7 +1896,7 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
         params.append(month)
     if unrated_by is not None:
         clauses.append(f"NOT {SIGNAL_RATED_BY_SQL}")
-        params.extend([int(unrated_by), int(unrated_by)])
+        params.extend([int(unrated_by)] * 3)
     if feedback:
         feedback_sql = SIGNAL_FEEDBACK_SQL.get(feedback)
         if feedback_sql is None:

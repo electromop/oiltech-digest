@@ -55,3 +55,12 @@ def test_unrated_is_counted_for_whoever_asks(issue):
     mark(analyst, hi, verdict="reject", reason="шум")
     assert _summary(colleague)["unrated"] == 1
     assert _summary(analyst)["unrated"] == 0
+
+
+def test_any_saved_form_counts_as_rated_even_a_title_edit_alone(issue):
+    # Правка заголовка администратором без оценки применяется сразу и блоком не считается, но форму он сохранил:
+    # карточка уходит из его «Не оценено мной», а не возвращается в очередь.
+    admin = issue["admin"]
+    hi = business(issue["a"]["hi"])
+    mark(admin, hi, corrected_title="Подрядчик по ГРП получил контракт на три года")
+    assert hi not in _unrated(admin)

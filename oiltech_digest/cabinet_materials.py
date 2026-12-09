@@ -5,10 +5,14 @@
 Telegram ставится, если учётка связана. Сразу становится сигналом материала (material_signals.to_signal), «Отбор»
 решает его, как материал из бота. Повтор отправки формы (двойное нажатие, обрыв связи) отдаёт прежний материал по
 ключу формы. Файл: до TG_MATERIALS_MAX_FILE_BYTES, документ или картинка по началу файла, имя от человека в путь не
-идёт (colleague_materials.store_file)."""
+идёт (colleague_materials.file_path); на диск файл ложится только вместе с новой строкой (повтор формы его не пишет).
+Учётке не больше CABINET_MATERIALS_PER_HOUR материалов в час, CABINET_MATERIALS_PER_DAY в сутки и
+CABINET_MATERIAL_MB_PER_DAY мегабайт файлов в сутки: каждый материал оплачивает «Отбор», файлы занимают диск ядра."""
 
 from __future__ import annotations
 
+import logging
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -16,13 +20,24 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from oiltech_digest import cabinet_config, config, feed_window, material_signals
 from oiltech_digest import colleague_materials as cm
-from oiltech_digest import config, feed_window, material_signals
 from oiltech_digest.db import connection, otbor_store, telegram_links_store
 from oiltech_digest.db.repository import signal_digest_sql, signal_issue_month_sql
 from oiltech_digest.otbor_pack_format import load_dictionaries
 
+logger = logging.getLogger(__name__)
+
 CLIENT_KEY = re.compile(r"[A-Za-z0-9-]{8,64}")
+
+
+class TooMany(Exception):
+    """Потолок материалов учётки: текст для человека и через сколько секунд повторить."""
+
+    def __init__(self, detail: str, retry_after: int) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.retry_after = retry_after
 # Документы и картинки, как у бота: расширение и начало файла должны сходиться.
 _SIGNATURES: dict[str, tuple[bytes, ...]] = {
     "pdf": (b"%PDF-",),
@@ -45,7 +60,7 @@ def check_file(name: str, data: bytes) -> None:
     signatures = _SIGNATURES.get(suffix)
     if not signatures or not any(data.startswith(start) for start in signatures):
         raise cm.InvalidMaterial(f"Файл: {FILE_TYPES_TEXT}")
-    if suffix == "webp" and data[8:12] != b"WEBP":
+    if suffix == "webp" and (data[8:12] != b"WEBP" or data[12:15] != b"VP8"):
         raise cm.InvalidMaterial(f"Файл: {FILE_TYPES_TEXT}")
 
 
@@ -72,22 +87,58 @@ def check_form(material: dict[str, Any], *, has_file: bool) -> dict[str, Any]:
     }
 
 
+def _check_quota(cur, user_id: int, size: int) -> None:
+    """Потолки учётки за час и за сутки; сверх: TooMany с ожиданием до освобождения места."""
+    cur.execute(
+        """
+        SELECT count(*) FILTER (WHERE created_at > now() - interval '1 hour') AS hour,
+               count(*) AS day, COALESCE(sum(file_size), 0) AS bytes,
+               extract(epoch FROM min(created_at) FILTER (WHERE created_at > now() - interval '1 hour')
+                                  + interval '1 hour' - now()) AS hour_wait,
+               extract(epoch FROM min(created_at) + interval '1 day' - now()) AS day_wait
+        FROM colleague_materials
+        WHERE user_id = %s AND origin = 'cabinet' AND created_at > now() - interval '1 day'
+        """,
+        (user_id,),
+    )
+    row = cur.fetchone()
+    if row["hour"] >= cabinet_config.CABINET_MATERIALS_PER_HOUR:
+        wait = max(1, math.ceil(float(row["hour_wait"] or 60)))
+        raise TooMany(f"Не больше {cabinet_config.CABINET_MATERIALS_PER_HOUR} материалов в час. Попробуйте через "
+                      f"{max(1, math.ceil(wait / 60))} мин.", wait)
+    over_bytes = int(row["bytes"]) + size > cabinet_config.CABINET_MATERIAL_MB_PER_DAY * 1024 * 1024
+    if row["day"] >= cabinet_config.CABINET_MATERIALS_PER_DAY or over_bytes:
+        wait = max(1, math.ceil(float(row["day_wait"] or 3600)))
+        raise TooMany("Суточный предел материалов исчерпан. Попробуйте завтра.", wait)
+
+
 def submit(user: dict[str, Any], material: dict[str, Any], *, file: tuple[str, bytes] | None = None,
            client_key: str | None = None) -> tuple[dict[str, Any], bool]:
-    """Записать материал из кабинета и завести его сигнал. Повтор с тем же ключом формы: прежний материал и False."""
+    """Записать материал из кабинета и завести его сигнал. Повтор с тем же ключом формы: прежний материал и False.
+    Файл ложится на диск только вместе с новой строкой. Сбой заведения сигнала после записи материал не теряет: он в
+    журнал, «Отбор» доберёт материал командой otbor-materials."""
     fields = check_form(material, has_file=file is not None)
     if client_key is not None and not CLIENT_KEY.fullmatch(client_key):
         raise cm.InvalidMaterial("Ключ формы неверный")
     file_fields: dict[str, Any] = {"file_name": None, "file_path": None, "file_size": None}
+    path: Path | None = None
     if file is not None:
         check_file(file[0], file[1])
-        path = cm.store_file(file[1], file[0])
+        path = cm.file_path(file[1], file[0])
         file_fields = {"file_name": (file[0] or "файл")[:300], "file_path": str(path), "file_size": len(file[1])}
     user_id = int(user["id"])
     link = telegram_links_store.link_of_user(user_id) or {}
     author = " ".join(str(user.get("display_name") or "").split()) or str(user["email"])
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
+        if client_key is not None:
+            cur.execute("SELECT * FROM colleague_materials WHERE user_id = %s AND client_key = %s",
+                        (user_id, client_key))
+            earlier = cur.fetchone()
+            if earlier is not None:
+                conn.commit()
+                return dict(earlier), False
+        _check_quota(cur, user_id, file_fields["file_size"] or 0)
         cur.execute(
             """
             INSERT INTO colleague_materials (
@@ -108,10 +159,19 @@ def submit(user: dict[str, Any], material: dict[str, Any], *, file: tuple[str, b
             cur.execute("SELECT * FROM colleague_materials WHERE user_id = %s AND client_key = %s",
                         (user_id, client_key))
             row = cur.fetchone()
+        elif path is not None and file is not None and not path.exists():
+            try:
+                path.write_bytes(file[1])
+            except OSError:
+                conn.rollback()
+                raise
         conn.commit()
     row = dict(row)
     if created:
-        row["signal_id"] = material_signals.to_signal(row)
+        try:
+            row["signal_id"] = material_signals.to_signal(row)
+        except Exception:  # noqa: BLE001 - материал записан; сигнал доберёт otbor-materials
+            logger.exception("cabinet_material_signal_failed material=%s", row.get("id"))
     return row, created
 
 

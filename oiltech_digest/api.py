@@ -3132,13 +3132,16 @@ async def external_worker_save_material(
         file_fields = {"file_name": (file.filename or "файл")[:300], "file_path": str(path), "file_size": len(content)}
     row, created = colleague_materials.save(fields, **file_fields)
     if created:
-        # Номер Telegram автора связан с учёткой: материал сразу её, и это её действие в «Интересе».
-        telegram_links_store.bind_material(int(row["id"]), fields.get("tg_user_id"))
-        owner = telegram_links_store.user_of_telegram(int(fields["tg_user_id"]))
-        interest.record(int(owner["id"]) if owner else None, "material_sent", "bot",
-                        tg_user_id=int(fields["tg_user_id"]))
-        # Материал, сигнал третьего происхождения (#131): его решит «Отбор». Сбой здесь приём не ломает: материал
-        # записан, сигнал заведёт команда накопленных (otbor-materials).
+        # Сбой после записи приём не ломает: материал записан, автору важен ответ бота. Номер Telegram автора связан с
+        # учёткой: материал сразу её, и это её действие в «Интересе». Сигнал третьего происхождения (#131) решит
+        # «Отбор»; не завёлся: его заведёт команда накопленных (otbor-materials).
+        try:
+            telegram_links_store.bind_material(int(row["id"]), fields.get("tg_user_id"))
+            owner = telegram_links_store.user_of_telegram(int(fields["tg_user_id"]))
+            interest.record(int(owner["id"]) if owner else None, "material_sent", "bot",
+                            tg_user_id=int(fields["tg_user_id"]))
+        except Exception:  # noqa: BLE001 - связка и интерес не главное в приёме
+            logger.exception("material_owner_failed material_id=%s", row.get("id"))
         try:
             row = {**row, "signal_id": material_signals.to_signal(row)}
         except Exception:  # noqa: BLE001 - материал уже принят, автору важен ответ бота
@@ -3246,7 +3249,9 @@ def download_colleague_material_file(material_id: int, _: dict[str, Any] = Depen
     path = Path(row["file_path"]).resolve()
     if not str(path).startswith(str(colleague_materials.files_dir().resolve())) or not path.exists():
         raise HTTPException(status_code=404, detail="Файл недоступен")
-    return FileResponse(path, filename=row.get("file_name") or path.name)
+    # Тип и имя задаёт сервер: имя файла от человека не выбирает, чем браузер посчитает ответ.
+    return FileResponse(path, media_type=colleague_materials.download_type(path),
+                        filename=colleague_materials.download_name(row.get("file_name"), path))
 
 
 def _document_brief(row: dict[str, Any] | None) -> dict[str, Any]:
