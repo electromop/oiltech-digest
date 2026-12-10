@@ -5,7 +5,7 @@
 import pytest
 
 from oiltech_digest import cabinet_config, tg_cabinet
-from oiltech_digest.tg_materials_bot import MaterialsBot, configure_profile
+from oiltech_digest.tg_materials_bot import MaterialsBot, TelegramError, configure_profile
 from tests.test_tg_materials_bot import GROUP, Clock, FakeCore, FakeTelegram, press, say
 
 CABINET = "https://platform.example.test/"
@@ -57,6 +57,42 @@ def test_startup_names_the_bot_and_describes_the_cabinet(monkeypatch):
     assert calls["setMyName"] == {"name": "OilTech Digest"}
     assert calls["setMyShortDescription"]["short_description"].startswith("Кабинет платформы OilTech Digest")
     assert "Кнопка «Кабинет»" in calls["setMyDescription"]["description"]
+
+
+class ProfileTelegram(FakeTelegram):
+    """Подставной Telegram с заданными ответами и отказами на вызовы профиля бота."""
+
+    def __init__(self, answers=None, refuse=()):
+        super().__init__()
+        self.answers, self.refuse = answers or {}, set(refuse)
+
+    def call(self, method, http_timeout=30, **params):
+        if method in self.refuse:
+            self.calls.append((method, params))
+            raise TelegramError(f"Telegram {method}: 429 Too Many Requests: retry after 35000")
+        if method in self.answers:
+            self.calls.append((method, params))
+            return self.answers[method]
+        return super().call(method, http_timeout=http_timeout, **params)
+
+
+def test_startup_keeps_a_name_that_is_already_set(monkeypatch):
+    # На частую смену имени Telegram отвечает долгим ожиданием: то же имя бот не ставит заново.
+    monkeypatch.setattr(cabinet_config, "CABINET_URL", CABINET)
+    tg = ProfileTelegram(answers={"getMyName": {"name": "OilTech Digest"}})
+    configure_profile(tg)
+    assert "setMyName" not in dict(tg.calls)
+    assert "setMyDescription" in dict(tg.calls)
+
+
+def test_a_refused_name_does_not_stop_the_rest_of_the_profile(monkeypatch):
+    monkeypatch.setattr(cabinet_config, "CABINET_URL", CABINET)
+    tg = ProfileTelegram(answers={"getMe": {"username": "oiltech_test_bot"}}, refuse={"getMyName", "setMyName"})
+    assert configure_profile(tg) == "oiltech_test_bot"
+    called = [method for method, _params in tg.calls]
+    assert "setMyName" in called  # имя не прочиталось: бот всё равно пробует его поставить
+    for method in ("setMyDescription", "setMyShortDescription", "setMyCommands", "setChatMenuButton", "setMySettings"):
+        assert method in called, method
 
 
 def test_without_a_cabinet_address_there_is_no_menu_button(monkeypatch):

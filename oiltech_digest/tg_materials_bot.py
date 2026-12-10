@@ -766,12 +766,27 @@ class MaterialsBot:
 # --- цикл -------------------------------------------------------------------------------------
 
 
+def _set_name(tg: TelegramApi) -> None:
+    """Имя ставится, только если оно другое: на частую смену имени Telegram отвечает долгим ожиданием. Не прочиталось:
+    ставится всё равно; отказ не мешает остальному профилю."""
+    try:
+        current = tg.call("getMyName")
+    except TelegramError:
+        current = None
+    if isinstance(current, dict) and current.get("name") == BOT_NAME:
+        return
+    try:
+        tg.call("setMyName", name=BOT_NAME)
+    except TelegramError as exc:
+        logger.warning("tg_materials_profile_failed method=setMyName error=%s", exc)
+
+
 def configure_profile(tg: TelegramApi) -> str:
     """Имя, описание и меню команд бота: их видно в профиле и в пустом чате до /start."""
     me = tg.call("getMe")
     me = me if isinstance(me, dict) else {}
+    _set_name(tg)
     for method, params in (
-        ("setMyName", {"name": BOT_NAME}),
         ("setMyDescription", {"description": DESCRIPTION}),
         ("setMyShortDescription", {"short_description": SHORT_DESCRIPTION}),
         ("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in COMMANDS]}),
