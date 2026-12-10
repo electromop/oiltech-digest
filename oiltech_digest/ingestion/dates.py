@@ -360,9 +360,16 @@ def guess_date_text(raw: str) -> str:
     return match.group(1) if match else ""
 
 
+# Дата через точку («05.11.2026») и в русских, и в европейских источниках пишется днём первым, а разбор по умолчанию
+# ставит первым месяц: 5 ноября становилось 11 мая, и такую прошедшую дату рубеж будущего не отсекал. День первым только
+# у строки, которая начинается с такой даты: ISO «2026-11-05» с тем же флагом читается как 11 мая. Дату со слешем
+# (американскую) правило не трогает.
+_DOTTED_DATE_RE = re.compile(r"\s*\d{1,2}\.\d{1,2}\.\d{2,4}(?!\d)")
+
+
 def _try_parse_datetime(raw: str) -> datetime | None:
     try:
-        return dateparser.parse(raw)
+        return dateparser.parse(raw, dayfirst=bool(_DOTTED_DATE_RE.match(raw)))
     except (ValueError, TypeError, OverflowError):
         return None
 

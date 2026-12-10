@@ -265,6 +265,13 @@ def test_own_time_and_a_permalink_time_still_count():
     assert [_day(_page_with_neighbour_cards(markup)) for markup in (own, permalink)] == ["2026-11-18", "2026-11-18"]
 
 
+def test_dotted_date_in_the_time_attribute_is_read_day_first():
+    # «05.11.2026» в атрибуте это 5 ноября; прежний разбор читал 11 мая, и прошедшую дату рубеж будущего не отсекал.
+    own = '<time datetime="05.11.2026">5 ноября 2026</time>'
+
+    assert _day(_page_with_neighbour_cards(own)) == "2026-11-05"
+
+
 def test_time_linked_to_a_day_archive_is_still_the_article_date():
     archive = '<a href="/press_center/news/2026/11/18/"><time datetime="2026-11-18">18.11.2026</time></a>'
 
