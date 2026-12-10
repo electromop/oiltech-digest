@@ -8,7 +8,7 @@ from datetime import datetime
 import hashlib
 import logging
 import re
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 
 from oiltech_digest.config import MIN_ARTICLE_TEXT_CHARS, REQUEST_ARTICLE_LIMIT
@@ -203,10 +203,10 @@ def extract_candidate_links(source: dict | str, listing_url: str | bytes, conten
         return []
 
     # <base href>: адрес, от которого страница велит разрешать относительные ссылки.
-    # Его же браузер парсера вписывает после переадресации (with_base_href).
+    # Его же браузер парсера вписывает после переадресации (with_base_href). Битый: от адреса страницы, как у браузера.
     base_href = doc.xpath("string(//base/@href)").strip()
     if base_href:
-        home_url = urljoin(home_url, base_href)
+        home_url = normalize.absolute_url(home_url, base_href) or home_url
     # Порядок дня и месяца в дате со слешем один на всю ленту, и видно его по её однозначным датам, а не по карточке.
     month_first = dates.page_month_first(doc)
     explicit = _extract_candidates_with_selector(doc, home_url, source_dict, month_first=month_first)
@@ -361,7 +361,9 @@ def _build_candidate_from_anchor(home_url: str, base_host: str, node, trusted: b
         return None
     if not trusted and _BAD_LINK_RE.search(href):
         return None
-    url = urljoin(home_url, href)
+    url = normalize.absolute_url(home_url, href)
+    if url is None:  # битый адрес: пропускается только эта ссылка, а не вся лента
+        return None
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"}:
         return None

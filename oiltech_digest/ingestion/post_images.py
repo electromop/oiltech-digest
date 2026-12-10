@@ -38,13 +38,13 @@ Download = Callable[..., dict[str, Any]]
 
 
 def allowed_source(url: str | None) -> bool:
-    """https с домена картинок LinkedIn, без логина и без чужого порта."""
-    parts = urlsplit(str(url or ""))
-    host = (parts.hostname or "").lower()
+    """https с домена картинок LinkedIn, без логина и без чужого порта; битый адрес не годится (пост без картинки)."""
     try:
+        parts = urlsplit(str(url or ""))
         port = parts.port
     except ValueError:
         return False
+    host = (parts.hostname or "").lower()
     return (parts.scheme == "https" and not parts.username and not parts.password and port in (None, 443)
             and (host == _ALLOWED_HOST or host.endswith("." + _ALLOWED_HOST)))
 

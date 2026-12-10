@@ -16,6 +16,7 @@ from lxml import html as lxml_html
 
 from oiltech_digest.config import MAX_WORKERS, RSS_PROBE_TIMEOUT
 from oiltech_digest.db import repository
+from oiltech_digest.ingestion import normalize
 from oiltech_digest.ingestion.http_client import probe
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,9 @@ def _links_from_html(content: bytes, base_url: str) -> list[str]:
         typ = (link.get("type") or "").lower()
         href = link.get("href")
         if href and ("rss" in typ or "atom" in typ or "xml" in typ):
-            out.append(urljoin(base_url, href))
+            url = normalize.absolute_url(base_url, href)
+            if url:  # битый адрес ленты пропускается: иначе исключение обрывало бы весь шаг поиска лент
+                out.append(url)
     return out
 
 

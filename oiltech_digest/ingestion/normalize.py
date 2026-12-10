@@ -10,7 +10,7 @@ import hashlib
 import html
 import re
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from dateutil import parser as dateparser
 from lxml import etree
@@ -88,6 +88,18 @@ def extract_image(entry) -> str:
 
 def _normalize_title(title: str) -> str:
     return _WS_RE.sub(" ", (title or "").strip().lower())
+
+
+def absolute_url(base: str, href: str) -> str | None:
+    """Адрес ссылки `href` со страницы с адресом `base`; битый адрес даёт None. Битый: хост с незакрытой квадратной
+    скобкой («http://[bad»), не IP в скобках, знак, который NFKC делает разделителем адреса (полноширинная косая
+    черта в имени сайта). На нём urljoin и urlsplit бросают ValueError: так одна ссылка не роняет разбор страницы."""
+    try:
+        url = urljoin(base, href)
+        urlsplit(url)
+    except ValueError:
+        return None
+    return url
 
 
 def _normalize_url(url: str) -> str:

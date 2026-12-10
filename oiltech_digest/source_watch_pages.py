@@ -14,7 +14,6 @@ from __future__ import annotations
 import logging
 import re
 from typing import Any, Callable
-from urllib.parse import urljoin
 
 from oiltech_digest import source_watch_rules as rules
 from oiltech_digest.config import MIN_ARTICLE_TEXT_CHARS, REQUEST_ARTICLE_LIMIT
@@ -94,14 +93,14 @@ def page_links(source: dict[str, Any], url: str, content: bytes | str, doc) -> l
     generic = {normalize.url_key(item.url): item
                for item in request_parser.extract_candidate_links(bare, url, content, limit=10_000)}
     base_href = doc.xpath("string(//base/@href)").strip()
-    base = urljoin(url, base_href) if base_href else url
+    base = (normalize.absolute_url(url, base_href) if base_href else None) or url
     links, seen = [], set()
     for anchor in doc.xpath("//a[@href]"):
         href = (anchor.get("href") or "").strip()
         if not href or href.startswith(("#", "javascript:", "mailto:")):
             continue
-        full = urljoin(base, href)
-        key = normalize.url_key(full)
+        full = normalize.absolute_url(base, href)
+        key = normalize.url_key(full) if full else ""  # битый адрес: пропускается только эта ссылка
         # Ссылка в меню не занимает свой адрес: та же статья ниже, в самой ленте, считается.
         if not key or key in seen or key not in generic or _in_chrome(anchor) or _INDEX_PAGE_RE.search(
                 full.split("?", 1)[0]):

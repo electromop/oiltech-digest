@@ -103,8 +103,12 @@ def page_from_url(raw: str | None) -> Page | None:
 
 
 def post_url(raw: Any) -> str | None:
-    """Адрес поста без хвостов: `uk.linkedin.com/posts/…?utm…` и `www.linkedin.com/posts/…` это один пост."""
-    parts = urlsplit(str(raw or "").strip())
+    """Адрес поста без хвостов: `uk.linkedin.com/posts/…?utm…` и `www.linkedin.com/posts/…` это один пост. Битый
+    адрес («https://[bad]…») не адрес поста: остальные посты оплаченного запуска пишутся."""
+    try:
+        parts = urlsplit(str(raw or "").strip())
+    except ValueError:
+        return None
     host = (parts.hostname or "").lower()
     if parts.scheme not in ("http", "https") or not (host == "linkedin.com" or host.endswith(".linkedin.com")):
         return None
