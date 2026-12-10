@@ -209,7 +209,7 @@ def extract_candidate_links(source: dict | str, listing_url: str | bytes, conten
         home_url = urljoin(home_url, base_href)
     # Порядок дня и месяца в дате со слешем один на всю ленту, и видно его по её однозначным датам, а не по карточке.
     month_first = dates.page_month_first(doc)
-    explicit = _extract_candidates_with_selector(doc, home_url, source_dict, month_first)
+    explicit = _extract_candidates_with_selector(doc, home_url, source_dict, month_first=month_first)
     if explicit:
         return explicit[:limit]
 
@@ -272,8 +272,8 @@ def _moved_to_home_page(url: str, final_url: str | None) -> bool:
     return final.path in ("", "/") and not final.query and own.path not in ("", "/")
 
 
-def _extract_candidates_with_selector(doc, listing_url: str, source: dict,
-                                      month_first: bool = False) -> list[CandidateLink]:
+def _extract_candidates_with_selector(doc, listing_url: str, source: dict, *,
+                                      month_first: bool | None) -> list[CandidateLink]:
     listing_selector = source.get("listing_selector")
     link_selector = source.get("article_link_selector")
     date_selector = source.get("article_date_selector")
@@ -312,8 +312,8 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict,
             if date_selector:
                 date_nodes = _nodes_by_selector(node, date_selector)
                 date_text = _first_non_empty(*[_node_text(n) for n in date_nodes])
-                published_at = (_parse_datetime(date_text) or dates.date_from_text(date_text, month_first=month_first)
-                                or published_at)
+                published_at = (_parse_datetime(date_text, month_first=month_first)
+                                or dates.date_from_text(date_text, month_first=month_first) or published_at)
             seen.add(item.url)
             date_texts.append(date_text if date_selector else "")
             candidates.append((len(candidates), CandidateLink(item.url, item.title, item.score + 2, published_at)))
@@ -348,8 +348,8 @@ def _clean_query(query: str) -> str:
     return urlencode([(key, value) for key, value in pairs if key and key.lower() not in _TRACKING_PARAMS])
 
 
-def _build_candidate_from_anchor(home_url: str, base_host: str, node, trusted: bool = False,
-                                 month_first: bool = False) -> CandidateLink | None:
+def _build_candidate_from_anchor(home_url: str, base_host: str, node, trusted: bool = False, *,
+                                 month_first: bool | None = None) -> CandidateLink | None:
     """`trusted`: ссылку выбрал селектор, заданный человеком под эту ленту. Тогда
     общие эвристики «мусорности» её не отбрасывают: у Белоруснефти новости лежат по
     адресам `/detail-pages/event/…`, и фильтр против календарей мероприятий
@@ -407,14 +407,8 @@ def _build_candidate_from_anchor(home_url: str, base_host: str, node, trusted: b
     if len(title) < 18:
         return None
     parent_text = _node_text(node.getparent()) if node.getparent() is not None else ""
-    published_at = _parse_datetime(
-        _first_non_empty(
-            node.get("datetime"),
-            node.get("content"),
-            node.get("data-date"),
-            _guess_date_from_text(parent_text),
-        )
-    )
+    published_at = _parse_datetime(_first_non_empty(node.get("datetime"), node.get("content"), node.get("data-date"),
+                                                    _guess_date_from_text(parent_text)), month_first=month_first)
     if published_at is None:
         # Дата из текста карточки: только из карточки ЭТОЙ статьи, а не из общего
         # списка: иначе ссылка получит дату соседа.

@@ -21,11 +21,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 import logging
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 from dateutil import parser as dateparser
 
 from oiltech_digest.ingestion import normalize
+from oiltech_digest.ingestion.article_times import own_times
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ def _month(token: str, table: dict[str, int]) -> int | None:
     return None
 
 
-def _build(kind: str, match: re.Match[str], month_first: bool = False) -> datetime | None:
+def _build(kind: str, match: re.Match[str], *, month_first: bool | None = None) -> datetime | None:
     try:
         if kind == "d_mon_y_ru":
             day, month, year = int(match[1]), _month(match[2], _RU_MONTHS), int(match[3])
@@ -97,9 +98,9 @@ def _build(kind: str, match: re.Match[str], month_first: bool = False) -> dateti
             month, day, year = _month(match[1], _EN_MONTHS), int(match[2]), int(match[3])
         elif kind == "ymd":
             year, month, day = int(match[1]), int(match[2]), int(match[3])
-        elif month_first and "/" in match[0]:  # страница пишет даты со слешем месяцем первым (slash_month_first)
+        elif month_first and "/" in match[0]:  # страница пишет дату со слешем месяцем первым (slash_month_first)
             month, day, year = int(match[1]), int(match[2]), int(match[3])
-        else:  # dmy: день первым: так пишут через точку и большинство сайтов со слешем, а «24/08» однозначно
+        else:  # dmy: день первым: так пишут через точку; дату со слешем так же, пока страница не скажет иного
             day, month, year = int(match[1]), int(match[2]), int(match[3])
         if not month:
             return None
@@ -108,42 +109,52 @@ def _build(kind: str, match: re.Match[str], month_first: bool = False) -> dateti
         return None
 
 
-def _first(text: str, patterns: list[tuple[re.Pattern[str], str]], month_first: bool = False) -> datetime | None:
+def _first(text: str, patterns: list[tuple[re.Pattern[str], str]], *,
+           month_first: bool | None = None) -> datetime | None:
     for pattern, kind in patterns:
         for match in pattern.finditer(text):
-            parsed = _build(kind, match, month_first)
+            parsed = _build(kind, match, month_first=month_first)
             # Дата из будущего: это анонс события, а не публикация.
             if parsed is not None and parsed.year >= 2000 and not normalize.is_future_date(parsed):
                 return parsed
     return None
 
 
-def date_from_text(text: str | None, *, month_first: bool = False) -> datetime | None:
-    """Первая явная дата в тексте карточки или элемента разметки. `month_first`: дату со слешем читать месяцем первым;
-    порядок говорит вся страница (page_month_first), а не одна карточка."""
+def date_from_text(text: str | None, *, month_first: bool | None = None) -> datetime | None:
+    """Первая явная дата в тексте карточки или элемента разметки. `month_first`: порядок даты со слешем на этой
+    странице (page_month_first): True месяц первым; False и None день первым, как прежде. Порядок говорит вся
+    страница, а не одна карточка."""
     if not text:
         return None
-    return _first(" ".join(str(text).split()), _PATTERNS, month_first)
+    return _first(" ".join(str(text).split()), _PATTERNS, month_first=month_first)
 
 
-def slash_month_first(text: str | None) -> bool:
-    """Даты со слешем в тексте пишутся месяцем первым: есть однозначная с днём на втором месте («11/24/2026») и нет ни
-    одной с днём на первом. Однозначных нет или они спорят: False, день первым, как прежде."""
-    day_first = month_first = False
+def slash_month_first(text: str | None) -> bool | None:
+    """Порядок даты со слешем по однозначным датам текста (число больше 12 стоит на месте дня): True месяц первым,
+    False день первым, None неизвестно. Известен, когда разных однозначных дат одного порядка не меньше двух, а другого
+    нет ни одной: случайная дата в подвале или в скрытом блоке порядок страницы не переворачивает."""
+    day_first: set[str] = set()
+    month_first: set[str] = set()
     for match in _SLASH_DATE_RE.finditer(text or ""):
         first, second = int(match[1]), int(match[2])
-        day_first = day_first or (12 < first <= 31 and 1 <= second <= 12)
-        month_first = month_first or (12 < second <= 31 and 1 <= first <= 12)
-    return month_first and not day_first
+        if 12 < first <= 31 and 1 <= second <= 12:
+            day_first.add(match[0])
+        elif 12 < second <= 31 and 1 <= first <= 12:
+            month_first.add(match[0])
+    if len(month_first) >= 2 and not day_first:
+        return True
+    if len(day_first) >= 2 and not month_first:
+        return False
+    return None
 
 
-def page_month_first(doc) -> bool:
+def page_month_first(doc) -> bool | None:
     """slash_month_first по видимому тексту страницы, без скриптов и стилей."""
     try:
         parts = doc.xpath("//text()[not(ancestor::script or ancestor::style or ancestor::noscript"
                           " or ancestor::template)]")
     except Exception:  # noqa: BLE001: битая разметка не должна ронять разбор
-        return False
+        return None
     return slash_month_first(" ".join(str(part) for part in parts))
 
 
@@ -258,66 +269,13 @@ def _short_year_date(match: re.Match[str], order: tuple[int, int, int]) -> datet
     return None if normalize.is_future_date(value) else value
 
 
-# Подпись ссылки сверх самой даты, с которой ссылка вокруг <time> уже карточка другой страницы, а не ссылка из одной
-# даты (на архив дня).
-_CARD_CAPTION_CHARS = 20
-# Карточка соседней новости бывает и без ссылки вокруг даты: `<article>` или `<li>`, где рядом с `<time>` стоит
-# ссылка-заголовок на другую страницу. Своя статья такой карточкой не бывает: в ней `<h1>` или текст длиннее этого.
-_CARD_TEXT_CHARS = 400
-_HEADINGS = "self::h2 or self::h3 or self::h4 or self::h5 or self::h6"
-_HEADLINE_LINKS = f".//a[@href][.//*[{_HEADINGS}]] | .//*[{_HEADINGS}]//a[@href]"
-
-
-def own_times(doc, url: str | None = None) -> list:
-    """Элементы `<time>` страницы статьи, которые относятся к ней самой, в порядке документа.
-
-    С адресом статьи пропускается `<time>` в ссылке на другую страницу вместе с её подписью: это карточка соседней
-    новости. У Росатома в блоке свежих новостей рядом со статьёй первым стоит `<time>` самой свежей, и при каждом
-    разборе пять разных статей получали одну дату 27.11.2026. Ссылка на эту же статью (у WordPress дата ведёт на саму
-    запись) и ссылка из одной даты не карточка. Так же пропускается `<time>` рядом со ссылкой-заголовком на другую
-    страницу в короткой карточке `<article>` или `<li>` без `<h1>`: у Petroleum Economist своей даты на странице нет,
-    а сбоку блок свежих новостей, и статья получала дату самой свежей соседней, каждый день новую. Без адреса, как
-    раньше: все `<time>`."""
-    try:
-        stamps = doc.xpath("//time")
-    except Exception:  # noqa: BLE001: битая разметка не должна ронять разбор
-        return []
-    if url is None:
-        return stamps
-    own = normalize.url_key(url)
-    return [stamp for stamp in stamps if not _in_card_of_other_page(stamp, url, own)]
-
-
-def _in_card_of_other_page(stamp, url: str, own: str) -> bool:
-    for link in stamp.iterancestors("a"):
-        caption = len(normalize.clean_html(link.text_content())) - len(normalize.clean_html(stamp.text_content()))
-        if caption >= _CARD_CAPTION_CHARS and _leads_elsewhere(link, url, own):
-            return True
-    card = next(stamp.iterancestors("article", "li"), None)
-    if card is None or card.xpath(".//h1") or len(normalize.clean_html(card.text_content())) > _CARD_TEXT_CHARS:
-        return False
-    return any(len(normalize.clean_html(link.text_content())) >= _CARD_CAPTION_CHARS
-               and _leads_elsewhere(link, url, own) for link in card.xpath(_HEADLINE_LINKS))
-
-
-def _leads_elsewhere(link, url: str, own: str) -> bool:
-    """Ссылка ведёт на другую страницу, не на эту статью (по ключу адреса)."""
-    href = (link.get("href") or "").strip()
-    if not href or href.startswith(("#", "javascript:")):
-        return False
-    try:
-        return normalize.url_key(urljoin(url, href)) != own
-    except ValueError:
-        return False
-
-
-def date_from_markup(doc, url: str | None = None) -> datetime | None:
+def date_from_markup(doc, url: str | None = None, *, month_first: bool | None = None) -> datetime | None:
     """Дата публикации из разметки страницы статьи: мета-теги, itemprop, JSON-LD.
 
     Прежде смотрелись только `article:published_time`, `pubdate` и первый `<time>`:
     на ЦДУ ТЭК, Сколтехе и ТеДо этого не было, и `published_at` оставался пуст.
-    `url`: адрес статьи; с ним `<time>` в карточке соседней новости не в счёт (own_times). Дату со слешем читает тем
-    порядком, каким её пишет эта страница (page_month_first).
+    `url`: адрес статьи; с ним `<time>` в карточке соседней новости не в счёт (own_times). `month_first`: порядок даты
+    со слешем на этой странице (page_month_first).
     """
     values: list[str] = []
     for xpath in (
@@ -337,7 +295,6 @@ def date_from_markup(doc, url: str | None = None) -> datetime | None:
     values.extend(_json_ld_published(doc))
     if stamps:
         values.append(str(stamps[0].xpath("string()")))
-    month_first = page_month_first(doc) if any("/" in value for value in values) else False
     for value in values:
         parsed = date_from_text(value, month_first=month_first)
         if parsed is not None:
@@ -407,23 +364,33 @@ def guess_date_text(raw: str) -> str:
 
 
 # Дата через точку («05.11.2026») и в русских, и в европейских источниках пишется днём первым, а разбор по умолчанию
-# ставит первым месяц: 5 ноября становилось 11 мая, и такую прошедшую дату рубеж будущего не отсекал. День первым только
-# у строки, которая начинается с такой даты: ISO «2026-11-05» с тем же флагом читается как 11 мая. Дату со слешем
-# (американскую) правило не трогает.
-_DOTTED_DATE_RE = re.compile(r"\s*\d{1,2}\.\d{1,2}\.\d{2,4}(?!\d)")
+# ставит первым месяц: 5 ноября становилось 11 мая, и такую прошедшую дату рубеж будущего не отсекал. Где в строке
+# стоит дата, не важно: «14:00 05.11.2026», «Thu, 05.11.2026». Строке с датой ISO день первым не ставится: «2026-11-05»
+# с ним читается как 11 мая. Дату со слешем разбор читает месяцем первым, пока страница не скажет иного.
+_DOTTED_DATE_RE = re.compile(r"(?<![\d.])\d{1,2}\.\d{1,2}\.\d{2,4}(?!\d)")
+_ISO_DATE_RE = re.compile(r"(?<!\d)\d{4}-\d{1,2}-\d{1,2}(?!\d)")
 
 
-def _try_parse_datetime(raw: str) -> datetime | None:
+def _day_first(raw: str, month_first: bool | None) -> bool:
+    """День первым для dateutil: у даты через точку и у даты со слешем на странице, что пишет её днём первым."""
+    if _ISO_DATE_RE.search(raw):
+        return False
+    return bool(_DOTTED_DATE_RE.search(raw)) or (month_first is False and bool(_SLASH_DATE_RE.search(raw)))
+
+
+def _try_parse_datetime(raw: str, month_first: bool | None = None) -> datetime | None:
     try:
-        return dateparser.parse(raw, dayfirst=bool(_DOTTED_DATE_RE.match(raw)))
+        return dateparser.parse(raw, dayfirst=_day_first(raw, month_first))
     except (ValueError, TypeError, OverflowError):
         return None
 
 
-def parse_datetime(raw: str) -> datetime | None:
+def parse_datetime(raw: str, *, month_first: bool | None = None) -> datetime | None:
+    """Дата из атрибута, мета-тега или подписи карточки. `month_first`: порядок даты со слешем на этой странице
+    (page_month_first); неизвестен: месяц первым, как прежде."""
     if not raw:
         return None
-    parsed = _try_parse_datetime(raw)
+    parsed = _try_parse_datetime(raw, month_first)
     if parsed is None:
         # В карточке листинга дата почти никогда не лежит одна: рядом автор и название
         # издания («August 25, 2026 • JPT Staff • Journal of Petroleum Technology»).

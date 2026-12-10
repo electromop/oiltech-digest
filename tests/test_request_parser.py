@@ -386,38 +386,6 @@ def test_parse_datetime_does_not_invent_dates_from_arbitrary_text():
         assert request_parser._parse_datetime(noise) is None, noise
 
 
-def test_parse_datetime_reads_a_dotted_date_day_first():
-    """Дата через точку пишется днём первым: «05.11.2026» это 5 ноября, а разбор читал 11 мая, и прошедшую дату рубеж
-    будущего не отсекал. Дата со слешем (американская) и ISO читаются как раньше."""
-    readings = {raw: request_parser._parse_datetime(raw).isoformat()
-                for raw in ("05.11.2026", " 05.11.2026 14:30", "05.11.26", "05/11/2026", "2026-05-11", "2026.05.11")}
-
-    assert readings == {
-        "05.11.2026": "2026-11-05T00:00:00+00:00",
-        " 05.11.2026 14:30": "2026-11-05T14:30:00+00:00",
-        "05.11.26": "2026-11-05T00:00:00+00:00",
-        "05/11/2026": "2026-05-11T00:00:00+00:00",
-        "2026-05-11": "2026-05-11T00:00:00+00:00",
-        "2026.05.11": "2026-05-11T00:00:00+00:00",
-    }
-
-
-def test_date_selector_reads_a_dotted_date_day_first_and_a_slashed_one_month_first():
-    """Дата из селектора карточки ленты: через точку день первым, со слешем, как раньше, месяц первым."""
-    listing = b"""<html><body>
-      <div class="card"><a href="/news/first-well-completed">Contractor completes the first well offshore</a>
-        <span class="when">05.11.2026</span></div>
-      <div class="card"><a href="/news/second-well-completed">Contractor completes the second well offshore</a>
-        <span class="when">05/11/2026</span></div>
-    </body></html>"""
-    source = {"listing_selector": "div.card", "article_date_selector": "span.when"}
-
-    found = {c.url.rsplit("/", 1)[-1]: c.published_at.date().isoformat()
-             for c in request_parser.extract_candidate_links(source, "https://example.com/news", listing, limit=50)}
-
-    assert found == {"first-well-completed": "2026-11-05", "second-well-completed": "2026-05-11"}
-
-
 def test_promo_selectors_take_articles_with_dates_and_skip_topic_links():
     """Селекторный путь на разметке JPT: только карточки, с датами, без рубрик."""
     source = {

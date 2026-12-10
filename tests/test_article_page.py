@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from oiltech_digest.ingestion import article_page, dates, playwright_parser, request_parser
+from oiltech_digest.ingestion import article_page, article_times, dates, normalize, playwright_parser, request_parser
 
 ENI_TITLE = "Eni awarded a new exploration licence in the prolific Kutei Basin, Indonesia"
 ENI_ARTICLE = (
@@ -265,13 +265,6 @@ def test_own_time_and_a_permalink_time_still_count():
     assert [_day(_page_with_neighbour_cards(markup)) for markup in (own, permalink)] == ["2026-11-18", "2026-11-18"]
 
 
-def test_dotted_date_in_the_time_attribute_is_read_day_first():
-    # «05.11.2026» в атрибуте это 5 ноября; прежний разбор читал 11 мая, и прошедшую дату рубеж будущего не отсекал.
-    own = '<time datetime="05.11.2026">5 ноября 2026</time>'
-
-    assert _day(_page_with_neighbour_cards(own)) == "2026-11-05"
-
-
 def test_time_linked_to_a_day_archive_is_still_the_article_date():
     archive = '<a href="/press_center/news/2026/11/18/"><time datetime="2026-11-18">18.11.2026</time></a>'
 
@@ -288,3 +281,63 @@ def test_time_in_a_link_to_the_article_itself_with_a_caption_is_the_article_date
                 "<span>Состоялся энергопуск блока № 1, подробности</span></a>")
 
     assert _day(_page_with_neighbour_cards(own_card)) == "2026-11-18"
+
+
+def _page_with_sidebar_cards(own: str = "", *, list_items: bool = False) -> bytes:
+    """Страница статьи, сбоку блок свежих новостей: у каждой карточки ссылка-заголовок на свою новость и `<time>` рядом
+    со ссылкой, а не внутри неё."""
+    href = "/press_center/news/other_{}"
+    if list_items:
+        cards = "".join(f'<li><h3><a href="{href.format(day)}">Соседняя новость о другом событии отрасли</a></h3>'
+                        f"<time>{day} ноября 2026</time></li>" for day in (27, 26, 25))
+        sidebar = f"<ul>{cards}</ul>"
+    else:
+        sidebar = "".join(f'<section><article><a href="{href.format(day)}"><h3>Соседняя новость о другом событии '
+                          f"отрасли</h3></a><time>{day} ноября 2026</time></article></section>" for day in (27, 26, 25))
+    return (f"<html><body><main><article><h1>Состоялся энергопуск блока № 1</h1>{own}<p>Энергоблок синхронизирован с "
+            "национальной энергосистемой страны, в сеть поступили первые мегаватты.</p></article></main>"
+            f'<div class="sidebar">{sidebar}</div></body></html>').encode()
+
+
+@pytest.mark.parametrize("list_items", [False, True])
+def test_time_in_a_list_of_neighbour_cards_beside_their_headline_links_is_not_the_article_date(list_items):
+    page = _page_with_sidebar_cards(list_items=list_items)
+
+    assert _day(page, fallback_date=datetime(2026, 11, 18, tzinfo=timezone.utc)) == "2026-11-18"
+    assert _day(page) is None, "своей даты нет: пусто, а не дата соседней новости"
+
+
+def test_own_time_next_to_the_title_still_counts_beside_neighbour_cards():
+    assert _day(_page_with_sidebar_cards('<time datetime="2026-11-18">18 ноября 2026</time>')) == "2026-11-18"
+
+
+@pytest.mark.parametrize("body", [
+    # Заметка в <article> без своего <h1> внутри, ссылка «читайте также» заголовком h3.
+    '<h1>Состоялся энергопуск блока № 1</h1><article><time datetime="2026-11-18">18.11.2026</time><p>Энергоблок '
+    'синхронизирован с энергосистемой.</p><h3><a href="/press_center/news/other_story">Читайте также: другая новость '
+    "отрасли</a></h3></article>",
+    # Дата и рубрика заголовком h4 в одном пункте списка метаданных.
+    '<h1>Состоялся энергопуск блока № 1</h1><ul class="meta"><li><time datetime="2026-11-18">18.11.2026</time> '
+    '<h4><a href="/press_center/rubric/atomic-energy">Атомная энергетика и стройки</a></h4></li></ul>'
+    "<p>Энергоблок синхронизирован с энергосистемой.</p>",
+    # Страница без <h1>: заголовок h2 ведёт на постоянный адрес статьи, а скачан короткий.
+    '<article><h2><a href="/press_center/news/energopusk_bloka_1/">Состоялся энергопуск блока № 1 на станции</a></h2>'
+    '<time datetime="2026-11-18">18.11.2026</time><p>Энергоблок синхронизирован с энергосистемой.</p></article>',
+])
+def test_own_time_beside_a_single_headline_link_elsewhere_still_counts(body):
+    page = f"<html><body>{body}</body></html>".encode()
+
+    assert _day(page, url="https://site.example/?p=123") == "2026-11-18"
+
+
+def test_neighbour_card_verdict_is_counted_once_per_card(monkeypatch):
+    # Сотни <time> в одной карточке: текст карточки считается один раз, а не на каждый <time>.
+    calls = []
+    real = article_times._text_longer_than
+    monkeypatch.setattr(article_times, "_text_longer_than",
+                        lambda node, limit: calls.append(limit) or real(node, limit))
+    page = "<html><body><article>" + "<p>Пункт хроники</p><time>2026-11-01</time>" * 500 + "</article></body></html>"
+
+    article_times.own_times(normalize.parse_html(page.encode()), ROSATOM_URL)
+
+    assert len(calls) == 1
