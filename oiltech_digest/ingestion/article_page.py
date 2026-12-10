@@ -181,14 +181,16 @@ def _published_at(doc, url: str | None, fallback_date: datetime | None) -> datet
     возьмёт дату поступления, а не дату из противоречащей разметки.
     """
     stamps = dates.own_times(doc, url)
+    order = dates.page_month_first(doc)  # порядок даты со слешем на этой странице
     published_at = _parse_datetime(
         first_non_empty(
             doc.xpath("string(//meta[@property='article:published_time']/@content)"),
             doc.xpath("string(//meta[@name='pubdate']/@content)"),
             stamps[0].get("datetime") or "" if stamps else "",
             _guess_date_from_text(stamps[0].xpath("string()")) if stamps else "",
-        )
-    ) or dates.date_from_markup(doc, url)
+        ),
+        month_first=order,
+    ) or dates.date_from_markup(doc, url, month_first=order)
     in_url = dates.url_date(url)
     if in_url is None:
         return published_at or fallback_date

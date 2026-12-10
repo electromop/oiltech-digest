@@ -307,8 +307,8 @@ def shared_head(texts: list[str], *, need: int = 3) -> tuple[int, str] | None:
 # Модули, от которых зависит, какой заголовок, дату и текст извлечёт сбор со страницы статьи. Только они: выкат проб,
 # диагностики, предфильтра или реестра источников извлечение не меняет и сверку с эталоном выключать не должен.
 EXTRACTION_MODULES = ("article_page.py", "article_fetcher.py", "article_heads.py", "article_tails.py", "dates.py",
-                      "listing_cards.py", "normalize.py", "request_parser.py", "playwright_parser.py",
-                      "telegram_parser.py")
+                      "article_times.py", "listing_cards.py", "normalize.py", "request_parser.py",
+                      "playwright_parser.py", "telegram_parser.py")
 
 
 @lru_cache(maxsize=1)
