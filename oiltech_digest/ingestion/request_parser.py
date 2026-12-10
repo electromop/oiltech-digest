@@ -207,7 +207,9 @@ def extract_candidate_links(source: dict | str, listing_url: str | bytes, conten
     base_href = doc.xpath("string(//base/@href)").strip()
     if base_href:
         home_url = urljoin(home_url, base_href)
-    explicit = _extract_candidates_with_selector(doc, home_url, source_dict)
+    # Порядок дня и месяца в дате со слешем один на всю ленту, и видно его по её однозначным датам, а не по карточке.
+    month_first = dates.page_month_first(doc)
+    explicit = _extract_candidates_with_selector(doc, home_url, source_dict, month_first)
     if explicit:
         return explicit[:limit]
 
@@ -216,7 +218,7 @@ def extract_candidate_links(source: dict | str, listing_url: str | bytes, conten
     candidates: list[tuple[int, CandidateLink]] = []
 
     for index, node in enumerate(doc.xpath("//a[@href]")):
-        item = _build_candidate_from_anchor(home_url, base_host, node)
+        item = _build_candidate_from_anchor(home_url, base_host, node, month_first=month_first)
         if item is None or item.url in seen:
             continue
         seen.add(item.url)
@@ -270,7 +272,8 @@ def _moved_to_home_page(url: str, final_url: str | None) -> bool:
     return final.path in ("", "/") and not final.query and own.path not in ("", "/")
 
 
-def _extract_candidates_with_selector(doc, listing_url: str, source: dict) -> list[CandidateLink]:
+def _extract_candidates_with_selector(doc, listing_url: str, source: dict,
+                                      month_first: bool = False) -> list[CandidateLink]:
     listing_selector = source.get("listing_selector")
     link_selector = source.get("article_link_selector")
     date_selector = source.get("article_date_selector")
@@ -297,7 +300,8 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict) -> li
     for node in nodes:
         link_nodes = _nodes_by_selector(node, link_selector) if link_selector else node.xpath(".//a[@href]")
         for link in link_nodes:
-            item = _build_candidate_from_anchor(listing_url, base_host, link, trusted=bool(link_selector))
+            item = _build_candidate_from_anchor(listing_url, base_host, link, trusted=bool(link_selector),
+                                                month_first=month_first)
             if item is None or item.url in seen:
                 continue
             published_at = item.published_at
@@ -308,7 +312,7 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict) -> li
             if date_selector:
                 date_nodes = _nodes_by_selector(node, date_selector)
                 date_text = _first_non_empty(*[_node_text(n) for n in date_nodes])
-                published_at = (_parse_datetime(date_text) or dates.date_from_text(date_text)
+                published_at = (_parse_datetime(date_text) or dates.date_from_text(date_text, month_first=month_first)
                                 or published_at)
             seen.add(item.url)
             date_texts.append(date_text if date_selector else "")
@@ -344,8 +348,8 @@ def _clean_query(query: str) -> str:
     return urlencode([(key, value) for key, value in pairs if key and key.lower() not in _TRACKING_PARAMS])
 
 
-def _build_candidate_from_anchor(home_url: str, base_host: str, node,
-                                 trusted: bool = False) -> CandidateLink | None:
+def _build_candidate_from_anchor(home_url: str, base_host: str, node, trusted: bool = False,
+                                 month_first: bool = False) -> CandidateLink | None:
     """`trusted`: ссылку выбрал селектор, заданный человеком под эту ленту. Тогда
     общие эвристики «мусорности» её не отбрасывают: у Белоруснефти новости лежат по
     адресам `/detail-pages/event/…`, и фильтр против календарей мероприятий
@@ -416,8 +420,9 @@ def _build_candidate_from_anchor(home_url: str, base_host: str, node,
         # списка: иначе ссылка получит дату соседа.
         if card is None:
             card = _card_of(node, home_url, clean_url)
-        published_at = (dates.date_from_text(_spaced_text(card)) if card is not None else None) \
-            or dates.date_from_text(_spaced_text(node)) or dates.date_from_url(clean_url)
+        card_date = dates.date_from_text(_spaced_text(card), month_first=month_first) if card is not None else None
+        published_at = (card_date or dates.date_from_text(_spaced_text(node), month_first=month_first)
+                        or dates.date_from_url(clean_url))
     score = _score_candidate(parts.path, title)
     if published_at is not None:
         score += 2
