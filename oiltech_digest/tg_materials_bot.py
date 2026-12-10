@@ -64,15 +64,18 @@ COMMANDS = [
     ("help", "Формат и шкала оценки"),
 ]
 
-SHORT_DESCRIPTION = "Материалы коллег для нефтесервиса: ссылка, файл или событие с вашей оценкой — на платформу OilTech."
+# Профиль бота виден всем, кто его найдёт: без имени заказчика. Имя и тексты бот ставит себе сам при каждом запуске,
+# поэтому правка в BotFather затирается; аватар, картинка пустого чата и экран загрузки ставятся в BotFather вручную.
+BOT_NAME = "OilTech Digest"
+
+SHORT_DESCRIPTION = "Кабинет платформы OilTech Digest: лента сигналов нефтесервиса, материалы коллег и выпуски дайджеста."
 
 DESCRIPTION = (
-    "Только для участников платформы OilTech Digest: свяжите Telegram в разделе «Моё» на платформе.\n\n"
-    "Бот принимает материалы для нефтесервисных обществ: ссылку, файл или событие с акцентом на бизнес (сделки, "
-    "контракты, рынок, заказчики, конкуренты, регулирование).\n\n"
-    "Команда /add проведёт по шагам: тип, ссылка или файл, заголовок, описание, компании, ваша оценка по шкале "
-    "платформы.\n\n"
-    "По материалам ориентируются аналитики и учатся агенты платформы."
+    "Кабинет платформы OilTech Digest в Telegram.\n\n"
+    "Кнопка «Кабинет» внизу чата: лента сигналов, ваши материалы и оценки, выпуски дайджеста.\n\n"
+    "Команда /add вносит материал: ссылку, файл или событие с акцентом на бизнес (сделки, контракты, рынок, "
+    "заказчики, конкуренты, регулирование) и вашу оценку.\n\n"
+    "Только для участников платформы: свяжите Telegram в разделе «Моё» на сайте oiltech-digest.ru."
 )
 
 STEP_PROMPTS = {
@@ -763,10 +766,26 @@ class MaterialsBot:
 # --- цикл -------------------------------------------------------------------------------------
 
 
+def _set_name(tg: TelegramApi) -> None:
+    """Имя ставится, только если оно другое: на частую смену имени Telegram отвечает долгим ожиданием. Не прочиталось:
+    ставится всё равно; отказ не мешает остальному профилю."""
+    try:
+        current = tg.call("getMyName")
+    except TelegramError:
+        current = None
+    if isinstance(current, dict) and current.get("name") == BOT_NAME:
+        return
+    try:
+        tg.call("setMyName", name=BOT_NAME)
+    except TelegramError as exc:
+        logger.warning("tg_materials_profile_failed method=setMyName error=%s", exc)
+
+
 def configure_profile(tg: TelegramApi) -> str:
     """Имя, описание и меню команд бота: их видно в профиле и в пустом чате до /start."""
     me = tg.call("getMe")
     me = me if isinstance(me, dict) else {}
+    _set_name(tg)
     for method, params in (
         ("setMyDescription", {"description": DESCRIPTION}),
         ("setMyShortDescription", {"short_description": SHORT_DESCRIPTION}),
