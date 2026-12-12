@@ -13,7 +13,7 @@ from oiltech_digest.processing import external_ai
 from oiltech_digest.processing.openai_client import AIClientError
 from tests.otbor_support import MODEL, OtborModel, answer, article, decide, reject, showcase
 from tests.otbor_support import contour  # noqa: F401: фикстура
-from tests.signal_card_support import admin, api_get, run_worker, user, worker  # noqa: F401: фикстуры
+from tests.signal_card_support import admin, api_get, period_cost_areas, run_models, run_worker, user, worker  # noqa: F401: фикстуры
 
 
 def _jobs(admin):
@@ -229,8 +229,9 @@ def test_otbor_spend_is_accounted_under_its_name(user, admin, contour, monkeypat
     assert report["otbor"]["runs"] == 2
     # gpt-5.4-mini: 2 000 входных × $0,75 + 300 выходных × $4,5 за 1 млн = $0,00285 на статью.
     assert float(report["otbor"]["cost_usd"]) == pytest.approx(0.0057)
-    monthly = {row["area"]: (row["model"], row["runs"]) for row in api_get("/api/stats/monthly", admin, months=1)["ai_cost"]}
-    assert monthly == {"otbor": (f"{MODEL}-2026-03-17", 2)}
+    # «Статистика»: своя статья затрат, модель агента в учёте расхода.
+    assert period_cost_areas(admin, monkeypatch) == {"otbor": 2}
+    assert run_models("otbor") == {f"{MODEL}-2026-03-17"}
 
 
 def test_worker_stop_keeps_the_paid_part_and_requeues_the_rest(user, admin, contour, monkeypatch):

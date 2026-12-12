@@ -17,7 +17,7 @@ from tests.card_pipeline_support import (SCORES_MODEL, ScoresModel, accepted, an
                                          pipeline, profile_names, run_scores, scores)  # noqa: F401: фикстура
 from tests.otbor_support import JUSTIFICATION, api_send, reject, showcase
 from tests.otbor_support import contour  # noqa: F401: фикстура
-from tests.signal_card_support import admin, api_get, radar_finding, run_worker, user, worker  # noqa: F401: фикстуры
+from tests.signal_card_support import admin, api_get, period_cost_areas, radar_finding, run_models, run_worker, user, worker  # noqa: F401: фикстуры
 
 CONTRACT = "Контракт Weatherford в Омане"
 CONTRACT_TEXT = "Weatherford получила контракт на бурение 274 скважин в Омане. Контракт подписан 24 сентября 2026 года."
@@ -319,9 +319,9 @@ def test_scores_model_is_an_explicit_setting_and_its_spend_has_its_own_name(user
 
     report = {row["stage"]: row for row in api_get("/api/reports/ai-cost", admin)}
     assert report["signal_scores"]["runs"] == 1
-    # Своя строка и в расходе по месяцам: не в расходе ленты.
-    monthly = {row["area"]: row["model"] for row in api_get("/api/stats/monthly", admin, months=1)["ai_cost"]}
-    assert monthly["signal_scores"] == f"{SCORES_MODEL}-2026-03-17"
+    # Своя статья и в «Статистике»: не в расходе ленты; модель из настройки.
+    assert period_cost_areas(admin, monkeypatch)["signal_scores"] == 1
+    assert run_models("signal_scores") == {f"{SCORES_MODEL}-2026-03-17"}
 
 
 def test_wrong_score_bands_stop_the_step_before_a_paid_call(user, admin, pipeline, monkeypatch):

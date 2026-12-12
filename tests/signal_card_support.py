@@ -207,6 +207,23 @@ def fill(monkeypatch, answers):
 SHOWCASE_PATHS = ("/api/signals", "/api/signals/summary")
 
 
+def period_cost_areas(admin, monkeypatch) -> dict[str, int]:
+    """Затраты «Статистики» за сегодня по статьям: {статья: вызовов}. Курс ЦБ подставлен: в сеть тест не ходит."""
+    from oiltech_digest.db import analytics
+
+    monkeypatch.setattr(analytics.fx, "usd_rub", lambda on, today=None: {"rate": 80.0, "date": "", "source": "ЦБ РФ"})
+    today = datetime.now(analytics.MSK).date().isoformat()
+    costs = api_get("/api/stats/period", admin, since=today, until=today)["costs"]
+    return {row["area"]: row["calls"] for row in costs["areas"]}
+
+
+def run_models(stage: str) -> set[str]:
+    """Какими моделями записан расход стадии (учёт ai_processing_runs)."""
+    with repository.get_connection() as conn:
+        return {row[0] for row in conn.execute(
+            "SELECT DISTINCT model FROM ai_processing_runs WHERE stage = %s", (stage,)).fetchall()}
+
+
 def api_get(path, user, **params):
     if path in SHOWCASE_PATHS:
         params.setdefault("month", "all")
