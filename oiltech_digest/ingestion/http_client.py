@@ -86,7 +86,7 @@ def final_url_of(url: str) -> str | None:
 
 def _request(url: str, timeout: int, quiet: bool, retries: int) -> bytes | None:
     _last_response.pair = (None, None)
-    if normalize.broken_url(url):
+    if normalize.is_broken_url(url):
         (logger.debug if quiet else logger.warning)("HTTP %s: битый адрес, не качаю", url[:200])
         return None
     try:
@@ -94,6 +94,10 @@ def _request(url: str, timeout: int, quiet: bool, retries: int) -> bytes | None:
     except public_net.InternalAddress as exc:
         # Не сбой сети: ни повтора, ни паузы хоста, ни запасного пути с другим сертификатом.
         (logger.debug if quiet else logger.warning)("HTTP %s: %s, не качаю", url[:200], exc)
+        return None
+    except ValueError as exc:
+        # Переадресация на битый адрес: requests бросает ValueError мимо своих ошибок.
+        (logger.debug if quiet else logger.warning)("HTTP %s: битый адрес переадресации (%s), не качаю", url[:200], exc)
         return None
 
 

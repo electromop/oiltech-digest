@@ -21,7 +21,6 @@ from oiltech_digest.ingestion.listing_cards import (
     PAGE_ORDER,
     PageMemo,
     card_of as _card_of,
-    parent_date as _parent_date,
     dates_from_page_data as _dates_from_page_data,
     page_data_key as _page_data_key,
     fallback_title as _fallback_title,
@@ -301,6 +300,10 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict, *, mo
     date_texts: list[str] = []
     for node in nodes:
         link_nodes = _nodes_by_selector(node, link_selector) if link_selector else node.xpath(".//a[@href]")
+        # Дата блока одна на все его ссылки: читается один раз на блок, а не обходом блока на каждую ссылку.
+        date_text = _first_non_empty(*map(_node_text, _nodes_by_selector(node, date_selector)))
+        block_date = date_text and (_parse_datetime(date_text, month_first=month_first)
+                                    or dates.date_from_text(date_text, month_first=month_first))
         for link in link_nodes:
             item = _build_candidate_from_anchor(listing_url, base_host, link, trusted=bool(link_selector),
                                                 month_first=month_first, memo=memo)
@@ -312,12 +315,9 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict, *, mo
                     page_dates = _dates_from_page_data(doc, listing_url)
                 published_at = page_dates.get(_page_data_key(item.url))
             if date_selector:
-                date_nodes = _nodes_by_selector(node, date_selector)
-                date_text = _first_non_empty(*[_node_text(n) for n in date_nodes])
-                published_at = (_parse_datetime(date_text, month_first=month_first)
-                                or dates.date_from_text(date_text, month_first=month_first) or published_at)
+                published_at = block_date or published_at
             seen.add(item.url)
-            date_texts.append(date_text if date_selector else "")
+            date_texts.append(date_text)
             candidates.append((len(candidates), CandidateLink(item.url, item.title, item.score + 2, published_at)))
     # Даты с годом из двух цифр («26-09-09») читаются тем порядком чисел, при котором лента идёт от новых к старым.
     readings = dates.listing_order_dates(date_texts)
@@ -361,6 +361,7 @@ def _build_candidate_from_anchor(home_url: str, base_host: str, node, trusted: b
     href = (node.get("href") or "").strip()
     if not href or href.startswith(("#", "javascript:", "mailto:")):
         return None
+    memo = memo or PageMemo()
     if not trusted and _BAD_LINK_RE.search(href):
         return None
     url = normalize.absolute_url(home_url, href)
@@ -411,7 +412,7 @@ def _build_candidate_from_anchor(home_url: str, base_host: str, node, trusted: b
     if len(title) < 18:
         return None
     published_at = _parse_datetime(_first_non_empty(node.get("datetime"), node.get("content"), node.get("data-date"),
-                                                    _parent_date(node, memo)), month_first=month_first)
+                                                    memo.parent_date(node)), month_first=month_first)
     if published_at is None:
         # Дата из текста карточки: только из карточки ЭТОЙ статьи, а не из общего
         # списка: иначе ссылка получит дату соседа.

@@ -131,21 +131,21 @@ def test_public_url_resolves_the_name_and_judges_every_address(monkeypatch):
 
     monkeypatch.setattr(public_net.socket, "getaddrinfo", resolve)
 
-    assert public_net.public_url("https://site.example/news") is True
-    assert public_net.public_url("https://inside.example/news") is False
-    assert public_net.public_url("https://mixed.example/news") is False
-    assert public_net.public_url("https://unknown.example/news") is False
+    assert public_net.is_public_url("https://site.example/news") is True
+    assert public_net.is_public_url("https://inside.example/news") is False
+    assert public_net.is_public_url("https://mixed.example/news") is False
+    assert public_net.is_public_url("https://unknown.example/news") is False
     for url in ("http://127.0.0.1:8000/api/health", "http://[bad", "ftp://site.example/feed", "file:///etc/passwd"):
-        assert public_net.public_url(url) is False
+        assert public_net.is_public_url(url) is False
     # Внутренним браузер сбора считает только разрешившееся имя: сбой DNS он сообщит своей ошибкой.
     names = ("inside.example", "mixed.example")
-    assert [public_net.internal_url(f"https://{name}/news") for name in names] == [True, True]
-    assert [public_net.internal_url(url) for url in ("https://site.example/news", "https://unknown.example/news",
+    assert [public_net.is_internal_url(f"https://{name}/news") for name in names] == [True, True]
+    assert [public_net.is_internal_url(url) for url in ("https://site.example/news", "https://unknown.example/news",
                                                        "http://[bad")] == [False, False, False]
 
 
 def test_browser_requests_into_the_internal_network_are_aborted(monkeypatch):
-    monkeypatch.setattr(public_net, "public_url", lambda url, cache=None: "site.example" in url)
+    monkeypatch.setattr(public_net, "is_public_url", lambda url, cache=None: "site.example" in url)
     done: list[tuple[str, str]] = []
 
     class Route:
@@ -158,7 +158,7 @@ def test_browser_requests_into_the_internal_network_are_aborted(monkeypatch):
         def abort(self, reason: str) -> None:
             done.append((reason, self.request.url))
 
-    guard = public_net.browser_guard()
+    guard = public_net.request_guard()
     guard(Route("https://site.example/news"))
     guard(Route("http://10.0.0.5/admin"))
     guard(Route("data:image/png;base64,iVBORw0KGgo="))  # картинка внутри страницы: не сеть
@@ -188,6 +188,16 @@ class Inside(BaseHTTPRequestHandler):
         pass
 
 
+PAGES = {
+    "/news": lambda: f'<p>site page</p><img src="{inside}/pixel.png">',
+    # Страница сама уходит после загрузки: на публичный адрес, который переадресует внутрь.
+    "/later": lambda: ('<p>site page later</p>'
+                       f'<script>setTimeout(function () {{ location = "{site}/moved"; }}, 300)</script>'),
+    "/ws": lambda: f'<p>site page ws</p><script>new WebSocket("{inside.replace("http", "ws")}/ws")</script>',
+    "/popup": lambda: f'<p>site page popup</p><script>window.open("{inside}/popup")</script>',
+}
+
+
 class Site(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/moved":
@@ -195,7 +205,7 @@ class Site(BaseHTTPRequestHandler):
             self.send_header("Location", inside + "/secret")
             self.end_headers()
             return
-        body = f'<!doctype html><html><body><p>site page</p><img src="{inside}/pixel.png"></body></html>'.encode()
+        body = f"<!doctype html><html><body>{PAGES[self.path]()}</body></html>".encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
@@ -212,14 +222,22 @@ for server in (inside_server, site_server):
 # Оба сервера на 127.0.0.1; публичным считается только адрес сайта, «внутренний» сервер зовётся по имени localhost.
 inside = f"http://localhost:{inside_server.server_address[1]}"
 site = f"http://127.0.0.1:{site_server.server_address[1]}"
-public_net.public_url = lambda url, cache=None: url.startswith(site)
-public_net.internal_url = lambda url: not url.startswith(site)
+public_net.is_public_url = lambda url, cache=None: url.startswith(site)
+public_net.is_internal_url = lambda url: not url.startswith(site)
 
 page = pp.fetch_rendered(site + "/news", timeout_ms=10000, settle_ms=1000)
 inside_after_page = hits["inside"]
 moved = pp.fetch_rendered(site + "/moved", timeout_ms=10000, settle_ms=0)
+moved_status = pp.last_fetch_status()
+later = pp.fetch_rendered(site + "/later", timeout_ms=10000, settle_ms=1500)
+later_status = pp.last_fetch_status()
+before_side = hits["inside"]
+pp.fetch_rendered(site + "/ws", timeout_ms=10000, settle_ms=1000)
+pp.fetch_rendered(site + "/popup", timeout_ms=10000, settle_ms=1000)
 print(json.dumps({"page": (page or b"").decode(), "inside_after_page": inside_after_page,
-                  "moved": (moved or b"").decode(), "moved_status": pp.last_fetch_status()}), flush=True)
+                  "moved": (moved or b"").decode(), "moved_status": moved_status,
+                  "later": (later or b"").decode(), "later_status": later_status,
+                  "side_requests": hits["inside"] - before_side}), flush=True)
 """
 
 
@@ -233,3 +251,5 @@ def test_browser_does_not_load_the_internal_network_and_drops_a_page_it_was_redi
     assert "site page" in result["page"]
     assert result["inside_after_page"] == 0, "картинка из внутренней сети загрузилась"
     assert "secret" not in result["moved"] and result["moved_status"] == "error:internal_address"
+    assert "secret" not in result["later"] and result["later_status"] == "error:internal_address"
+    assert result["side_requests"] == 0, "WebSocket или всплывающее окно достучались до внутренней сети"

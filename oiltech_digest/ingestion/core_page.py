@@ -14,7 +14,6 @@ import base64
 from dataclasses import dataclass
 import ipaddress
 import logging
-import socket
 import ssl
 import threading
 import time
@@ -122,7 +121,7 @@ def _public_target(url: str) -> _Target:
     if not addresses:
         raise PageRefused("имя сайта не разрешается")
     # Какой адрес внутренний, воркеру не говорим: ответ не раскрывает сеть ядра.
-    if not all(public_net.is_public(address) for address in addresses):
+    if not public_net.all_public(addresses):
         raise PageRefused("адрес сайта во внутренней сети")
     # IPv4 первым: у ядра может не быть маршрута IPv6.
     ip = min(addresses, key=lambda address: ipaddress.ip_address(address).version)
@@ -130,12 +129,8 @@ def _public_target(url: str) -> _Target:
     return _Target(scheme, parts.hostname, port, ip, path, parts.netloc.rsplit("@", 1)[-1])
 
 
-def _resolve(host: str, port: int) -> list[str]:
-    try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except (socket.gaierror, UnicodeError):
-        return []
-    return sorted({str(info[4][0]) for info in infos})
+# Разрешение имени: то же, что у проверки соединений сбора.
+_resolve = public_net.resolve
 
 
 def _limits(deadline: float) -> Any:

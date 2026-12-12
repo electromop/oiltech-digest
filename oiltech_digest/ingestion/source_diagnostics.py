@@ -332,7 +332,7 @@ def _attempt_summary(strategy: str, report: dict) -> dict:
 
 def probe_url(url: str, timeout: int = REQUEST_TIMEOUT) -> tuple[ProbeResult, bytes | None]:
     """Single diagnostic GET. Returns HTTP metadata even when content is unusable."""
-    if normalize.broken_url(url):
+    if normalize.is_broken_url(url):
         return ProbeResult(url=url, status="ERR", error="битый адрес"), None
     host = (urlsplit(url).netloc or "").lower()
     proxies = _proxy_for(host)
@@ -360,6 +360,8 @@ def probe_url(url: str, timeout: int = REQUEST_TIMEOUT) -> tuple[ProbeResult, by
         return result, response.content
     except public_net.InternalAddress:
         return ProbeResult(url=url, status="ERR", error="адрес сайта во внутренней сети", proxy=proxy_label), None
+    except ValueError:  # переадресация на битый адрес: requests бросает ValueError мимо своих ошибок
+        return ProbeResult(url=url, status="ERR", error="битый адрес переадресации", proxy=proxy_label), None
     except requests.exceptions.ConnectionError as exc:
         # Сырой probe: одна попытка без боевых обходов, и он видит сбой там, где сбор берёт ленту: http_client.fetch
         # повторяет запрос и проходит сертификат «Российского CA» (extended CA-bundle, затем verify=False), а t.me и

@@ -9,10 +9,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
 
+from fastapi.testclient import TestClient
 import pytest
 
-from oiltech_digest import colleague_materials, config, signal_dedup
+from oiltech_digest import api, colleague_materials, config, signal_dedup
 from oiltech_digest import source_watch_pages as pages
 from oiltech_digest.db import repository
 from oiltech_digest.ingestion import (dates, http_client, linkedin_posts, post_images, relevance_filter, request_parser,
@@ -96,7 +99,8 @@ def test_broken_post_and_image_addresses_are_not_used(monkeypatch, broken):
 
 def _rss(*items: tuple[str, str]) -> bytes:
     entries = "".join(f"<item><title>{title}</title><link>{link}</link><pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate>"
-                      "<description>Operator news text for the feed entry</description></item>" for link, title in items)
+                      "<description>Operator news text for the feed entry</description></item>"
+                      for link, title in items)
     return (f'<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>Лента</title>'
             f"<link>{SITE}/</link>{entries}</channel></rss>").encode()
 
@@ -199,3 +203,51 @@ def test_site_lists_skip_a_source_with_a_broken_address(isolated_db):
 
     assert sites == ["good.example"]
     assert repository.recent_article_urls_for_site("http://[bad") == []
+
+
+class _Redirect(BaseHTTPRequestHandler):
+    """Сайт, который переадресует на битый адрес."""
+
+    def do_GET(self) -> None:  # noqa: N802: имя задаёт http.server
+        self.send_response(302)
+        self.send_header("Location", "http://[bad/news/2026/12/03/third-rig")
+        self.end_headers()
+
+    def log_message(self, *args) -> None:
+        pass
+
+
+def test_redirect_to_a_broken_address_returns_nothing(loopback_is_public):
+    """Переадресация на битый адрес: requests бросает ValueError мимо своих ошибок; загрузка отдаёт «нет», а диагностика
+    ERR, как на битый адрес на входе, и не роняет проверку всего источника."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Redirect)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/news"
+    try:
+        assert http_client.fetch(url) is None
+        assert http_client.probe(url) is None
+        result, content = source_diagnostics.probe_url(url)
+        assert (result.status, content) == ("ERR", None)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("address, reason", [("http://[bad", "не разобрать"),
+                                             ("http://10.0.0.5/news", "внутренней сети")])
+def test_source_with_a_broken_or_internal_address_is_not_created(isolated_db, monkeypatch, address, reason):
+    """Битый адрес и адрес во внутренней сети: понятный отказ при заведении, а не источник, включённый через зарубежный
+    воркер (проба приняла бы ERR за блокировку с РФ-ядра)."""
+    def no_probe(url):
+        raise AssertionError("с таким адресом проба не нужна")
+
+    monkeypatch.setattr(api, "probe_strategies", no_probe)
+    api.app.dependency_overrides[api.require_admin] = lambda: {"id": 1, "email": "admin@example.com", "role": "admin"}
+    try:
+        response = TestClient(api.app).post("/api/sources", json={"name": "Битый адрес", "url": address})
+    finally:
+        api.app.dependency_overrides.clear()
+
+    assert response.status_code == 400 and reason in response.json()["detail"]
+    with repository.get_connection() as conn:
+        assert conn.execute("SELECT count(*) FROM sources WHERE name = 'Битый адрес'").fetchone()[0] == 0

@@ -38,3 +38,19 @@ def test_text_of_a_shared_parent_is_read_once(monkeypatch):
 
     assert len(candidates) == LINKS
     assert sum(chars) <= 4 * len(page), f"знаков текста {sum(chars)} на страницу в {len(page)} знаков"
+
+
+def test_date_selector_of_a_block_is_read_once_per_block(monkeypatch):
+    """Селектор даты без селектора блока: блок это вся страница, и дата у него одна. Читается она один раз на блок, а
+    не обходом всего документа на каждую ссылку."""
+    cards = "".join(f"<article>{_anchor(i)}</article>" for i in range(LINKS))
+    page = f"<html><body><time>01.12.2026</time>{cards}</body></html>".encode()
+    selected = []
+    real = request_parser._nodes_by_selector
+    monkeypatch.setattr(request_parser, "_nodes_by_selector",
+                        lambda node, selector: selected.append(selector) or real(node, selector))
+
+    candidates = request_parser.extract_candidate_links({"article_date_selector": "time"}, LISTING, page, limit=LINKS)
+
+    assert len(candidates) == LINKS and {item.published_at.date().isoformat() for item in candidates} == {"2026-12-01"}
+    assert selected.count("time") == 1

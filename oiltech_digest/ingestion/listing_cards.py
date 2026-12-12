@@ -99,8 +99,31 @@ class PageMemo:
     от её адреса."""
 
     def __init__(self) -> None:
-        self.link_keys: dict = {}
-        self.parent_dates: dict = {}
+        self._link_keys: dict = {}
+        self._parent_dates: dict = {}
+
+    def link_keys(self, node, home_url: str) -> frozenset[str]:
+        """Ключи адресов ссылок внутри узла. Битый адрес: ключом сам его текст, он ни с чем не совпадёт и, как раньше,
+        значит «здесь есть ссылка не на эту статью»."""
+        if node not in self._link_keys:
+            self._link_keys[node] = frozenset(
+                normalize.url_key(url) if (url := normalize.absolute_url(home_url, href)) else f"\0{href}"
+                for href in node.xpath(".//a/@href")
+                if href and not href.startswith(("#", "javascript:", "mailto:")))
+        return self._link_keys[node]
+
+    def parent_date(self, node) -> str | None:
+        """Текст даты из текста родителя ссылки (dates.guess_date_text). У ссылок прямо в общем контейнере ленты
+        родитель один, и его текст читается один раз на страницу."""
+        parent = node.getparent()
+        if parent is None:
+            return None
+        if parent not in self._parent_dates:
+            try:
+                self._parent_dates[parent] = dates.guess_date_text(normalize.clean_html(parent.text_content()))
+            except Exception:  # noqa: BLE001 - битая разметка родителя не роняет разбор ленты
+                self._parent_dates[parent] = None
+        return self._parent_dates[parent]
 
 
 def card_of(node, home_url: str, url: str, memo: PageMemo | None = None):
@@ -115,13 +138,14 @@ def card_of(node, home_url: str, url: str, memo: PageMemo | None = None):
     # или двоеточием в параметре он с разметкой не совпал бы.
     own_href = (node.get("href") or "").strip() if getattr(node, "tag", None) == "a" else ""
     own = normalize.url_key((normalize.absolute_url(home_url, own_href) if own_href else None) or url)
+    memo = memo or PageMemo()
     card, current = None, node
     try:
         for _ in range(4):
             parent = current.getparent()
             if parent is None:
                 break
-            keys = _link_keys(parent, home_url, memo)
+            keys = memo.link_keys(parent, home_url)
             if len(keys) > (own in keys):  # есть ссылка не на эту статью
                 break
             card, current = parent, parent
@@ -131,35 +155,6 @@ def card_of(node, home_url: str, url: str, memo: PageMemo | None = None):
     return card
 
 
-def _link_keys(node, home_url: str, memo: PageMemo | None) -> frozenset[str]:
-    """Ключи адресов ссылок внутри узла. Битый адрес: ключом сам его текст, он ни с чем не совпадёт и, как раньше,
-    значит «здесь есть ссылка не на эту статью»."""
-    if memo is not None and node in memo.link_keys:
-        return memo.link_keys[node]
-    keys = frozenset(
-        normalize.url_key(url) if (url := normalize.absolute_url(home_url, href)) else f"\0{href}"
-        for href in node.xpath(".//a/@href")
-        if href and not href.startswith(("#", "javascript:", "mailto:")))
-    if memo is not None:
-        memo.link_keys[node] = keys
-    return keys
-
-
-def parent_date(node, memo: PageMemo | None = None) -> str | None:
-    """Текст даты из текста родителя ссылки (dates.guess_date_text). У ссылок прямо в общем контейнере ленты родитель
-    один, и его текст читается один раз на страницу."""
-    parent = node.getparent()
-    if parent is None:
-        return None
-    if memo is not None and parent in memo.parent_dates:
-        return memo.parent_dates[parent]
-    try:
-        found = dates.guess_date_text(normalize.clean_html(parent.text_content()))
-    except Exception:  # noqa: BLE001 - битая разметка родителя не роняет разбор ленты
-        found = None
-    if memo is not None:
-        memo.parent_dates[parent] = found
-    return found
 
 
 def usable_title(value: str | None) -> str:

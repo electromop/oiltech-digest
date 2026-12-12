@@ -90,7 +90,7 @@ def _normalize_title(title: str) -> str:
     return _WS_RE.sub(" ", (title or "").strip().lower())
 
 
-def broken_url(url: str) -> bool:
+def is_broken_url(url: str) -> bool:
     """Адрес не разобрать: хост с незакрытой квадратной скобкой («http://[bad»), не IP в скобках, знак, который NFKC
     делает разделителем адреса (полноширинная косая черта в имени сайта). На таком адресе urljoin и urlsplit бросают
     ValueError."""
@@ -102,13 +102,13 @@ def broken_url(url: str) -> bool:
 
 
 def absolute_url(base: str, href: str) -> str | None:
-    """Адрес ссылки `href` со страницы с адресом `base`; битый адрес (broken_url) даёт None: так одна ссылка не роняет
+    """Адрес ссылки `href` со страницы с адресом `base`; битый адрес (is_broken_url) даёт None: так одна ссылка не роняет
     разбор страницы."""
     try:
         url = urljoin(base, href)
     except ValueError:
         return None
-    return None if broken_url(url) else url
+    return None if is_broken_url(url) else url
 
 
 def _normalize_url(url: str) -> str:

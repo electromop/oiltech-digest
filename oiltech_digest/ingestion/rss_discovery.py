@@ -57,7 +57,7 @@ def _links_from_html(content: bytes, base_url: str) -> list[str]:
 
 def discover_feed(site_url: str | None, timeout: int = RSS_PROBE_TIMEOUT) -> str | None:
     """Найти рабочую ленту по сайту источника. None, если не найдена или адрес сайта битый."""
-    if not site_url or normalize.broken_url(site_url):
+    if not site_url or normalize.is_broken_url(site_url):
         return None
 
     # 1) <link rel="alternate"> на главной странице

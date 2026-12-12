@@ -31,7 +31,7 @@ from typing import Any, NamedTuple
 
 from oiltech_digest import config, feed_window
 from oiltech_digest import source_watch_rules as rules
-from oiltech_digest.ingestion import dates, normalize
+from oiltech_digest.ingestion import dates, normalize, public_net
 from oiltech_digest.source_watch_pages import ARTICLE_STRATEGIES, LISTING_STRATEGIES
 
 ARTICLE_DRIFT, SAME_TEXT, FEED_MISSES, LAYOUT_CHANGED = "article_drift", "same_text", "feed_misses", "layout_changed"
@@ -247,7 +247,7 @@ _CONTENT_FAILURES = frozenset({"too_short", "redirected_home", "not_found"})
 _STATUS_TEXT = {"fetch_failed": "страница не открылась", "redirected_home": "увод на главную сайта",
                 "too_short": "текст не извлёкся", "not_found": "поста нет в канале",
                 "playwright_unavailable": "браузер недоступен", "unsupported": "адрес не разобрать",
-                "error:internal_address": "адрес во внутренней сети"}
+                public_net.INTERNAL_ADDRESS: "адрес во внутренней сети"}
 
 
 def _status_text(status: Any) -> str:

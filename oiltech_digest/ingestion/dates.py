@@ -202,7 +202,7 @@ def url_date(url: str | None) -> UrlDate | None:
         return UrlDate(full.year, full.month, full.day)
     try:
         path = urlsplit(url or "").path
-    except ValueError:  # битый адрес (normalize.broken_url): пути не разобрать
+    except ValueError:  # битый адрес (normalize.is_broken_url): пути не разобрать
         return None
     for match in _URL_MONTH_RE.finditer(path):
         year, token = int(match[1]), match[2].lower()

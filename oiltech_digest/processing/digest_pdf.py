@@ -264,9 +264,11 @@ def _print(html_text: str) -> bytes:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(args=["--no-sandbox"])
             try:
-                page = browser.new_page()
-                # Картинки публикаций браузер грузит по адресам со страниц статей: во внутреннюю сеть не пускаем.
-                page.route("**/*", public_net.browser_guard())
+                context = browser.new_context(service_workers="block")
+                # Картинки публикаций браузер грузит по адресам со страниц статей: во внутреннюю сеть не пускаем
+                # (переадресацию картинки это не видит).
+                public_net.guard_browser(context)
+                page = context.new_page()
                 page.set_content(html_text, wait_until="domcontentloaded")
                 try:
                     page.wait_for_load_state("load", timeout=IMAGES_WAIT_MS)

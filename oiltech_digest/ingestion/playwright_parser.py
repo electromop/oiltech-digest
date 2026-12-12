@@ -246,10 +246,8 @@ def fetch_rendered(url: str, timeout_ms: int = 30_000, wait_until: str = "domcon
         logger.error("playwright не установлен: pip install playwright && playwright install chromium")
         _last_fetch.status = "error:playwright_missing"
         return None
-    if public_net.internal_url(url):
-        logger.warning("playwright %s: адрес сайта во внутренней сети, не открываю", url)
-        _last_fetch.status = "error:internal_address"
-        return None
+    if public_net.is_internal_url(url):
+        return _inside(url, "адрес сайта во внутренней сети, не открываю")
 
     deadline_seconds = (timeout_ms + settle_ms) / 1000 + RENDER_DEADLINE_SLACK_SECONDS
     deadline: _RenderDeadline | None = None
@@ -273,21 +271,21 @@ def fetch_rendered(url: str, timeout_ms: int = 30_000, wait_until: str = "domcon
                 browser = pw.chromium.launch(**launch_kwargs)
                 try:
                     deadline.watch(_browser_pid(marker))
-                    page = browser.new_page(
+                    context = browser.new_context(
                         user_agent=(
                             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                             "AppleWebKit/537.36 (KHTML, like Gecko) "
                             "Chrome/124.0.0.0 Safari/537.36"
-                        )
+                        ),
+                        service_workers="block",
                     )
-                    # Запросы страницы во внутреннюю сеть обрываются; переадресацию обработчик не видит, поэтому
-                    # конечный адрес документа проверяется после перехода.
-                    page.route("**/*", public_net.browser_guard())
+                    # Запросы страниц контекста во внутреннюю сеть обрываются, WebSocket до сервера не доходит.
+                    # Переадресацию это не видит: конечный адрес документа проверяется после перехода и при чтении.
+                    public_net.guard_browser(context)
+                    page = context.new_page()
                     response = page.goto(url, timeout=timeout_ms, wait_until=wait_until)
-                    if not public_net.public_url(page.url):
-                        logger.warning("playwright %s: переадресация во внутреннюю сеть, страница отброшена", url)
-                        _last_fetch.status = "error:internal_address"
-                        return None
+                    if not public_net.is_public_url(page.url):
+                        return _inside(url, "переадресация во внутреннюю сеть, страница отброшена")
                     if response is not None and response.status in _BLOCK_STATUSES:
                         logger.warning("playwright %s — статус %s (WAF/блок), пропуск", url, response.status)
                         _last_fetch.status = f"blocked:{response.status}"
@@ -295,7 +293,11 @@ def fetch_rendered(url: str, timeout_ms: int = 30_000, wait_until: str = "domcon
                     _last_fetch.status = f"ok:{response.status if response is not None else '-'}"
                     if settle_ms:
                         page.wait_for_timeout(settle_ms)
-                    html_content = with_base_href(page.content(), page.url)
+                    # Страница могла уйти сама за время паузы или чтения: адрес до чтения и после один и публичный.
+                    landed = page.url
+                    html_content = with_base_href(page.content(), landed)
+                    if page.url != landed or not public_net.is_public_url(landed):
+                        return _inside(url, "страница ушла во внутреннюю сеть, отброшена")
                 finally:
                     # close() тоже под сроком: у зависшего браузера висит и он.
                     browser.close()
@@ -310,6 +312,12 @@ def fetch_rendered(url: str, timeout_ms: int = 30_000, wait_until: str = "domcon
         logger.warning("playwright fetch failed for %s: %s", url, exc)
         _last_fetch.status = f"error:{type(exc).__name__}"
         return None
+
+
+def _inside(url: str, why: str) -> None:
+    logger.warning("playwright %s: %s", url, why)
+    _last_fetch.status = public_net.INTERNAL_ADDRESS
+    return None
 
 
 def parse_source(source: dict, max_age_days: int | None = None, article_limit: int = REQUEST_ARTICLE_LIMIT) -> dict:
