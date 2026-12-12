@@ -953,7 +953,10 @@ def _is_unusable_digest_image_url(url: object) -> bool:
     if not isinstance(url, str) or not url.strip():
         return True
     raw = url.strip()
-    parsed = urlparse(raw)
+    try:
+        parsed = urlparse(raw)
+    except ValueError:  # битый адрес картинки: без картинки, выпуск собирается
+        return True
     if parsed.scheme not in {"http", "https", "data"}:
         return True
     if parsed.scheme == "data":

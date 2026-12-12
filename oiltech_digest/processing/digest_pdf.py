@@ -316,7 +316,10 @@ def _safe_href(url: object) -> str:
     """Ссылка наружу: только абсолютный http(s). Относительную Chromium из PDF выбрасывает (урок выпуска за август),
     а иная схема читателю не нужна."""
     text = _text(url)
-    parsed = urlparse(text)
+    try:
+        parsed = urlparse(text)
+    except ValueError:  # битый адрес материала: без ссылки, PDF собирается
+        return ""
     return text if parsed.scheme in {"http", "https"} and parsed.netloc else ""
 
 

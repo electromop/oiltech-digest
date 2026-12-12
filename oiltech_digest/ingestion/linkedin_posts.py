@@ -85,13 +85,16 @@ class Post:
 
 def page_from_url(raw: str | None) -> Page | None:
     """Страница из адреса: `https://uk.linkedin.com/company/acme/posts/?lipi=…` и `linkedin.com/in/jane-doe` дают
-    страницу; адрес не LinkedIn, поста или поиска даёт None."""
+    страницу; адрес не LinkedIn, поста или поиска даёт None, битый адрес тоже: один источник не роняет сбор страниц."""
     value = (raw or "").strip()
     if not value:
         return None
     if "://" not in value:
         value = "https://" + value
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
     host = (parts.hostname or "").lower()
     if not (host == "linkedin.com" or host.endswith(".linkedin.com")):
         return None

@@ -64,7 +64,8 @@ def feed_entry_steps(source: dict, content: bytes, max_age_days: int | None = No
 
     Единственная реализация: extract_articles_from_feed берёт из READY записи для
     вставки, проба источника (`source-probe`): вердикты. Пункт без заголовка или
-    ссылки сбор пропускает молча: шага у него нет.
+    ссылки сбор пропускает молча: шага у него нет. Пункт с битой ссылкой (normalize.broken_url) так же: открыть его
+    читатель не сможет.
     """
     feed = feedparser.parse(content)
     cutoff = verdicts.old_cutoff(source, max_age_days)
@@ -73,7 +74,7 @@ def feed_entry_steps(source: dict, content: bytes, max_age_days: int | None = No
     for entry in feed.entries:
         title = normalize.clean_html(entry.get("title", ""))
         url = entry.get("link", "")
-        if not title or not url:
+        if not title or not url or normalize.broken_url(url):
             continue
 
         published = normalize.parse_date(entry)

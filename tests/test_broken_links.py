@@ -8,11 +8,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
-from oiltech_digest import config
+from oiltech_digest import colleague_materials, config, signal_dedup
 from oiltech_digest import source_watch_pages as pages
-from oiltech_digest.ingestion import http_client, linkedin_posts, post_images, request_parser, rss_discovery
+from oiltech_digest.db import repository
+from oiltech_digest.ingestion import (dates, http_client, linkedin_posts, post_images, relevance_filter, request_parser,
+                                      rss_discovery, rss_parser, source_diagnostics, telegram_parser)
+from oiltech_digest.ingestion.normalize import url_key
+from oiltech_digest.processing import digest, digest_pdf
 
 SITE = "https://example.com"
 LISTING = f"{SITE}/news"
@@ -84,3 +90,112 @@ def test_broken_post_and_image_addresses_are_not_used(monkeypatch, broken):
     assert linkedin_posts.post_url(broken) is None
     assert post_images.allowed_source(broken) is False
     assert post_images.save(broken, download=download) is None
+
+
+# --- остальные пути: лента RSS, загрузка, настройки источника, страница статьи, выпуск --------------------------------
+
+def _rss(*items: tuple[str, str]) -> bytes:
+    entries = "".join(f"<item><title>{title}</title><link>{link}</link><pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate>"
+                      "<description>Operator news text for the feed entry</description></item>" for link, title in items)
+    return (f'<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>Лента</title>'
+            f"<link>{SITE}/</link>{entries}</channel></rss>").encode()
+
+
+@pytest.mark.parametrize("broken", BROKEN)
+def test_feed_entry_with_a_broken_link_is_skipped(monkeypatch, broken):
+    """Пункт ленты RSS с битой ссылкой не становится статьёй: открыть её читатель не сможет, как пункт без ссылки."""
+    monkeypatch.setattr(relevance_filter, "tag_keywords", lambda: ((), ()))
+    feed = _rss((FIRST, "Contractor signs a first offshore drilling contract"),
+                (broken, "Broken link item with a headline long enough for a title"),
+                (SECOND, "Operator completes a second well ahead of the plan"))
+
+    records, _ = rss_parser.extract_articles_from_feed({"id": 1, "name": "Лента"}, feed)
+
+    assert [record["url"] for record in records] == [FIRST, SECOND]
+
+
+def test_download_of_a_broken_address_returns_nothing_without_a_request(monkeypatch):
+    def no_request(*args, **kwargs):
+        raise AssertionError("битый адрес не качается")
+
+    monkeypatch.setattr(http_client, "_get_session", no_request)
+    monkeypatch.setattr(source_diagnostics.requests, "get", no_request)
+    for broken in BROKEN:
+        assert http_client.fetch(broken) is None
+        assert http_client.probe(broken) is None
+        result, content = source_diagnostics.probe_url(broken)
+        assert (result.status, content) == ("ERR", None)
+
+
+def test_feed_discovery_goes_on_past_a_broken_address_and_a_failed_source(monkeypatch):
+    """Источник с битым адресом и источник, на котором поиск ленты упал, не обрывают шаг для остальных."""
+    sources = [{"id": 1, "name": "Битый адрес", "url": "http://[bad"},
+               {"id": 2, "name": "Упал", "url": "https://fails.example/"},
+               {"id": 3, "name": "Живой", "url": "https://site.example/"}]
+    monkeypatch.setattr(rss_discovery, "probe", lambda url, timeout=0: None)
+    monkeypatch.setattr(rss_discovery.repository, "get_sources_for_discovery", lambda **kwargs: sources)
+    real = rss_discovery.discover_feed
+
+    def discover(site_url, timeout=0):
+        if "fails" in site_url:
+            raise RuntimeError("сбой разбора")
+        return real(site_url, timeout=timeout)
+
+    monkeypatch.setattr(rss_discovery, "discover_feed", discover)
+
+    stats = rss_discovery.discover_all(dry_run=True, workers=1)
+
+    assert (stats["checked"], stats["errors"]) == (3, 1)
+    assert sorted(item["name"] for item in stats["results"]) == ["Битый адрес", "Живой"]
+
+
+@pytest.mark.parametrize("broken", BROKEN)
+def test_broken_source_address_is_not_a_channel_or_a_page(broken):
+    assert linkedin_posts.page_from_url(broken) is None
+    assert telegram_parser.channel_from_url(broken) is None
+    assert telegram_parser.preview_url_for_source({"url": broken}) is None
+
+
+@pytest.mark.parametrize("broken", BROKEN)
+def test_article_page_with_a_broken_own_address_is_still_read(broken):
+    """Дату в пути адреса регулярное выражение находит и у битого адреса; без неё разбор пути не роняет страницу."""
+    page = ("<html><head><title>Operator completes a second well</title></head><body><article>"
+            "<h1>Operator completes a second well ahead of the plan</h1><p>"
+            + "The operator completed the well ahead of plan and under budget. " * 10 + "</p></article></body></html>")
+
+    title, _, text = request_parser.parse_article_page(page.encode(), "Operator completes", url=broken)
+
+    assert dates.url_date(broken) == (None if broken == "http://[bad" else dates.UrlDate(2026, 12, 3))
+    assert title.startswith("Operator completes a second well") and "under budget" in text
+
+
+@pytest.mark.parametrize("broken", BROKEN)
+def test_issue_dedup_and_colleague_link_skip_a_broken_address(broken):
+    """Битый адрес у материала или картинки не роняет PDF и выпуск, подсказку судье «Дедупа»; ссылку коллеги с битым
+    адресом бот отклоняет понятной причиной."""
+    assert digest_pdf._safe_href(broken) == ""
+    assert digest._is_unusable_digest_image_url(broken) is True
+    assert signal_dedup._hosts([broken, "https://www.site.example/a"]) == "site.example"
+    with pytest.raises(colleague_materials.InvalidMaterial):
+        colleague_materials.check_url(broken)
+
+
+def test_site_lists_skip_a_source_with_a_broken_address(isolated_db):
+    """Список сайтов, которые сбор охватывает целиком, и знакомые адреса сайта для воркера NL: источник с битым
+    адресом пропускается, остальные считаются."""
+    when = datetime.now(timezone.utc) - timedelta(days=1)
+    with repository.get_connection() as conn:
+        for name, site in (("Битый адрес", "http://[bad"), ("Живой", "https://www.good.example/news")):
+            source_id = conn.execute("INSERT INTO sources (name, source_type, url, enabled, parse_strategy) "
+                                     "VALUES (%s, 'News', %s, TRUE, 'rss') RETURNING id", (name, site)).fetchone()[0]
+            url = f"https://good.example/news/article-{source_id}"
+            conn.execute("INSERT INTO articles (source_id, title, url, url_key, published_at, collected_at, raw_text, "
+                         "language) VALUES (%s, %s, %s, %s, %s, %s, 'Текст статьи сбора', 'en')",
+                         (source_id, f"Статья {source_id}", url, url_key(url), when, when))
+        conn.commit()
+
+    sites = repository.covered_collection_sites(since=when - timedelta(days=1), until=when + timedelta(days=1),
+                                                min_articles=1)
+
+    assert sites == ["good.example"]
+    assert repository.recent_article_urls_for_site("http://[bad") == []

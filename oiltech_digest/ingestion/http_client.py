@@ -34,6 +34,7 @@ from oiltech_digest.config import (
     RETRY_ATTEMPTS,
     RETRY_BACKOFF_BASE,
 )
+from oiltech_digest.ingestion import normalize
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,9 @@ def final_url_of(url: str) -> str | None:
 
 def _request(url: str, timeout: int, quiet: bool, retries: int) -> bytes | None:
     _last_response.pair = (None, None)
+    if normalize.broken_url(url):
+        (logger.debug if quiet else logger.warning)("HTTP %s: битый адрес, не качаю", url[:200])
+        return None
     host = _host(url)
     if _is_host_cooling_down(host):
         logger.debug("HTTP %s — host cooldown active, skip", url)

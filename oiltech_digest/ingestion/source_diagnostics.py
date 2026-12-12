@@ -11,7 +11,7 @@ import feedparser
 import requests
 
 from oiltech_digest.config import REQUEST_TIMEOUT
-from oiltech_digest.ingestion import playwright_parser, request_parser, telegram_parser
+from oiltech_digest.ingestion import normalize, playwright_parser, request_parser, telegram_parser
 from oiltech_digest.ingestion import http_client
 from oiltech_digest.ingestion.http_client import _DEFAULT_HEADERS, _mask_proxy, _proxy_for
 from oiltech_digest.ingestion.relevance_filter import should_keep_article
@@ -332,6 +332,8 @@ def _attempt_summary(strategy: str, report: dict) -> dict:
 
 def probe_url(url: str, timeout: int = REQUEST_TIMEOUT) -> tuple[ProbeResult, bytes | None]:
     """Single diagnostic GET. Returns HTTP metadata even when content is unusable."""
+    if normalize.broken_url(url):
+        return ProbeResult(url=url, status="ERR", error="битый адрес"), None
     host = (urlsplit(url).netloc or "").lower()
     proxies = _proxy_for(host)
     proxy_label = _mask_proxy(next(iter(proxies.values()))) if proxies else None
