@@ -236,7 +236,10 @@ def find_pairs(nodes: list[dict[str, Any]], *, min_overlap: float = PAIR_MIN_OVE
 def _hosts(urls: list[str] | set[str]) -> str:
     hosts = []
     for url in urls or []:
-        host = urlsplit(str(url) if "://" in str(url) else f"https://{url}").netloc.lower().removeprefix("www.")
+        try:
+            host = urlsplit(str(url) if "://" in str(url) else f"https://{url}").netloc.lower().removeprefix("www.")
+        except ValueError:  # битый адрес находки: без хоста, остальные идут
+            continue
         if host and host not in hosts:
             hosts.append(host)
     return ", ".join(hosts[:5]) or "не указаны"

@@ -181,7 +181,19 @@ def test_diagnostics_retry_a_dropped_connection_the_way_collection_does(monkeypa
     def dropped(*args, **kwargs):
         raise requests.exceptions.ConnectionError("Connection reset by peer")
 
-    monkeypatch.setattr(source_diagnostics.requests, "get", dropped)
+    class Session:
+        """Сессия пробы (public_net.session): одна попытка запроса и закрытие."""
+
+        def __init__(self, get) -> None:
+            self.get = get
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc) -> bool:
+            return False
+
+    monkeypatch.setattr(source_diagnostics.public_net, "session", lambda: Session(dropped))
     monkeypatch.setattr(http_client, "fetch", lambda url, timeout=0: b"<html>posts</html>")
     probe, content = source_diagnostics.probe_url("https://t.me/s/channel")
     assert (probe.status, content) == ("OK*", b"<html>posts</html>")
@@ -196,7 +208,7 @@ def test_diagnostics_retry_a_dropped_connection_the_way_collection_does(monkeypa
         raise requests.exceptions.ReadTimeout("read timed out")
 
     calls = []
-    monkeypatch.setattr(source_diagnostics.requests, "get", slow)
+    monkeypatch.setattr(source_diagnostics.public_net, "session", lambda: Session(slow))
     monkeypatch.setattr(http_client, "fetch", lambda url, timeout=0: calls.append(url) or b"x")
     probe, content = source_diagnostics.probe_url("https://dead.example/rss")
     assert (probe.status, content, calls) == ("ERR", None, [])

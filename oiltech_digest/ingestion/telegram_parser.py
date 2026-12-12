@@ -178,7 +178,10 @@ def channel_from_url(raw_url: str) -> str | None:
 
     if "://" not in raw:
         raw = "https://" + raw
-    parts = urlsplit(raw)
+    try:
+        parts = urlsplit(raw)
+    except ValueError:  # битый адрес источника: не канал
+        return None
     host = (parts.netloc or "").lower()
     if host not in {"t.me", "telegram.me", "www.t.me", "www.telegram.me"}:
         return None

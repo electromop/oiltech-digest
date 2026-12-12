@@ -301,7 +301,8 @@ def test_malformed_link_breaks_neither_collection_nor_probe(isolated_db, monkeyp
     """Ревью #72: разметка SAME/OTHER звала urlsplit без except ValueError внутри
     insert_verdict: то есть и в настоящей вставке. Статья с кривым адресом, собранная в
     прошлом цикле, в следующем роняла бы parse_source источника целиком (и complete итогов
-    NL: 500). Прежний insert_article на ней просто возвращал False."""
+    NL: 500). Прежний insert_article на ней просто возвращал False. Пункт ленты с битой ссылкой сбор теперь
+    пропускает, как пункт без ссылки: проба его не показывает, остальные пункты идут."""
     source = _source(parse_strategy="rss", rss_url="https://feed.example/rss", url="https://feed.example")
     _article(source, broken, "Статья с кривым адресом о бурении", "тело кривой статьи " * 20)
     feed = _feed([
@@ -318,8 +319,8 @@ def test_malformed_link_breaks_neither_collection_nor_probe(isolated_db, monkeyp
     cli.main(["source-probe", str(source["id"])])
 
     lines = capsys.readouterr().out.splitlines()
-    assert any(verdicts.DUP_URL_KEY_SAME in line and broken in line for line in lines)
-    assert lines[-1] == "итого 2: WOULD_INSERT=0 · DUP_URL_KEY_SAME=2"
+    assert not any(broken in line for line in lines)
+    assert lines[-1] == "итого 1: WOULD_INSERT=0 · DUP_URL_KEY_SAME=1"
 
 
 @pytest.mark.parametrize("stored, fresh, expected", [

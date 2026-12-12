@@ -2398,7 +2398,10 @@ def covered_collection_sites(*, since: date | datetime, until: date | datetime, 
         ).fetchall()
     counts: dict[str, int] = {}
     for url, count in rows:
-        host = (urlsplit(str(url or "").strip().lower()).hostname or "").removeprefix("www.")
+        try:
+            host = (urlsplit(str(url or "").strip().lower()).hostname or "").removeprefix("www.")
+        except ValueError:  # битый адрес источника: не сайт, остальные считаются
+            continue
         if host and host != "t.me":
             counts[host] = counts.get(host, 0) + int(count)
     return [host for host, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
@@ -2590,7 +2593,10 @@ def recent_article_urls_for_site(site_url: str | None, limit: int = 500) -> list
     листинга на каждом цикле. Сайт, а не источник: у JPT восемь разделов-источников
     делят одни статьи, и знакомую для соседа статью качать тоже незачем.
     """
-    host = (urlsplit(site_url or "").netloc or "").lower().removeprefix("www.")
+    try:
+        host = (urlsplit(site_url or "").netloc or "").lower().removeprefix("www.")
+    except ValueError:  # битый адрес источника: знакомых адресов нет
+        return []
     if not host:
         return []
     with get_connection() as conn:

@@ -8,18 +8,18 @@ from datetime import datetime
 import hashlib
 import logging
 import re
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 
 from oiltech_digest.config import MIN_ARTICLE_TEXT_CHARS, REQUEST_ARTICLE_LIMIT
 from oiltech_digest.db import repository
 from oiltech_digest.ingestion import dates, normalize, verdicts
 from oiltech_digest.ingestion.verdicts import ArticleFetch, Step
-from oiltech_digest.ingestion.dates import guess_date_text as _guess_date_from_text
 from oiltech_digest.ingestion.dates import parse_datetime as _parse_datetime
 from oiltech_digest.ingestion.listing_cards import (
     GENERIC_LINK_TEXT_RE as _GENERIC_LINK_TEXT_RE,
     PAGE_ORDER,
+    PageMemo,
     card_of as _card_of,
     dates_from_page_data as _dates_from_page_data,
     page_data_key as _page_data_key,
@@ -203,13 +203,14 @@ def extract_candidate_links(source: dict | str, listing_url: str | bytes, conten
         return []
 
     # <base href>: адрес, от которого страница велит разрешать относительные ссылки.
-    # Его же браузер парсера вписывает после переадресации (with_base_href).
+    # Его же браузер парсера вписывает после переадресации (with_base_href). Битый: от адреса страницы, как у браузера.
     base_href = doc.xpath("string(//base/@href)").strip()
     if base_href:
-        home_url = urljoin(home_url, base_href)
+        home_url = normalize.absolute_url(home_url, base_href) or home_url
     # Порядок дня и месяца в дате со слешем один на всю ленту, и видно его по её однозначным датам, а не по карточке.
     month_first = dates.page_month_first(doc)
-    explicit = _extract_candidates_with_selector(doc, home_url, source_dict, month_first=month_first)
+    memo = PageMemo()
+    explicit = _extract_candidates_with_selector(doc, home_url, source_dict, month_first=month_first, memo=memo)
     if explicit:
         return explicit[:limit]
 
@@ -218,7 +219,7 @@ def extract_candidate_links(source: dict | str, listing_url: str | bytes, conten
     candidates: list[tuple[int, CandidateLink]] = []
 
     for index, node in enumerate(doc.xpath("//a[@href]")):
-        item = _build_candidate_from_anchor(home_url, base_host, node, month_first=month_first)
+        item = _build_candidate_from_anchor(home_url, base_host, node, month_first=month_first, memo=memo)
         if item is None or item.url in seen:
             continue
         seen.add(item.url)
@@ -272,8 +273,8 @@ def _moved_to_home_page(url: str, final_url: str | None) -> bool:
     return final.path in ("", "/") and not final.query and own.path not in ("", "/")
 
 
-def _extract_candidates_with_selector(doc, listing_url: str, source: dict, *,
-                                      month_first: bool | None) -> list[CandidateLink]:
+def _extract_candidates_with_selector(doc, listing_url: str, source: dict, *, month_first: bool | None,
+                                      memo: PageMemo | None = None) -> list[CandidateLink]:
     listing_selector = source.get("listing_selector")
     link_selector = source.get("article_link_selector")
     date_selector = source.get("article_date_selector")
@@ -299,9 +300,13 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict, *,
     date_texts: list[str] = []
     for node in nodes:
         link_nodes = _nodes_by_selector(node, link_selector) if link_selector else node.xpath(".//a[@href]")
+        # Дата блока одна на все его ссылки: читается один раз на блок, а не обходом блока на каждую ссылку.
+        date_text = _first_non_empty(*map(_node_text, _nodes_by_selector(node, date_selector)))
+        block_date = date_text and (_parse_datetime(date_text, month_first=month_first)
+                                    or dates.date_from_text(date_text, month_first=month_first))
         for link in link_nodes:
             item = _build_candidate_from_anchor(listing_url, base_host, link, trusted=bool(link_selector),
-                                                month_first=month_first)
+                                                month_first=month_first, memo=memo)
             if item is None or item.url in seen:
                 continue
             published_at = item.published_at
@@ -310,12 +315,9 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict, *,
                     page_dates = _dates_from_page_data(doc, listing_url)
                 published_at = page_dates.get(_page_data_key(item.url))
             if date_selector:
-                date_nodes = _nodes_by_selector(node, date_selector)
-                date_text = _first_non_empty(*[_node_text(n) for n in date_nodes])
-                published_at = (_parse_datetime(date_text, month_first=month_first)
-                                or dates.date_from_text(date_text, month_first=month_first) or published_at)
+                published_at = block_date or published_at
             seen.add(item.url)
-            date_texts.append(date_text if date_selector else "")
+            date_texts.append(date_text)
             candidates.append((len(candidates), CandidateLink(item.url, item.title, item.score + 2, published_at)))
     # Даты с годом из двух цифр («26-09-09») читаются тем порядком чисел, при котором лента идёт от новых к старым.
     readings = dates.listing_order_dates(date_texts)
@@ -349,7 +351,7 @@ def _clean_query(query: str) -> str:
 
 
 def _build_candidate_from_anchor(home_url: str, base_host: str, node, trusted: bool = False, *,
-                                 month_first: bool | None = None) -> CandidateLink | None:
+                                 month_first: bool | None = None, memo: PageMemo | None = None) -> CandidateLink | None:
     """`trusted`: ссылку выбрал селектор, заданный человеком под эту ленту. Тогда
     общие эвристики «мусорности» её не отбрасывают: у Белоруснефти новости лежат по
     адресам `/detail-pages/event/…`, и фильтр против календарей мероприятий
@@ -359,9 +361,12 @@ def _build_candidate_from_anchor(home_url: str, base_host: str, node, trusted: b
     href = (node.get("href") or "").strip()
     if not href or href.startswith(("#", "javascript:", "mailto:")):
         return None
+    memo = memo or PageMemo()
     if not trusted and _BAD_LINK_RE.search(href):
         return None
-    url = urljoin(home_url, href)
+    url = normalize.absolute_url(home_url, href)
+    if url is None:  # битый адрес: пропускается только эта ссылка, а не вся лента
+        return None
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"}:
         return None
@@ -402,18 +407,17 @@ def _build_candidate_from_anchor(home_url: str, base_host: str, node, trusted: b
         # ссылки отбрасывались (текст < 18), и у Белоруснефти, Б1, «Яков и Партнёры»
         # лента не давала ни одного кандидата; а «View Press Release» (ровно 18 знаков)
         # у Weatherford прошёл бы заголовком статьи.
-        card = _card_of(node, home_url, clean_url)
+        card = _card_of(node, home_url, clean_url, memo)
         title = _fallback_title(node, card)
     if len(title) < 18:
         return None
-    parent_text = _node_text(node.getparent()) if node.getparent() is not None else ""
     published_at = _parse_datetime(_first_non_empty(node.get("datetime"), node.get("content"), node.get("data-date"),
-                                                    _guess_date_from_text(parent_text)), month_first=month_first)
+                                                    memo.parent_date(node)), month_first=month_first)
     if published_at is None:
         # Дата из текста карточки: только из карточки ЭТОЙ статьи, а не из общего
         # списка: иначе ссылка получит дату соседа.
         if card is None:
-            card = _card_of(node, home_url, clean_url)
+            card = _card_of(node, home_url, clean_url, memo)
         card_date = dates.date_from_text(_spaced_text(card), month_first=month_first) if card is not None else None
         published_at = (card_date or dates.date_from_text(_spaced_text(node), month_first=month_first)
                         or dates.date_from_url(clean_url))

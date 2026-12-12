@@ -48,7 +48,7 @@ from oiltech_digest.processing.pipeline import (
 from oiltech_digest.readiness import readiness_check
 from oiltech_digest.scoring_profiles import ARTICLE_SCORING_PROFILE, SCORING_PROFILES
 from oiltech_digest.ingestion import normalize, playwright_parser, request_parser
-from oiltech_digest.ingestion import core_page, external_fetch, linkedin_posts, post_images
+from oiltech_digest.ingestion import core_page, external_fetch, linkedin_posts, post_images, public_net
 from oiltech_digest.db import linkedin_store
 from oiltech_digest.documents import external as documents_external
 from oiltech_digest.documents import parsing as doc_parsing
@@ -919,6 +919,13 @@ def create_source(payload: SourceCreate, user: dict[str, Any] = Depends(require_
     # берётся как есть.
     site_url = (payload.url or payload.rss_url or "").strip()
     rss_url = (payload.rss_url or "").strip()
+    # Битый адрес и адрес во внутренней сети: понятный отказ. Проба приняла бы их ответ ERR за блокировку с РФ-ядра и
+    # завела бы источник включённым через зарубежный воркер.
+    for address in filter(None, (site_url, rss_url)):
+        if normalize.is_broken_url(address):
+            raise HTTPException(status_code=400, detail=f"Адрес не разобрать: {address[:200]}")
+        if public_net.is_internal_url(address):
+            raise HTTPException(status_code=400, detail="Адрес сайта во внутренней сети: такой источник не собирается")
     # Страница LinkedIn (компания или профиль): без пробы сайта, посты отдаёт сервис Apify.
     if not rss_url and linkedin_posts.page_from_url(site_url) is not None:
         try:

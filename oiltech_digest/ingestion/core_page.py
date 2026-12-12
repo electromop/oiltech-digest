@@ -14,7 +14,6 @@ import base64
 from dataclasses import dataclass
 import ipaddress
 import logging
-import socket
 import ssl
 import threading
 import time
@@ -22,6 +21,7 @@ from typing import Any, Callable
 from urllib.parse import urljoin, urlsplit
 
 from oiltech_digest import config
+from oiltech_digest.ingestion import public_net
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +121,7 @@ def _public_target(url: str) -> _Target:
     if not addresses:
         raise PageRefused("имя сайта не разрешается")
     # Какой адрес внутренний, воркеру не говорим: ответ не раскрывает сеть ядра.
-    if not all(_is_public(address) for address in addresses):
+    if not public_net.all_public(addresses):
         raise PageRefused("адрес сайта во внутренней сети")
     # IPv4 первым: у ядра может не быть маршрута IPv6.
     ip = min(addresses, key=lambda address: ipaddress.ip_address(address).version)
@@ -129,20 +129,8 @@ def _public_target(url: str) -> _Target:
     return _Target(scheme, parts.hostname, port, ip, path, parts.netloc.rsplit("@", 1)[-1])
 
 
-def _resolve(host: str, port: int) -> list[str]:
-    try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except (socket.gaierror, UnicodeError):
-        return []
-    return sorted({str(info[4][0]) for info in infos})
-
-
-def _is_public(address: str) -> bool:
-    try:
-        parsed = ipaddress.ip_address(address)
-    except ValueError:  # адрес с зоной (fe80:1%eth0): только внутренний
-        return False
-    return parsed.is_global and not parsed.is_multicast
+# Разрешение имени: то же, что у проверки соединений сбора.
+_resolve = public_net.resolve
 
 
 def _limits(deadline: float) -> Any:

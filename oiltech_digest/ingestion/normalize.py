@@ -10,7 +10,7 @@ import hashlib
 import html
 import re
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from dateutil import parser as dateparser
 from lxml import etree
@@ -88,6 +88,27 @@ def extract_image(entry) -> str:
 
 def _normalize_title(title: str) -> str:
     return _WS_RE.sub(" ", (title or "").strip().lower())
+
+
+def is_broken_url(url: str) -> bool:
+    """Адрес не разобрать: хост с незакрытой квадратной скобкой («http://[bad»), не IP в скобках, знак, который NFKC
+    делает разделителем адреса (полноширинная косая черта в имени сайта). На таком адресе urljoin и urlsplit бросают
+    ValueError."""
+    try:
+        urlsplit(url)
+    except ValueError:
+        return True
+    return False
+
+
+def absolute_url(base: str, href: str) -> str | None:
+    """Адрес ссылки `href` со страницы с адресом `base`; битый адрес (is_broken_url) даёт None: так одна ссылка не роняет
+    разбор страницы."""
+    try:
+        url = urljoin(base, href)
+    except ValueError:
+        return None
+    return None if is_broken_url(url) else url
 
 
 def _normalize_url(url: str) -> str:

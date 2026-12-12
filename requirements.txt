@@ -1,6 +1,8 @@
 psycopg[binary]>=3.2
 feedparser==6.0.11
 requests==2.32.3
+# Проверка внутренних адресов сбора (ingestion/public_net.py) встаёт во внутренности urllib3: версию держать.
+urllib3==2.8.0
 python-dateutil==2.9.0
 lxml>=4.9.0
 # CSS-селекторы listing_selector/article_link_selector: lxml делегирует .cssselect()

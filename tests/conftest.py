@@ -11,7 +11,7 @@ from oiltech_digest.db import documents_repo, repository
 from oiltech_digest import api
 from oiltech_digest import config
 from oiltech_digest.config import DATABASE_URL
-from oiltech_digest.ingestion import source_overrides
+from oiltech_digest.ingestion import public_net, source_overrides
 from tests import db_clock_support
 
 # Тесты ходят через TestClient по http://: браузерный cookie-jar не вернёт Secure-cookie
@@ -111,3 +111,11 @@ def isolated_db(monkeypatch, db_clock_steady):
 def hypothesis_on(monkeypatch):
     """Раздел «Гипотеза для Компании» включён: тесты самого раздела (#162). По умолчанию он выключен."""
     monkeypatch.setattr(config, "ISSUE_HYPOTHESIS_ENABLED", True)
+
+
+@pytest.fixture()
+def loopback_is_public(monkeypatch):
+    """Свой сервер на 127.0.0.1 стоит вместо сайта издателя: сеть сбора и выпуска пускает только на публичные адреса
+    (ingestion/public_net), и тесту адрес 127.0.0.1 разрешается явно."""
+    real = public_net.is_public
+    monkeypatch.setattr(public_net, "is_public", lambda address: address in ("127.0.0.1", "::1") or real(address))

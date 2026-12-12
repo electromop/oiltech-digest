@@ -16,6 +16,7 @@ from lxml import html as lxml_html
 
 from oiltech_digest.config import MAX_WORKERS, RSS_PROBE_TIMEOUT
 from oiltech_digest.db import repository
+from oiltech_digest.ingestion import normalize
 from oiltech_digest.ingestion.http_client import probe
 
 logger = logging.getLogger(__name__)
@@ -48,13 +49,15 @@ def _links_from_html(content: bytes, base_url: str) -> list[str]:
         typ = (link.get("type") or "").lower()
         href = link.get("href")
         if href and ("rss" in typ or "atom" in typ or "xml" in typ):
-            out.append(urljoin(base_url, href))
+            url = normalize.absolute_url(base_url, href)
+            if url:  # битый адрес ленты пропускается: иначе исключение обрывало бы весь шаг поиска лент
+                out.append(url)
     return out
 
 
 def discover_feed(site_url: str | None, timeout: int = RSS_PROBE_TIMEOUT) -> str | None:
-    """Найти рабочую ленту по сайту источника. None, если не найдена."""
-    if not site_url:
+    """Найти рабочую ленту по сайту источника. None, если не найдена или адрес сайта битый."""
+    if not site_url or normalize.is_broken_url(site_url):
         return None
 
     # 1) <link rel="alternate"> на главной странице
@@ -86,7 +89,7 @@ def discover_all(only_missing: bool = True, source_id: int | None = None,
         source_id=source_id,
         limit=limit,
     )
-    stats = {"checked": 0, "rss": 0, "request": 0, "skipped": 0, "results": []}
+    stats = {"checked": 0, "rss": 0, "request": 0, "skipped": 0, "errors": 0, "results": []}
 
     def work(src: dict):
         return src, discover_feed(src.get("url"), timeout=timeout)
@@ -94,8 +97,13 @@ def discover_all(only_missing: bool = True, source_id: int | None = None,
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(work, s): s for s in sources}
         for fut in as_completed(futures):
-            src, rss = fut.result()
             stats["checked"] += 1
+            try:
+                src, rss = fut.result()
+            except Exception as exc:  # noqa: BLE001 - сбой одного источника не обрывает шаг для остальных
+                stats["errors"] += 1
+                logger.warning("%s: поиск ленты упал: %s", futures[fut].get("name"), type(exc).__name__)
+                continue
             strategy = "rss" if rss else "request"
             if not dry_run and not repository.update_source_rss(src["id"], rss, strategy, only_missing=only_missing):
                 stats["skipped"] += 1

@@ -246,6 +246,20 @@ def test_a_post_that_fails_to_store_does_not_hold_the_boundary(isolated_db, monk
     assert state["last_seen_published_at"] == datetime(2026, 11, 26, 8, 0, tzinfo=timezone.utc)
 
 
+def test_a_post_with_a_broken_address_does_not_hold_the_others(isolated_db):
+    """Битый адрес у самого нового поста оплаченного запуска («https://[bad]…»): пост нечитаемый, остальные пишутся,
+    граница и время сбора сдвигаются."""
+    source_id = _page()
+    broken = _post(12, "2026-11-26T08:00:00.000Z", linkedinUrl="https://[bad]/posts/acme-drilling_x-activity-1")
+    stats = _collect(FakeClient(RunResult(True, [_post(11, "2026-11-25T09:00:00.000Z"), broken], 0.00405)))
+
+    assert stats["added"] == 1 and stats["unreadable"] == 1 and stats["pages"] == 1 and stats["failed"] == 0
+    assert [row[0][-12:] for row in _articles(source_id)] == ["000000011-Ab"]
+    state = _source(source_id)
+    assert state["last_parsed_at"] is not None
+    assert state["last_seen_published_at"] == datetime(2026, 11, 26, 8, 0, tzinfo=timezone.utc)
+
+
 def test_page_without_start_date_and_seen_posts_has_no_boundary(isolated_db):
     _page(since=None)
     with connection.get_connection() as conn:

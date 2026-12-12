@@ -13,7 +13,7 @@ import json
 import re
 from urllib.parse import urljoin, urlsplit
 
-from oiltech_digest.ingestion import normalize
+from oiltech_digest.ingestion import dates, normalize
 
 
 def safe_text_content(node) -> str:
@@ -92,7 +92,41 @@ def link_key(url: str) -> tuple[str, str]:
     return (parts.netloc or "").lower().removeprefix("www."), (parts.path or "").rstrip("/")
 
 
-def card_of(node, home_url: str, url: str):
+class PageMemo:
+    """Что разбор ленты узнаёт об узлах одной страницы один раз на узел, а не для каждой ссылки: ключи ссылок предка
+    (card_of) и дату из текста родителя ссылки (parent_date). Без этого время разбора росло с квадратом числа ссылок
+    без даты: тысяча ссылок разбиралась секунды, двадцать тысяч десятки минут. Новый на каждую страницу: ключи зависят
+    от её адреса."""
+
+    def __init__(self) -> None:
+        self._link_keys: dict = {}
+        self._parent_dates: dict = {}
+
+    def link_keys(self, node, home_url: str) -> frozenset[str]:
+        """Ключи адресов ссылок внутри узла. Битый адрес: ключом сам его текст, он ни с чем не совпадёт и, как раньше,
+        значит «здесь есть ссылка не на эту статью»."""
+        if node not in self._link_keys:
+            self._link_keys[node] = frozenset(
+                normalize.url_key(url) if (url := normalize.absolute_url(home_url, href)) else f"\0{href}"
+                for href in node.xpath(".//a/@href")
+                if href and not href.startswith(("#", "javascript:", "mailto:")))
+        return self._link_keys[node]
+
+    def parent_date(self, node) -> str | None:
+        """Текст даты из текста родителя ссылки (dates.guess_date_text). У ссылок прямо в общем контейнере ленты
+        родитель один, и его текст читается один раз на страницу."""
+        parent = node.getparent()
+        if parent is None:
+            return None
+        if parent not in self._parent_dates:
+            try:
+                self._parent_dates[parent] = dates.guess_date_text(normalize.clean_html(parent.text_content()))
+            except Exception:  # noqa: BLE001 - битая разметка родителя не роняет разбор ленты
+                self._parent_dates[parent] = None
+        return self._parent_dates[parent]
+
+
+def card_of(node, home_url: str, url: str, memo: PageMemo | None = None):
     """Ближайший предок-карточка этой статьи: ссылки в нём ведут только на неё.
 
     Выше не поднимаемся: там уже список, и заголовок или дата окажутся чужими. Ссылки сравниваются по ключу адреса
@@ -103,26 +137,24 @@ def card_of(node, home_url: str, url: str):
     # Ключ своей ссылки из её же разметки, как у соседних: адрес кандидата уже очищен (_clean_query), и с косой чертой
     # или двоеточием в параметре он с разметкой не совпал бы.
     own_href = (node.get("href") or "").strip() if getattr(node, "tag", None) == "a" else ""
-    own = normalize.url_key(urljoin(home_url, own_href) if own_href else url)
+    own = normalize.url_key((normalize.absolute_url(home_url, own_href) if own_href else None) or url)
+    memo = memo or PageMemo()
     card, current = None, node
     try:
         for _ in range(4):
             parent = current.getparent()
             if parent is None:
                 break
-            others = {
-                normalize.url_key(urljoin(home_url, href))
-                for href in parent.xpath(".//a/@href")
-                if href and not href.startswith(("#", "javascript:", "mailto:"))
-            }
-            others.discard(own)
-            if others:
+            keys = memo.link_keys(parent, home_url)
+            if len(keys) > (own in keys):  # есть ссылка не на эту статью
                 break
             card, current = parent, parent
     except (AttributeError, ValueError, UnicodeDecodeError):
         # Битая разметка отдельной ссылки не должна ронять разбор всей страницы.
         return card
     return card
+
+
 
 
 def usable_title(value: str | None) -> str:

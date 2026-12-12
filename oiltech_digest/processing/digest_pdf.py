@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 
 from oiltech_digest import brand_fonts, summary_text
 from oiltech_digest.db.issue_edits_store import PICTURE_PLACEHOLDER
+from oiltech_digest.ingestion import public_net
 from oiltech_digest.processing.digest_materials import MAX_IMAGE_RATIO, MIN_IMAGE_WIDTH, THEMES, prints_lead
 
 logger = logging.getLogger(__name__)
@@ -263,7 +264,11 @@ def _print(html_text: str) -> bytes:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(args=["--no-sandbox"])
             try:
-                page = browser.new_page()
+                context = browser.new_context(service_workers="block")
+                # Картинки публикаций браузер грузит по адресам со страниц статей: во внутреннюю сеть не пускаем
+                # (переадресацию картинки это не видит).
+                public_net.guard_browser(context)
+                page = context.new_page()
                 page.set_content(html_text, wait_until="domcontentloaded")
                 try:
                     page.wait_for_load_state("load", timeout=IMAGES_WAIT_MS)
@@ -316,7 +321,10 @@ def _safe_href(url: object) -> str:
     """Ссылка наружу: только абсолютный http(s). Относительную Chromium из PDF выбрасывает (урок выпуска за август),
     а иная схема читателю не нужна."""
     text = _text(url)
-    parsed = urlparse(text)
+    try:
+        parsed = urlparse(text)
+    except ValueError:  # битый адрес материала: без ссылки, PDF собирается
+        return ""
     return text if parsed.scheme in {"http", "https"} and parsed.netloc else ""
 
 

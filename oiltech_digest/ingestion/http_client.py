@@ -34,6 +34,7 @@ from oiltech_digest.config import (
     RETRY_ATTEMPTS,
     RETRY_BACKOFF_BASE,
 )
+from oiltech_digest.ingestion import normalize, public_net
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,22 @@ def final_url_of(url: str) -> str | None:
 
 def _request(url: str, timeout: int, quiet: bool, retries: int) -> bytes | None:
     _last_response.pair = (None, None)
+    if normalize.is_broken_url(url):
+        (logger.debug if quiet else logger.warning)("HTTP %s: битый адрес, не качаю", url[:200])
+        return None
+    try:
+        return _request_with_retries(url, timeout, quiet, retries)
+    except public_net.InternalAddress as exc:
+        # Не сбой сети: ни повтора, ни паузы хоста, ни запасного пути с другим сертификатом.
+        (logger.debug if quiet else logger.warning)("HTTP %s: %s, не качаю", url[:200], exc)
+        return None
+    except ValueError as exc:
+        # Переадресация на битый адрес: requests бросает ValueError мимо своих ошибок.
+        (logger.debug if quiet else logger.warning)("HTTP %s: битый адрес переадресации (%s), не качаю", url[:200], exc)
+        return None
+
+
+def _request_with_retries(url: str, timeout: int, quiet: bool, retries: int) -> bytes | None:
     host = _host(url)
     if _is_host_cooling_down(host):
         logger.debug("HTTP %s — host cooldown active, skip", url)
@@ -268,7 +285,7 @@ def _fetch_insecure(
         return None
 
 
-class _LegacyTLSAdapter(requests.adapters.HTTPAdapter):
+class _LegacyTLSAdapter(public_net.PublicAdapter):
     """Крайний fallback для старых серверов: разрешает unsafe legacy renegotiation
     (OP_LEGACY_SERVER_CONNECT) и отключает верификацию. Нужен там, где OpenSSL 3 рвёт
     рукопожатие с UNSAFE_LEGACY_RENEGOTIATION_DISABLED, а verify=False не помогает (это
@@ -293,9 +310,8 @@ def _get_legacy_session() -> requests.Session:
     if _legacy_session is None:
         with _ext_bundle_lock:
             if _legacy_session is None:
-                session = requests.Session()
-                session.mount("https://", _LegacyTLSAdapter())
-                _legacy_session = session
+                # И http: переадресация с https на http шла бы через адаптер requests без проверки адреса.
+                _legacy_session = public_net.session(_LegacyTLSAdapter())
     return _legacy_session
 
 
@@ -325,10 +341,8 @@ def _fetch_legacy_tls(url: str, timeout: int, proxies: dict[str, str] | None = N
 def _get_session() -> requests.Session:
     session = getattr(_thread_local, "session", None)
     if session is None:
-        session = requests.Session()
-        adapter = requests.adapters.HTTPAdapter(pool_connections=10, pool_maxsize=20)
-        session.mount("http://", adapter)
-        session.mount("https://", adapter)
+        # Только публичные адреса: адрес приходит со страницы чужого сайта (public_net).
+        session = public_net.session(public_net.PublicAdapter(pool_connections=10, pool_maxsize=20))
         _thread_local.session = session
     return session
 

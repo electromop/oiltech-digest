@@ -65,7 +65,10 @@ class MaterialInDigest(ValueError):
 
 def check_url(value: str) -> str:
     url = (value or "").strip()
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError:  # битый адрес: та же понятная причина, а не текст исключения
+        raise InvalidMaterial("Нужна ссылка вида https://…") from None
     if parsed.scheme not in {"http", "https"} or not parsed.netloc or " " in url:
         raise InvalidMaterial("Нужна ссылка вида https://…")
     if len(url) > URL_MAX:
