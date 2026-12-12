@@ -1,0 +1,219 @@
+"""Сбор не ходит во внутреннюю сеть по адресу со страницы чужого сайта: ссылка ленты, `<base href>`, переадресация,
+адрес картинки. Соединение с внутренним адресом закрывается до первого байта запроса; браузер обрывает такие запросы
+по имени сайта, а страницу, на которую его увела переадресация, разбор отбрасывает.
+
+Сеть: только свои серверы на 127.0.0.1, они и есть «внутренняя сеть». Имена сайтов разрешаются подменой getaddrinfo."""
+
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+
+import pytest
+
+from oiltech_digest.ingestion import http_client, public_net, source_diagnostics
+from oiltech_digest.processing import digest
+from tests.test_playwright_parser import ROOT, chromium  # noqa: F401: фикстура
+
+PUBLIC_IP = "93.184.216.34"
+
+
+@pytest.mark.parametrize("address, public", [
+    ("93.184.216.34", True), ("2001:4860:4860::8888", True),
+    ("10.0.0.5", False), ("172.16.0.1", False), ("192.168.1.1", False), ("127.0.0.1", False),
+    ("169.254.169.254", False), ("0.0.0.0", False), ("100.64.0.1", False), ("224.0.0.1", False),
+    ("::1", False), ("fe80::1", False), ("fc00::1", False), ("::ffff:10.0.0.5", False), ("64:ff9b::a00:5", False),
+    ("app", False), ("", False),
+])
+def test_public_address(address, public):
+    assert public_net.is_public(address) is public
+
+
+class _Site:
+    """Свой сервер на 127.0.0.1: отдаёт страницу или переадресует; считает запросы."""
+
+    def __init__(self, redirect_to: str | None = None) -> None:
+        self.requests = 0
+        site = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802: имя задаёт http.server
+                site.requests += 1
+                if redirect_to:
+                    self.send_response(302)
+                    self.send_header("Location", redirect_to)
+                    self.end_headers()
+                    return
+                body = b"<html><body><p>internal page</p></body></html>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args) -> None:
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/news"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+@pytest.fixture()
+def site():
+    started: list[_Site] = []
+
+    def start(redirect_to: str | None = None) -> _Site:
+        started.append(_Site(redirect_to))
+        return started[-1]
+
+    yield start
+    for item in started:
+        item.server.shutdown()
+        item.server.server_close()
+
+
+def test_collection_does_not_connect_to_an_internal_address(site):
+    inside = site()
+
+    assert http_client.fetch(inside.url) is None
+    assert http_client.probe(inside.url) is None
+    result, content = source_diagnostics.probe_url(inside.url)
+    assert (result.status, content) == ("ERR", None)
+    assert digest._fetch_docx_image(inside.url) is None
+    assert inside.requests == 0
+
+
+def test_redirect_into_the_internal_network_is_not_followed(site, monkeypatch):
+    """Первое соединение (сайт издателя) публичное, переадресация ведёт во внутреннюю сеть: второго запроса нет."""
+    inside = site()
+    outside = site(redirect_to=inside.url)
+    judged: list[str] = []
+
+    def only_the_first(address: str) -> bool:
+        judged.append(address)
+        return len(judged) == 1
+
+    monkeypatch.setattr(public_net, "is_public", only_the_first)
+
+    assert http_client.fetch(outside.url) is None
+    assert (outside.requests, inside.requests) == (1, 0)
+
+
+def test_public_url_resolves_the_name_and_judges_every_address(monkeypatch):
+    answers = {"site.example": [PUBLIC_IP], "inside.example": ["10.0.0.5"], "mixed.example": [PUBLIC_IP, "10.0.0.5"]}
+
+    def resolve(host, port, *args, **kwargs):
+        if host not in answers:
+            raise socket.gaierror("no such name")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port)) for ip in answers[host]]
+
+    monkeypatch.setattr(public_net.socket, "getaddrinfo", resolve)
+
+    assert public_net.public_url("https://site.example/news") is True
+    assert public_net.public_url("https://inside.example/news") is False
+    assert public_net.public_url("https://mixed.example/news") is False
+    assert public_net.public_url("https://unknown.example/news") is False
+    for url in ("http://127.0.0.1:8000/api/health", "http://[bad", "ftp://site.example/feed", "file:///etc/passwd"):
+        assert public_net.public_url(url) is False
+    # Внутренним браузер сбора считает только разрешившееся имя: сбой DNS он сообщит своей ошибкой.
+    names = ("inside.example", "mixed.example")
+    assert [public_net.internal_url(f"https://{name}/news") for name in names] == [True, True]
+    assert [public_net.internal_url(url) for url in ("https://site.example/news", "https://unknown.example/news",
+                                                       "http://[bad")] == [False, False, False]
+
+
+def test_browser_requests_into_the_internal_network_are_aborted(monkeypatch):
+    monkeypatch.setattr(public_net, "public_url", lambda url, cache=None: "site.example" in url)
+    done: list[tuple[str, str]] = []
+
+    class Route:
+        def __init__(self, url: str) -> None:
+            self.request = type("Request", (), {"url": url})()
+
+        def continue_(self) -> None:
+            done.append(("continue", self.request.url))
+
+        def abort(self, reason: str) -> None:
+            done.append((reason, self.request.url))
+
+    guard = public_net.browser_guard()
+    guard(Route("https://site.example/news"))
+    guard(Route("http://10.0.0.5/admin"))
+    guard(Route("data:image/png;base64,iVBORw0KGgo="))  # картинка внутри страницы: не сеть
+
+    assert done == [("continue", "https://site.example/news"), ("blockedbyclient", "http://10.0.0.5/admin"),
+                    ("continue", "data:image/png;base64,iVBORw0KGgo=")]
+
+
+# Настоящий Chromium: обработчик запросов и проверку конечного адреса подделка вызова не проверит.
+GUARD_CHILD = r"""
+import json, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from oiltech_digest.ingestion import playwright_parser as pp, public_net
+
+hits = {"inside": 0}
+
+
+class Inside(BaseHTTPRequestHandler):
+    def do_GET(self):
+        hits["inside"] += 1
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<html><body><p>secret of the internal network</p></body></html>")
+
+    def log_message(self, *args):
+        pass
+
+
+class Site(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/moved":
+            self.send_response(302)
+            self.send_header("Location", inside + "/secret")
+            self.end_headers()
+            return
+        body = f'<!doctype html><html><body><p>site page</p><img src="{inside}/pixel.png"></body></html>'.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+inside_server = ThreadingHTTPServer(("127.0.0.1", 0), Inside)
+site_server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+for server in (inside_server, site_server):
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+# Оба сервера на 127.0.0.1; публичным считается только адрес сайта, «внутренний» сервер зовётся по имени localhost.
+inside = f"http://localhost:{inside_server.server_address[1]}"
+site = f"http://127.0.0.1:{site_server.server_address[1]}"
+public_net.public_url = lambda url, cache=None: url.startswith(site)
+public_net.internal_url = lambda url: not url.startswith(site)
+
+page = pp.fetch_rendered(site + "/news", timeout_ms=10000, settle_ms=1000)
+inside_after_page = hits["inside"]
+moved = pp.fetch_rendered(site + "/moved", timeout_ms=10000, settle_ms=0)
+print(json.dumps({"page": (page or b"").decode(), "inside_after_page": inside_after_page,
+                  "moved": (moved or b"").decode(), "moved_status": pp.last_fetch_status()}), flush=True)
+"""
+
+
+def test_browser_does_not_load_the_internal_network_and_drops_a_page_it_was_redirected_to(chromium):  # noqa: F811
+    child = subprocess.run([sys.executable, "-c", GUARD_CHILD], cwd=str(ROOT), capture_output=True, text=True,
+                           env={**os.environ, "PROXY_URL": "", "PROXY_HOST_OVERRIDES": ""}, timeout=120)
+    rows = [json.loads(line) for line in child.stdout.splitlines() if line.startswith("{")]
+    assert rows, child.stderr[-2000:]
+    result = rows[-1]
+
+    assert "site page" in result["page"]
+    assert result["inside_after_page"] == 0, "картинка из внутренней сети загрузилась"
+    assert "secret" not in result["moved"] and result["moved_status"] == "error:internal_address"

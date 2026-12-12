@@ -119,7 +119,7 @@ def test_download_of_a_broken_address_returns_nothing_without_a_request(monkeypa
         raise AssertionError("битый адрес не качается")
 
     monkeypatch.setattr(http_client, "_get_session", no_request)
-    monkeypatch.setattr(source_diagnostics.requests, "get", no_request)
+    monkeypatch.setattr(source_diagnostics.public_net, "session", no_request)
     for broken in BROKEN:
         assert http_client.fetch(broken) is None
         assert http_client.probe(broken) is None

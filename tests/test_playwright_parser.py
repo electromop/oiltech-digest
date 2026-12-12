@@ -301,7 +301,11 @@ def test_browser_pid_lookup_failure_or_doubt_is_not_fatal(monkeypatch):
 RENDER_CHILD = r"""
 import json, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from oiltech_digest.ingestion import playwright_parser as pp
+from oiltech_digest.ingestion import playwright_parser as pp, public_net
+
+# Свой сервер на 127.0.0.1 стоит вместо сайта: браузер сбора пускают только на публичные адреса.
+real_is_public = public_net.is_public
+public_net.is_public = lambda address: address in ("127.0.0.1", "::1") or real_is_public(address)
 
 PAGES = {
     "/ok": b"<!doctype html><html><head><title>ok</title></head><body><p>ready</p></body></html>",
@@ -402,8 +406,11 @@ time.sleep(600)
 HANG_CHILD = r"""
 import json, os, signal, sys, time
 from playwright.sync_api._generated import BrowserType
-from oiltech_digest.ingestion import playwright_parser as pp
+from oiltech_digest.ingestion import playwright_parser as pp, public_net
 
+# Адрес 127.0.0.1: срок проверяется на запуске браузера, а не на проверке адреса до него.
+real_is_public = public_net.is_public
+public_net.is_public = lambda address: address in ("127.0.0.1", "::1") or real_is_public(address)
 pp.RENDER_DEADLINE_SLACK_SECONDS = 2
 mode, fake = sys.argv[1], sys.argv[2]
 real_launch = BrowserType.launch

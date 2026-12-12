@@ -314,7 +314,7 @@ def chromium():
 
 
 @pytest.fixture()
-def silent_image_host():
+def silent_image_host(loopback_is_public):
     """Хост картинки, который принимает соединение и молчит: как недоступный с ядра сайт."""
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -347,7 +347,7 @@ class _Refuse(BaseHTTPRequestHandler):
 
 
 @pytest.fixture()
-def refusing_image_host():
+def refusing_image_host(loopback_is_public):
     """Хост картинки, который сразу отвечает 403: как сайт, закрытый для РФ-адресов."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Refuse)
     threading.Thread(target=server.serve_forever, daemon=True).start()

@@ -1094,9 +1094,11 @@ def _fetch_docx_image(url: str | None, timeout: float = 8) -> bytes | None:
     if not url or not isinstance(url, str) or not url.startswith(("http://", "https://")):
         return None
     try:
-        import requests
+        from oiltech_digest.ingestion import public_net
 
-        resp = requests.get(url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0 OilTechDigest"})
+        # Адрес картинки пришёл со страницы статьи: только публичные адреса.
+        with public_net.session() as client:
+            resp = client.get(url, timeout=timeout, headers={"User-Agent": "Mozilla/5.0 OilTechDigest"})
         content_type = resp.headers.get("content-type", "")
         if resp.ok and content_type.startswith("image/") and "svg" not in content_type:
             data = resp.content

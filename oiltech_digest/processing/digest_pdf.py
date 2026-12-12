@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 
 from oiltech_digest import brand_fonts, summary_text
 from oiltech_digest.db.issue_edits_store import PICTURE_PLACEHOLDER
+from oiltech_digest.ingestion import public_net
 from oiltech_digest.processing.digest_materials import MAX_IMAGE_RATIO, MIN_IMAGE_WIDTH, THEMES, prints_lead
 
 logger = logging.getLogger(__name__)
@@ -264,6 +265,8 @@ def _print(html_text: str) -> bytes:
             browser = pw.chromium.launch(args=["--no-sandbox"])
             try:
                 page = browser.new_page()
+                # Картинки публикаций браузер грузит по адресам со страниц статей: во внутреннюю сеть не пускаем.
+                page.route("**/*", public_net.browser_guard())
                 page.set_content(html_text, wait_until="domcontentloaded")
                 try:
                     page.wait_for_load_state("load", timeout=IMAGES_WAIT_MS)

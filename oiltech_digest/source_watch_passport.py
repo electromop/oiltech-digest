@@ -246,7 +246,8 @@ def _same_article(etalon: dict[str, Any], fresh: dict[str, Any]) -> bool:
 _CONTENT_FAILURES = frozenset({"too_short", "redirected_home", "not_found"})
 _STATUS_TEXT = {"fetch_failed": "страница не открылась", "redirected_home": "увод на главную сайта",
                 "too_short": "текст не извлёкся", "not_found": "поста нет в канале",
-                "playwright_unavailable": "браузер недоступен", "unsupported": "адрес не разобрать"}
+                "playwright_unavailable": "браузер недоступен", "unsupported": "адрес не разобрать",
+                "error:internal_address": "адрес во внутренней сети"}
 
 
 def _status_text(status: Any) -> str:

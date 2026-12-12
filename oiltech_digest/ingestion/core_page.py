@@ -22,6 +22,7 @@ from typing import Any, Callable
 from urllib.parse import urljoin, urlsplit
 
 from oiltech_digest import config
+from oiltech_digest.ingestion import public_net
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +122,7 @@ def _public_target(url: str) -> _Target:
     if not addresses:
         raise PageRefused("имя сайта не разрешается")
     # Какой адрес внутренний, воркеру не говорим: ответ не раскрывает сеть ядра.
-    if not all(_is_public(address) for address in addresses):
+    if not all(public_net.is_public(address) for address in addresses):
         raise PageRefused("адрес сайта во внутренней сети")
     # IPv4 первым: у ядра может не быть маршрута IPv6.
     ip = min(addresses, key=lambda address: ipaddress.ip_address(address).version)
@@ -135,14 +136,6 @@ def _resolve(host: str, port: int) -> list[str]:
     except (socket.gaierror, UnicodeError):
         return []
     return sorted({str(info[4][0]) for info in infos})
-
-
-def _is_public(address: str) -> bool:
-    try:
-        parsed = ipaddress.ip_address(address)
-    except ValueError:  # адрес с зоной (fe80:1%eth0): только внутренний
-        return False
-    return parsed.is_global and not parsed.is_multicast
 
 
 def _limits(deadline: float) -> Any:

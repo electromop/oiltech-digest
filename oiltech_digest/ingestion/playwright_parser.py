@@ -30,7 +30,7 @@ from urllib.parse import unquote, urlsplit
 
 from oiltech_digest.db import repository
 from oiltech_digest.config import MIN_ARTICLE_TEXT_CHARS, REQUEST_ARTICLE_LIMIT
-from oiltech_digest.ingestion import normalize, verdicts
+from oiltech_digest.ingestion import normalize, public_net, verdicts
 from oiltech_digest.ingestion.verdicts import ArticleFetch
 
 logger = logging.getLogger(__name__)
@@ -246,6 +246,10 @@ def fetch_rendered(url: str, timeout_ms: int = 30_000, wait_until: str = "domcon
         logger.error("playwright не установлен: pip install playwright && playwright install chromium")
         _last_fetch.status = "error:playwright_missing"
         return None
+    if public_net.internal_url(url):
+        logger.warning("playwright %s: адрес сайта во внутренней сети, не открываю", url)
+        _last_fetch.status = "error:internal_address"
+        return None
 
     deadline_seconds = (timeout_ms + settle_ms) / 1000 + RENDER_DEADLINE_SLACK_SECONDS
     deadline: _RenderDeadline | None = None
@@ -276,7 +280,14 @@ def fetch_rendered(url: str, timeout_ms: int = 30_000, wait_until: str = "domcon
                             "Chrome/124.0.0.0 Safari/537.36"
                         )
                     )
+                    # Запросы страницы во внутреннюю сеть обрываются; переадресацию обработчик не видит, поэтому
+                    # конечный адрес документа проверяется после перехода.
+                    page.route("**/*", public_net.browser_guard())
                     response = page.goto(url, timeout=timeout_ms, wait_until=wait_until)
+                    if not public_net.public_url(page.url):
+                        logger.warning("playwright %s: переадресация во внутреннюю сеть, страница отброшена", url)
+                        _last_fetch.status = "error:internal_address"
+                        return None
                     if response is not None and response.status in _BLOCK_STATUSES:
                         logger.warning("playwright %s — статус %s (WAF/блок), пропуск", url, response.status)
                         _last_fetch.status = f"blocked:{response.status}"

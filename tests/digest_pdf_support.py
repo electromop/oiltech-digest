@@ -59,7 +59,7 @@ class ImageHost(str):
 
 
 @pytest.fixture()
-def image_host():
+def image_host(loopback_is_public):
     """Сайт издателя с картинками публикаций: годная 800×500, узкая 300×200, вытянутая 1200×300 (полоска); на прочие
     адреса отвечает 403, как сайт, закрытый для РФ-адресов. /revives.png отдаётся, только когда сайт ожил."""
     files = {"/fit.png": png(800, 500), "/narrow.png": png(300, 200), "/strip.png": png(1200, 300)}
