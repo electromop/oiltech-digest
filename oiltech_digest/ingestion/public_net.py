@@ -100,11 +100,16 @@ def browser_guard() -> Callable[[Any], None]:
 
 
 class _PublicOnly:
-    """Соединение: после TCP-рукопожатия и до первого байта адрес собеседника обязан быть публичным."""
+    """Соединение только с публичным адресом: имя сайта проверяется до соединения (во внутреннюю сеть не уходит даже
+    попытка соединения, и недоступный внутренний адрес не тратит повторы сбора), адрес уже установленного соединения
+    до первого байта (имя могло разрешиться иначе между двумя проверками)."""
 
     host: str
+    port: int
 
     def _new_conn(self):
+        if not all(is_public(address) for address in _addresses(getattr(self, "_dns_host", self.host), self.port)):
+            raise InternalAddress(f"{self.host}: адрес сайта во внутренней сети")
         sock = super()._new_conn()
         try:
             address = str(sock.getpeername()[0])

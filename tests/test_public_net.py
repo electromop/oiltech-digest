@@ -37,13 +37,15 @@ def test_public_address(address, public):
 class _Site:
     """Свой сервер на 127.0.0.1: отдаёт страницу или переадресует; считает запросы."""
 
-    def __init__(self, redirect_to: str | None = None) -> None:
+    def __init__(self, redirect_to: str | None = None, on_request=None) -> None:
         self.requests = 0
         site = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802: имя задаёт http.server
                 site.requests += 1
+                if on_request is not None:
+                    on_request()
                 if redirect_to:
                     self.send_response(302)
                     self.send_header("Location", redirect_to)
@@ -68,8 +70,8 @@ class _Site:
 def site():
     started: list[_Site] = []
 
-    def start(redirect_to: str | None = None) -> _Site:
-        started.append(_Site(redirect_to))
+    def start(redirect_to: str | None = None, on_request=None) -> _Site:
+        started.append(_Site(redirect_to, on_request))
         return started[-1]
 
     yield start
@@ -90,19 +92,33 @@ def test_collection_does_not_connect_to_an_internal_address(site):
 
 
 def test_redirect_into_the_internal_network_is_not_followed(site, monkeypatch):
-    """Первое соединение (сайт издателя) публичное, переадресация ведёт во внутреннюю сеть: второго запроса нет."""
+    """Сайт издателя переадресует во внутреннюю сеть: второго соединения нет. Оба сервера на 127.0.0.1, поэтому сайт
+    считается публичным только до своего ответа: его соединение проходит обе проверки, а по переадресации нет."""
+    answered = {"site": False}
+    real = public_net.is_public
+    monkeypatch.setattr(public_net, "is_public",
+                        lambda address: (address == "127.0.0.1" and not answered["site"]) or real(address))
     inside = site()
-    outside = site(redirect_to=inside.url)
-    judged: list[str] = []
-
-    def only_the_first(address: str) -> bool:
-        judged.append(address)
-        return len(judged) == 1
-
-    monkeypatch.setattr(public_net, "is_public", only_the_first)
+    outside = site(redirect_to=inside.url, on_request=lambda: answered.update(site=True))
 
     assert http_client.fetch(outside.url) is None
     assert (outside.requests, inside.requests) == (1, 0)
+
+
+def test_internal_address_is_refused_before_any_connection(site, monkeypatch):
+    """Внутренний адрес не получает даже попытки соединения, и недоступный внутренний адрес не тратит повторы сбора."""
+    connects: list[object] = []
+    real_connect = socket.socket.connect
+
+    def connect(sock, address):
+        connects.append(address)
+        return real_connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+
+    assert http_client.fetch("http://169.254.169.254/latest/meta-data/") is None
+    assert http_client.fetch(site().url) is None
+    assert connects == []
 
 
 def test_public_url_resolves_the_name_and_judges_every_address(monkeypatch):
