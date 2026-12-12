@@ -101,7 +101,9 @@ export function ColumnChart({ title, categories, series, format, axisFormat, ref
   const y = (v: number) => M.top + plotH - (v / top) * plotH;
   const band = plotW / Math.max(categories.length, 1);
   const bw = Math.max(2, Math.min(24, band * 0.6));
-  const step = labelStep(categories.length, plotW);
+  // Шаг подписей по самой длинной подписи: около 6,6 px на знак при 12 px и зазор между подписями.
+  const longest = Math.max(...categories.map((c) => c.label.length), 1);
+  const step = labelStep(categories.length, plotW, longest * 6.6 + 10);
   const last = categories.length - 1;
   const center = (i: number) => M.left + band * i + band / 2;
 
@@ -167,7 +169,9 @@ export function ColumnChart({ title, categories, series, format, axisFormat, ref
                 <g>
                   <line x1={M.left} x2={width - M.right} y1={y(reference.value)} y2={y(reference.value)}
                     className={styles.reference} />
-                  <text x={M.left + 4} y={y(reference.value) - 5} className={styles.referenceLabel}>{reference.label}</text>
+                  <text x={width - M.right - 2} y={y(reference.value) - 6} textAnchor="end" className={styles.referenceLabel}>
+                    {reference.label}
+                  </text>
                 </g>
               )}
               {categories.map((c, i) => (

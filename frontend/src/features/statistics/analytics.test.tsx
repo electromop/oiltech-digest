@@ -82,7 +82,7 @@ describe("столбцы", () => {
     );
     const labels = Array.from(container.querySelectorAll("svg text")).map((node) => node.textContent);
     const days = labels.filter((text) => /\d+ (ноя|дек)$/.test(text ?? ""));
-    expect(days.length).toBeLessThanOrEqual(8);
+    expect(days.length).toBe(10);  // каждый третий день: подпись «12 дек» около 40 px, место на 10 подписей
     expect(days).toContain("12 дек");
   });
 

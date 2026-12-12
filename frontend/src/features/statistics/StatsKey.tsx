@@ -69,7 +69,7 @@ export function PeopleCard({ data }: { data: PeriodStats }) {
         <p className={styles.chartEmpty}>За период никто ничего не сделал.</p>
       ) : (
         <div className={styles.tableWrap}>
-          <table className={`${styles.table} ${styles.stackTable}`}>
+          <table className={`${styles.table} ${styles.stackWide}`}>
             <thead>
               <tr>
                 <th scope="col">Участник</th>

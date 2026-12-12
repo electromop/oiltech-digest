@@ -123,11 +123,14 @@ export const navGroups: NavGroup[] = [
   },
 ];
 
-// Экраны, адресуемые через ?screen=<id>. jobs/maintenance в меню нет (служебные, только по ссылке).
-// ?screen=documents (прежний раздел документов) ведёт в «Материалы».
+// Экраны, адресуемые через ?screen=<id>: после обновления страницы экран остаётся тем же, ссылку можно переслать
+// (участнику экран администратора по ссылке не открывается, ScreenContent). jobs/maintenance в меню нет (служебные,
+// только по ссылке). ?screen=documents (прежний раздел документов) ведёт в «Материалы». «Описания Компании» здесь
+// нет: при выключенном разделе гипотезы экрана нет совсем.
 export const URL_ADDRESSABLE: ScreenId[] = ["jobs", "maintenance", "sources", "signal-radar", "business-feed", "digest", "colleague-materials",
   // Значок «ждёт решения в журнале» на карточке ведёт сюда: ?screen=feedback-journal&signal=…&action=… (#189).
-  "feedback-journal", "exchange-journal", "mine", "my-materials", "issues"];
+  "feedback-journal", "exchange-journal", "mine", "my-materials", "issues",
+  "scoring", "tags", "company-parents", "societies", "users", "statistics"];
 
 // Первый экран: «Бизнес-лента».
 const DEFAULT_SCREEN: ScreenId = "business-feed";

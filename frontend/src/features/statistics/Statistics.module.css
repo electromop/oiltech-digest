@@ -59,7 +59,7 @@
 /* --- Плитки ключевых чисел --- */
 .kpiGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
   gap: var(--ot-space-04);
 }
 
@@ -119,9 +119,6 @@
   gap: var(--ot-space-04);
 }
 
-.wideLeft {
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-}
 
 /* Графики и подробности: три колонки на широком экране, две на ноутбуке, одна на узком. */
 .autoGrid {
@@ -131,8 +128,7 @@
 }
 
 @media (max-width: 1180px) {
-  .grid2,
-  .wideLeft {
+  .grid2 {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -205,6 +201,11 @@
   text-align: left;
 }
 
+/* Числа и суммы не переносятся: «1 348 ₽» одной строкой. */
+.table td:not(:first-child) {
+  white-space: nowrap;
+}
+
 .table th:last-child,
 .table td:last-child {
   padding-right: 0;
@@ -228,6 +229,7 @@
 }
 
 .name {
+  min-width: 11rem;
   color: var(--ot-text-primary);
   overflow-wrap: anywhere;
 }
@@ -285,8 +287,66 @@
   margin-bottom: var(--ot-space-03);
 }
 
-/* Узкий экран: строки таблицы людей карточками, подпись колонки у каждого числа. */
-@media (max-width: 720px) {
+/* Узкая карточка: строки таблицы карточками, подпись колонки у каждого числа. Решает ширина самой карточки, а не
+   экрана: таблица людей (семь колонок) складывается раньше, таблицы в четыре колонки только на телефоне. */
+.card {
+  container-type: inline-size;
+}
+
+@container (max-width: 46rem) {
+  .stackWide thead {
+    display: none;
+  }
+
+  .stackWide,
+  .stackWide tbody,
+  .stackWide tfoot,
+  .stackWide tr,
+  .stackWide td {
+    display: block;
+    width: 100%;
+  }
+
+  .stackWide tr {
+    padding: var(--ot-space-03) 0;
+    border-bottom: 1px solid var(--ot-border-subtle);
+  }
+
+  .stackWide td,
+  .stackWide td:not(:first-child) {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--ot-space-04);
+    padding: var(--ot-space-01) 0;
+    border: 0;
+    text-align: right;
+    white-space: normal;
+  }
+
+  .stackWide td::before {
+    content: attr(data-label);
+    color: var(--ot-text-secondary);
+    text-align: left;
+  }
+
+  .stackWide td:first-child {
+    padding-bottom: var(--ot-space-02);
+    font-weight: var(--ot-weight-bold);
+  }
+
+  .stackWide td:first-child::before,
+  .stackWide td:empty {
+    content: none;
+    display: none;
+  }
+
+  .stackWide .shareCell,
+  .stackWide .name {
+    min-width: 0;
+  }
+}
+
+@container (max-width: 26rem) {
   .stackTable thead {
     display: none;
   }
@@ -305,13 +365,15 @@
     border-bottom: 1px solid var(--ot-border-subtle);
   }
 
-  .stackTable td {
+  .stackTable td,
+  .stackTable td:not(:first-child) {
     display: flex;
     justify-content: space-between;
     gap: var(--ot-space-04);
     padding: var(--ot-space-01) 0;
     border: 0;
     text-align: right;
+    white-space: normal;
   }
 
   .stackTable td::before {
@@ -320,12 +382,19 @@
     text-align: left;
   }
 
-  .stackTable td:first-child::before {
-    content: none;
+  .stackTable td:first-child {
+    font-weight: var(--ot-weight-bold);
   }
 
-  .stackTable .shareBar {
-    justify-content: flex-end;
+  .stackTable td:first-child::before,
+  .stackTable td:empty {
+    content: none;
+    display: none;
+  }
+
+  .stackTable .shareCell,
+  .stackTable .name {
+    min-width: 0;
   }
 }
 
@@ -371,7 +440,15 @@
 .tick { fill: var(--viz-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .valueLabel { fill: var(--viz-ink-2); font-size: 12px; font-weight: var(--ot-weight-bold); }
 .reference { stroke: var(--viz-ink-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
-.referenceLabel { fill: var(--viz-ink-2); font-size: 12px; }
+/* Подпись опорной линии с подложкой цвета фона: читается и поверх столбцов. */
+.referenceLabel {
+  fill: var(--viz-ink-2);
+  font-size: 12px;
+  paint-order: stroke;
+  stroke: var(--viz-surface);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
 .barActive :is(path, rect) { filter: brightness(1.15); }
 
 .legend {

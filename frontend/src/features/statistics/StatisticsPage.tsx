@@ -90,17 +90,17 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
               onRetry={() => setAttempt((value) => value + 1)} />
           )}
           <KeyNumbers data={data} />
-          <div className={`${styles.grid2} ${styles.wideLeft}`}>
-            <PeopleCard data={data} />
-            <VerdictsCard data={data} />
-          </div>
+          <PeopleCard data={data} />
           <div className={styles.grid2}>
+            <VerdictsCard data={data} />
             <CostsCard data={data} />
-            <FeedCard data={data} />
           </div>
           <Trends data={data} />
-          <div className={styles.autoGrid}>
+          <div className={styles.grid2}>
+            <FeedCard data={data} />
             <SourcesCard data={data} />
+          </div>
+          <div className={styles.grid2}>
             <ThemesCard data={data} />
             <InterestCard data={data} />
           </div>
