@@ -1732,9 +1732,13 @@ def _radar_hidden_reason_sql() -> str:
     )
 # Тема: одна из тематик заказчика (корневые теги). Первая партия радара (13.09) писала
 # тему свободным текстом: экран собирает такие в отдельный блок и в фильтр тем не берёт.
-_RADAR_TOPIC_SQL = (
-    "(s.theme IN (SELECT t.name FROM tags t WHERE t.parent_id IS NULL AND t.enabled AND t.name <> %s))"
-)
+def radar_topic_sql(placeholder: str = "%s") -> str:
+    """Тема сигнала из тематик заказчика: включённый корневой тег, кроме служебного «не классифицировано» (его имя
+    приходит параметром placeholder). Одно условие для витрин и «Статистики»."""
+    return f"(s.theme IN (SELECT t.name FROM tags t WHERE t.parent_id IS NULL AND t.enabled AND t.name <> {placeholder}))"
+
+
+_RADAR_TOPIC_SQL = radar_topic_sql()
 # Публикация бывает общей у сигнала ленты и карточки радара (#95): отзыв о сигнале другого происхождения, найденный по
 # адресу ссылки, этой карточке не засчитывается.
 _FEEDBACK_SAME_ORIGIN_SQL = "NOT EXISTS (SELECT 1 FROM signals fs WHERE fs.id = sfe.signal_id AND fs.origin <> s.origin)"

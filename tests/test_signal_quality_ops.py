@@ -9,6 +9,7 @@ from datetime import datetime
 from oiltech_digest import cli, config, signal_dedup, signal_discovery
 from oiltech_digest.db import connection, repository
 from oiltech_digest.processing.openai_client import AIResponse
+from tests.period_stats_support import no_cbr_rate
 
 
 def _card(key, theme, first_seen):
@@ -155,7 +156,7 @@ def test_apply_writes_radar_usage_only_for_a_real_run(isolated_db, monkeypatch):
 def test_statistics_split_radar_from_the_feed(isolated_db, monkeypatch):
     from oiltech_digest.db import analytics
 
-    monkeypatch.setattr(analytics.fx, "usd_rub", lambda on, today=None: {"rate": 80.0, "date": "", "source": "ЦБ РФ"})
+    no_cbr_rate(monkeypatch)
     with connection.get_connection() as conn:
         conn.execute("""INSERT INTO ai_processing_runs (stage, model, cost_usd) VALUES
                         ('scoring', 'gpt-5-mini', 1.5), ('radar_judge', 'gpt-5', 2.0), ('radar_research', 'gpt-5', 0.5)""")

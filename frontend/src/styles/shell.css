@@ -464,3 +464,7 @@
     padding: var(--ot-space-06) var(--ot-space-05);
   }
 }
+
+.navIconWrap {
+  display: inline-flex;
+}

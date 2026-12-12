@@ -889,7 +889,7 @@ export type PeriodStats = {
     previous_total_rub: number;
     budget_rub: number;
     areas: StatsCostArea[];
-    series: { ai_rub: number[]; apify_rub: number[] };
+    series: { ai_rub: number[]; apify_rub: number[]; servers_rub: number[] };
   };
   feed: StatsFeed;
   sources: { source_id: number; source: string; collected: number; relevant: number; strong: number }[];

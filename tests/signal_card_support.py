@@ -17,6 +17,7 @@ from oiltech_digest import api, cli, contract, external_worker, signal_card, sig
 from oiltech_digest.db import repository
 from oiltech_digest.processing import external_ai
 from oiltech_digest.processing.openai_client import AIResponse
+from tests.period_stats_support import no_cbr_rate
 
 DRILLING = "Бурение, заканчивание и внутрискважинные работы"
 MODEL = "gpt-5.4-nano"
@@ -211,7 +212,7 @@ def period_cost_areas(admin, monkeypatch) -> dict[str, int]:
     """Затраты «Статистики» за сегодня по статьям: {статья: вызовов}. Курс ЦБ подставлен: в сеть тест не ходит."""
     from oiltech_digest.db import analytics
 
-    monkeypatch.setattr(analytics.fx, "usd_rub", lambda on, today=None: {"rate": 80.0, "date": "", "source": "ЦБ РФ"})
+    no_cbr_rate(monkeypatch)
     today = datetime.now(analytics.MSK).date().isoformat()
     costs = api_get("/api/stats/period", admin, since=today, until=today)["costs"]
     return {row["area"]: row["calls"] for row in costs["areas"]}

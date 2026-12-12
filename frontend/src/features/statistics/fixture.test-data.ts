@@ -56,7 +56,7 @@ export const statsFixture: PeriodStats = {
       { area: "otbor", label: "«Отбор»", calls: 400, cost_usd: 12, cost_rub: 960 },
       { area: "feed", label: "Лента: суть, перевод, перепечатки", calls: 300, cost_usd: 8, cost_rub: 640 },
     ],
-    series: { ai_rub: [200, 220, 240, 230, 240, 230, 240], apify_rub: [0, 0, 20, 0, 0, 0, 0] },
+    series: { ai_rub: [200, 220, 240, 230, 240, 230, 240], apify_rub: [0, 0, 20, 0, 0, 0, 0], servers_rub: [0, 0, 0, 0, 0, 0, 0] },
   },
   feed: {
     collected: 640, relevant: 140, rejected: 500, summarized: 130, scored: 120, strong: 20, top: 8, digest_selected: 5,

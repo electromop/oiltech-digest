@@ -167,6 +167,9 @@ def _signals_sql(grouped: bool) -> str:
     """
 
 
+# Учётки, которых «Статистика» не считает участниками (config.ANALYTICS_EXCLUDED_USER_IDS): исполнители, вторые учётки.
+_EXCLUDED = "%(excluded)s::bigint[]"
+
 # Действия людей одной таблицей: отметка обратной связи (запись блока ОС, как её считают витрины) и «в дайджест» из
 # журнала отметок, решение по предложению (одно на предложение, сколько бы строк решения у него ни было), материал
 # со своей учёткой. Итог подгонки текста пишет агент от имени автора отметки: это не действие человека.
@@ -177,17 +180,18 @@ _ACTS_SQL = f"""
            CASE WHEN sfe.event_type = 'added_to_digest' THEN NULL
                 ELSE COALESCE(NULLIF(sfe.verdict, ''), 'none') END AS verdict
     FROM signal_feedback_events sfe
-    WHERE sfe.user_id IS NOT NULL AND {_in_period('sfe.created_at')}
+    WHERE sfe.user_id IS NOT NULL AND {_in_period('sfe.created_at')} AND NOT (sfe.user_id = ANY({_EXCLUDED}))
       AND (sfe.event_type = 'added_to_digest' OR {repository.FEEDBACK_IS_BLOCK_SQL})
     UNION ALL
     SELECT d.user_id, 'decisions', min(d.created_at), NULL
     FROM feedback_actions d
     WHERE d.kind = 'decision' AND d.user_id IS NOT NULL AND d.parent_id IS NOT NULL AND {_in_period('d.created_at')}
+      AND NOT (d.user_id = ANY({_EXCLUDED}))
     GROUP BY d.user_id, d.parent_id
     UNION ALL
     SELECT m.user_id, 'materials', m.created_at, NULL
     FROM colleague_materials m
-    WHERE m.user_id IS NOT NULL AND {_in_period('m.created_at')}
+    WHERE m.user_id IS NOT NULL AND {_in_period('m.created_at')} AND NOT (m.user_id = ANY({_EXCLUDED}))
 """
 _ACT_COUNTS = ", ".join(f"count(a.kind) FILTER (WHERE a.kind = '{kind}') AS {kind}" for kind in ACTIONS)
 _PEOPLE_SQL = f"""
@@ -197,7 +201,7 @@ _PEOPLE_SQL = f"""
     FROM users u
     LEFT JOIN acts a ON a.user_id = u.id
     LEFT JOIN societies so ON so.id = u.society_id
-    WHERE u.admitted_at IS NOT NULL OR a.user_id IS NOT NULL
+    WHERE (u.admitted_at IS NOT NULL OR a.user_id IS NOT NULL) AND NOT (u.id = ANY({_EXCLUDED}))
     GROUP BY u.id, so.name
     ORDER BY total DESC, person
 """
@@ -221,7 +225,7 @@ _SOCIETIES_SQL = f"""
 
 _AREA_SQL = (
     "CASE WHEN r.stage LIKE 'radar\\_%%' THEN 'radar'"
-    f" WHEN r.stage IN ({', '.join(repr(area) for area in _OWN_AREAS)}) THEN r.stage ELSE 'feed' END"
+    " WHEN r.stage = ANY(%(own_areas)s::text[]) THEN r.stage ELSE 'feed' END"
 )
 _COST_AREAS_SQL = f"""
     SELECT {_AREA_SQL} AS area, count(*) AS calls, COALESCE(sum(r.cost_usd), 0) AS cost_usd
@@ -298,9 +302,7 @@ _SOURCES_SQL = f"""
 # Тема отобранного: тема «Карточки» из тематик заказчика, остальное («не классифицировано», ранние карточки со
 # свободной темой, пусто) одной строкой «Без темы», как на витрине.
 _THEMES_SQL = f"""
-    SELECT CASE WHEN s.theme IN (SELECT t.name FROM tags t
-                                 WHERE t.parent_id IS NULL AND t.enabled AND t.name <> %(unclassified)s)
-                THEN s.theme ELSE %(no_theme)s END AS theme,
+    SELECT CASE WHEN {repository.radar_topic_sql("%(unclassified)s")} THEN s.theme ELSE %(no_theme)s END AS theme,
            count(*) FILTER (WHERE {_TECH}) AS technology,
            count(*) FILTER (WHERE {_BUSINESS}) AS business
     FROM signals s
@@ -357,17 +359,24 @@ def _verdicts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-def period_stats(p: Period, *, top_sources: int = 10, today: date | None = None) -> dict[str, Any]:
+TOP_SOURCES = 10
+
+
+def period_stats(p: Period) -> dict[str, Any]:
     """Всё для экрана «Статистика» за период одним ответом (только администратору: в нём работа каждого человека и
-    деньги)."""
-    today = today or datetime.now(MSK).date()
+    деньги). Период, который ещё идёт, сравнивается с прошлым отрезком до того же часа: «сегодня до обеда» против
+    «вчера до обеда», а не против целых суток."""
+    now = datetime.now(MSK)
+    today = now.date()
     keys = p.buckets()
     previous = p.previous()
+    elapsed = min(p.end, max(now, p.start)) - p.start
     thresholds = score_thresholds()
     params = {"start": p.start, "end": p.end, "unit": p.unit, "strong_from": thresholds["strong"],
-              "top_from": thresholds["top"], "top": top_sources, "no_society": NO_SOCIETY,
-              "unclassified": repository.SYSTEM_TAG_UNCLASSIFIED, "no_theme": repository.NO_THEME}
-    before = {**params, "start": previous.start, "end": previous.end}
+              "top_from": thresholds["top"], "top": TOP_SOURCES, "no_society": NO_SOCIETY,
+              "unclassified": repository.SYSTEM_TAG_UNCLASSIFIED, "no_theme": repository.NO_THEME,
+              "excluded": list(config.ANALYTICS_EXCLUDED_USER_IDS), "own_areas": list(_OWN_AREAS)}
+    before = {**params, "start": previous.start, "end": previous.start + elapsed}
     with connection.get_connection() as conn:
         # Видимость витрин планировщик переоценивает, и JIT съедает время запроса (как у витрин).
         conn.execute("SET LOCAL jit = off")
@@ -389,7 +398,7 @@ def period_stats(p: Period, *, top_sources: int = 10, today: date | None = None)
         place_rows = _rows(cur, _PLACES_SQL, params)
         interest_kinds = _rows(cur, _INTEREST_KINDS_SQL, params)
         counts = _one(cur, f"""
-            SELECT (SELECT count(*) FROM users WHERE admitted_at IS NOT NULL) AS admitted,
+            SELECT (SELECT count(*) FROM users WHERE admitted_at IS NOT NULL AND NOT (id = ANY({_EXCLUDED}))) AS admitted,
                    (SELECT count(*) FROM sources WHERE enabled AND archived_at IS NULL) AS sources_enabled,
                    (SELECT count(*) FROM background_jobs WHERE kind = 'digest_export' AND status = 'ok'
                       AND {_in_period('created_at')}) AS digest_exports
@@ -415,7 +424,7 @@ def period_stats(p: Period, *, top_sources: int = 10, today: date | None = None)
                    "previous_worked": int(acts_before.get("people") or 0),
                    "series": act_series},
         "verdicts": _verdicts(verdict_rows),
-        "costs": _costs(p, previous, today, cost_series, cost_total, cost_before, areas),
+        "costs": _costs(p, previous, today, keys, cost_series, cost_total, cost_before, areas),
         "feed": {**_ints(feed, FEED_FIELDS), "speed_p50_hours": feed.get("speed_p50_hours"),
                  "speed_p90_hours": feed.get("speed_p90_hours"),
                  "digest_exports": int(counts.get("digest_exports") or 0),
@@ -442,16 +451,18 @@ def _iso(value: date | None) -> str | None:
     return value.isoformat() if value else None
 
 
-def _costs(p: Period, previous: Period, today: date, series: dict[str, list], total: dict[str, Any],
-           before: dict[str, Any], areas: list[dict[str, Any]]) -> dict[str, Any]:
+def _costs(p: Period, previous: Period, today: date, keys: list[str], series: dict[str, list],
+           total: dict[str, Any], before: dict[str, Any], areas: list[dict[str, Any]]) -> dict[str, Any]:
     """Затраты в рублях по курсу ЦБ на последний день периода (у текущего на сегодня); серверы и бюджет ИИ долей
-    месячных сумм из настроек за дни периода."""
+    месячных сумм из настроек за дни периода. Серверы считаются целыми днями у обоих отрезков сравнения: прибавка к
+    обоим одна, а сумма по дням графика совпадает с итогом."""
     rate = fx.usd_rub(min(p.until, today), today=today)
     rate_before = fx.usd_rub(previous.until, today=today)
     usd_rub, usd_rub_before = float(rate["rate"]), float(rate_before["rate"])
     ai_usd, apify_usd = float(total.get("ai_usd") or 0), float(total.get("apify_usd") or 0)
-    servers_rub = config.ANALYTICS_SERVERS_RUB_MONTH * p.month_share()
-    servers_before = config.ANALYTICS_SERVERS_RUB_MONTH * previous.month_share()
+    monthly = config.ANALYTICS_SERVERS_RUB_MONTH
+    servers_rub = monthly * p.month_share()
+    servers_before = monthly * previous.month_share()
     before_rub = (float(before.get("ai_usd") or 0) + float(before.get("apify_usd") or 0)) * usd_rub_before
     return {
         "rate": {"usd_rub": usd_rub, "date": rate["date"], "source": rate["source"]},
@@ -465,5 +476,23 @@ def _costs(p: Period, previous: Period, today: date, series: dict[str, list], to
                    "cost_usd": float(row["cost_usd"]), "cost_rub": float(row["cost_usd"]) * usd_rub}
                   for row in areas],
         "series": {"ai_rub": [value * usd_rub for value in series["ai_usd"]],
-                   "apify_rub": [value * usd_rub for value in series["apify_usd"]]},
+                   "apify_rub": [value * usd_rub for value in series["apify_usd"]],
+                   "servers_rub": _servers_series(p, keys, monthly)},
     }
+
+
+def _servers_series(p: Period, keys: list[str], monthly: float) -> list[float]:
+    """Серверы по интервалам ряда: доля месячной суммы за дни периода внутри интервала (у часа одна 24-я дня)."""
+    if not monthly:
+        return [0.0] * len(keys)
+    if p.unit == "hour":
+        return [monthly / calendar.monthrange(p.since.year, p.since.month)[1] / 24] * len(keys)
+    starts = [date.fromisoformat(key[:10]) for key in keys]
+    ends = [*starts[1:], p.until + timedelta(days=1)]
+    result = []
+    for start, end in zip(starts, ends):
+        first, last = max(start, p.since), min(end - timedelta(days=1), p.until)
+        days = (last - first).days + 1
+        result.append(sum(monthly / calendar.monthrange(day.year, day.month)[1]
+                          for day in (first + timedelta(days=index) for index in range(max(days, 0)))))
+    return result

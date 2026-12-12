@@ -162,6 +162,8 @@ def export_month(month: str, target: Path) -> int:
     строк."""
     from openpyxl import Workbook
 
+    from oiltech_digest.xlsx_text import append_text_row
+
     start = feed_window.parse_month(month)
     end = (start + timedelta(days=32)).replace(day=1)
     with connection.get_connection() as conn:
@@ -173,14 +175,15 @@ def export_month(month: str, target: Path) -> int:
     book = Workbook()
     sheet = book.active
     sheet.title = f"Отклики {month}"
-    sheet.append(["Сигнал", "Заголовок", "Месяц выпуска", "В работе у групп", *(LABELS[kind] for kind in others)])
+    append_text_row(sheet, ["Сигнал", "Заголовок", "Месяц выпуска", "В работе у групп", *(LABELS[kind] for kind in others)])
     rows = []
     for root in reacted:
         kinds = totals.get(root, {})
         rows.append([root, (titles.get(root) or {}).get("title"), (sent.get(root) or {}).get("month"),
                      max(kinds.get("work", 0), 0), *(max(kinds.get(kind, 0), 0) for kind in others)])
     for row in sorted(rows, key=lambda one: (-one[3], one[0])):
-        sheet.append(row)
+        # Заголовок сигнала пишут люди: строка с «=» остаётся текстом, а не формулой.
+        append_text_row(sheet, row)
     target.parent.mkdir(parents=True, exist_ok=True)
     book.save(target)
     return len(rows)

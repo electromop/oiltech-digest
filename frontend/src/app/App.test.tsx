@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -977,6 +977,21 @@ describe("App smoke", () => {
     expect(menu.telegram).toEqual(["Профиль", "Материалы", "Выпуски"]);
     const navs = screen.getAllByRole("navigation", { name: "Telegram-аккаунт" });
     expect(within(navs[0]).getByRole("button", { name: "Материалы" })).toBeInTheDocument();
+  });
+
+  it("значок раздела играет при нажатии на раздел и при повторном нажатии; при загрузке и наведении нет", async () => {
+    await adminSidebar();
+    const sidebar = document.querySelector(".sidebar") as HTMLElement;
+    expect(sidebar.querySelector(".iconPlay")).toBeNull();
+    const radar = within(sidebar).getByRole("button", { name: "Технологический радар" });
+    const wrap = radar.querySelector(".navIconWrap") as HTMLElement;
+    fireEvent.mouseEnter(radar);
+    expect(wrap.classList.contains("iconPlay")).toBe(false);
+    fireEvent.click(radar);
+    expect(wrap.classList.contains("iconPlay")).toBe(true);
+    wrap.classList.remove("iconPlay");
+    fireEvent.click(radar);
+    expect(wrap.classList.contains("iconPlay")).toBe(true);
   });
 
   it("включённый раздел гипотезы возвращает «Описание Компании» в «Настройки»", async () => {

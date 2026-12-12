@@ -1,5 +1,5 @@
 // Графики экрана «Статистика»: SVG без библиотек, в пикселях контейнера, поэтому подписи не растут вместе с
-// шириной экрана. Правила (скилл dataviz): столбец не толще 24px с закруглённым верхом и прямым основанием, зазор 2px
+// шириной экрана. Правила: столбец не толще 24px с закруглённым верхом и прямым основанием, зазор 2px
 // цвета фона между сегментами стопки, сетка сплошным волоском, опорная линия пунктиром 1,5px с подписью, легенда при
 // двух сериях и больше, подписи оси через интервал, подсказка по наведению и с клавиатуры (стрелки), таблица-двойник
 // для читалки экрана.
@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { labelStep, niceTicks } from "./analytics";
 import type { Delta } from "./analytics";
-import styles from "./Statistics.module.css";
+import styles from "./charts.module.css";
 
 export type Category = { key: string; label: string; title: string };
 export type Series = { key: string; label: string; color: string; values: number[] };
@@ -165,15 +165,20 @@ export function ColumnChart({ title, categories, series, format, axisFormat, ref
                   </g>
                 );
               })}
-              {reference && reference.value > 0 && (
-                <g>
-                  <line x1={M.left} x2={width - M.right} y1={y(reference.value)} y2={y(reference.value)}
-                    className={styles.reference} />
-                  <text x={width - M.right - 2} y={y(reference.value) - 6} textAnchor="end" className={styles.referenceLabel}>
-                    {reference.label}
-                  </text>
-                </g>
-              )}
+              {reference && reference.value > 0 && (() => {
+                // У правого края стоит и подпись последнего столбца: если они рядом по высоте, подпись линии слева.
+                const crowded = totals[last] > 0 && Math.abs(y(totals[last]) - y(reference.value)) < 18;
+                return (
+                  <g>
+                    <line x1={M.left} x2={width - M.right} y1={y(reference.value)} y2={y(reference.value)}
+                      className={styles.reference} />
+                    <text x={crowded ? M.left + 4 : width - M.right - 2} y={y(reference.value) - 6}
+                      textAnchor={crowded ? "start" : "end"} className={styles.referenceLabel}>
+                      {reference.label}
+                    </text>
+                  </g>
+                );
+              })()}
               {categories.map((c, i) => (
                 <rect key={c.key} x={M.left + band * i} y={M.top} width={band} height={plotH} fill="transparent"
                   onMouseEnter={() => setActive(i)} onMouseLeave={() => setActive(null)} />

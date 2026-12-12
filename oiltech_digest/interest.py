@@ -10,11 +10,9 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date
 import logging
 from typing import Any
-
-from psycopg.rows import dict_row
 
 from oiltech_digest import cabinet_config
 from oiltech_digest.db import connection

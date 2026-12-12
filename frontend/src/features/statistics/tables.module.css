@@ -1,0 +1,218 @@
+/* Таблицы «Статистики»: читаемый размер, числа колонкой справа; в узкой карточке строки складываются в карточки. */
+
+/* --- Таблицы: читаемый размер, числа колонкой справа, строки разделены волоском --- */
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ot-size-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.table th,
+.table td {
+  padding: var(--ot-space-03) var(--ot-space-04);
+  border-bottom: 1px solid var(--ot-border-subtle);
+  text-align: right;
+  vertical-align: middle;
+}
+
+.table th:first-child,
+.table td:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+/* Числа и суммы не переносятся: «1 348 ₽» одной строкой. */
+.table td:not(:first-child) {
+  white-space: nowrap;
+}
+
+.table th:last-child,
+.table td:last-child {
+  padding-right: 0;
+}
+
+.table thead th {
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+  font-weight: var(--ot-weight-bold);
+  white-space: nowrap;
+}
+
+.table tbody tr:hover {
+  background: var(--ot-layer-02);
+}
+
+.table tfoot td {
+  border-bottom: 0;
+  color: var(--ot-text-primary);
+  font-weight: var(--ot-weight-bold);
+}
+
+.name {
+  min-width: 11rem;
+  color: var(--ot-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.nameSub {
+  display: block;
+  color: var(--ot-text-helper);
+  font-size: var(--ot-size-caption);
+}
+
+.strongCell {
+  color: var(--ot-text-primary);
+  font-weight: var(--ot-weight-bold);
+}
+
+.zeroRow td {
+  color: var(--ot-text-helper);
+}
+
+.shareCell {
+  min-width: 8rem;
+}
+
+.shareBar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ot-space-03);
+}
+
+.shareTrack {
+  flex: 1 1 auto;
+  max-width: 7rem;
+  height: 8px;
+  background: var(--ot-layer-02);
+}
+
+.shareFill {
+  display: block;
+  height: 100%;
+  background: var(--viz-s1);
+}
+
+.moreRows {
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-body);
+}
+
+.moreRows summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.moreRows[open] summary {
+  margin-bottom: var(--ot-space-03);
+}
+
+@container (max-width: 46rem) {
+  .stackWide thead {
+    display: none;
+  }
+
+  .stackWide,
+  .stackWide tbody,
+  .stackWide tfoot,
+  .stackWide tr,
+  .stackWide td {
+    display: block;
+    width: 100%;
+  }
+
+  .stackWide tr {
+    padding: var(--ot-space-03) 0;
+    border-bottom: 1px solid var(--ot-border-subtle);
+  }
+
+  .stackWide td,
+  .stackWide td:not(:first-child) {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--ot-space-04);
+    padding: var(--ot-space-01) 0;
+    border: 0;
+    text-align: right;
+    white-space: normal;
+  }
+
+  .stackWide td::before {
+    content: attr(data-label);
+    color: var(--ot-text-secondary);
+    text-align: left;
+  }
+
+  .stackWide td:first-child {
+    padding-bottom: var(--ot-space-02);
+    font-weight: var(--ot-weight-bold);
+  }
+
+  .stackWide td:first-child::before,
+  .stackWide td:empty {
+    content: none;
+    display: none;
+  }
+
+  .stackWide .shareCell,
+  .stackWide .name {
+    min-width: 0;
+  }
+}
+
+@container (max-width: 26rem) {
+  .stackTable thead {
+    display: none;
+  }
+
+  .stackTable,
+  .stackTable tbody,
+  .stackTable tfoot,
+  .stackTable tr,
+  .stackTable td {
+    display: block;
+    width: 100%;
+  }
+
+  .stackTable tr {
+    padding: var(--ot-space-03) 0;
+    border-bottom: 1px solid var(--ot-border-subtle);
+  }
+
+  .stackTable td,
+  .stackTable td:not(:first-child) {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--ot-space-04);
+    padding: var(--ot-space-01) 0;
+    border: 0;
+    text-align: right;
+    white-space: normal;
+  }
+
+  .stackTable td::before {
+    content: attr(data-label);
+    color: var(--ot-text-secondary);
+    text-align: left;
+  }
+
+  .stackTable td:first-child {
+    font-weight: var(--ot-weight-bold);
+  }
+
+  .stackTable td:first-child::before,
+  .stackTable td:empty {
+    content: none;
+    display: none;
+  }
+
+  .stackTable .shareCell,
+  .stackTable .name {
+    min-width: 0;
+  }
+}

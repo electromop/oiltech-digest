@@ -15,6 +15,7 @@ import pytest
 
 from oiltech_digest import api, cli
 from oiltech_digest.db import connection, linkedin_store, repository
+from tests.period_stats_support import no_cbr_rate
 
 ROOT = Path(__file__).resolve().parents[1]
 MSK = ZoneInfo("Europe/Moscow")
@@ -83,7 +84,7 @@ def test_linkedin_pages_skip_rss_search_and_full_text(isolated_db):
 def test_statistics_shows_apify_spend_as_its_own_area_and_not_as_ai(isolated_db, monkeypatch):
     from oiltech_digest.db import analytics
 
-    monkeypatch.setattr(analytics.fx, "usd_rub", lambda on, today=None: {"rate": 80.0, "date": "", "source": "ЦБ РФ"})
+    no_cbr_rate(monkeypatch)
     linkedin_store.record_run(stage="linkedin_apify", model="harvestapi/linkedin-company-posts", cost_usd=0.07, ok=True)
     with connection.get_connection() as conn:
         conn.execute("INSERT INTO ai_processing_runs (stage, model, cost_usd) VALUES ('otbor', 'gpt-6-sol', 1.5)")

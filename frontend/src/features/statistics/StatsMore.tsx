@@ -6,6 +6,7 @@ import type { Category } from "./charts";
 import { bucketDays, bucketLabel, bucketTitle, dayLabel } from "./period";
 import { ACTION_LABELS } from "./StatsKey";
 import styles from "./Statistics.module.css";
+import tables from "./tables.module.css";
 
 const BY: Record<StatsUnit, string> = { hour: "по часам", day: "по дням", week: "по неделям", month: "по месяцам" };
 const S1 = "var(--viz-s1)";
@@ -43,10 +44,11 @@ export function Trends({ data }: { data: PeriodStats }) {
             { key: "feedback", label: ACTION_LABELS.feedback, color: S1, values: people.series.feedback },
             { key: "digest", label: ACTION_LABELS.digest, color: S2, values: people.series.digest },
             { key: "materials", label: ACTION_LABELS.materials, color: S3, values: people.series.materials },
+            { key: "decisions", label: ACTION_LABELS.decisions, color: "var(--viz-context)", values: people.series.decisions },
           ]} />
       </div>
       <div className={styles.card}>
-        <ColumnChart title={`Сколько человек работали ${by}`} categories={categories} format={formatInt} integerAxis
+        <ColumnChart title={`Сколько человек что-то сделали ${by}`} categories={categories} format={formatInt} integerAxis
           empty="За период никто не работал." series={[
             { key: "people", label: "Человек", color: S1, values: people.series.people },
           ]} />
@@ -57,10 +59,11 @@ export function Trends({ data }: { data: PeriodStats }) {
           reference={budget > 0 ? { value: budget, label: `бюджет ИИ ${formatRub(budget)}` } : undefined} series={[
             { key: "ai", label: "ИИ", color: S1, values: costs.series.ai_rub },
             { key: "apify", label: "Сбор LinkedIn", color: S2, values: costs.series.apify_rub },
+            ...(costs.servers_rub > 0 ? [{ key: "servers", label: "Серверы", color: S3, values: costs.series.servers_rub }] : []),
           ]} />
       </div>
       <div className={styles.card}>
-        <ColumnChart title={`Где работали ${by}`} categories={categories} format={formatInt} integerAxis
+        <ColumnChart title={`Где открывали платформу ${by}`} categories={categories} format={formatInt} integerAxis
           empty={launch ? `Событий нет. Кабинет запущен ${launch}.` : "Событий нет: кабинет ещё не запущен."} series={[
             { key: "cabinet", label: labels.places.cabinet, color: S1, values: interest.series.cabinet },
             { key: "site", label: labels.places.site, color: S2, values: interest.series.site },
@@ -113,20 +116,20 @@ export function SourcesCard({ data }: { data: PeriodStats }) {
         </span>
       </div>
       {data.sources.length === 0 ? (
-        <p className={styles.chartEmpty}>За период релевантных материалов нет.</p>
+        <p className={styles.chartEmpty}>За период ничего не прошло «Отбор».</p>
       ) : (
-        <div className={styles.tableWrap}>
-          <table className={`${styles.table} ${styles.stackTable}`}>
+        <div className={tables.tableWrap}>
+          <table className={`${tables.table} ${tables.stackTable}`}>
             <thead>
               <tr><th scope="col">Источник</th><th scope="col">Собрано</th><th scope="col">Прошло «Отбор»</th><th scope="col">Сильных</th></tr>
             </thead>
             <tbody>
               {data.sources.map((row) => (
                 <tr key={row.source_id}>
-                  <td className={styles.name}>{row.source}</td>
+                  <td className={tables.name}>{row.source}</td>
                   <td data-label="Собрано">{formatInt(row.collected)}</td>
                   <td data-label="Прошло «Отбор»">{formatInt(row.relevant)}</td>
-                  <td data-label="Сильных" className={styles.strongCell}>{formatInt(row.strong)}</td>
+                  <td data-label="Сильных" className={tables.strongCell}>{formatInt(row.strong)}</td>
                 </tr>
               ))}
             </tbody>
@@ -166,20 +169,20 @@ export function InterestCard({ data }: { data: PeriodStats }) {
         <h2 id="stats-interest" className={styles.cardTitle}>Интерес и общества</h2>
         {interest.launch_date && <span className={styles.cardMeta}>кабинет с {dayLabel(interest.launch_date)}</span>}
       </div>
-      <SegmentBar label="Где работали" format={formatInt} parts={[
+      <SegmentBar label="Где открывали платформу" format={formatInt} parts={[
         { label: labels.places.cabinet, value: interest.places.cabinet, color: S1 },
         { label: labels.places.site, value: interest.places.site, color: S2 },
         { label: labels.places.bot, value: interest.places.bot, color: S3 },
       ]} />
       {interest.kinds.length > 0 ? (
-        <div className={styles.tableWrap}>
-          <table className={`${styles.table} ${styles.stackTable}`}>
+        <div className={tables.tableWrap}>
+          <table className={`${tables.table} ${tables.stackTable}`}>
             <thead><tr><th scope="col">Что делали</th><th scope="col">Раз</th><th scope="col">Человек</th></tr></thead>
             <tbody>
               {interest.kinds.map((row) => (
                 <tr key={row.kind}>
-                  <td className={styles.name}>{row.label}</td>
-                  <td data-label="Раз" className={styles.strongCell}>{formatInt(row.count)}</td>
+                  <td className={tables.name}>{row.label}</td>
+                  <td data-label="Раз" className={tables.strongCell}>{formatInt(row.count)}</td>
                   <td data-label="Человек">{formatInt(row.people)}</td>
                 </tr>
               ))}
@@ -189,15 +192,15 @@ export function InterestCard({ data }: { data: PeriodStats }) {
       ) : <p className={styles.chartEmpty}>Просмотров и действий в кабинете за период нет.</p>}
       <h3 className={styles.subTitle}>По обществам</h3>
       {societies.length > 0 ? (
-        <div className={styles.tableWrap}>
-          <table className={`${styles.table} ${styles.stackTable}`}>
+        <div className={tables.tableWrap}>
+          <table className={`${tables.table} ${tables.stackTable}`}>
             <thead><tr><th scope="col">Общество</th><th scope="col">Человек</th><th scope="col">Действий</th></tr></thead>
             <tbody>
               {societies.map((row) => (
                 <tr key={row.society}>
-                  <td className={styles.name}>{row.society}</td>
+                  <td className={tables.name}>{row.society}</td>
                   <td data-label="Человек">{formatInt(row.people)}</td>
-                  <td data-label="Действий" className={styles.strongCell}>{formatInt(row.actions)}</td>
+                  <td data-label="Действий" className={tables.strongCell}>{formatInt(row.actions)}</td>
                 </tr>
               ))}
             </tbody>

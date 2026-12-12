@@ -92,7 +92,7 @@ export function MaterialsTab({ isAdmin, onUnauthorized, showToast, onOpenCard }:
     <section className="cabinetMaterials" aria-labelledby="cabinet-materials-heading">
       <div className="cabinetSectionHeader">
         <h1 id="cabinet-materials-heading" ref={headingRef} tabIndex={-1}>
-          {scope === "all" ? "Все материалы" : "Мои материалы"}
+          Материалы
         </h1>
         {/* Шкала оценок приходит со списком: пока её нет, форма открылась бы с пустой «Вашей оценкой». */}
         <button type="button" className="primaryButton" disabled={!verdicts.length} onClick={() => setFormOpen(true)}>

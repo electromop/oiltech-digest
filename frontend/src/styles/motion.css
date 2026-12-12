@@ -241,3 +241,316 @@
     transform: translateY(100%);
   }
 }
+
+/* --- Значок раздела в боковом меню: проигрывается при нажатии на раздел, и на открытый тоже (класс iconPlay у обёртки
+   ставит NavIcon). Сначала контур прорисовывается, потом своё движение значка; около 1-1,5 с. При загрузке страницы и
+   при наведении значок не играет. Выбранный раздел и без движения видно по метке и цвету значка. Части значка
+   размечены в icons.tsx. --- */
+.screenIcon :is(.ip-pop, .ip-land, .ip-drop, .ip-grow, .ip-bubble, .ip-star, .ip-join, .ip-fly, .ip-swap-l, .ip-swap-r, .ip-blip) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.screenIcon .ip-grow {
+  transform-origin: center bottom;
+}
+
+.screenIcon .ip-bubble {
+  transform-origin: left bottom;
+}
+
+.screenIcon :is(.ip-spin, .ip-swing) {
+  transform-box: view-box;
+}
+
+.screenIcon .ip-spin {
+  transform-origin: 8px 8px;
+}
+
+.screenIcon .ip-swing {
+  transform-origin: 5.3px 5.3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .iconPlay .screenIcon {
+    --ip-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ip-draw: cubic-bezier(0.65, 0, 0.35, 1);
+  }
+
+  .iconPlay .screenIcon .ip-draw {
+    animation: otIconDraw 700ms var(--ip-draw) both;
+  }
+
+  .iconPlay .screenIcon .ip-draw.ip-slow {
+    animation-duration: 1000ms;
+  }
+
+  .iconPlay .screenIcon .ip-pop {
+    animation: otIconPop 650ms var(--ip-out) both;
+  }
+
+  .iconPlay .screenIcon .ip-land {
+    animation: otIconLand 700ms var(--ip-out) both;
+  }
+
+  .iconPlay .screenIcon .ip-drop {
+    animation: otIconDrop 650ms var(--ip-out) both;
+  }
+
+  .iconPlay .screenIcon .ip-grow {
+    animation: otIconGrow 650ms var(--ip-out) both;
+  }
+
+  .iconPlay .screenIcon .ip-bubble {
+    animation: otIconBubble 700ms var(--ip-out) both;
+  }
+
+  .iconPlay .screenIcon .ip-draw.ip-star {
+    animation: otIconDraw 700ms var(--ip-draw) both, otIconStar 700ms var(--ip-out) 650ms both;
+  }
+
+  .iconPlay .screenIcon .ip-spin {
+    animation: otIconSpin 1300ms var(--ip-out) both;
+  }
+
+  .iconPlay .screenIcon .ip-blip {
+    animation: otIconBlip 900ms var(--ip-out) 700ms both;
+  }
+
+  .iconPlay .screenIcon .ip-swing {
+    animation: otIconSwing 1400ms ease-out both;
+  }
+
+  .iconPlay .screenIcon .ip-fly {
+    animation: otIconFly 1200ms var(--ip-out) both;
+  }
+
+  .iconPlay .screenIcon .ip-swap-r {
+    animation: otIconSwapR 1000ms var(--ip-out) both;
+  }
+
+  .iconPlay .screenIcon .ip-swap-l {
+    animation: otIconSwapL 1000ms var(--ip-out) 120ms both;
+  }
+
+  .iconPlay .screenIcon .ip-join {
+    animation: otIconJoin 700ms var(--ip-out) both;
+  }
+
+  .iconPlay .screenIcon .ip-light {
+    animation: otIconLight 500ms ease-out both;
+  }
+
+  .iconPlay .screenIcon .ip-d1 {
+    animation-delay: 200ms;
+  }
+
+  .iconPlay .screenIcon .ip-d2 {
+    animation-delay: 400ms;
+  }
+
+  .iconPlay .screenIcon .ip-d3 {
+    animation-delay: 600ms;
+  }
+
+  .iconPlay .screenIcon .ip-d4 {
+    animation-delay: 800ms;
+  }
+}
+
+@keyframes otIconDraw {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes otIconPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes otIconLand {
+  from {
+    opacity: 0;
+    transform: translate(-3px, 3px);
+  }
+}
+
+@keyframes otIconDrop {
+  0% {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(0.6px);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes otIconGrow {
+  0% {
+    transform: scaleY(0);
+  }
+  70% {
+    transform: scaleY(1.12);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes otIconBubble {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes otIconStar {
+  0% {
+    transform: none;
+  }
+  45% {
+    transform: scale(1.3) rotate(36deg);
+  }
+  100% {
+    transform: scale(1) rotate(72deg);
+  }
+}
+
+@keyframes otIconSpin {
+  from {
+    transform: rotate(-720deg);
+  }
+}
+
+@keyframes otIconBlip {
+  0% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.8);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes otIconSwing {
+  0% {
+    transform: rotate(-26deg);
+  }
+  25% {
+    transform: rotate(18deg);
+  }
+  45% {
+    transform: rotate(-11deg);
+  }
+  65% {
+    transform: rotate(6deg);
+  }
+  82% {
+    transform: rotate(-2deg);
+  }
+  100% {
+    transform: rotate(0);
+  }
+}
+
+@keyframes otIconFly {
+  0% {
+    transform: none;
+  }
+  35% {
+    opacity: 0;
+    transform: translate(9px, -9px) scale(0.6);
+  }
+  36% {
+    opacity: 0;
+    transform: translate(-9px, 9px) scale(0.6);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes otIconSwapR {
+  0% {
+    transform: none;
+  }
+  40% {
+    opacity: 0.2;
+    transform: translateX(4px);
+  }
+  41% {
+    transform: translateX(-4px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes otIconSwapL {
+  0% {
+    transform: none;
+  }
+  40% {
+    opacity: 0.2;
+    transform: translateX(-4px);
+  }
+  41% {
+    transform: translateX(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes otIconJoin {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+}
+
+@keyframes otIconLight {
+  0% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+    stroke-width: 2.6;
+  }
+  100% {
+    opacity: 1;
+  }
+}

@@ -8,6 +8,7 @@ import { IssuesTab } from "./IssuesTab";
 import { MaterialsTab } from "./MaterialsTab";
 import { MineTab } from "./MineTab";
 import { flushInterest, queueInterest } from "./interestQueue";
+import { screens, type ScreenId } from "../app/screens";
 
 // Кабинет: платформа в телефонной раскладке. Внизу четыре вкладки: «Лента», «Материалы», «Профиль», «Выпуски»; разделов
 // для компьютера здесь нет. Смена вкладки без движения содержимого, вкладка подсвечивается.
@@ -32,11 +33,13 @@ export function startFrom(param: string | null): CabinetStart {
   return { tab: "feed", card: null, unrated: false };
 }
 
+// Подписи вкладок те же, что у этих разделов в меню сайта (screens.ts): одно имя у одного места.
+const screenLabel = (id: ScreenId) => screens.find((screen) => screen.id === id)?.label ?? id;
 const TABS: Array<{ id: CabinetTab; label: string }> = [
   { id: "feed", label: "Лента" },
-  { id: "materials", label: "Материалы" },
-  { id: "mine", label: "Профиль" },
-  { id: "issues", label: "Выпуски" },
+  { id: "materials", label: screenLabel("my-materials") },
+  { id: "mine", label: screenLabel("mine") },
+  { id: "issues", label: screenLabel("issues") },
 ];
 
 type Props = {

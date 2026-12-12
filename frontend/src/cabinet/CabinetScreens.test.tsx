@@ -82,7 +82,7 @@ describe("«Материалы»", () => {
       companies: ["Татнефть", "ТаграС"] });
     expect(key).toMatch(/^[A-Za-z0-9-]{8,64}$/);
     expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Материал отправлен/));
-    const heading = await screen.findByRole("heading", { name: "Мои материалы" });
+    const heading = await screen.findByRole("heading", { name: "Материалы" });
     // Форма закрылась: фокус на заголовке списка.
     await waitFor(() => expect(document.activeElement).toBe(heading));
   });

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { daysBetween, PRESETS, presetRange } from "./period";
+import { daysBetween, moscowToday, PRESETS, presetRange } from "./period";
 import type { Preset, Range } from "./period";
 import styles from "./Statistics.module.css";
 
@@ -39,7 +39,8 @@ export function PeriodPicker({ preset, range, today, onChange }: Props) {
             <button key={item.id} type="button" className={chosen ? "primaryButton" : "ghostButton"} aria-pressed={chosen}
               onClick={() => {
                 setOpen(false);
-                onChange(item.id, presetRange(item.id, today));
+                // «Сегодня» на момент нажатия: экран, открытый через полночь, берёт уже новые сутки.
+                onChange(item.id, presetRange(item.id, moscowToday()));
               }}>
               {item.label}
             </button>

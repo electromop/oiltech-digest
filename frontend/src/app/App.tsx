@@ -13,6 +13,8 @@ import { inTelegram, launchData, setupTelegram, startParam } from "../telegram/w
 import { enterFromTelegram, startOf, type TelegramGate } from "../cabinet/telegramEntry";
 import { applyMotion, applyTheme, storedPreference, watchSystemTheme } from "../theme/theme";
 import { ScreenIcon, MenuIcon, UtilityIcon } from "./icons";
+import { NavIcon } from "./NavIcon";
+import type { NavIconHandle } from "./NavIcon";
 import { ADMIN_SCREENS, initialScreenFromUrl, navGroups, screens, URL_ADDRESSABLE, type ScreenId } from "./screens";
 import { AuthScreen } from "./AuthScreen";
 import { ScreenContent } from "./ScreenContent";
@@ -26,6 +28,8 @@ export function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   // Мобильное меню (до 1056px): кнопка в шапке раскрывает список разделов поверх экрана.
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // Значок раздела в боковом меню проигрывается при нажатии на раздел (и на открытый тоже), не при загрузке страницы.
+  const iconRefs = useRef<Partial<Record<ScreenId, NavIconHandle | null>>>({});
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -115,6 +119,7 @@ export function App() {
   function switchScreen(screenId: ScreenId) {
     setActiveScreen(screenId);
     setMobileNavOpen(false);
+    iconRefs.current[screenId]?.play();
     // Переход по меню переносит фокус на экран: клавиатура и чтение с экрана начинают
     // с нового содержимого, а не с конца меню.
     window.requestAnimationFrame(() => mainRef.current?.focus({ preventScroll: true }));
@@ -322,7 +327,7 @@ export function App() {
                       aria-current={screen.id === activeScreen ? "page" : undefined}
                     >
                       <span className="navButtonIcon" aria-hidden="true">
-                        <ScreenIcon screenId={screen.id} />
+                        <NavIcon ref={(handle) => { iconRefs.current[screen.id] = handle; }} screenId={screen.id} />
                       </span>
                       <span className="navButtonLabel">{screen.label}</span>
                     </button>

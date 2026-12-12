@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError } from "../../api/client";
 import { getPeriodStats, periodExportUrl } from "../../api/stats";
 import type { PeriodStats } from "../../api/types";
@@ -19,7 +19,8 @@ type Props = {
 // «Статистика» (только администратору): сначала ключевое за период, потом подробно. Период выбирается одной строкой
 // сверху и задаёт все блоки сразу; выгрузка в Excel берёт тот же период.
 export function StatisticsPage({ onUnauthorized, showToast }: Props) {
-  const today = useMemo(() => moscowToday(), []);
+  // «Сегодня» по Москве на каждый показ: экран, открытый через полночь, не застревает во вчерашних сутках.
+  const today = moscowToday();
   const [preset, setPreset] = useState<Preset>("week");
   const [range, setRange] = useState<Range>(() => presetRange("week", today));
   const [data, setData] = useState<PeriodStats | null>(null);

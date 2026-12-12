@@ -2,12 +2,15 @@
 
 from datetime import date, datetime, time, timedelta
 from io import BytesIO
+from pathlib import Path
+import re
 
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 from oiltech_digest import api
 from oiltech_digest.db import analytics, repository
+from tests.period_stats_support import no_cbr_rate
 
 MSK = analytics.MSK
 
@@ -31,11 +34,6 @@ def _at(days_ago: int, hour: int = 12) -> datetime:
 
 def _week() -> analytics.Period:
     return analytics.period(_today() - timedelta(days=6), _today())
-
-
-def _no_rate(monkeypatch, rate=80.0):
-    monkeypatch.setattr(analytics.fx, "usd_rub",
-                        lambda on, today=None: {"rate": rate, "date": on.isoformat(), "source": "ЦБ РФ"})
 
 
 def _source(name="A"):
@@ -92,7 +90,7 @@ def _feedback(user_id, at, *, verdict=None, event="comment_added", applied=True,
 def test_feed_pipeline_sources_and_speed_count_articles_collected_in_the_period(isolated_db, monkeypatch):
     # Ступени балла сигнала как на проде: «сильный сигнал» от 61, «топ» от 74.
     monkeypatch.setattr(analytics.config, "SIGNAL_SCORE_BANDS", (74, 61, 40))
-    _no_rate(monkeypatch)
+    no_cbr_rate(monkeypatch)
     src_a, src_b = _source("A"), _source("B")
     strong = _article(src_a, "https://a.example/1", _at(1), language="en", score=75, published_hours_before=4)
     _article(src_a, "https://a.example/2", _at(2), score=55)
@@ -115,7 +113,7 @@ def test_feed_pipeline_sources_and_speed_count_articles_collected_in_the_period(
 
 
 def test_signals_arrived_shown_and_in_digest_with_the_previous_period(isolated_db, monkeypatch):
-    _no_rate(monkeypatch)
+    no_cbr_rate(monkeypatch)
     _exec("INSERT INTO tags (name, enabled) VALUES ('Бурение', TRUE)")
     src = _source("A")
     shown = _article(src, "https://a.example/shown", _at(1))
@@ -144,7 +142,7 @@ def test_signals_arrived_shown_and_in_digest_with_the_previous_period(isolated_d
 
 
 def test_people_verdicts_and_societies_count_only_actions_of_people(isolated_db, monkeypatch):
-    _no_rate(monkeypatch)
+    no_cbr_rate(monkeypatch)
     north = _exec("INSERT INTO societies (name) VALUES ('Общество Север') RETURNING id")[0]
     ann = _user("ann@example.test", society_id=north, name="Анна")
     bob = _user("bob@example.test")
@@ -188,7 +186,7 @@ def test_people_verdicts_and_societies_count_only_actions_of_people(isolated_db,
 
 
 def test_costs_split_ai_apify_and_servers_in_rubles(isolated_db, monkeypatch):
-    _no_rate(monkeypatch, rate=80.0)
+    no_cbr_rate(monkeypatch, rate=80.0)
     monkeypatch.setattr(analytics.config, "ANALYTICS_SERVERS_RUB_MONTH", 3000.0)
     monkeypatch.setattr(analytics.config, "ANALYTICS_TARGET_AI_RUB_MONTH", 9000.0)
     rows = [("otbor", "openai", 1.5, 1), ("radar_research", "openai", 0.5, 1), ("summary", "openai", 0.25, 2),
@@ -213,7 +211,7 @@ def test_costs_split_ai_apify_and_servers_in_rubles(isolated_db, monkeypatch):
 
 
 def test_one_day_goes_by_hours_and_interest_counts_places(isolated_db, monkeypatch):
-    _no_rate(monkeypatch)
+    no_cbr_rate(monkeypatch)
     ann = _user("ann@example.test")
     today = _today()
     for kind, place, hour in [("open_card", "site", 9), ("open_card", "cabinet", 9), ("open_cabinet", "cabinet", 15)]:
@@ -252,7 +250,7 @@ def _as(role):
 
 
 def test_statistics_is_admin_only_and_bad_period_is_422(monkeypatch):
-    """Решение владельца: «Статистика» только администратору (в ней работа каждого и деньги): гейт на API."""
+    """«Статистика» только администратору (в ней работа каждого и деньги): гейт на API, а не только во фронте."""
     seen = []
     monkeypatch.setattr(api.analytics, "period_stats", lambda period: seen.append(period) or {"period": {}})
     query = {"since": "2026-12-06", "until": "2026-12-12"}
@@ -271,7 +269,7 @@ def test_statistics_is_admin_only_and_bad_period_is_422(monkeypatch):
 
 
 def test_export_is_a_workbook_and_names_from_people_stay_text(isolated_db, monkeypatch):
-    _no_rate(monkeypatch)
+    no_cbr_rate(monkeypatch)
     src = _source("A")
     _exec("UPDATE sources SET name = '=HYPERLINK(\"https://evil.example\",\"x\")' WHERE id = %s", (src,))
     _article(src, "https://a.example/1", _at(1))
@@ -296,3 +294,56 @@ def test_export_is_a_workbook_and_names_from_people_stay_text(isolated_db, monke
     people = {row[0].value: row for row in book["Участники"].iter_rows(min_row=2)}
     assert people["=1+1 (ann@example.test)"][0].data_type == "s" and people["=1+1 (ann@example.test)"][2].value == 1
     assert len(list(book["Динамика"].iter_rows(min_row=2))) == 7
+
+
+def test_excluded_accounts_are_not_participants(isolated_db, monkeypatch):
+    no_cbr_rate(monkeypatch)
+    ann = _user("ann@example.test")
+    executor = _user("executor@example.test")
+    _feedback(ann, _at(1), verdict="approved")
+    _feedback(executor, _at(1), verdict="approved")
+    monkeypatch.setattr(analytics.config, "ANALYTICS_EXCLUDED_USER_IDS", (executor,))
+
+    people = analytics.period_stats(_week())["people"]
+
+    assert [row["person"] for row in people["rows"]] == ["ann@example.test"]
+    assert (people["worked"], people["admitted"], people["totals"]["total"]) == (1, 1, 1)
+
+
+def test_ongoing_day_is_compared_with_the_same_hours_of_the_day_before(isolated_db, monkeypatch):
+    """Сегодня до полудня против вчера до полудня, а не против целых вчерашних суток."""
+    no_cbr_rate(monkeypatch)
+
+    class Noon(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 12, 12, 0, tzinfo=MSK)
+
+    monkeypatch.setattr(analytics, "datetime", Noon)
+    ann = _user("ann@example.test")
+    _feedback(ann, datetime(2026, 12, 12, 9, 0, tzinfo=MSK), verdict="approved")
+    _feedback(ann, datetime(2026, 12, 11, 10, 0, tzinfo=MSK), verdict="approved")
+    _feedback(ann, datetime(2026, 12, 11, 15, 0, tzinfo=MSK), verdict="approved")  # после того же часа: не в счёт
+
+    data = analytics.period_stats(analytics.period(date(2026, 12, 12), date(2026, 12, 12), today=date(2026, 12, 12)))
+
+    assert (data["people"]["totals"]["total"], data["people"]["previous_total"]) == (1, 1)
+
+
+def test_servers_by_day_add_up_to_the_period_total(isolated_db, monkeypatch):
+    no_cbr_rate(monkeypatch)
+    monkeypatch.setattr(analytics.config, "ANALYTICS_SERVERS_RUB_MONTH", 3100.0)
+    month = analytics.period(date(2026, 11, 20), date(2026, 12, 5), today=date(2026, 12, 12))
+
+    costs = analytics.period_stats(month)["costs"]
+
+    assert abs(sum(costs["series"]["servers_rub"]) - costs["servers_rub"]) < 1e-6
+    assert abs(costs["series"]["servers_rub"][0] - 3100 / 30) < 1e-9  # день ноября: 1/30 месячной суммы
+
+
+def test_period_bounds_of_the_screen_match_the_server():
+    """Границы периода на экране (PeriodPicker.tsx) те же, что у сервера: иначе экран пустит период, которому сервер
+    откажет."""
+    source = (Path(__file__).resolve().parents[1] / "frontend/src/features/statistics/PeriodPicker.tsx").read_text()
+    assert re.search(r'const EARLIEST = "([0-9-]+)"', source).group(1) == analytics.EARLIEST.isoformat()
+    assert int(re.search(r"const MAX_DAYS = (\d+)", source).group(1)) == analytics.MAX_DAYS

@@ -1,7 +1,7 @@
 """Выгрузка экрана «Статистика» в Excel: те же числа за тот же период, лист на каждый блок экрана.
 
-Книга собирается из ответа db/analytics.period_stats, поэтому экран и выгрузка не расходятся. Имена людей, источников и
-обществ пришли от людей: строка, которая начинается с «=», в ячейке остаётся текстом и формулой не становится."""
+Книга собирается из ответа db/analytics.period_stats, поэтому числа экрана и выгрузки одни; подписи те же, что на
+экране. Имена людей, источников и обществ пришли от людей: строки листа пишутся текстом (xlsx_text)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from oiltech_digest.db import analytics
+from oiltech_digest.xlsx_text import append_text_row
 
 HEADER_FILL = PatternFill("solid", fgColor="E8EEF5")
 BOLD = Font(bold=True)
@@ -37,23 +38,15 @@ def _sheet(book: Workbook, title: str, header: list[str], rows: list[list[Any]],
         cell.font, cell.fill = BOLD, HEADER_FILL
         cell.alignment = Alignment(wrap_text=True, vertical="top")
     for row in rows:
-        _append(sheet, row)
+        append_text_row(sheet, row)
     if total is not None:
-        _append(sheet, total)
+        append_text_row(sheet, total)
         for cell in sheet[sheet.max_row]:
             cell.font = BOLD
     for index, width in enumerate(widths or [], start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
     return sheet
-
-
-def _append(sheet, row: list[Any]) -> None:
-    sheet.append(row)
-    for cell in sheet[sheet.max_row]:
-        # Текст из базы (имя, источник, общество) не становится формулой, даже если начинается с «=».
-        if isinstance(cell.value, str):
-            cell.data_type = "s"
 
 
 def _money(value: float) -> float:
@@ -73,7 +66,7 @@ def workbook(data: dict[str, Any]) -> bytes:
          f"{_ru(period['previous']['since'])} - {_ru(period['previous']['until'])}"],
         ["Пришло сигналов", total["arrived"], before["arrived"]],
         *[[f"  {label}", total[key], before[key]] for key, label in analytics.ORIGINS.items()],
-        ["Отобрано в витрины", shown, before["technology"] + before["business"]],
+        ["Отобрано в ленты", shown, before["technology"] + before["business"]],
         *[[f"  {label}", total[key], before[key]] for key, label in analytics.SHOWCASES.items()],
         ["Из них в дайджесте", in_digest, before["digest_technology"] + before["digest_business"]],
         ["Работали, человек", people["worked"], people["previous_worked"]],
@@ -115,6 +108,7 @@ def workbook(data: dict[str, Any]) -> bytes:
         ("Работали, человек", people["series"]["people"]),
         ("Расход ИИ, ₽", [_money(value) for value in costs["series"]["ai_rub"]]),
         ("Сбор LinkedIn, ₽", [_money(value) for value in costs["series"]["apify_rub"]]),
+        ("Серверы, ₽", [_money(value) for value in costs["series"]["servers_rub"]]),
         *[(f"Интерес: {label}", data["interest"]["series"][place]) for place, label in analytics.PLACES.items()],
     ]
     unit = UNIT_LABELS.get(period["unit"], period["unit"])
@@ -124,12 +118,12 @@ def workbook(data: dict[str, Any]) -> bytes:
            widths=[18, *[16] * len(series_columns)])
 
     feed = data["feed"]
-    steps = [("Собрано", "collected"), ("Релевантно", "relevant"), ("Суть и перевод готовы", "summarized"),
+    steps = [("Собрано", "collected"), ("Прошло «Отбор»", "relevant"), ("Суть и перевод готовы", "summarized"),
              (f"Сильный сигнал, балл от {feed['score_thresholds']['strong']}", "strong"),
              (f"Топ, балл от {feed['score_thresholds']['top']}", "top"), ("Отобрано в дайджест", "digest_selected"),
              ("Отклонено", "rejected"), ("Англоязычных", "en"), ("С полным текстом", "full_text"),
              ("Перепечаток скрыто", "reprints"), ("Скрыто как шум", "hidden"),
-             ("Источников дали материалы", "sources_active"), ("Источников дали релевантное", "sources_relevant"),
+             ("Источников дали материалы", "sources_active"), ("Источников дали прошедшее «Отбор»", "sources_relevant"),
              ("Источников дали сильный сигнал", "sources_strong"), ("Источников включено", "sources_enabled"),
              ("Выгрузок дайджеста", "digest_exports")]
     hours = [("Время до сигнала, медиана, ч", feed["speed_p50_hours"]),
@@ -139,7 +133,7 @@ def workbook(data: dict[str, Any]) -> bytes:
            + [[label, None if value is None else round(float(value), 1)] for label, value in hours],
            widths=[36, 14])
 
-    _sheet(book, "Источники", ["Источник", "Собрано", "Релевантно", "Сильных"],
+    _sheet(book, "Источники", ["Источник", "Собрано", "Прошло «Отбор»", "Сильных"],
            [[row["source"], row["collected"], row["relevant"], row["strong"]] for row in data["sources"]],
            widths=[40, 12, 12, 12])
     _sheet(book, "Темы", ["Тема", *analytics.SHOWCASES.values()],

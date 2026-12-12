@@ -4,6 +4,7 @@ import type { PeriodStats, StatsActionKind, StatsVerdictGroup } from "../../api/
 import { delta, formatInt, formatRub, formatShare, plural, share } from "./analytics";
 import { BarList, SegmentBar, StatTile } from "./charts";
 import styles from "./Statistics.module.css";
+import tables from "./tables.module.css";
 
 // Короткие подписи колонок и рядов: в выгрузке полные (с сервера).
 export const ACTION_LABELS: Record<StatsActionKind, string> = {
@@ -68,28 +69,28 @@ export function PeopleCard({ data }: { data: PeriodStats }) {
       {workers.length === 0 ? (
         <p className={styles.chartEmpty}>За период никто ничего не сделал.</p>
       ) : (
-        <div className={styles.tableWrap}>
-          <table className={`${styles.table} ${styles.stackWide}`}>
+        <div className={tables.tableWrap}>
+          <table className={`${tables.table} ${tables.stackWide}`}>
             <thead>
               <tr>
                 <th scope="col">Участник</th>
                 {ACTION_ORDER.map((kind) => <th key={kind} scope="col">{ACTION_LABELS[kind]}</th>)}
                 <th scope="col">Всего</th>
-                <th scope="col" className={styles.shareCell}>Доля</th>
+                <th scope="col" className={tables.shareCell}>Доля</th>
               </tr>
             </thead>
             <tbody>
               {workers.map((row) => (
                 <tr key={row.user_id}>
-                  <td className={styles.name}>
+                  <td className={tables.name}>
                     {row.person}
-                    {row.society && <span className={styles.nameSub}>{row.society}</span>}
+                    {row.society && <span className={tables.nameSub}>{row.society}</span>}
                   </td>
                   {ACTION_ORDER.map((kind) => (
                     <td key={kind} data-label={ACTION_LABELS[kind]}>{formatInt(row[kind])}</td>
                   ))}
-                  <td data-label="Всего" className={styles.strongCell}>{formatInt(row.total)}</td>
-                  <td data-label="Доля" className={styles.shareCell}><ShareBar value={share(row.total, total)} /></td>
+                  <td data-label="Всего" className={tables.strongCell}>{formatInt(row.total)}</td>
+                  <td data-label="Доля" className={tables.shareCell}><ShareBar value={share(row.total, total)} /></td>
                 </tr>
               ))}
             </tbody>
@@ -100,14 +101,14 @@ export function PeopleCard({ data }: { data: PeriodStats }) {
                   <td key={kind} data-label={ACTION_LABELS[kind]}>{formatInt(people.totals[kind])}</td>
                 ))}
                 <td data-label="Всего">{formatInt(total)}</td>
-                <td data-label="Доля" className={styles.shareCell}>100%</td>
+                <td data-label="Доля" className={tables.shareCell}>100%</td>
               </tr>
             </tfoot>
           </table>
         </div>
       )}
       {idle.length > 0 && (
-        <details className={styles.moreRows}>
+        <details className={tables.moreRows}>
           <summary>{`Без действий: ${plural(idle.length, "человек", "человека", "человек")}`}</summary>
           {idle.map((row) => row.person).join(", ")}
         </details>
@@ -118,9 +119,9 @@ export function PeopleCard({ data }: { data: PeriodStats }) {
 
 function ShareBar({ value }: { value: number | null }) {
   return (
-    <span className={styles.shareBar}>
-      <span className={styles.shareTrack} aria-hidden="true">
-        <span className={styles.shareFill} style={{ width: `${Math.round((value ?? 0) * 100)}%` }} />
+    <span className={tables.shareBar}>
+      <span className={tables.shareTrack} aria-hidden="true">
+        <span className={tables.shareFill} style={{ width: `${Math.round((value ?? 0) * 100)}%` }} />
       </span>
       {formatShare(value)}
     </span>
@@ -179,18 +180,18 @@ export function CostsCard({ data }: { data: PeriodStats }) {
       {rows.length === 0 ? (
         <p className={styles.chartEmpty}>За период расходов нет.</p>
       ) : (
-        <div className={styles.tableWrap}>
-          <table className={`${styles.table} ${styles.stackTable}`}>
+        <div className={tables.tableWrap}>
+          <table className={`${tables.table} ${tables.stackTable}`}>
             <thead>
-              <tr><th scope="col">Статья</th><th scope="col">Вызовов</th><th scope="col">₽</th><th scope="col" className={styles.shareCell}>Доля</th></tr>
+              <tr><th scope="col">Статья</th><th scope="col">Вызовов</th><th scope="col">₽</th><th scope="col" className={tables.shareCell}>Доля</th></tr>
             </thead>
             <tbody>
               {rows.map((row) => (
                 <tr key={row.key}>
-                  <td className={styles.name}>{row.label}</td>
+                  <td className={tables.name}>{row.label}</td>
                   <td data-label="Вызовов">{row.calls == null ? "" : formatInt(row.calls)}</td>
-                  <td data-label="₽" className={styles.strongCell}>{formatRub(row.rub)}</td>
-                  <td data-label="Доля" className={styles.shareCell}><ShareBar value={share(row.rub, costs.total_rub)} /></td>
+                  <td data-label="₽" className={tables.strongCell}>{formatRub(row.rub)}</td>
+                  <td data-label="Доля" className={tables.shareCell}><ShareBar value={share(row.rub, costs.total_rub)} /></td>
                 </tr>
               ))}
             </tbody>

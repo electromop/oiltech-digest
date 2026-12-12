@@ -2561,7 +2561,8 @@ def _fail_with_done_part(job_id: int, payload: ExternalWorkerFailRequest) -> boo
     return True
 
 
-def _stats_period(since: date, until: date) -> analytics.Period:
+def _stats_period(since: date = Query(...), until: date = Query(...)) -> analytics.Period:
+    """Период «Статистики» из адреса: дни по Москве; неверный период отказывает 422 с текстом для человека."""
     try:
         return analytics.period(since, until)
     except analytics.BadPeriod as exc:
@@ -2570,24 +2571,21 @@ def _stats_period(since: date, until: date) -> analytics.Period:
 
 @app.get("/api/stats/period")
 def stats_period(
-    since: date = Query(...),
-    until: date = Query(...),
     user: dict[str, Any] = Depends(require_admin),
+    period: analytics.Period = Depends(_stats_period),
 ) -> dict[str, Any]:
-    """«Статистика» за период (дни по Москве): сигналы, работа каждого человека, оценки, затраты, лента, источники,
-    темы, интерес. Только администратору: в ответе работа каждого пользователя и деньги; гейт на API, а не только во
-    фронте (аудит изоляции 24.07)."""
-    return _clean(analytics.period_stats(_stats_period(since, until)))
+    """«Статистика» за период: сигналы, работа каждого человека, оценки, затраты, лента, источники, темы, интерес.
+    Только администратору: в ответе работа каждого пользователя и деньги; гейт на API, а не только во фронте."""
+    return _clean(analytics.period_stats(period))
 
 
 @app.get("/api/stats/period/export")
 def stats_period_export(
-    since: date = Query(...),
-    until: date = Query(...),
     user: dict[str, Any] = Depends(require_admin),
+    period: analytics.Period = Depends(_stats_period),
 ) -> Response:
     """Та же «Статистика» книгой Excel, лист на блок экрана."""
-    data = _clean(analytics.period_stats(_stats_period(since, until)))
+    data = _clean(analytics.period_stats(period))
     return Response(
         stats_export.workbook(data),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
