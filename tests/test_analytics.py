@@ -296,20 +296,6 @@ def test_export_is_a_workbook_and_names_from_people_stay_text(isolated_db, monke
     assert len(list(book["Динамика"].iter_rows(min_row=2))) == 7
 
 
-def test_excluded_accounts_are_not_participants(isolated_db, monkeypatch):
-    no_cbr_rate(monkeypatch)
-    ann = _user("ann@example.test")
-    executor = _user("executor@example.test")
-    _feedback(ann, _at(1), verdict="approved")
-    _feedback(executor, _at(1), verdict="approved")
-    monkeypatch.setattr(analytics.config, "ANALYTICS_EXCLUDED_USER_IDS", (executor,))
-
-    people = analytics.period_stats(_week())["people"]
-
-    assert [row["person"] for row in people["rows"]] == ["ann@example.test"]
-    assert (people["worked"], people["admitted"], people["totals"]["total"]) == (1, 1, 1)
-
-
 def test_ongoing_day_is_compared_with_the_same_hours_of_the_day_before(isolated_db, monkeypatch):
     """Сегодня до полудня против вчера до полудня, а не против целых вчерашних суток."""
     no_cbr_rate(monkeypatch)

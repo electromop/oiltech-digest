@@ -167,9 +167,6 @@ def _signals_sql(grouped: bool) -> str:
     """
 
 
-# Учётки, которых «Статистика» не считает участниками (config.ANALYTICS_EXCLUDED_USER_IDS): исполнители, вторые учётки.
-_EXCLUDED = "%(excluded)s::bigint[]"
-
 # Действия людей одной таблицей: отметка обратной связи (запись блока ОС, как её считают витрины) и «в дайджест» из
 # журнала отметок, решение по предложению (одно на предложение, сколько бы строк решения у него ни было), материал
 # со своей учёткой. Итог подгонки текста пишет агент от имени автора отметки: это не действие человека.
@@ -180,18 +177,17 @@ _ACTS_SQL = f"""
            CASE WHEN sfe.event_type = 'added_to_digest' THEN NULL
                 ELSE COALESCE(NULLIF(sfe.verdict, ''), 'none') END AS verdict
     FROM signal_feedback_events sfe
-    WHERE sfe.user_id IS NOT NULL AND {_in_period('sfe.created_at')} AND NOT (sfe.user_id = ANY({_EXCLUDED}))
+    WHERE sfe.user_id IS NOT NULL AND {_in_period('sfe.created_at')}
       AND (sfe.event_type = 'added_to_digest' OR {repository.FEEDBACK_IS_BLOCK_SQL})
     UNION ALL
     SELECT d.user_id, 'decisions', min(d.created_at), NULL
     FROM feedback_actions d
     WHERE d.kind = 'decision' AND d.user_id IS NOT NULL AND d.parent_id IS NOT NULL AND {_in_period('d.created_at')}
-      AND NOT (d.user_id = ANY({_EXCLUDED}))
     GROUP BY d.user_id, d.parent_id
     UNION ALL
     SELECT m.user_id, 'materials', m.created_at, NULL
     FROM colleague_materials m
-    WHERE m.user_id IS NOT NULL AND {_in_period('m.created_at')} AND NOT (m.user_id = ANY({_EXCLUDED}))
+    WHERE m.user_id IS NOT NULL AND {_in_period('m.created_at')}
 """
 _ACT_COUNTS = ", ".join(f"count(a.kind) FILTER (WHERE a.kind = '{kind}') AS {kind}" for kind in ACTIONS)
 _PEOPLE_SQL = f"""
@@ -201,7 +197,7 @@ _PEOPLE_SQL = f"""
     FROM users u
     LEFT JOIN acts a ON a.user_id = u.id
     LEFT JOIN societies so ON so.id = u.society_id
-    WHERE (u.admitted_at IS NOT NULL OR a.user_id IS NOT NULL) AND NOT (u.id = ANY({_EXCLUDED}))
+    WHERE u.admitted_at IS NOT NULL OR a.user_id IS NOT NULL
     GROUP BY u.id, so.name
     ORDER BY total DESC, person
 """
@@ -375,7 +371,7 @@ def period_stats(p: Period) -> dict[str, Any]:
     params = {"start": p.start, "end": p.end, "unit": p.unit, "strong_from": thresholds["strong"],
               "top_from": thresholds["top"], "top": TOP_SOURCES, "no_society": NO_SOCIETY,
               "unclassified": repository.SYSTEM_TAG_UNCLASSIFIED, "no_theme": repository.NO_THEME,
-              "excluded": list(config.ANALYTICS_EXCLUDED_USER_IDS), "own_areas": list(_OWN_AREAS)}
+              "own_areas": list(_OWN_AREAS)}
     before = {**params, "start": previous.start, "end": previous.start + elapsed}
     with connection.get_connection() as conn:
         # Видимость витрин планировщик переоценивает, и JIT съедает время запроса (как у витрин).
@@ -398,7 +394,7 @@ def period_stats(p: Period) -> dict[str, Any]:
         place_rows = _rows(cur, _PLACES_SQL, params)
         interest_kinds = _rows(cur, _INTEREST_KINDS_SQL, params)
         counts = _one(cur, f"""
-            SELECT (SELECT count(*) FROM users WHERE admitted_at IS NOT NULL AND NOT (id = ANY({_EXCLUDED}))) AS admitted,
+            SELECT (SELECT count(*) FROM users WHERE admitted_at IS NOT NULL) AS admitted,
                    (SELECT count(*) FROM sources WHERE enabled AND archived_at IS NULL) AS sources_enabled,
                    (SELECT count(*) FROM background_jobs WHERE kind = 'digest_export' AND status = 'ok'
                       AND {_in_period('created_at')}) AS digest_exports
