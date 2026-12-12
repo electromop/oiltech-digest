@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 
 from oiltech_digest import cli, config, signal_dedup, signal_discovery
 from oiltech_digest.db import connection, repository
@@ -150,18 +152,19 @@ def test_apply_writes_radar_usage_only_for_a_real_run(isolated_db, monkeypatch):
     assert written == [(5, [{**usage[0], "recipe": {"expert_rules_version": 0}}])]
 
 
-def test_statistics_split_radar_from_the_feed(isolated_db):
+def test_statistics_split_radar_from_the_feed(isolated_db, monkeypatch):
     from oiltech_digest.db import analytics
 
+    monkeypatch.setattr(analytics.fx, "usd_rub", lambda on, today=None: {"rate": 80.0, "date": "", "source": "ЦБ РФ"})
     with connection.get_connection() as conn:
         conn.execute("""INSERT INTO ai_processing_runs (stage, model, cost_usd) VALUES
                         ('scoring', 'gpt-5-mini', 1.5), ('radar_judge', 'gpt-5', 2.0), ('radar_research', 'gpt-5', 0.5)""")
         conn.commit()
 
-    month = analytics.monthly_analytics(1, include_cost=True)["ai_cost"][-1]
-    assert (float(month["cost_usd"]), float(month["radar_cost_usd"])) == (4.0, 2.5)
-    areas = {(row["model"], row["area"]): float(row["cost_usd"]) for row in repository.monthly_ai_cost(1)}
-    assert areas == {("gpt-5-mini", "feed"): 1.5, ("gpt-5", "radar"): 2.5}
+    today = datetime.now(analytics.MSK).date()
+    costs = analytics.period_stats(analytics.period(today, today))["costs"]
+    assert costs["ai_usd"] == 4.0
+    assert {row["area"]: row["cost_usd"] for row in costs["areas"]} == {"feed": 1.5, "radar": 2.5}
 
 
 def test_manual_radar_run_is_queued_with_a_single_attempt(monkeypatch):

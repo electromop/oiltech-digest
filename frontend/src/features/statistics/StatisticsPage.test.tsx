@@ -1,75 +1,103 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import { getMonthlyAnalytics, getMonthlyStats } from "../../api/stats";
-import type { MonthlyStats } from "../../api/types";
-import { analyticsFixture } from "./fixture.test-data";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../api/client";
+import { getPeriodStats } from "../../api/stats";
+import { statsFixture } from "./fixture.test-data";
+import { addDays, moscowToday } from "./period";
 import { StatisticsPage } from "./StatisticsPage";
 
 vi.mock("../../api/stats", () => ({
-  getMonthlyStats: vi.fn(),
-  getMonthlyAnalytics: vi.fn(),
+  getPeriodStats: vi.fn(),
+  periodExportUrl: (since: string, until: string) => `/api/stats/period/export?since=${since}&until=${until}`,
 }));
 
-describe("страница «Статистика»: расход ИИ по моделям", () => {
-  it("строки радара помечены: та же модель у ленты и у радара — разные строки", async () => {
-    // Синтетика: репозиторий публичный, реальные расходы: коммерческая сторона.
-    const stats = {
-      months: 6,
-      platform: [],
-      ai_cost: [
-        { month: "2026-10", model: "gpt-5-mini-2025-08-07", area: "feed", runs: 120, cost_usd: 1.5 },
-        { month: "2026-10", model: "gpt-5-2025-08-07", area: "radar", runs: 40, cost_usd: 2.25 },
-      ],
-      activity: [],
-      activity_scope: "all",
-    } as unknown as MonthlyStats;
-    vi.mocked(getMonthlyStats).mockResolvedValue(stats);
-    vi.mocked(getMonthlyAnalytics).mockResolvedValue(analyticsFixture);
+function renderPage() {
+  return render(<StatisticsPage onUnauthorized={() => undefined} showToast={() => undefined} />);
+}
 
-    render(<StatisticsPage onUnauthorized={() => undefined} showToast={() => undefined} />);
-
-    expect(await screen.findByText("gpt-5-mini · $1.50 · радар · gpt-5 · $2.25")).toBeInTheDocument();
-    expect(screen.getByText("$3.75")).toBeInTheDocument();
+describe("«Статистика» за период", () => {
+  beforeEach(() => {
+    vi.mocked(getPeriodStats).mockReset();
+    vi.mocked(getPeriodStats).mockResolvedValue(statsFixture);
   });
 
-  it("расход агента «Карточка сигнала» — под его именем, а не в строках ленты", async () => {
-    const stats = {
-      months: 6,
-      platform: [],
-      ai_cost: [
-        { month: "2026-10", model: "gpt-5-mini-2025-08-07", area: "feed", runs: 120, cost_usd: 1.5 },
-        { month: "2026-10", model: "gpt-5.4-nano-2026-03-17", area: "signal_card", runs: 20, cost_usd: 0.03 },
-      ],
-      activity: [],
-      activity_scope: "all",
-    } as unknown as MonthlyStats;
-    vi.mocked(getMonthlyStats).mockResolvedValue(stats);
-    vi.mocked(getMonthlyAnalytics).mockResolvedValue(analyticsFixture);
-
-    render(<StatisticsPage onUnauthorized={() => undefined} showToast={() => undefined} />);
-
-    expect(await screen.findByText("gpt-5-mini · $1.50 · карточка сигнала · gpt-5.4-nano · $0.03")).toBeInTheDocument();
+  it("по умолчанию неделя: ключевые числа сверху, месяцев и «Показать таблицей» нет", async () => {
+    renderPage();
+    const today = moscowToday();
+    expect(getPeriodStats).toHaveBeenCalledWith(addDays(today, -6), today);
+    const key = await screen.findByRole("region", { name: "Главное за период" });
+    expect(within(key).getByText("Пришло сигналов").parentElement).toHaveTextContent("700");
+    expect(within(key).getByText("Отобрано в ленты").parentElement).toHaveTextContent("140");
+    expect(within(key).getByText("Из них в дайджесте").parentElement).toHaveTextContent("7");
+    expect(within(key).getByText("Работали").parentElement).toHaveTextContent("2 из 3");
+    expect(within(key).getByText("Затраты").parentElement).toHaveTextContent("1 620 ₽");
+    expect(screen.queryByText("Показать таблицей")).toBeNull();
+    expect(screen.queryByRole("button", { name: /мес$/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Неделя" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("сбор LinkedIn через Apify: своей панелью, а не в затратах на ИИ", async () => {
-    const stats = {
-      months: 6,
-      platform: [],
-      ai_cost: [
-        { month: "2026-11", model: "gpt-6-sol", area: "otbor", runs: 100, cost_usd: 1.2 },
-        { month: "2026-11", model: "harvestapi/linkedin-company-posts", area: "linkedin_apify", runs: 15, cost_usd: 0.3 },
-      ],
-      activity: [],
-      activity_scope: "all",
-    } as unknown as MonthlyStats;
-    vi.mocked(getMonthlyStats).mockResolvedValue(stats);
-    vi.mocked(getMonthlyAnalytics).mockResolvedValue(analyticsFixture);
+  it("«Сегодня» и «Месяц» берут один день и 30 дней по сегодня, выгрузка тот же период", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("region", { name: "Главное за период" });
+    const today = moscowToday();
+    await user.click(screen.getByRole("button", { name: "Сегодня" }));
+    expect(getPeriodStats).toHaveBeenLastCalledWith(today, today);
+    expect(screen.getByRole("link", { name: "Выгрузить в Excel" }))
+      .toHaveAttribute("href", `/api/stats/period/export?since=${today}&until=${today}`);
+    await user.click(screen.getByRole("button", { name: "Месяц" }));
+    expect(getPeriodStats).toHaveBeenLastCalledWith(addDays(today, -29), today);
+  });
 
-    render(<StatisticsPage onUnauthorized={() => undefined} showToast={() => undefined} />);
+  it("свой период: две даты и «Показать»; конец раньше начала не отправляется", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("region", { name: "Главное за период" });
+    await user.click(screen.getByRole("button", { name: "Период" }));
+    const since = screen.getByLabelText("С");
+    const until = screen.getByLabelText("По");
+    fireEvent.change(since, { target: { value: "2026-11-30" } });
+    fireEvent.change(until, { target: { value: "2026-11-01" } });
+    expect(screen.getByRole("button", { name: "Показать" })).toBeDisabled();
+    expect(screen.getByText("Конец раньше начала")).toBeInTheDocument();
+    fireEvent.change(until, { target: { value: "2026-12-07" } });
+    await user.click(screen.getByRole("button", { name: "Показать" }));
+    expect(getPeriodStats).toHaveBeenLastCalledWith("2026-11-30", "2026-12-07");
+  });
 
-    expect(await screen.findByText("Сбор LinkedIn через Apify")).toBeInTheDocument();
-    expect(screen.getByText("$1.20 за период")).toBeInTheDocument();
-    expect(screen.getByText("$0.30 за период")).toBeInTheDocument();
-    expect(screen.queryByText(/harvestapi/)).not.toBeInTheDocument();
+  it("кто и сколько сделал: таблица с итогом и долей, без действий свёрнуты", async () => {
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Кто и сколько сделал" })).closest("section") as HTMLElement;
+    const table = within(card).getByRole("table");
+    expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent))
+      .toEqual(["Участник", "Обратная связь", "«В дайджест»", "Решения", "Материалы", "Всего", "Доля"]);
+    const ann = within(table).getByText("Анна (ann@example.test)").closest("tr") as HTMLElement;
+    expect(within(ann).getByText("37")).toBeInTheDocument();
+    expect(within(ann).getByText("74%")).toBeInTheDocument();
+    expect(within(table).queryByText("idle@example.test")).toBeNull();
+    expect(within(card).getByText("Без действий: 1 человек")).toBeInTheDocument();
+  });
+
+  it("оценки по группам, затраты по статьям с курсом, графики с понятными заголовками", async () => {
+    renderPage();
+    const verdicts = (await screen.findByRole("heading", { name: "Какие оценки ставили" })).closest("section") as HTMLElement;
+    expect(within(verdicts).getByText("42 отметки")).toBeInTheDocument();
+    expect(within(verdicts).getByText("Хорошие").nextSibling).toHaveTextContent("12");
+    const costs = screen.getByRole("heading", { name: "Затраты" }).closest("section") as HTMLElement;
+    expect(within(costs).getByText("«Отбор»")).toBeInTheDocument();
+    expect(within(costs).getByText(/Курс ЦБ 80,00 ₽ за \$ на 12\.12\.2026/)).toBeInTheDocument();
+    const captions = Array.from(document.querySelectorAll("figcaption")).map((node) => node.textContent);
+    expect(captions).toEqual(["Пришло сигналов по дням", "Отобрано в ленты по дням", "Действия людей по дням",
+      "Сколько человек работали по дням", "Затраты по дням, ₽", "Где работали по дням"]);
+  });
+
+  it("ошибка сервера: состояние ошибки, «Повторить» перечитывает", async () => {
+    vi.mocked(getPeriodStats).mockReset();
+    vi.mocked(getPeriodStats).mockRejectedValueOnce(new ApiError(500, "Внутренняя ошибка")).mockResolvedValue(statsFixture);
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Повторить" }));
+    expect(await screen.findByRole("region", { name: "Главное за период" })).toBeInTheDocument();
+    expect(getPeriodStats).toHaveBeenCalledTimes(2);
   });
 });

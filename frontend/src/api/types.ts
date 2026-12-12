@@ -800,101 +800,114 @@ export type AdmissionRequiredResponse = {
 
 export type LoginResponse = AuthResponse | AdmissionRequiredResponse;
 
-// --- Месячная статистика платформы (раздел «Статистика», admin-only) ---
-export type MonthlyPlatformRow = {
-  month: string;
-  collected: number;
-  relevant: number;
-  rejected: number;
-  hidden: number;
-  summarized: number;
-  scored: number;
-  avg_score: number | null;
-  digest_ready: number;
+// --- «Статистика» за период (только администратору, /api/stats/period) ---
+// Период: дни по Москве; ряды по часам (один день), дням, неделям или месяцам, начала интервалов в buckets.
+export type StatsUnit = "hour" | "day" | "week" | "month";
+
+export type StatsSignals = {
+  arrived: number;
+  feed: number;
+  radar: number;
+  material: number;
+  technology: number;
+  business: number;
+  digest_technology: number;
+  digest_business: number;
 };
 
-export type MonthlyAiCostRow = {
-  month: string;
-  model: string;
-  // feed: лента (суть, теги, скоринг…), radar: технологический радар (стадии radar_*).
-  area?: "feed" | "radar" | string;
-  runs: number;
-  cost_usd: number;
-};
+export type StatsActionKind = "feedback" | "digest" | "decisions" | "materials";
 
-export type MonthlyActivityRow = {
-  month: string;
+export type StatsPerson = Record<StatsActionKind, number> & {
   user_id: number;
-  email: string;
   // «Имя (почта)», без имени почта: подпись человека на экранах администратора.
-  person?: string | null;
-  status: string;
-  marks: number;
+  person: string;
+  society: string | null;
+  total: number;
 };
 
-export type MonthlyStats = {
-  months: number;
-  platform: MonthlyPlatformRow[];
-  ai_cost: MonthlyAiCostRow[];
-  activity: MonthlyActivityRow[];
-  activity_scope: string;
-};
+export type StatsVerdictGroup = "good" | "neutral" | "bad" | "fix" | "none" | "other";
 
-// --- Аналитика платформы (экран «Статистика», /api/analytics/monthly) ---
-export type AnalyticsCounters = {
-  month: string;
+export type StatsVerdict = { verdict: string; label: string; group: StatsVerdictGroup; count: number };
+
+export type StatsCostArea = { area: string; label: string; calls: number; cost_usd: number; cost_rub: number };
+
+export type StatsFeed = {
   collected: number;
-  en: number;
-  full_text: number;
   relevant: number;
   rejected: number;
   summarized: number;
   scored: number;
   strong: number;
   top: number;
+  digest_selected: number;
+  en: number;
+  full_text: number;
   hidden: number;
   reprints: number;
-  digest_selected: number;
   sources_active: number;
   sources_relevant: number;
   sources_strong: number;
   speed_p50_hours: number | null;
   speed_p90_hours: number | null;
-};
-
-export type AnalyticsMonth = AnalyticsCounters & { digest_exports: number; complete: boolean };
-
-export type AnalyticsCost = {
-  month: string;
-  calls: number;
-  articles: number;
-  cost_usd: number;
-  // Из cost_usd, технологический радар (стадии radar_*): у него нет статей, и в «₽ за статью»
-  // ленты он не входит.
-  radar_cost_usd?: number;
-  // Курс ЦБ РФ на последний день месяца (у текущего: на сегодня); «допущение»: ЦБ недоступен.
-  usd_rub: number;
-  usd_rub_date: string | null;
-  usd_rub_source: "ЦБ РФ" | "допущение" | string;
-};
-
-export type MonthlyAnalytics = {
-  timezone: string;
-  today: string;
-  current_month: string;
-  current_day: number;
-  months: AnalyticsMonth[];
-  previous_same_period: AnalyticsCounters & { days: number };
-  themes: { month: string; tag_id: number; tag: string; relevant: number; strong: number }[];
-  top_sources: { month: string; source_id: number; source: string; strong: number; relevant: number; collected: number }[];
+  digest_exports: number;
   sources_enabled: number;
-  targets: { sources: number; articles_month: number; ai_rub_month: number };
-  // С какого балла «сильный сигнал» и «топ» (с 08.11 ступени балла сигнала, db/analytics.score_thresholds): по ним
-  // подписи плиток и графиков. Нет поля (сервер до 08.11): прежние 60 и 70.
-  score_thresholds?: { strong: number; top: number };
-  // Только администратору: стоимость: коммерческая сторона.
-  ai_cost?: AnalyticsCost[];
-  ai_cost_previous_same_period?: AnalyticsCost & { days: number };
+  score_thresholds: { strong: number; top: number };
+  targets: { sources: number; articles_month: number };
+};
+
+export type PeriodStats = {
+  period: {
+    since: string;
+    until: string;
+    days: number;
+    unit: StatsUnit;
+    previous: { since: string; until: string };
+    today: string;
+    timezone: string;
+  };
+  buckets: string[];
+  signals: { total: StatsSignals; previous: StatsSignals; series: Record<keyof StatsSignals, number[]> };
+  people: {
+    rows: StatsPerson[];
+    totals: Record<StatsActionKind | "total", number>;
+    worked: number;
+    admitted: number;
+    previous_total: number;
+    previous_worked: number;
+    series: Record<StatsActionKind | "people", number[]>;
+  };
+  verdicts: StatsVerdict[];
+  costs: {
+    rate: { usd_rub: number; date: string | null; source: string };
+    ai_usd: number;
+    ai_rub: number;
+    apify_usd: number;
+    apify_rub: number;
+    apify_runs: number;
+    servers_rub: number;
+    total_rub: number;
+    previous_total_rub: number;
+    budget_rub: number;
+    areas: StatsCostArea[];
+    series: { ai_rub: number[]; apify_rub: number[] };
+  };
+  feed: StatsFeed;
+  sources: { source_id: number; source: string; collected: number; relevant: number; strong: number }[];
+  themes: { theme: string; technology: number; business: number }[];
+  interest: {
+    launch_date: string | null;
+    kinds: { kind: string; label: string; count: number; people: number }[];
+    places: Record<"site" | "cabinet" | "bot", number>;
+    series: Record<"site" | "cabinet" | "bot", number[]>;
+  };
+  societies: { society: string; people: number; actions: number }[];
+  labels: {
+    origins: Record<"feed" | "radar" | "material", string>;
+    showcases: Record<"technology" | "business", string>;
+    actions: Record<StatsActionKind, string>;
+    places: Record<"site" | "cabinet" | "bot", string>;
+    verdict_groups: Record<StatsVerdictGroup, string>;
+  };
 };
 
 // --- Приём файлов: документы пользователя (экран «Материалы») ---

@@ -190,27 +190,4 @@ export function sendInterestEvents(events: InterestEvent[]) {
   });
 }
 
-export type InterestWeek = {
-  week: string;
-  people: number;
-  kinds: Record<string, number>;
-  places: Record<string, number>;
-  after_launch: boolean;
-};
-
-export type InterestAverage = { weeks: number; people?: number; feedback_saved?: number; digest_mark?: number; material_sent?: number };
-
-export type InterestSummary = {
-  ok: boolean;
-  launch_date: string | null;
-  kinds: Record<string, string>;
-  weeks: InterestWeek[];
-  societies: Array<{ society: string; people: number; actions: number }>;
-  before_after: { before: InterestAverage; after: InterestAverage } | null;
-};
-
-export function getInterestSummary(weeks = 12) {
-  return apiFetch<InterestSummary>(`/api/interest/summary?weeks=${weeks}`);
-}
-
 export type { User };

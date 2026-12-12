@@ -359,6 +359,9 @@ ANALYTICS_TARGET_SOURCES = int(os.environ.get("ANALYTICS_TARGET_SOURCES", "120")
 ANALYTICS_TARGET_ARTICLES_MONTH = int(os.environ.get("ANALYTICS_TARGET_ARTICLES_MONTH", "5000"))
 ANALYTICS_TARGET_AI_RUB_MONTH = float(os.environ.get("ANALYTICS_TARGET_AI_RUB_MONTH", "10000"))
 ANALYTICS_USD_RUB = float(os.environ.get("ANALYTICS_USD_RUB", "85"))
+# Серверы платформы, ₽ в месяц по тарифу хостинга: «Статистика» берёт долю за дни периода. 0: строки серверов в
+# затратах нет (своего учёта серверов у платформы нет, сумма задаётся только здесь).
+ANALYTICS_SERVERS_RUB_MONTH = float(os.environ.get("ANALYTICS_SERVERS_RUB_MONTH", "0"))
 
 def price_for_model(model: str | None) -> tuple[float, float]:
     """USD/1М-токенов (input, output) для модели по префиксу имени.

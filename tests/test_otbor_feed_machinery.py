@@ -4,6 +4,8 @@
 23.10). Статья, решённая гейтом до «Отбора», живёт по его решению (история).
 """
 
+from datetime import datetime
+
 import pytest
 
 from oiltech_digest import api, background_jobs, cli, otbor
@@ -128,12 +130,11 @@ def test_old_feed_machinery_counts_and_recomputes_by_the_otbor_decision(user, ad
 
     # Плитки ленты: принятая обработана.
     assert api_get("/api/stats", user)["processed_articles"] == 1
-    # Воронка платформы и месячная аналитика: принятая и отклонённая: по решению «Отбора».
-    [platform] = api_get("/api/stats/monthly", admin)["platform"]
-    assert (platform["relevant"], platform["rejected"], platform["summarized"]) == (1, 1, 1)
-    # Аналитика, без стоимости: та за курсом ходит в сеть ЦБ.
-    month = analytics.monthly_analytics(1)["months"][-1]
-    assert (month["relevant"], month["rejected"], month["summarized"], month["sources_relevant"]) == (1, 1, 1, 1)
+    # «Статистика» за сегодня: принятая и отклонённая: по решению «Отбора». Курс ЦБ подставлен: в сеть тест не ходит.
+    monkeypatch.setattr(analytics.fx, "usd_rub", lambda on, today=None: {"rate": 80.0, "date": "", "source": "ЦБ РФ"})
+    today = datetime.now(analytics.MSK).date().isoformat()
+    feed = api_get("/api/stats/period", admin, since=today, until=today)["feed"]
+    assert (feed["relevant"], feed["rejected"], feed["summarized"], feed["sources_relevant"]) == (1, 1, 1, 1)
     # Пересчёт после полного текста: суть принятой по новому телу, отклонённой ничего.
     monkeypatch.setattr(api.config, "AI_BULK_LANE_ENABLED", True)
     assert fulltext_recompute.enqueue_after_body([accepted, rejected])["articles"] == [accepted]

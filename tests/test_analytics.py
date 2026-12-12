@@ -1,19 +1,15 @@
-"""Месячная аналитика платформы (экран «Статистика»): что считается и как сравнивается."""
+"""«Статистика» за период (дни по Москве): что считается, как сравнивается и что уходит в выгрузку."""
 
-from datetime import datetime
-from zoneinfo import ZoneInfo
+from datetime import date, datetime, time, timedelta
+from io import BytesIO
 
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 
 from oiltech_digest import api
 from oiltech_digest.db import analytics, repository
 
-MSK = ZoneInfo("Europe/Moscow")
-# Опорные моменты: от начала текущего и прошлого месяца по Москве, чтобы тест не
-# зависел от даты запуска: «сейчас минус час» первого числа попал бы в прошлый месяц.
-THIS_MONTH = "(date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') + interval '2 hours') AT TIME ZONE 'Europe/Moscow'"
-PREV_DAY1 = "(date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '1 month' + interval '2 hours') AT TIME ZONE 'Europe/Moscow'"
-PREV_DAY28 = "(date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') - interval '1 month' + interval '27 days 2 hours') AT TIME ZONE 'Europe/Moscow'"
+MSK = analytics.MSK
 
 
 def _exec(sql, params=()):
@@ -24,152 +20,279 @@ def _exec(sql, params=()):
         return row
 
 
-def _article(source_id, url, collected_sql, *, language="ru", relevant=True, score=None, tag_id=None,
-             published_hours_before=None, full_text="ok"):
-    published = f"{collected_sql} - interval '{published_hours_before} hours'" if published_hours_before else "NULL"
+def _today() -> date:
+    return datetime.now(MSK).date()
+
+
+def _at(days_ago: int, hour: int = 12) -> datetime:
+    """Момент по Москве: столько-то дней назад, в полдень: внутри своих суток при любом часе запуска."""
+    return datetime.combine(_today() - timedelta(days=days_ago), time(hour), tzinfo=MSK)
+
+
+def _week() -> analytics.Period:
+    return analytics.period(_today() - timedelta(days=6), _today())
+
+
+def _no_rate(monkeypatch, rate=80.0):
+    monkeypatch.setattr(analytics.fx, "usd_rub",
+                        lambda on, today=None: {"rate": rate, "date": on.isoformat(), "source": "ЦБ РФ"})
+
+
+def _source(name="A"):
+    return _exec("INSERT INTO sources (name, source_type, url, enabled) VALUES (%s, 'Media', %s, TRUE) RETURNING id",
+                 (name, f"https://{name.lower()}.example"))[0]
+
+
+def _article(source_id, url, collected, *, language="ru", relevant=True, score=None, published_hours_before=None,
+             full_text="ok"):
+    published = collected - timedelta(hours=published_hours_before) if published_hours_before else None
     article_id = _exec(
-        f"""INSERT INTO articles (source_id, title, url, collected_at, published_at, language, full_text_status)
-            VALUES (%s, %s, %s, {collected_sql}, {published}, %s, %s) RETURNING id""",
-        (source_id, url, url, language, full_text),
+        """INSERT INTO articles (source_id, title, url, collected_at, published_at, language, full_text_status)
+           VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+        (source_id, url, url, collected, published, language, full_text),
     )[0]
     _exec("INSERT INTO article_cards (article_id, summary, relevant) VALUES (%s, %s, %s)",
           (article_id, "суть" if relevant else "", relevant))
     if score is not None:
         # Балл готов через 2 часа после сбора: от публикации это published_hours_before + 2.
-        _exec(f"INSERT INTO article_scores (article_id, total_score, created_at) VALUES (%s, %s, {collected_sql} + interval '2 hours')",
-              (article_id, score))
-    if tag_id is not None:
-        _exec("INSERT INTO article_tags (article_id, tag_id) VALUES (%s, %s)", (article_id, tag_id))
+        _exec("INSERT INTO article_scores (article_id, total_score, created_at) VALUES (%s, %s, %s)",
+              (article_id, score, collected + timedelta(hours=2)))
     return article_id
 
 
-def test_monthly_analytics_funnel_same_period_themes_and_sources(isolated_db, monkeypatch):
-    # Ступени балла сигнала как на проде: «сильный сигнал» от 61, «топ» от 74 (статьи здесь без сигнала ленты, их балл
-    # сравнивается с теми же порогами).
-    monkeypatch.setattr(analytics.config, "SIGNAL_SCORE_BANDS", (74, 61, 40))
-    src_a = _exec("INSERT INTO sources (name, source_type, url, enabled) VALUES ('A', 'Media', 'https://a.example', TRUE) RETURNING id")[0]
-    src_b = _exec("INSERT INTO sources (name, source_type, url, enabled) VALUES ('B', 'Media', 'https://b.example', TRUE) RETURNING id")[0]
-    root = _exec("INSERT INTO tags (name, enabled) VALUES ('Бурение', TRUE) RETURNING id")[0]
-    child = _exec("INSERT INTO tags (name, parent_id, enabled) VALUES ('Долота', %s, TRUE) RETURNING id", (root,))[0]
-    old = _exec("INSERT INTO tags (name, enabled) VALUES ('Старое направление', FALSE) RETURNING id")[0]
-
-    strong = _article(src_a, "https://a.example/1", THIS_MONTH, language="en", score=75, tag_id=child, published_hours_before=4)
-    _article(src_a, "https://a.example/2", THIS_MONTH, score=55, tag_id=old)
-    _article(src_b, "https://b.example/3", THIS_MONTH, relevant=False, full_text="too_short")
-    _article(src_b, "https://b.example/4", PREV_DAY1, score=65)
-    _article(src_b, "https://b.example/5", PREV_DAY28, score=40)
-    _exec("INSERT INTO article_reprints (article_id, primary_id) VALUES (%s, %s)",
-          (_article(src_b, "https://b.example/6", THIS_MONTH), strong))
-
-    data = analytics.monthly_analytics(3)
-
-    current = data["months"][-1]
-    assert current["complete"] is False and data["current_month"] == current["month"]
-    assert (current["collected"], current["relevant"], current["rejected"]) == (4, 3, 1)
-    assert (current["en"], current["full_text"], current["strong"], current["top"]) == (1, 3, 1, 1)
-    assert (current["reprints"], current["sources_active"], current["sources_relevant"], current["sources_strong"]) == (1, 2, 2, 1)
-    assert round(current["speed_p50_hours"]) == 6  # публикация → балл: 4 ч до сбора + 2 ч обработки
-
-    # Прошлый месяц целиком и «те же дни»: честная база для незаконченного текущего.
-    day = datetime.now(MSK).day
-    assert data["months"][-2]["collected"] == 2
-    assert data["previous_same_period"]["collected"] == (2 if day >= 28 else 1)
-    assert data["previous_same_period"]["days"] == min(day, data["previous_same_period"]["days"])
-
-    # Темы: по корню действующей таксономии; старое направление не подмешивается.
-    themes = [(row["tag"], row["relevant"], row["strong"]) for row in data["themes"] if row["month"] == current["month"]]
-    assert themes == [("Бурение", 1, 1)]
-    top = [row["source"] for row in data["top_sources"] if row["month"] == current["month"]]
-    assert top[0] == "A"
-    assert "ai_cost" not in data
-
-
-# Середина текущего месяца по Москве: и по Москве (аналитика), и по UTC (воронка «Статистики») это один месяц.
-MID_MONTH = ("(date_trunc('month', now() AT TIME ZONE 'Europe/Moscow') + interval '1 day 12 hours')"
-             " AT TIME ZONE 'Europe/Moscow'")
-
-
-def _feed_signal(article_id, *, theme, score=0, band=None, filled_hours_after=None):
-    """Сигнал ленты статьи, принятой «Отбором» (ключ feed:<статья>): тема «Карточки», балл и ступень её второго вызова;
-    рецепт второго вызова (filled_at) записан через filled_hours_after часов после сбора статьи."""
-    recipe = (f"jsonb_build_object('filled_at', ((SELECT collected_at FROM articles WHERE id = %(id)s)"
-              f" + interval '{filled_hours_after} hours')::text)" if filled_hours_after is not None else "NULL")
-    _exec(f"""INSERT INTO signals (signal_key, origin, origin_article_id, signal_category, title, theme, maturity,
-                                   otbor_decision, score, score_band, scores_recipe)
-              VALUES ('feed:' || %(id)s, 'feed', %(id)s, 'business', 't', %(theme)s, 'watch', 'accept', %(score)s,
-                      %(band)s, {recipe})""",
-          {"id": article_id, "theme": theme, "score": score, "band": band})
+def _feed_signal(article_id, *, theme="Бурение", score=0, band=None, category="business", first_seen=None):
+    """Сигнал ленты статьи, принятой «Отбором»: тема «Карточки» и балл её второго вызова."""
+    _exec("""INSERT INTO signals (signal_key, origin, origin_article_id, signal_category, title, theme, maturity,
+                                  otbor_decision, score, score_band, first_seen_at)
+             VALUES ('feed:' || %(id)s, 'feed', %(id)s, %(category)s, 't', %(theme)s, 'watch', 'accept', %(score)s,
+                     %(band)s, %(first_seen)s)""",
+          {"id": article_id, "theme": theme, "score": score, "band": band, "category": category,
+           "first_seen": first_seen or datetime.now(MSK)})
     _exec("UPDATE articles SET selector = 'otbor' WHERE id = %s", (article_id,))
     _exec("UPDATE article_cards SET relevant = NULL WHERE article_id = %s", (article_id,))
 
 
-def test_statistics_read_the_feed_signal_and_strong_and_top_follow_its_bands(isolated_db, monkeypatch):
-    """Решение владельца 08.11: тег и балл статьи снимаются, «Статистика» и аналитика читают тему и балл публикации из
-    сигнала ленты, у статьи без него прежние тег и балл. «Сильный сигнал» и «топ» считаются по ступеням балла сигнала
-    (SIGNAL_SCORE_BANDS 74/61/40 на проде), а не по прежним 60 и 70: «топ» это те же сигналы, что бизнес-лента
-    подписывает «Сильный». Статья «Отбора», которой старая цепочка ещё поставила свой балл, без балла сигнала остаётся
-    без балла."""
+def _signal(key, origin, *, first_seen, category=None, decision=None, theme="Бурение"):
+    return _exec("""INSERT INTO signals (signal_key, origin, signal_category, title, theme, otbor_decision, first_seen_at)
+                    VALUES (%s, %s, %s, 't', %s, %s, %s) RETURNING id""",
+                 (key, origin, category, theme, decision, first_seen))[0]
+
+
+def _user(email, *, admitted=True, society_id=None, name=None):
+    return _exec("""INSERT INTO users (email, password_salt, password_hash, role, admitted_at, society_id, display_name)
+                    VALUES (%s, 's', 'h', 'user', CASE WHEN %s THEN now() END, %s, %s) RETURNING id""",
+                 (email, admitted, society_id, name))[0]
+
+
+def _feedback(user_id, at, *, verdict=None, event="comment_added", applied=True, title=None):
+    _exec("""INSERT INTO signal_feedback_events (user_id, event_type, verdict, applied, corrected_title, created_at)
+             VALUES (%s, %s, %s, %s, %s, %s)""", (user_id, event, verdict, applied, title, at))
+
+
+def test_feed_pipeline_sources_and_speed_count_articles_collected_in_the_period(isolated_db, monkeypatch):
+    # Ступени балла сигнала как на проде: «сильный сигнал» от 61, «топ» от 74.
     monkeypatch.setattr(analytics.config, "SIGNAL_SCORE_BANDS", (74, 61, 40))
-    src = _exec("INSERT INTO sources (name, source_type, url, enabled) VALUES ('A', 'Media', 'https://a.example', TRUE) RETURNING id")[0]
-    root = _exec("INSERT INTO tags (name, enabled) VALUES ('Бурение', TRUE) RETURNING id")[0]
-    child = _exec("INSERT INTO tags (name, parent_id, enabled) VALUES ('Долота', %s, TRUE) RETURNING id", (root,))[0]
-    # «Отбор»: своего тега и балла у статьи нет, у сигнала тема «Карточки» и балл второго вызова.
-    strong = _article(src, "https://a.example/strong", MID_MONTH, published_hours_before=4)
-    _feed_signal(strong, theme="Бурение", score=80, band="strong", filled_hours_after=3)
-    useful = _article(src, "https://a.example/useful", MID_MONTH, published_hours_before=4)
-    _feed_signal(useful, theme="Бурение", score=65, band="useful", filled_hours_after=5)
-    # Второй вызов ещё не ответил; балл 90 старой цепочки не в счёт: у публикации балла нет.
-    waiting = _article(src, "https://a.example/waiting", MID_MONTH, score=90, tag_id=child)
-    _feed_signal(waiting, theme="Бурение")
-    # Без сигнала ленты: балл и тег статьи. 70 по прежнему правилу был «топ», по ступеням сигнала он «сильный».
-    _article(src, "https://a.example/fallback-75", MID_MONTH, score=75, tag_id=child, published_hours_before=4)
-    _article(src, "https://a.example/fallback-70", MID_MONTH, score=70)
+    _no_rate(monkeypatch)
+    src_a, src_b = _source("A"), _source("B")
+    strong = _article(src_a, "https://a.example/1", _at(1), language="en", score=75, published_hours_before=4)
+    _article(src_a, "https://a.example/2", _at(2), score=55)
+    _article(src_b, "https://b.example/3", _at(3), relevant=False, full_text="too_short")
+    _exec("INSERT INTO article_reprints (article_id, primary_id) VALUES (%s, %s)",
+          (_article(src_b, "https://b.example/4", _at(1)), strong))
+    _article(src_b, "https://b.example/old", _at(9), score=65)  # прошлая неделя: в период не входит
 
-    data = analytics.monthly_analytics(1)
-    current = data["months"][-1]
-    assert data["score_thresholds"] == {"strong": 61, "top": 74}
-    assert (current["relevant"], current["scored"], current["strong"], current["top"]) == (5, 4, 4, 2)
-    assert current["sources_strong"] == 1
-    # Время до балла: второй вызов (рецепт) 7 и 9 ч, балл статьи без сигнала 6 ч (4 ч до сбора и 2 ч обработки).
-    assert round(current["speed_p50_hours"]) == 7
-    themes = [(row["tag"], row["relevant"], row["strong"]) for row in data["themes"] if row["month"] == current["month"]]
-    assert themes == [("Бурение", 4, 3)]
+    data = analytics.period_stats(_week())
 
-    [platform] = [row for row in repository.monthly_platform_stats(1) if row["collected"]]
-    # Средний балл (80 + 65 + 75 + 70) / 4 = 72,5; «годных» по прежнему порогу 60.
-    assert (platform["scored"], float(platform["avg_score"]), platform["digest_ready"]) == (4, 73.0, 4)
-    dashboard = repository.dashboard_stats()
-    assert (dashboard["processed_articles"], dashboard["avg_score"]) == (5, 73)
+    feed = data["feed"]
+    assert data["period"]["unit"] == "day" and len(data["buckets"]) == 7
+    assert (feed["collected"], feed["relevant"], feed["rejected"]) == (4, 3, 1)
+    assert (feed["en"], feed["full_text"], feed["strong"], feed["top"], feed["reprints"]) == (1, 3, 1, 1, 1)
+    assert (feed["sources_active"], feed["sources_relevant"], feed["sources_strong"]) == (2, 2, 1)
+    assert round(feed["speed_p50_hours"]) == 6  # публикация → балл: 4 ч до сбора и 2 ч обработки
+    assert feed["score_thresholds"] == {"strong": 61, "top": 74}
+    assert [row["source"] for row in data["sources"]] == ["A", "B"]
+    assert (data["sources"][0]["collected"], data["sources"][0]["strong"]) == (2, 1)
 
 
-def test_analytics_is_admin_only(monkeypatch):
-    """Решение владельца 19.09: «показываем только админам»: гейт на API."""
+def test_signals_arrived_shown_and_in_digest_with_the_previous_period(isolated_db, monkeypatch):
+    _no_rate(monkeypatch)
+    _exec("INSERT INTO tags (name, enabled) VALUES ('Бурение', TRUE)")
+    src = _source("A")
+    shown = _article(src, "https://a.example/shown", _at(1))
+    _feed_signal(shown, first_seen=_at(1))
+    _exec("INSERT INTO article_marks (article_id, status) VALUES (%s, 'digest')", (shown,))
+    hidden = _article(src, "https://a.example/hidden", _at(1))
+    _feed_signal(hidden, first_seen=_at(2), theme="Свободная тема")
+    _exec("UPDATE signals SET otbor_decision = 'reject', maturity = 'reject' WHERE origin_article_id = %s", (hidden,))
+    _signal("material:1", "material", first_seen=_at(0), category="technology", decision="accept")
+    _signal("radar:1", "radar", first_seen=_at(3))  # ждёт «Отбора»: пришла, но не видна
+    _signal("trial:1", "radar", first_seen=_at(1))
+    _exec("UPDATE signals SET selector = 'otbor_trial' WHERE signal_key = 'trial:1'")  # пробный прогон не в счёт
+    _signal("material:old", "material", first_seen=_at(10), category="technology", decision="accept")
+
+    data = analytics.period_stats(_week())
+
+    total = data["signals"]["total"]
+    assert (total["arrived"], total["feed"], total["radar"], total["material"]) == (4, 2, 1, 1)
+    assert (total["technology"], total["business"]) == (1, 1)
+    assert (total["digest_technology"], total["digest_business"]) == (0, 1)
+    assert data["signals"]["previous"]["arrived"] == 1 and data["signals"]["previous"]["technology"] == 1
+    # Ряд по дням: последний день: материал коллеги, позавчера-вчера: лента.
+    assert data["signals"]["series"]["material"][-1] == 1 and data["signals"]["series"]["feed"][-2] == 1
+    themes = {row["theme"]: (row["technology"], row["business"]) for row in data["themes"]}
+    assert themes == {"Бурение": (1, 1)}
+
+
+def test_people_verdicts_and_societies_count_only_actions_of_people(isolated_db, monkeypatch):
+    _no_rate(monkeypatch)
+    north = _exec("INSERT INTO societies (name) VALUES ('Общество Север') RETURNING id")[0]
+    ann = _user("ann@example.test", society_id=north, name="Анна")
+    bob = _user("bob@example.test")
+    _user("idle@example.test")
+    _user("gone@example.test", admitted=False)  # без допуска и без действий: в таблице его нет
+    _feedback(ann, _at(1), verdict="strong_signal")
+    _feedback(ann, _at(1), verdict="reject")
+    _feedback(ann, _at(2), event="added_to_digest")
+    _feedback(ann, _at(2), title="Правка заголовка")  # применённая правка без оценки: не отметка
+    _feedback(ann, _at(2), event="text_fit")  # итог подгонки пишет агент: не действие человека
+    _feedback(bob, _at(0), title="Предложенный заголовок", applied=False)  # отметка участника: правка без оценки
+    proposal = _exec("INSERT INTO feedback_actions (kind, status) VALUES ('rule_proposal', 'approved') RETURNING id")[0]
+    for _ in range(2):  # две строки решения одного предложения: одно решение
+        _exec("INSERT INTO feedback_actions (kind, status, parent_id, user_id, created_at) VALUES"
+              " ('decision', 'approved', %s, %s, %s)", (proposal, bob, _at(1)))
+    _exec("""INSERT INTO colleague_materials (kind, title, description, verdict, tg_chat_id, tg_message_id, tg_user_id,
+                                              tg_author, user_id, created_at)
+             VALUES ('event', 'Т', 'Описание события', 'approved', 1, 1, 1, 'Анна', %s, %s)""", (ann, _at(3)))
+    _feedback(bob, _at(9), verdict="approved")  # прошлая неделя
+
+    data = analytics.period_stats(_week())
+
+    people = data["people"]
+    rows = {row["person"]: row for row in people["rows"]}
+    assert set(rows) == {"Анна (ann@example.test)", "bob@example.test", "idle@example.test"}
+    ann_row = rows["Анна (ann@example.test)"]
+    assert (ann_row["feedback"], ann_row["digest"], ann_row["materials"], ann_row["total"]) == (2, 1, 1, 4)
+    assert ann_row["society"] == "Общество Север"
+    assert (rows["bob@example.test"]["feedback"], rows["bob@example.test"]["decisions"]) == (1, 1)
+    assert rows["idle@example.test"]["total"] == 0
+    assert (people["worked"], people["admitted"], people["totals"]["total"]) == (2, 3, 6)
+    assert (people["previous_total"], people["previous_worked"]) == (1, 1)
+    # Люди по дням: Анна три дня, Боб вчера (с Анной) и сегодня: 1 + 1 + 2 + 1.
+    assert people["series"]["people"][-4:] == [1, 1, 2, 1]
+    verdicts = {row["verdict"]: (row["group"], row["count"]) for row in data["verdicts"]}
+    assert verdicts["strong_signal"] == ("good", 1) and verdicts["reject"] == ("bad", 1)
+    assert verdicts["none"] == ("none", 1) and verdicts["overrated"] == ("fix", 0)
+    assert [row["verdict"] for row in data["verdicts"]][:2] == ["strong_signal", "approved"]
+    assert data["societies"] == [{"society": "Общество Север", "people": 1, "actions": 4},
+                                 {"society": "Без общества", "people": 1, "actions": 2}]
+
+
+def test_costs_split_ai_apify_and_servers_in_rubles(isolated_db, monkeypatch):
+    _no_rate(monkeypatch, rate=80.0)
+    monkeypatch.setattr(analytics.config, "ANALYTICS_SERVERS_RUB_MONTH", 3000.0)
+    monkeypatch.setattr(analytics.config, "ANALYTICS_TARGET_AI_RUB_MONTH", 9000.0)
+    rows = [("otbor", "openai", 1.5, 1), ("radar_research", "openai", 0.5, 1), ("summary", "openai", 0.25, 2),
+            ("linkedin_apify", "apify", 0.1, 1), ("otbor", "openai", 7.0, 10)]  # последняя: прошлая неделя
+    for stage, provider, cost, days_ago in rows:
+        _exec("INSERT INTO ai_processing_runs (stage, provider, model, cost_usd, created_at) VALUES (%s, %s, 'm', %s, %s)",
+              (stage, provider, cost, _at(days_ago)))
+
+    week = _week()
+    costs = analytics.period_stats(week)["costs"]
+
+    assert (costs["ai_usd"], costs["apify_usd"], costs["apify_runs"]) == (2.25, 0.1, 1)
+    assert costs["ai_rub"] == 2.25 * 80 and abs(costs["apify_rub"] - 8.0) < 1e-9
+    assert abs(costs["servers_rub"] - 3000 * week.month_share()) < 1e-9
+    assert abs(costs["total_rub"] - (2.35 * 80 + costs["servers_rub"])) < 1e-6
+    assert abs(costs["previous_total_rub"] - (7.0 * 80 + 3000 * week.previous().month_share())) < 1e-6
+    assert abs(costs["budget_rub"] - 9000 * week.month_share()) < 1e-9
+    areas = {row["area"]: (row["label"], row["calls"], row["cost_usd"]) for row in costs["areas"]}
+    assert areas == {"otbor": ("«Отбор»", 1, 1.5), "radar": ("Технологический радар", 1, 0.5),
+                     "feed": ("Лента: суть, перевод, перепечатки", 1, 0.25)}
+    assert costs["series"]["ai_rub"][-2] == 2.0 * 80 and costs["series"]["apify_rub"][-2] == 0.1 * 80
+
+
+def test_one_day_goes_by_hours_and_interest_counts_places(isolated_db, monkeypatch):
+    _no_rate(monkeypatch)
+    ann = _user("ann@example.test")
+    today = _today()
+    for kind, place, hour in [("open_card", "site", 9), ("open_card", "cabinet", 9), ("open_cabinet", "cabinet", 15)]:
+        _exec("INSERT INTO interest_events (user_id, kind, place, created_at) VALUES (%s, %s, %s, %s)",
+              (ann, kind, place, datetime.combine(today, time(hour), tzinfo=MSK)))
+
+    data = analytics.period_stats(analytics.period(today, today))
+
+    assert data["period"]["unit"] == "hour" and len(data["buckets"]) == 24
+    interest = data["interest"]
+    assert interest["places"] == {"site": 1, "cabinet": 2, "bot": 0}
+    assert interest["series"]["cabinet"][9] == 1 and interest["series"]["cabinet"][15] == 1
+    assert interest["kinds"][0] == {"kind": "open_card", "label": "Открыл карточку", "count": 2, "people": 1}
+
+
+def test_period_bounds_and_buckets_of_long_periods():
+    today = date(2026, 12, 12)
+    assert analytics.period(date(2026, 12, 6), date(2027, 1, 5), today=today).until == today  # будущее обрезается
+    year = analytics.period(date(2026, 1, 1), today, today=today)
+    assert year.unit == "week" and year.buckets()[0] == "2025-12-29T00:00"  # неделя с понедельника
+    two_years = analytics.period(date(2025, 1, 1), today, today=today)
+    assert two_years.unit == "month" and two_years.buckets()[:2] == ["2025-01-01T00:00", "2025-02-01T00:00"]
+    assert analytics.period(date(2026, 12, 6), today, today=today).previous() == analytics.Period(
+        date(2026, 11, 29), date(2026, 12, 5))
+    for since, until in [(today, date(2026, 12, 1)), (date(2027, 1, 1), date(2027, 1, 2)),
+                         (date(2024, 1, 1), today), (date(2019, 1, 1), date(2019, 1, 2))]:
+        try:
+            analytics.period(since, until, today=today)
+        except analytics.BadPeriod:
+            continue
+        raise AssertionError(f"период {since}..{until} должен отказать")
+
+
+def _as(role):
+    api.app.dependency_overrides[api.require_user] = lambda: {"id": 1, "email": "a@e.ru", "role": role}
+
+
+def test_statistics_is_admin_only_and_bad_period_is_422(monkeypatch):
+    """Решение владельца: «Статистика» только администратору (в ней работа каждого и деньги): гейт на API."""
     seen = []
-    monkeypatch.setattr(api.analytics, "monthly_analytics",
-                        lambda months, include_cost=False: seen.append(include_cost) or {"months": []})
-    app = api.app
+    monkeypatch.setattr(api.analytics, "period_stats", lambda period: seen.append(period) or {"period": {}})
+    query = {"since": "2026-12-06", "until": "2026-12-12"}
     try:
-        app.dependency_overrides[api.require_user] = lambda: {"id": 7, "email": "u@e.ru", "role": "user"}
-        assert TestClient(app).get("/api/analytics/monthly").status_code == 403
-        app.dependency_overrides[api.require_user] = lambda: {"id": 1, "email": "a@e.ru", "role": "admin"}
-        assert TestClient(app).get("/api/analytics/monthly?months=12").status_code == 200
+        _as("user")
+        client = TestClient(api.app)
+        assert client.get("/api/stats/period", params=query).status_code == 403
+        assert client.get("/api/stats/period/export", params=query).status_code == 403
+        _as("admin")
+        assert client.get("/api/stats/period", params=query).status_code == 200
+        assert client.get("/api/stats/period", params={"since": "2026-12-12", "until": "2026-12-01"}).status_code == 422
+        assert client.get("/api/stats/period", params={"since": "вчера", "until": "2026-12-01"}).status_code == 422
     finally:
-        app.dependency_overrides.clear()
-    assert seen == [True]  # до данных не дошёл никто, кроме админа
+        api.app.dependency_overrides.clear()
+    assert len(seen) == 1  # до данных дошёл только администратор с верным периодом
 
 
-def test_cost_months_use_cbr_rate_of_their_own_last_day(isolated_db, monkeypatch):
-    asked = []
-    monkeypatch.setattr(analytics.fx, "usd_rub",
-                        lambda on, today=None: asked.append(on) or {"rate": 80.0 + on.month, "date": on.isoformat(), "source": "ЦБ РФ"})
+def test_export_is_a_workbook_and_names_from_people_stay_text(isolated_db, monkeypatch):
+    _no_rate(monkeypatch)
+    src = _source("A")
+    _exec("UPDATE sources SET name = '=HYPERLINK(\"https://evil.example\",\"x\")' WHERE id = %s", (src,))
+    _article(src, "https://a.example/1", _at(1))
+    ann = _user("ann@example.test", name="=1+1")
+    _feedback(ann, _at(1), verdict="approved")
+    week = _week()
+    try:
+        _as("admin")
+        response = TestClient(api.app).get("/api/stats/period/export",
+                                           params={"since": week.since.isoformat(), "until": week.until.isoformat()})
+    finally:
+        api.app.dependency_overrides.clear()
 
-    data = analytics.monthly_analytics(2, include_cost=True)
-
-    now = datetime.now(MSK).date()
-    current, previous = data["ai_cost"][-1], data["ai_cost"][-2]
-    assert current["usd_rub_date"] == now.isoformat()  # текущий месяц: по курсу на сегодня
-    prev_last = datetime.strptime(previous["month"] + "-01", "%Y-%m-%d").date()
-    assert previous["usd_rub_date"].startswith(previous["month"]) and previous["usd_rub_date"] >= prev_last.isoformat()
-    assert previous["usd_rub"] == 80.0 + int(previous["month"][5:])
-    same = data["ai_cost_previous_same_period"]
-    assert same["usd_rub_date"] == f"{same['month']}-{same['days']:02d}"  # база «те же дни»: по курсу её последнего дня
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert f"statistika_{week.since}_{week.until}.xlsx" in response.headers["content-disposition"]
+    book = load_workbook(BytesIO(response.content))
+    assert book.sheetnames == ["Сводка", "Участники", "Оценки", "Затраты", "Динамика", "Лента", "Источники", "Темы",
+                               "Интерес", "Общества"]
+    sources = book["Источники"]
+    assert sources["A2"].value.startswith("=HYPERLINK") and sources["A2"].data_type == "s"
+    people = {row[0].value: row for row in book["Участники"].iter_rows(min_row=2)}
+    assert people["=1+1 (ann@example.test)"][0].data_type == "s" and people["=1+1 (ann@example.test)"][2].value == 1
+    assert len(list(book["Динамика"].iter_rows(min_row=2))) == 7

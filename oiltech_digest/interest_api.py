@@ -1,14 +1,14 @@
-"""Точки событий интереса: пачка от клиента и раздел «Интерес» в «Статистике» (только администратору)."""
+"""Точка событий интереса: пачка от клиента (просмотры и «Отправить коллеге»)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from oiltech_digest import interest
-from oiltech_digest.api_access import require_admin, require_user
+from oiltech_digest.api_access import require_user
 
 router = APIRouter()
 
@@ -33,10 +33,3 @@ def record_events(payload: InterestBatch, user: dict[str, Any] = Depends(require
         raise HTTPException(status_code=429, detail="Слишком много событий, повторите позже",
                             headers={"Retry-After": str(exc.retry_after)}) from None
     return {"ok": True, "written": written}
-
-
-@router.get("/api/interest/summary")
-def interest_summary(weeks: int = Query(12, ge=4, le=52),
-                     _: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    """Раздел «Интерес»: люди и действия по неделям, по видам и обществам, до и после запуска кабинета."""
-    return {"ok": True, **interest.summary(weeks=weeks)}

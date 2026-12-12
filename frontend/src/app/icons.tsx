@@ -125,6 +125,80 @@ export function ScreenIcon(props: { screenId: ScreenId }) {
     );
   }
 
+  if (props.screenId === "signal-radar") {
+    // Экран радара: круги и луч развёртки с отметкой.
+    return (
+      <svg {...common}>
+        <circle cx="8" cy="8" r="5.5" />
+        <circle cx="8" cy="8" r="2.5" />
+        <path d="M8 8 11.9 4.1" strokeLinecap="round" />
+        <circle cx="10.6" cy="10.3" r="0.9" fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+
+  if (props.screenId === "tags") {
+    // Ярлык с отверстием.
+    return (
+      <svg {...common}>
+        <path d="M2.5 2.5h5l6 6-5 5-6-6z" strokeLinejoin="round" />
+        <circle cx="5.3" cy="5.3" r="1" />
+      </svg>
+    );
+  }
+
+  if (props.screenId === "statistics") {
+    // Столбцы на базовой линии.
+    return (
+      <svg {...common}>
+        <path d="M2.5 13.5h11" strokeLinecap="round" />
+        <path d="M4.5 11V8M8 11V4M11.5 11V6.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (props.screenId === "mine") {
+    // Профиль: человек.
+    return (
+      <svg {...common}>
+        <circle cx="8" cy="5.5" r="2.5" />
+        <path d="M3.5 13.5c0-2.6 2-4.2 4.5-4.2s4.5 1.6 4.5 4.2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (props.screenId === "my-materials") {
+    // Свои материалы уходят через Telegram: бумажный самолётик.
+    return (
+      <svg {...common}>
+        <path d="M13.5 2.5 2.5 7l4.3 1.9 1.9 4.6z" strokeLinejoin="round" />
+        <path d="M6.8 8.9 13.5 2.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (props.screenId === "issues") {
+    // Выпуски: листы стопкой.
+    return (
+      <svg {...common}>
+        <rect x="5" y="2.5" width="8.5" height="9.5" rx="1" />
+        <path d="M2.5 5v8.5H10" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M7 5.5h4.5M7 8h4.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (props.screenId === "societies") {
+    // Общество: здание с окнами.
+    return (
+      <svg {...common}>
+        <path d="M2.5 13.5h11" strokeLinecap="round" />
+        <path d="M4 13.5V4.5h8v9" strokeLinejoin="round" />
+        <path d="M6 6.8h1M9 6.8h1M6 9.3h1M9 9.3h1" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
   if (props.screenId === "users") {
     return (
       <svg {...common}>
