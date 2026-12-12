@@ -77,7 +77,7 @@ def telegram_link_code(
 
 @router.post("/api/auth/telegram/link")
 def telegram_link(payload: TelegramLink, request: Request) -> dict[str, Any]:
-    """Связка номера Telegram с учёткой кодом из «Моё» (введён руками или пришёл в параметре запуска): сначала с какой
+    """Связка номера Telegram с учёткой кодом из «Профиля» (введён руками или пришёл в параметре запуска): сначала с какой
     учёткой будет связка, после подтверждения связка и вход."""
     try:
         return _answer(cabinet_auth.link(payload.init_data, payload.code, _client_ip(request), confirm=payload.confirm))

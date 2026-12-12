@@ -88,7 +88,7 @@ export function SocietiesPage({ onUnauthorized, showToast }: Props) {
         ) : rows === null ? (
           <LoadingState label="Загружаем общества" onRetry={() => void reload()} />
         ) : !rows.length ? (
-          <div className="emptyState">Список пуст. Добавьте общества: люди выберут своё в «Моё», в панели «Учётка».</div>
+          <div className="emptyState">Список пуст. Добавьте общества: люди выберут своё в разделе «Профиль», в панели «Учётка».</div>
         ) : (
           <div className="settingsStack">
             {rows.map((row) => (

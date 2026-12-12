@@ -1701,7 +1701,7 @@ CREATE TABLE IF NOT EXISTS telegram_login_attempts (
 );
 CREATE INDEX IF NOT EXISTS idx_telegram_login_attempts_ip ON telegram_login_attempts (client_ip, created_at);
 CREATE INDEX IF NOT EXISTS idx_telegram_login_attempts_user ON telegram_login_attempts (tg_user_id, created_at);
--- Одноразовый код связки Telegram: его выдаёт вошедшая сессия платформы («Моё», «Связать Telegram»), в Telegram он
+-- Одноразовый код связки Telegram: его выдаёт вошедшая сессия платформы («Профиль», «Связать Telegram»), в Telegram он
 -- приходит в подписанных данных запуска или вводится руками. Один действующий код на учётку, в базе отпечаток.
 CREATE TABLE IF NOT EXISTS telegram_link_codes (
   user_id     BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

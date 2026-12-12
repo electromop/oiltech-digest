@@ -37,7 +37,7 @@ def _site(email=EMAIL):
 
 
 def _code(email=EMAIL):
-    """Код связки из «Моё» вошедшей учётки."""
+    """Код связки из «Профиля» вошедшей учётки."""
     response = _site(email).post("/api/auth/telegram/link-code")
     assert response.status_code == 200, response.text
     return response.json()["code"]

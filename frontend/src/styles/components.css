@@ -28,10 +28,17 @@
   letter-spacing: 0;
 }
 
+/* Вступление экрана идёт на всю ширину рядом с меткой справа: узкая колонка у левого края на широком экране
+   оставляла пустой правую половину. */
+.screenHeader > div:first-child,
+.pageHeader > div:first-child {
+  flex: 1 1 0;
+  min-width: min(100%, 20rem);
+}
+
 .screenHeader p,
 .pageHeader p {
   margin: var(--ot-space-02) 0 0;
-  max-width: 72ch;
   color: var(--ot-text-secondary);
 }
 
@@ -71,7 +78,6 @@
 .panelText,
 .panel p {
   margin: 0;
-  max-width: 72ch;
   color: var(--ot-text-secondary);
 }
 
@@ -897,6 +903,12 @@ input[type="radio"] {
   .screenHeader {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .screenHeader > div:first-child,
+  .pageHeader > div:first-child {
+    flex: none;
+    min-width: 0;
   }
 
   .screenHeader h1,

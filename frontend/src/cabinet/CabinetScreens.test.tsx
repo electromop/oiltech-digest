@@ -9,7 +9,7 @@ import { IssuesTab } from "./IssuesTab";
 import { MaterialsTab } from "./MaterialsTab";
 import { MineTab } from "./MineTab";
 
-// Экраны кабинета: материалы с путём и формой, выпуски со скачиванием, «Моё» с настройками; у каждого экрана состояния
+// Экраны кабинета: материалы с путём и формой, выпуски со скачиванием, «Профиль» с настройками; у каждого экрана состояния
 // «пусто», «загрузка» и «нет связи» с действием.
 
 vi.mock("../api/cabinet", () => ({
@@ -192,7 +192,7 @@ describe("«Выпуски»", () => {
   });
 });
 
-describe("«Моё»", () => {
+describe("«Профиль»", () => {
   beforeEach(() => {
     vi.mocked(getProfile).mockReset();
     vi.mocked(updateProfile).mockReset();
@@ -258,7 +258,7 @@ describe("«Моё»", () => {
     const retry = await screen.findByRole("button", { name: "Повторить" });
     expect(screen.getByRole("alert")).toBeInTheDocument();
     fireEvent.click(retry);
-    expect(await screen.findByRole("heading", { name: "Моё" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Профиль" })).toBeInTheDocument();
   });
 
   it("отвязка Telegram спрашивает подтверждение родным окном Telegram", async () => {

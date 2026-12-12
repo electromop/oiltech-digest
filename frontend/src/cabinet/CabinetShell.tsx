@@ -9,14 +9,14 @@ import { MaterialsTab } from "./MaterialsTab";
 import { MineTab } from "./MineTab";
 import { flushInterest, queueInterest } from "./interestQueue";
 
-// Кабинет: платформа в телефонной раскладке. Внизу четыре вкладки: «Лента», «Материалы», «Моё», «Выпуски»; разделов
+// Кабинет: платформа в телефонной раскладке. Внизу четыре вкладки: «Лента», «Материалы», «Профиль», «Выпуски»; разделов
 // для компьютера здесь нет. Смена вкладки без движения содержимого, вкладка подсвечивается.
 
 export type CabinetTab = "feed" | "materials" | "mine" | "issues";
 
 export type CabinetStart = { tab: CabinetTab; card: number | null; unrated: boolean };
 
-// Адрес раздела сайта в телефонной раскладке браузера («Открыть платформу» из Telegram ведёт в «Моё»): та же вкладка.
+// Адрес раздела сайта в телефонной раскладке браузера («Открыть платформу» из Telegram ведёт в «Профиль»): та же вкладка.
 const SCREEN_TABS: Record<string, string> = { mine: "mine", "my-materials": "materials", issues: "issues" };
 
 export function screenStart(search = typeof window !== "undefined" ? window.location.search : ""): string | null {
@@ -35,7 +35,7 @@ export function startFrom(param: string | null): CabinetStart {
 const TABS: Array<{ id: CabinetTab; label: string }> = [
   { id: "feed", label: "Лента" },
   { id: "materials", label: "Материалы" },
-  { id: "mine", label: "Моё" },
+  { id: "mine", label: "Профиль" },
   { id: "issues", label: "Выпуски" },
 ];
 

@@ -960,15 +960,23 @@ describe("App smoke", () => {
       .find((one) => one.querySelector(".sidebarSection")?.textContent === label);
     const items = (element: HTMLElement | undefined) =>
       element ? within(element).getAllByRole("button").map((one) => one.textContent) : [];
-    return { all: items(sidebar), settings: items(group("Настройки")), references: items(group("Справочники")) };
+    const groups = Array.from(sidebar.querySelectorAll<HTMLElement>(".sidebarSection")).map((one) => one.textContent);
+    return { all: items(sidebar), groups, settings: items(group("Настройки")), telegram: items(group("Telegram-аккаунт")) };
   }
 
-  it("«Группы компаний» и «Общества» в «Справочниках»; «Описания Компании» нет, пока раздел гипотезы выключен", async () => {
+  it("«Группы компаний» и «Общества» в «Настройках», группы «Справочники» нет; «Описания Компании» нет, пока раздел гипотезы выключен", async () => {
     const menu = await adminSidebar();
-    expect(menu.references).toEqual(["Группы компаний", "Общества"]);
-    expect(menu.settings).not.toContain("Группы компаний");
+    expect(menu.groups).toEqual(["Работа", "Telegram-аккаунт", "Настройки", "Администрирование"]);
+    expect(menu.settings).toEqual(["Источники", "Скоринг", "Теги", "Группы компаний", "Общества"]);
     expect(menu.all).not.toContain("Дочерние общества");
     expect(menu.all).not.toContain("Описание Компании");
+  });
+
+  it("группа «Telegram-аккаунт»: «Профиль», «Материалы», «Выпуски»; два пункта «Материалы» различает имя группы", async () => {
+    const menu = await adminSidebar();
+    expect(menu.telegram).toEqual(["Профиль", "Материалы", "Выпуски"]);
+    const navs = screen.getAllByRole("navigation", { name: "Telegram-аккаунт" });
+    expect(within(navs[0]).getByRole("button", { name: "Материалы" })).toBeInTheDocument();
   });
 
   it("включённый раздел гипотезы возвращает «Описание Компании» в «Настройки»", async () => {

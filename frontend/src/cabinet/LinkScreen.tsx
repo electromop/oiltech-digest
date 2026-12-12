@@ -4,8 +4,8 @@ import type { CabinetSession, LinkConfirmation } from "../api/cabinet";
 import { closeCabinet, haptic, openPlatform } from "../telegram/webApp";
 
 // Кабинет в Telegram только для тех, кто уже есть на платформе. Несвязанный Telegram видит отказ и путь: войти на
-// сайте платформы (нет учётки: сначала регистрация), в «Моё» нажать «Связать Telegram». На телефоне ссылка из «Моё»
-// откроет кабинет и свяжет сама; на компьютере код из «Моё» вводится здесь. Пароль в Telegram не вводится: ссылка на
+// сайте платформы (нет учётки: сначала регистрация), в «Профиле» нажать «Связать Telegram». На телефоне ссылка из «Профиля»
+// откроет кабинет и свяжет сама; на компьютере код из «Профиля» вводится здесь. Пароль в Telegram не вводится: ссылка на
 // платформу с чужими данными запуска не привяжет чужой Telegram к учётке. Код (из ссылки или введённый) связку не ставит
 // сам: экран называет учётку кода, и связывает только «Связать»: ссылку с кодом мог прислать чужой.
 
@@ -16,7 +16,7 @@ type Props = {
   reopen: boolean;
   onLinked: (payload: CabinetSession) => void;
   showToast: (text: string, tone?: "default" | "error") => void;
-  // Пришёл код из «Моё» в ссылке: с какой учёткой будет связка.
+  // Пришёл код из «Профиля» в ссылке: с какой учёткой будет связка.
   confirm?: LinkConfirmation;
   code?: string;
 };
@@ -90,7 +90,7 @@ export function LinkScreen({ initData, reason, reopen, onLinked, showToast, conf
         {materials > 0 ? (
           <p>Материалы, которые этот Telegram присылал боту ({materials}), перейдут к этой учётке.</p>
         ) : null}
-        <p role="status">Связывайте только свою учётку: ссылку или код из «Моё» могли прислать чужие.</p>
+        <p role="status">Связывайте только свою учётку: ссылку или код из раздела «Профиль» могли прислать чужие.</p>
         <div className="authActions">
           <button type="button" className="primaryButton" disabled={busy} onClick={() => void approve()}>
             {busy ? "Связываем…" : "Связать"}
@@ -117,7 +117,7 @@ export function LinkScreen({ initData, reason, reopen, onLinked, showToast, conf
         <>
           <ol className="cabinetLinkSteps">
             <li>Откройте платформу в браузере и войдите. Нет учётки: зарегистрируйтесь там же.</li>
-            <li>В разделе «Моё» нажмите «Связать Telegram».</li>
+            <li>В разделе «Профиль» нажмите «Связать Telegram».</li>
             <li>На телефоне нажмите «Открыть в Telegram». На компьютере введите код ниже.</li>
           </ol>
           <button type="button" className="ghostButton"
@@ -126,7 +126,7 @@ export function LinkScreen({ initData, reason, reopen, onLinked, showToast, conf
           </button>
           <form noValidate onSubmit={(event) => void submit(event)}>
             <label className="field">
-              <span>Код из «Моё»</span>
+              <span>Код из «Профиля»</span>
               <input value={code} onChange={(event) => setCode(event.target.value)} placeholder="ABCD-EFGH"
                 autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} maxLength={12} />
             </label>

@@ -71,7 +71,7 @@ describe("кабинет в Telegram", () => {
     render(<App />);
     const tabs = await screen.findByRole("navigation", { name: "Разделы кабинета" });
     expect(within(tabs).getAllByRole("button").map((button) => button.textContent)).toEqual(
-      ["Лента", "Материалы", "Моё", "Выпуски"]);
+      ["Лента", "Материалы", "Профиль", "Выпуски"]);
     const login = calls.find((item) => item.url === "/api/auth/telegram");
     expect(JSON.parse(String(login?.init?.body))).toEqual({ init_data: telegram.app.initData });
     await waitFor(() => expect(bearer(calls, "/api/signals/summary")).toBe("Bearer cab-token"));
@@ -88,7 +88,7 @@ describe("кабинет в Telegram", () => {
     expect(screen.queryByText("Источники")).toBeNull();
   });
 
-  it("несвязанный номер: отказ с путём через сайт, пароля в Telegram нет; код из «Моё» называет учётку, связывает «Связать»", async () => {
+  it("несвязанный номер: отказ с путём через сайт, пароля в Telegram нет; код из «Профиля» называет учётку, связывает «Связать»", async () => {
     const calls = serve({
       ...BASE,
       "POST /api/auth/telegram/link": (_url, init) => (JSON.parse(String(init?.body)).confirm
@@ -107,7 +107,7 @@ describe("кабинет в Telegram", () => {
     expect(telegram.app.openLink).toHaveBeenCalledWith(`${window.location.origin}/?screen=mine`);
     const submit = screen.getByRole("button", { name: "Связать" });
     expect(submit).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Код из «Моё»"), { target: { value: "abcd-efgh" } });
+    fireEvent.change(screen.getByLabelText("Код из «Профиля»"), { target: { value: "abcd-efgh" } });
     fireEvent.click(submit);
     const question = await screen.findByRole("heading", { name: "Связать Telegram с учёткой?" });
     expect(question).toHaveFocus();
@@ -136,7 +136,7 @@ describe("кабинет в Telegram", () => {
     expect(screen.queryByText(/перейдут к этой учётке/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Не связывать" }));
     expect(await screen.findByText("Кабинет в Telegram открыт только участникам платформы.")).toBeInTheDocument();
-    expect(screen.getByLabelText("Код из «Моё»")).toBeInTheDocument();
+    expect(screen.getByLabelText("Код из «Профиля»")).toBeInTheDocument();
     expect(calls.some((item) => item.url === "/api/auth/telegram/link")).toBe(false);
   });
 
@@ -200,7 +200,7 @@ describe("кабинет в Telegram", () => {
     serve({ ...BASE, "POST /api/auth/telegram": () => json({ detail: "Вход из Telegram не подтверждён." }, 401) });
     render(<App />);
     expect(await screen.findByText("Вход из Telegram не подтверждён.")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Код из «Моё»")).toBeNull();
+    expect(screen.queryByLabelText("Код из «Профиля»")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Закрыть кабинет" }));
     expect(telegram.app.close).toHaveBeenCalled();
   });
@@ -215,7 +215,7 @@ describe("кабинет в Telegram", () => {
     expect(calls.some((item) => item.url === "/api/auth/telegram")).toBe(false);
   });
 
-  it("вкладки меняются касанием с откликом, «Настройки» Telegram ведут в «Моё»", async () => {
+  it("вкладки меняются касанием с откликом, «Настройки» Telegram ведут в «Профиль»", async () => {
     serve({ ...BASE, "POST /api/auth/telegram": () => ({ ok: true, user: USER, token: "t", expires_in: 43200 }) });
     render(<App />);
     const tabs = await screen.findByRole("navigation", { name: "Разделы кабинета" });
@@ -224,7 +224,7 @@ describe("кабинет в Telegram", () => {
     expect(await screen.findByText("Октябрь 2026")).toBeInTheDocument();
     expect(telegram.app.HapticFeedback?.selectionChanged).toHaveBeenCalled();
     telegram.settings.click();
-    expect(await screen.findByRole("heading", { name: "Моё" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Профиль" })).toBeInTheDocument();
   });
 
   it("выпуск скачивается системным окном Telegram по одноразовой ссылке", async () => {
@@ -276,7 +276,7 @@ describe("кабинет в браузере телефона", () => {
     expect(calls.some((item) => item.url === "/api/auth/telegram")).toBe(false);
   });
 
-  it("адрес раздела «Моё» открывает вкладку «Моё» (ссылка «Открыть платформу» из Telegram)", async () => {
+  it("адрес раздела «Профиль» открывает вкладку «Профиль» (ссылка «Открыть платформу» из Telegram)", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("max-width"), media: query, addEventListener: () => undefined,
       removeEventListener: () => undefined,
@@ -285,7 +285,7 @@ describe("кабинет в браузере телефона", () => {
     serve({ ...BASE, "GET /api/auth/me": () => ({ ok: true, user: { ...USER, session_kind: "site" } }) });
     render(<App />);
     const tabs = await screen.findByRole("navigation", { name: "Разделы кабинета" });
-    expect(within(tabs).getByRole("button", { name: "Моё" })).toHaveAttribute("aria-current", "page");
+    expect(within(tabs).getByRole("button", { name: "Профиль" })).toHaveAttribute("aria-current", "page");
     window.history.replaceState(null, "", "/");
   });
 
