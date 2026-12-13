@@ -162,6 +162,8 @@ def test_signals_behind_each_kind_of_element(cards):
     assert _ids(stats.Element(stage="selected"), q=f"№{a}") == [a]
     assert _ids(stats.Element(stage="selected"), q="карточка B") == [b]
     assert _ids(stats.Element(stage="selected"), q="%") == []  # знак шаблона ищется как текст
+    assert _ids(stats.Element(stage="selected"), q="²") == []  # «цифра» Юникода не номер, а слово
+    assert _ids(stats.Element(stage="selected"), q="9" * 40) == []  # длинное число не номер
     assert _ids(stats.Element(stage="selected"), sort="score") == [a, b, c]
     page = stats.signals(_week(), stats.Filters(), stats.Element(stage="selected"), offset=2)
     assert (page["total"], [item["id"] for item in page["items"]]) == (3, [c])

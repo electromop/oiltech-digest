@@ -379,7 +379,8 @@ def _search(q: str | None, params: dict[str, Any]) -> str:
     if not text:
         return ""
     number = text.lstrip("№").strip()
-    if number.isdigit():
+    # Номер только из цифр ASCII и в пределах bigint: «²» и другие «цифры» Юникода ищутся как слова.
+    if number.isascii() and number.isdigit() and len(number) <= 18:
         params["q_id"] = int(number)
         return " AND s.id = %(q_id)s"
     params["q_like"] = "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
