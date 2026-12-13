@@ -2,16 +2,18 @@
    tokens.css; движение в motion.css (классы statsDrawer, statsScrim, statsPanel, statsDrawerView). */
 
 /* --- Фильтры и вывод конвейера --- */
+/* Период, витрина, страна, тема и «Сбросить» одной строкой; на планшете в две. */
 .filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(8.5rem, 10rem)) repeat(3, minmax(8.5rem, 1fr)) auto;
   gap: var(--ot-space-04);
+  align-items: end;
 }
 
-.filters :global(.field) {
-  flex: 0 1 15rem;
-  min-width: 12rem;
+@media (max-width: 860px) {
+  .filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .conveyor {

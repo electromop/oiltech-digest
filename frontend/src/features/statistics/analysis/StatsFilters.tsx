@@ -1,31 +1,35 @@
 import type { StatsFilters, StatsShowcase } from "../../../api/statsAnalysis";
+import { PeriodPicker } from "../PeriodPicker";
+import type { Range } from "../period";
 import styles from "./analysis.module.css";
 
-const SHOWCASES: { value: StatsShowcase | null; label: string }[] = [
-  { value: null, label: "Обе витрины" }, { value: "technology", label: "Техрадар" }, { value: "business", label: "Бизнес-лента" },
-];
-
 type Props = {
+  range: Range;
+  today: string;
+  onRangeChange: (range: Range) => void;
   filters: StatsFilters;
   options: { themes: string[]; countries: string[] } | null;
   onChange: (filters: StatsFilters) => void;
 };
 
-// Фильтры сверху: витрина, страна события, тема. Только они сужают выборку; нажатия на графиках её не меняют.
-export function StatsFiltersBar({ filters, options, onChange }: Props) {
+// Фильтры одной строкой: период, витрина, страна события, тема. Только они задают выборку; нажатия на графиках её не
+// меняют.
+export function StatsFiltersBar({ range, today, onRangeChange, filters, options, onChange }: Props) {
   const countries = withCurrent(options?.countries ?? [], filters.country);
   const themes = withCurrent(options?.themes ?? [], filters.theme);
   const active = Boolean(filters.showcase || filters.country || filters.theme);
   return (
     <section className={styles.filters} aria-label="Фильтры статистики">
-      <div className="periodSwitch" role="group" aria-label="Витрина">
-        {SHOWCASES.map((item) => (
-          <button key={item.label} type="button" className={filters.showcase === item.value ? "primaryButton" : "ghostButton"}
-            aria-pressed={filters.showcase === item.value} onClick={() => onChange({ ...filters, showcase: item.value })}>
-            {item.label}
-          </button>
-        ))}
-      </div>
+      <PeriodPicker range={range} today={today} onChange={onRangeChange} />
+      <label className="field">
+        <span>Витрина</span>
+        <select value={filters.showcase ?? ""}
+          onChange={(event) => onChange({ ...filters, showcase: (event.target.value || null) as StatsShowcase | null })}>
+          <option value="">Обе витрины</option>
+          <option value="technology">Технологический радар</option>
+          <option value="business">Бизнес-лента</option>
+        </select>
+      </label>
       <label className="field">
         <span>Страна события</span>
         <select value={filters.country ?? ""} onChange={(event) => onChange({ ...filters, country: event.target.value || null })}>
@@ -42,7 +46,7 @@ export function StatsFiltersBar({ filters, options, onChange }: Props) {
       </label>
       {active && (
         <button type="button" className="ghostButton" onClick={() => onChange({ showcase: null, country: null, theme: null })}>
-          Сбросить фильтры
+          Сбросить
         </button>
       )}
     </section>

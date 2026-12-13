@@ -49,35 +49,38 @@ describe("«Статистика» за период", () => {
     }
   });
 
-  it("период и фильтры сверху задают оба запроса; выгрузка тот же период", async () => {
+  it("период и фильтры одной строкой задают оба запроса; выгрузка тот же период", async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByRole("region", { name: "Вывод за период" });
     const today = moscowToday();
-    await user.click(screen.getByRole("button", { name: "Неделя" }));
+    const row = screen.getByRole("region", { name: "Фильтры статистики" });
+    expect(within(row).getByLabelText("Период с")).toHaveValue(addDays(today, -29));
+    expect(screen.queryByRole("button", { name: "Неделя" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Сегодня" })).toBeNull();
+    fireEvent.change(within(row).getByLabelText("Период с"), { target: { value: addDays(today, -6) } });
     expect(getPeriodStats).toHaveBeenLastCalledWith(addDays(today, -6), today);
     expect(screen.getByRole("link", { name: "Выгрузить в Excel" }))
       .toHaveAttribute("href", `/api/stats/period/export?since=${addDays(today, -6)}&until=${today}`);
-    await user.click(screen.getByRole("button", { name: "Техрадар" }));
+    await user.selectOptions(within(row).getByLabelText("Витрина"), "technology");
     expect(getStatsAnalysis).toHaveBeenLastCalledWith(addDays(today, -6), today, { ...NO_FILTERS, showcase: "technology" });
     await user.selectOptions(screen.getByLabelText("Страна события"), "Россия");
     expect(getStatsAnalysis).toHaveBeenLastCalledWith(addDays(today, -6), today,
       { showcase: "technology", country: "Россия", theme: null });
     expect(screen.getByText("Плашки считают весь период, без фильтров витрины, страны и темы.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Сбросить фильтры" }));
+    await user.click(screen.getByRole("button", { name: "Сбросить" }));
     expect(getStatsAnalysis).toHaveBeenLastCalledWith(addDays(today, -6), today, NO_FILTERS);
   });
 
-  it("свой период: две даты и «Показать»; конец раньше начала не отправляется", async () => {
-    const user = userEvent.setup();
+  it("свои даты применяются сразу; конец раньше начала не отправляется и называет причину", async () => {
     renderPage();
     await screen.findByRole("region", { name: "Вывод за период" });
-    await user.click(screen.getByRole("button", { name: "Период" }));
-    fireEvent.change(screen.getByLabelText("С"), { target: { value: "2026-11-30" } });
-    fireEvent.change(screen.getByLabelText("По"), { target: { value: "2026-11-01" } });
-    expect(screen.getByRole("button", { name: "Показать" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("По"), { target: { value: "2026-12-07" } });
-    await user.click(screen.getByRole("button", { name: "Показать" }));
+    const calls = vi.mocked(getPeriodStats).mock.calls.length;
+    fireEvent.change(screen.getByLabelText("Период с"), { target: { value: "2026-11-30" } });
+    fireEvent.change(screen.getByLabelText("по"), { target: { value: "2026-11-01" } });
+    expect(screen.getByText("Конец раньше начала")).toBeInTheDocument();
+    expect(getPeriodStats).toHaveBeenCalledTimes(calls + 1);
+    fireEvent.change(screen.getByLabelText("по"), { target: { value: "2026-12-07" } });
     expect(getPeriodStats).toHaveBeenLastCalledWith("2026-11-30", "2026-12-07");
     expect(getStatsAnalysis).toHaveBeenLastCalledWith("2026-11-30", "2026-12-07", NO_FILTERS);
   });

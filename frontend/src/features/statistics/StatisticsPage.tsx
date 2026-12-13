@@ -15,9 +15,8 @@ import { SignalsTab } from "./analysis/SignalsTab";
 import { StatsFiltersBar } from "./analysis/StatsFilters";
 import { WorkTab } from "./analysis/WorkTab";
 import { useChartTheme } from "./analysis/chartTheme";
-import { PeriodPicker } from "./PeriodPicker";
 import { moscowToday, presetRange, rangeLabel } from "./period";
-import type { Preset, Range } from "./period";
+import type { Range } from "./period";
 import { KeyNumbers } from "./StatsKey";
 import analysisStyles from "./analysis/analysis.module.css";
 import styles from "./Statistics.module.css";
@@ -66,7 +65,6 @@ function useLoad<T>(load: () => Promise<T>, deps: unknown[], onUnauthorized: () 
 // открывает справа сигналы за элементом, фильтры от этого не меняются.
 export function StatisticsPage({ onUnauthorized, showToast }: Props) {
   const today = moscowToday();
-  const [preset, setPreset] = useState<Preset>("month");
   const [range, setRange] = useState<Range>(() => presetRange("month", today));
   const [filters, setFilters] = useState<StatsFilters>(NO_FILTERS);
   const [tab, setTab] = useState<Tab>("signals");
@@ -118,10 +116,6 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
           <p className={styles.caption}>{caption}</p>
         </div>
         <div className={styles.controls}>
-          <PeriodPicker preset={preset} range={range} today={today} onChange={(next, nextRange) => {
-            setPreset(next);
-            setRange(nextRange);
-          }} />
           <a className="ghostButton" href={periodExportUrl(range.since, range.until)} download>
             <DownloadIcon />
             Выгрузить в Excel
@@ -134,7 +128,8 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
         </div>
       </header>
 
-      <StatsFiltersBar filters={filters} options={analysis.data?.options ?? null} onChange={setFilters} />
+      <StatsFiltersBar range={range} today={today} onRangeChange={setRange} filters={filters}
+        options={analysis.data?.options ?? null} onChange={setFilters} />
 
       {analysis.data && <ConveyorLine analysis={analysis.data} onDrill={setDrill} />}
 
