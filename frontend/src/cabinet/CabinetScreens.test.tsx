@@ -31,8 +31,9 @@ const MATERIAL: CabinetMaterial = {
 };
 const PROFILE: Profile = {
   id: 7, email: "member@example.test", role: "user", display_name: null, society_id: null, society: null, theme: "system",
-  telegram_linked: true, telegram_username: "anna", telegram_linked_at: null,
+  timezone: "Europe/Moscow", telegram_linked: true, telegram_username: "anna", telegram_linked_at: null,
 };
+const CHANNEL = "https://t.me/+AbCdEf123";
 const noop = () => undefined;
 
 describe("«Материалы»", () => {
@@ -259,6 +260,45 @@ describe("«Профиль»", () => {
     expect(screen.getByRole("alert")).toBeInTheDocument();
     fireEvent.click(retry);
     expect(await screen.findByRole("heading", { name: "Профиль" })).toBeInTheDocument();
+  });
+
+  it("связанная учётка в Telegram: часовой пояс устройства с тихими часами, заявка в канал сигналов внутри Telegram", async () => {
+    const telegram = installTelegram({ initDataUnsafe: { user: { id: 4242, allows_write_to_pm: true } } });
+    vi.mocked(getProfile).mockResolvedValue({ ok: true, profile: { ...PROFILE, timezone: "Asia/Novosibirsk" }, societies: [] });
+    render(<MineTab onUnauthorized={noop} onLogout={noop} onProfile={noop} showToast={noop} botUsername="oiltech_test_bot"
+      channelUrl={CHANNEL} />);
+    const zone = await screen.findByText(/Asia\/Novosibirsk/);
+    expect(zone.textContent).toMatch(/с 22:00 до 08:00/);
+    expect(screen.getByText(/Бот может писать вам в личный чат/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Подать заявку в канал" }));
+    expect(telegram.app.openTelegramLink).toHaveBeenCalledWith(CHANNEL);
+  });
+
+  it("в Telegram без разрешения писать: «Разрешить боту писать» спрашивает Telegram, после согласия кнопки нет", async () => {
+    const requestWriteAccess = vi.fn((callback?: (allowed: boolean) => void) => callback?.(true));
+    installTelegram({ initDataUnsafe: { user: { id: 4242, allows_write_to_pm: false } }, requestWriteAccess });
+    const toast = vi.fn();
+    render(<MineTab onUnauthorized={noop} onLogout={noop} onProfile={noop} showToast={toast} botUsername="oiltech_test_bot"
+      channelUrl={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Разрешить боту писать" }));
+    expect(requestWriteAccess).toHaveBeenCalled();
+    expect(await screen.findByText(/Бот может писать вам в личный чат/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Разрешить боту писать" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Подать заявку в канал" })).toBeNull();
+  });
+
+  it("в браузере: ссылки на бота и в канал; у несвязанной учётки заявки в канал нет", async () => {
+    const { unmount } = render(<MineTab onUnauthorized={noop} onLogout={noop} onProfile={noop} showToast={noop}
+      botUsername="oiltech_test_bot" channelUrl={CHANNEL} />);
+    expect(await screen.findByRole("link", { name: "Открыть бота" })).toHaveAttribute("href", "https://t.me/oiltech_test_bot");
+    expect(screen.getByRole("link", { name: "Подать заявку в канал" })).toHaveAttribute("href", CHANNEL);
+    unmount();
+    vi.mocked(getProfile).mockResolvedValue({ ok: true, profile: { ...PROFILE, telegram_linked: false, telegram_username: null },
+      societies: [] });
+    render(<MineTab onUnauthorized={noop} onLogout={noop} onProfile={noop} showToast={noop} botUsername="oiltech_test_bot"
+      channelUrl={CHANNEL} />);
+    await screen.findByRole("button", { name: "Связать Telegram" });
+    expect(screen.queryByRole("link", { name: "Подать заявку в канал" })).toBeNull();
   });
 
   it("отвязка Telegram спрашивает подтверждение родным окном Telegram", async () => {

@@ -27,6 +27,8 @@ type Props = {
   onUnauthorized: () => void;
   onLogout: () => void;
   onProfile: (profile: Profile) => void;
+  botUsername: string | null;
+  channelUrl: string | null;
   showToast: (text: string, tone?: "default" | "error") => void;
 };
 
@@ -83,7 +85,10 @@ export function ScreenContent(props: Props) {
     case "statistics":
       return <StatisticsPage {...common} />;
     case "mine":
-      return <MineTab {...common} onLogout={props.onLogout} onProfile={props.onProfile} />;
+      return (
+        <MineTab {...common} onLogout={props.onLogout} onProfile={props.onProfile} botUsername={props.botUsername}
+          channelUrl={props.channelUrl} />
+      );
     case "my-materials":
       return <MaterialsTab {...common} isAdmin={isAdmin} />;
     case "issues":

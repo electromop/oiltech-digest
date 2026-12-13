@@ -33,7 +33,11 @@ type SimpleButton = {
 export type TelegramWebApp = {
   initData: string;
   // auth_date библиотека Telegram отдаёт строкой (разбирает данные запуска как адресную строку).
-  initDataUnsafe?: { start_param?: string; auth_date?: string | number; user?: { id: number; first_name?: string } };
+  initDataUnsafe?: {
+    start_param?: string;
+    auth_date?: string | number;
+    user?: { id: number; first_name?: string; allows_write_to_pm?: boolean };
+  };
   version: string;
   platform: string;
   colorScheme: "light" | "dark";
@@ -59,6 +63,7 @@ export type TelegramWebApp = {
   switchInlineQuery?: (query: string, chatTypes?: string[]) => void;
   downloadFile?: (params: { url: string; file_name: string }, callback?: (accepted: boolean) => void) => void;
   openTelegramLink?: (url: string) => void;
+  requestWriteAccess?: (callback?: (allowed: boolean) => void) => void;
   openLink?: (url: string) => void;
   close?: () => void;
 };
@@ -245,4 +250,33 @@ export function shareCard(signalId: number, title: string, botUsername: string |
   if (app && inTelegram() && app.openTelegramLink) app.openTelegramLink(share);
   else window.open(share, "_blank", "noopener,noreferrer");
   return true;
+}
+
+// Может ли бот писать человеку в личный чат: в Telegram по данным запуска, вне Telegram неизвестно (null).
+export function botMayWrite(): boolean | null {
+  if (!inTelegram()) return null;
+  return webApp()?.initDataUnsafe?.user?.allows_write_to_pm === true;
+}
+
+// Разрешение писать в личный чат родным окном Telegram; старый клиент без окна или отказ: false.
+export function askWriteAccess(): Promise<boolean> {
+  const app = webApp();
+  if (!app || !inTelegram() || !app.requestWriteAccess) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    try {
+      app.requestWriteAccess?.((allowed) => resolve(Boolean(allowed)));
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+// Ссылка Telegram (канал, бот): в Telegram открывается внутри Telegram, иначе новой вкладкой.
+export function openInTelegram(url: string) {
+  const app = webApp();
+  if (app && inTelegram() && app.openTelegramLink) {
+    app.openTelegramLink(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
 }

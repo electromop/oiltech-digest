@@ -68,3 +68,12 @@ CABINET_URL = os.environ.get("CABINET_URL", "").strip()
 # Канал сигналов: принятые с этого момента (ГГГГ-ММ-ДД или с временем; без пояса: по Москве) сильные и полезные карточки
 # бот публикует в закрытый канал платформы. Пусто: канал выключен, ядро боту постов не даёт.
 SIGNAL_CHANNEL_SINCE = os.environ.get("SIGNAL_CHANNEL_SINCE", "").strip()
+# Ссылка-приглашение в канал сигналов с заявкой на вступление (её создаёт владелец канала в Telegram). «Профиль»
+# показывает её связанной учётке; бот одобряет заявку только связанному номеру. Пусто: ссылки в «Профиле» нет.
+SIGNAL_CHANNEL_URL = os.environ.get("SIGNAL_CHANNEL_URL", "").strip()
+
+
+def signal_channel_url() -> str | None:
+    """Ссылка на канал сигналов для интерфейса: только адрес Telegram по https, иначе None."""
+    url = SIGNAL_CHANNEL_URL.strip()
+    return url if url.startswith("https://t.me/") and len(url) <= 200 and " " not in url else None

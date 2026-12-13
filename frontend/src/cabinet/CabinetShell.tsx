@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Profile } from "../api/cabinet";
+import { updateProfile, type Profile } from "../api/cabinet";
 import type { User } from "../api/types";
 import { useSettingsButton } from "../telegram/buttons";
 import { haptic } from "../telegram/webApp";
+import { deviceTimezone } from "./deviceTimezone";
 import { FeedTab } from "./FeedTab";
 import { IssuesTab } from "./IssuesTab";
 import { MaterialsTab } from "./MaterialsTab";
@@ -15,7 +16,7 @@ import { screens, type ScreenId } from "../app/screens";
 
 export type CabinetTab = "feed" | "materials" | "mine" | "issues";
 
-export type CabinetStart = { tab: CabinetTab; card: number | null; unrated: boolean };
+export type CabinetStart = { tab: CabinetTab; card: number | null; unrated: boolean; form: boolean };
 
 // Адрес раздела сайта в телефонной раскладке браузера («Открыть платформу» из Telegram ведёт в «Профиль»): та же вкладка.
 const SCREEN_TABS: Record<string, string> = { mine: "mine", "my-materials": "materials", issues: "issues" };
@@ -24,13 +25,16 @@ export function screenStart(search = typeof window !== "undefined" ? window.loca
   return SCREEN_TABS[new URLSearchParams(search).get("screen") ?? ""] ?? null;
 }
 
-// Параметр запуска из ссылки в кабинет: «s123» карточка, «unrated» режим «Не оценено мной», имя вкладки.
+// Параметр запуска из ссылки в кабинет: «s123» карточка, «f123» карточка сразу с формой оценки (кнопка «Ещё» под
+// постом канала сигналов), «unrated» режим «Не оценено мной», имя вкладки.
 export function startFrom(param: string | null): CabinetStart {
-  const card = param?.match(/^s(\d{1,12})$/);
-  if (card) return { tab: "feed", card: Number(card[1]), unrated: false };
-  if (param === "unrated") return { tab: "feed", card: null, unrated: true };
-  if (param === "materials" || param === "mine" || param === "issues") return { tab: param, card: null, unrated: false };
-  return { tab: "feed", card: null, unrated: false };
+  const card = param?.match(/^([sf])(\d{1,12})$/);
+  if (card) return { tab: "feed", card: Number(card[2]), unrated: false, form: card[1] === "f" };
+  if (param === "unrated") return { tab: "feed", card: null, unrated: true, form: false };
+  if (param === "materials" || param === "mine" || param === "issues") {
+    return { tab: param, card: null, unrated: false, form: false };
+  }
+  return { tab: "feed", card: null, unrated: false, form: false };
 }
 
 // Подписи вкладок те же, что у этих разделов в меню сайта (screens.ts): одно имя у одного места.
@@ -64,6 +68,12 @@ export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauth
   useEffect(() => {
     queueInterest({ kind: "open_cabinet" });
     void flushInterest();
+    // Тихие часы бота по поясу человека: пояс берётся с устройства и сохраняется молча, если он другой.
+    const zone = deviceTimezone();
+    if (zone && zone !== user.timezone) {
+      updateProfile({ timezone: zone }).then((body) => onProfile(body.profile)).catch(() => undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function switchTab(next: CabinetTab) {
@@ -77,7 +87,7 @@ export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauth
     content = (
       <FeedTab key={openCard ?? "feed"} user={user} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
         onUnauthorized={onUnauthorized} showToast={showToast} openCard={openCard}
-        startUnrated={start.unrated && openCard === start.card} />
+        startUnrated={start.unrated && openCard === start.card} startForm={start.form && openCard === start.card} />
     );
   } else if (tab === "materials") {
     content = (
@@ -88,7 +98,10 @@ export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauth
         }} />
     );
   } else if (tab === "mine") {
-    content = <MineTab onUnauthorized={onUnauthorized} onLogout={onLogout} onProfile={onProfile} showToast={showToast} />;
+    content = (
+      <MineTab onUnauthorized={onUnauthorized} onLogout={onLogout} onProfile={onProfile} showToast={showToast}
+        botUsername={user.bot_username ?? null} channelUrl={user.signal_channel_url ?? null} />
+    );
   } else {
     content = <IssuesTab onUnauthorized={onUnauthorized} showToast={showToast} />;
   }

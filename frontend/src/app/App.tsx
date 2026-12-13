@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, setCabinetToken, setClientPlace } from "../api/client";
 import { getSession, logout } from "../api/auth";
 import { telegramLogout } from "../api/cabinet";
+import type { Profile } from "../api/cabinet";
 import type { User } from "../api/types";
 import { CabinetShell, screenStart, startFrom, type CabinetStart } from "../cabinet/CabinetShell";
 import { LinkScreen } from "../cabinet/LinkScreen";
@@ -22,6 +23,13 @@ import { ToastRegion } from "./ToastRegion";
 
 // Обычное уведомление держится 4 с (каталог движения кабинета), ошибка до закрытия.
 const TOAST_MS = 4000;
+
+// Сохранённый «Профиль» в учётке сессии: имя, общество, тема и часовой пояс.
+function withProfile(current: User | null, profile: Profile): User | null {
+  if (!current) return current;
+  return { ...current, display_name: profile.display_name, society_id: profile.society_id, theme: profile.theme,
+    timezone: profile.timezone ?? current.timezone };
+}
 
 export function App() {
   const [activeScreen, setActiveScreen] = useState<ScreenId>(initialScreenFromUrl);
@@ -110,10 +118,8 @@ export function App() {
   const currentScreen = (
     <ScreenContent screen={activeScreen} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
       userId={Number(user?.id ?? 0)} onUnauthorized={resetSession} onLogout={() => void handleLogout()}
-      showToast={showToast}
-      onProfile={(profile) => setUser((current) => (current ? {
-        ...current, display_name: profile.display_name, society_id: profile.society_id, theme: profile.theme,
-      } : current))} />
+      showToast={showToast} botUsername={user?.bot_username ?? null} channelUrl={user?.signal_channel_url ?? null}
+      onProfile={(profile) => setUser((current) => withProfile(current, profile))} />
   );
 
   function switchScreen(screenId: ScreenId) {
@@ -252,9 +258,7 @@ export function App() {
         start={cabinetStart}
         onUnauthorized={resetSession}
         onLogout={() => void handleLogout()}
-        onProfile={(profile) => setUser((current) => (current ? {
-          ...current, display_name: profile.display_name, society_id: profile.society_id, theme: profile.theme,
-        } : current))}
+        onProfile={(profile) => setUser((current) => withProfile(current, profile))}
         showToast={showToast}
         toastRegion={toastRegion}
       />

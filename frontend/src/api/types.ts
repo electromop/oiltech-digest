@@ -25,6 +25,10 @@ export type User = {
   session_kind?: "site" | "cabinet";
   // Бот кабинета для ссылок в Telegram; пусто: бот не настроен.
   bot_username?: string | null;
+  // Часовой пояс человека (с устройства): по нему тихие часы бота.
+  timezone?: string;
+  // Заявка в канал сигналов; пусто: ссылки нет.
+  signal_channel_url?: string | null;
 };
 
 export type ThemePreference = "system" | "light" | "dark";

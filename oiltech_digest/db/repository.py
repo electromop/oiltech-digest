@@ -2742,7 +2742,7 @@ def authenticate_user(email: str, password: str) -> dict | None:
 # Вид сессии: кука сайта (AUTH_SESSION_DAYS дней) или токен кабинета в заголовке (CABINET_SESSION_HOURS часов).
 SESSION_KINDS = ("site", "cabinet")
 # Поля учётки в ответе входа и проверки сессии: имя (без него автор показан почтой), общество, тема интерфейса.
-SESSION_USER_COLUMNS = "u.id, u.email, u.role, u.created_at, u.display_name, u.society_id, u.theme"
+SESSION_USER_COLUMNS = "u.id, u.email, u.role, u.created_at, u.display_name, u.society_id, u.theme, u.timezone"
 
 
 def create_user_session(user_id: int, kind: str = "site", started_at: datetime | None = None) -> str:

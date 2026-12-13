@@ -130,7 +130,8 @@ def user_of_telegram(tg_user_id: int) -> dict[str, Any] | None:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
             """
-            SELECT u.id, u.email, u.role, u.created_at, u.display_name, u.society_id, u.theme, u.admitted_at
+            SELECT u.id, u.email, u.role, u.created_at, u.display_name, u.society_id, u.theme, u.timezone,
+                   u.admitted_at
             FROM telegram_links l JOIN users u ON u.id = l.user_id
             WHERE l.tg_user_id = %s
             """,

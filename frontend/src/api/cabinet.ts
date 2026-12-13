@@ -71,6 +71,7 @@ export type Profile = {
   society_id: number | null;
   society: string | null;
   theme: ThemePreference;
+  timezone?: string;
   telegram_linked: boolean;
   telegram_username: string | null;
   telegram_linked_at: string | null;
@@ -80,7 +81,9 @@ export function getProfile() {
   return apiFetch<{ ok: boolean; profile: Profile; societies: Society[] }>("/api/profile");
 }
 
-export function updateProfile(patch: { display_name?: string; society_id?: number | null; theme?: ThemePreference }) {
+export function updateProfile(patch: {
+  display_name?: string; society_id?: number | null; theme?: ThemePreference; timezone?: string;
+}) {
   return apiFetch<{ ok: boolean; profile: Profile }>("/api/profile", { method: "PUT", body: JSON.stringify(patch) });
 }
 
