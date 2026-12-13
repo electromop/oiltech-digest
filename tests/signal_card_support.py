@@ -17,6 +17,7 @@ from oiltech_digest import api, cli, contract, external_worker, signal_card, sig
 from oiltech_digest.db import repository
 from oiltech_digest.processing import external_ai
 from oiltech_digest.processing.openai_client import AIResponse
+from tests.period_stats_support import no_cbr_rate
 
 DRILLING = "Бурение, заканчивание и внутрискважинные работы"
 MODEL = "gpt-5.4-nano"
@@ -205,6 +206,23 @@ def fill(monkeypatch, answers):
 
 # Выборка и сводка витрин: без месяца показывают текущий; тесты не о месяце смотрят все месяцы, как ссылка с поиском.
 SHOWCASE_PATHS = ("/api/signals", "/api/signals/summary")
+
+
+def period_cost_areas(admin, monkeypatch) -> dict[str, int]:
+    """Затраты «Статистики» за сегодня по статьям: {статья: вызовов}. Курс ЦБ подставлен: в сеть тест не ходит."""
+    from oiltech_digest.db import analytics
+
+    no_cbr_rate(monkeypatch)
+    today = datetime.now(analytics.MSK).date().isoformat()
+    costs = api_get("/api/stats/period", admin, since=today, until=today)["costs"]
+    return {row["area"]: row["calls"] for row in costs["areas"]}
+
+
+def run_models(stage: str) -> set[str]:
+    """Какими моделями записан расход стадии (учёт ai_processing_runs)."""
+    with repository.get_connection() as conn:
+        return {row[0] for row in conn.execute(
+            "SELECT DISTINCT model FROM ai_processing_runs WHERE stage = %s", (stage,)).fetchall()}
 
 
 def api_get(path, user, **params):

@@ -97,37 +97,6 @@ def test_feedback_and_digest_are_recorded_by_the_server_with_the_place(issue):
     assert _events() == [("feedback_saved", "site", feed), ("digest_mark", "cabinet", feed)]
 
 
-def test_summary_is_for_the_admin_only(member):
-    client, _ = member
-    assert client.get("/api/interest/summary").status_code == 403
-
-
-def test_summary_counts_people_actions_societies_and_before_after(member, monkeypatch):
-    client, user = member
-    admin_client, admin = _person("chief@example.test", "admin")
-    society = admin_client.post("/api/societies", json={"name": "Общество Север"}).json()["society"]
-    client.put("/api/profile", json={"society_id": society["id"]})
-    now = datetime.now(MSK)
-    launch = (now - timedelta(days=7)).date()
-    monkeypatch.setattr(cabinet_config, "CABINET_LAUNCH_DATE", launch.isoformat())
-    # До запуска: отметка ОС с сайта; после: открыл кабинет и отметил «в дайджест» из кабинета.
-    _sql("INSERT INTO signal_feedback_events (user_id, event_type, verdict, created_at) VALUES (%s, 'comment_added',"
-         " 'approved', %s)", (user["id"], now - timedelta(days=14)))
-    _sql("INSERT INTO signal_feedback_events (user_id, event_type, created_at) VALUES (%s, 'added_to_digest', %s)",
-         (user["id"], now))
-    _sql("INSERT INTO interest_events (user_id, kind, place, created_at) VALUES (%s, 'open_cabinet', 'cabinet', %s)",
-         (user["id"], now))
-    body = admin_client.get("/api/interest/summary", params={"weeks": 4}).json()
-    assert body["launch_date"] == launch.isoformat()
-    last = body["weeks"][-1]
-    assert last["people"] == 1 and last["kinds"] == {"digest_mark": 1, "open_cabinet": 1}
-    assert last["places"] == {"cabinet": 1} and last["after_launch"] is True
-    assert body["societies"] == [{"society": "Общество Север", "people": 1, "actions": 3}]
-    assert body["before_after"]["before"]["feedback_saved"] >= 0.5
-    assert body["before_after"]["after"]["digest_mark"] >= 0.5
-    assert "Открыл кабинет" in body["kinds"].values()
-
-
 def test_events_older_than_a_year_are_pruned(member):
     _, user = member
     _sql("INSERT INTO interest_events (user_id, kind, place, created_at) VALUES (%s, 'open_card', 'site',"

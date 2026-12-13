@@ -1,56 +1,4 @@
-// Чистые расчёты экрана «Статистика»: база сравнения, дельты, форматы. Без React:
-// чтобы правило «с чем сравниваем» проверялось тестом, а не глазами.
-import type { AnalyticsCounters, AnalyticsMonth, MonthlyAnalytics } from "../../api/types";
-
-const MONTHS_FULL = [
-  "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
-  "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
-];
-const MONTHS_SHORT = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
-// «Сравнение с июлем 2026», а не «с июль 2026».
-const MONTHS_INSTRUMENTAL = [
-  "январём", "февралём", "мартом", "апрелем", "маем", "июнем",
-  "июлем", "августом", "сентябрём", "октябрём", "ноябрём", "декабрём",
-];
-const MONTHS_GENITIVE = [
-  "января", "февраля", "марта", "апреля", "мая", "июня",
-  "июля", "августа", "сентября", "октября", "ноября", "декабря",
-];
-
-export function monthLabel(month: string): string {
-  const [year, m] = month.split("-").map(Number);
-  return `${MONTHS_FULL[m - 1]} ${year}`;
-}
-
-export function monthShort(month: string): string {
-  return MONTHS_SHORT[Number(month.split("-")[1]) - 1];
-}
-
-export function monthGenitive(month: string): string {
-  return MONTHS_GENITIVE[Number(month.split("-")[1]) - 1];
-}
-
-// Месяцы до первого сбора платформы: не «ноль работы», а «платформы ещё не было».
-export function trimLeadingEmpty(months: AnalyticsMonth[]): AnalyticsMonth[] {
-  const first = months.findIndex((row) => row.collected > 0);
-  return first <= 0 ? months : months.slice(first);
-}
-
-export type Base = { row: AnalyticsCounters; label: string };
-
-/** С чем сравнивать выбранный месяц. Незаконченный, с теми же днями прошлого:
- *  «сентябрь по 19-е» против полного августа проигрывал бы всегда. */
-export function comparisonBase(data: MonthlyAnalytics, month: string): Base | null {
-  const index = data.months.findIndex((row) => row.month === month);
-  if (index <= 0) return null;
-  const previous = data.months[index - 1];
-  if (month === data.current_month && !data.months[index].complete) {
-    const same = data.previous_same_period;
-    return { row: same, label: `с 1–${same.days} ${monthGenitive(same.month)}` };
-  }
-  const [year, m] = previous.month.split("-").map(Number);
-  return { row: previous, label: `с ${MONTHS_INSTRUMENTAL[m - 1]} ${year}` };
-}
+// Чистые расчёты экрана «Статистика»: дельты, форматы, деления оси, склонения. Без React: правило проверяет тест.
 
 export type Delta = { text: string; tone: "good" | "bad" | "flat" | "neutral"; arrow: "▲" | "▼" | "—" };
 
@@ -98,6 +46,14 @@ export function formatRub(value: number | null): string {
   return value == null ? "—" : `${INT.format(Math.round(value))} ₽`;
 }
 
+/** Склонение по числу: 1 действие, 2 действия, 5 действий. */
+export function plural(count: number, one: string, few: string, many: string): string {
+  const n = Math.abs(count) % 100;
+  const last = n % 10;
+  const word = n > 10 && n < 20 ? many : last === 1 ? one : last >= 2 && last <= 4 ? few : many;
+  return `${formatInt(count)} ${word}`;
+}
+
 /** «Красивые» деления оси: 0 / 1 000 / 2 000, а не 0 / 1 137 / 2 274. */
 // integer: ось счёта (люди, действия): шаг не меньше 1 и без 2,5, иначе подписи «2, 2, 1, 1, 0».
 export function niceTicks(max: number, count = 4, integer = false): number[] {
@@ -111,4 +67,10 @@ export function niceTicks(max: number, count = 4, integer = false): number[] {
   for (let value = 0; value <= max + step * 0.001; value += step) ticks.push(Math.round(value * 1000) / 1000);
   if (ticks[ticks.length - 1] < max) ticks.push(ticks[ticks.length - 1] + step);
   return ticks;
+}
+
+/** Через сколько подписывать интервалы оси, чтобы подписи не налезали: шаг от последнего интервала назад. */
+export function labelStep(count: number, plotWidth: number, minGap = 56): number {
+  const fits = Math.max(1, Math.floor(plotWidth / minGap));
+  return Math.max(1, Math.ceil(count / fits));
 }

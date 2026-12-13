@@ -4,6 +4,8 @@
 23.10). Статья, решённая гейтом до «Отбора», живёт по его решению (история).
 """
 
+from datetime import datetime
+
 import pytest
 
 from oiltech_digest import api, background_jobs, cli, otbor
@@ -14,6 +16,7 @@ from oiltech_digest.processing.seed import seed_default_scoring_criteria
 from tests.otbor_support import JUSTIFICATION, OtborModel, answer, api_send, article, decide, reject, showcase
 from tests.otbor_support import contour, window_of_published  # noqa: F401 (фикстуры)
 from tests.signal_card_support import DRILLING, admin, api_get, run_worker, tag, user  # noqa: F401: фикстуры
+from tests.period_stats_support import no_cbr_rate
 
 # Лента статей и отметка «в дайджест» смотрят окно открытых месяцев: оно на день статей (tests/otbor_support.py).
 pytestmark = pytest.mark.usefixtures("window_of_published")
@@ -128,12 +131,11 @@ def test_old_feed_machinery_counts_and_recomputes_by_the_otbor_decision(user, ad
 
     # Плитки ленты: принятая обработана.
     assert api_get("/api/stats", user)["processed_articles"] == 1
-    # Воронка платформы и месячная аналитика: принятая и отклонённая: по решению «Отбора».
-    [platform] = api_get("/api/stats/monthly", admin)["platform"]
-    assert (platform["relevant"], platform["rejected"], platform["summarized"]) == (1, 1, 1)
-    # Аналитика, без стоимости: та за курсом ходит в сеть ЦБ.
-    month = analytics.monthly_analytics(1)["months"][-1]
-    assert (month["relevant"], month["rejected"], month["summarized"], month["sources_relevant"]) == (1, 1, 1, 1)
+    # «Статистика» за сегодня: принятая и отклонённая: по решению «Отбора». Курс ЦБ подставлен: в сеть тест не ходит.
+    no_cbr_rate(monkeypatch)
+    today = datetime.now(analytics.MSK).date().isoformat()
+    feed = api_get("/api/stats/period", admin, since=today, until=today)["feed"]
+    assert (feed["relevant"], feed["rejected"], feed["summarized"], feed["sources_relevant"]) == (1, 1, 1, 1)
     # Пересчёт после полного текста: суть принятой по новому телу, отклонённой ничего.
     monkeypatch.setattr(api.config, "AI_BULK_LANE_ENABLED", True)
     assert fulltext_recompute.enqueue_after_body([accepted, rejected])["articles"] == [accepted]

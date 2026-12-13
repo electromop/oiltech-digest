@@ -1,107 +1,180 @@
-/* Экран «Статистика». Цвета графиков: роли --viz-* из tokens.css: категории: синий 60,
-   бирюзовый 50 и фиолетовый 70 палитры Carbon (каждый не ниже 3:1 к белому), «контекст»:
-   приглушённый серый для отсеянного, ступени балла: одна синяя шкала. Тёмной темы у продукта нет. */
-.viz {
-  color: var(--viz-ink);
+/* Экран «Статистика»: раскладка страницы и карточек. Таблицы в tables.module.css, графики и плитки в
+   charts.module.css. Цвета только ролями из tokens.css (у тёмной темы свои шаги в theme-dark.css). */
+
+/* --- Шапка: период и выгрузка --- */
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: var(--ot-space-04);
 }
 
-.hero { display: flex; flex-direction: column; gap: 6px; }
-.heroLine { margin: 0; font-size: var(--ot-size-heading-03); line-height: 1.45; color: var(--viz-ink); }
-.heroLine b { font-weight: var(--ot-weight-bold); }
-.heroNote { margin: 0; font-size: var(--ot-size-body); color: var(--viz-muted); }
-
-.chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip {
-  border: 1px solid var(--viz-axis); background: var(--viz-surface); color: var(--viz-ink-2);
-  border-radius: var(--ot-radius-pill); padding: 5px 12px; font: inherit; font-size: var(--ot-size-body); cursor: pointer;
+.picker {
+  display: grid;
+  justify-items: end;
+  gap: var(--ot-space-03);
 }
-.chip:hover { background: var(--ot-layer-02); }
-.chipActive { background: var(--viz-ink); border-color: var(--viz-ink); color: var(--ot-text-on-color); }
-.chipActive:hover { background: var(--viz-ink); }
 
-.kpiGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
-.tile {
-  display: flex; flex-direction: column; gap: 4px; padding: 14px 16px;
-  background: var(--viz-surface); border: 1px solid var(--viz-grid); border-radius: var(--ot-radius); min-width: 0;
+.rangeProblem {
+  align-self: center;
+  color: var(--ot-text-error);
+  font-size: var(--ot-size-caption);
 }
-.tileLabel { font-size: var(--ot-size-body); color: var(--viz-ink-2); }
-.tileValue { font-size: var(--ot-size-heading-04); font-weight: var(--ot-weight-bold); color: var(--viz-ink); line-height: 1.15; }
-.tileSub { font-size: var(--ot-size-caption); color: var(--viz-muted); }
-.tileFoot { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 4px; font-size: var(--ot-size-caption); }
-.spark { width: 96px; height: 28px; flex: none; }
-.delta_good { color: var(--viz-good); }
-.delta_bad { color: var(--viz-bad); }
-.delta_flat, .delta_neutral { color: var(--viz-ink-2); }
-.deltaBase { color: var(--viz-muted); }
 
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
-@media (max-width: 520px) { .grid2 { grid-template-columns: 1fr; } }
+@media (max-width: 720px) {
+  .controls,
+  .picker {
+    justify-content: flex-start;
+    justify-items: start;
+  }
+}
+
+.range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--ot-space-03) var(--ot-space-04);
+}
+
+.range :global(.field) {
+  min-width: 9.5rem;
+}
+
+.caption {
+  margin: var(--ot-space-02) 0 0;
+  color: var(--ot-text-secondary);
+}
+
+.body {
+  display: grid;
+  gap: var(--ot-space-05);
+}
+
+/* Перечитывание: прежние числа видны, но приглушены; без скелета и прыжка вёрстки. */
+.reloading {
+  opacity: 0.55;
+}
+
+/* --- Плитки ключевых чисел --- */
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--ot-space-04);
+}
+
+/* --- Карточки блоков --- */
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ot-space-04);
+}
+
+
+/* Графики и подробности: три колонки на широком экране, две на ноутбуке, одна на узком. */
+.autoGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr));
+  gap: var(--ot-space-04);
+}
+
+@media (max-width: 1180px) {
+  .grid2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .card {
-  background: var(--viz-surface); border: 1px solid var(--viz-grid); border-radius: var(--ot-radius);
-  padding: 16px; min-width: 0; display: flex; flex-direction: column; gap: 10px;
-}
-.cardTitle { margin: 0; font-size: var(--ot-size-body); font-weight: var(--ot-weight-bold); color: var(--viz-ink); }
-.cardNote { margin: 0; font-size: var(--ot-size-body); color: var(--viz-muted); line-height: 1.45; }
-
-.chart { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.chartTitle { font-size: var(--ot-size-body); font-weight: var(--ot-weight-bold); color: var(--viz-ink); }
-.plot { position: relative; }
-.plot svg { width: 100%; height: auto; display: block; overflow: visible; }
-.grid { stroke: var(--viz-grid); stroke-width: 1; }
-.axis { stroke: var(--viz-axis); stroke-width: 1; }
-.tick { fill: var(--viz-muted); font-size: var(--ot-size-caption); font-variant-numeric: tabular-nums; }
-.valueLabel { fill: var(--viz-ink-2); font-size: var(--ot-size-caption); font-weight: var(--ot-weight-bold); }
-.reference { stroke: var(--viz-ink-2); stroke-width: 1.5; }
-.referenceLabel { fill: var(--viz-ink-2); font-size: var(--ot-size-caption); }
-.crosshair { stroke: var(--viz-axis); stroke-width: 1; }
-.footnote { margin: 0; font-size: var(--ot-size-caption); color: var(--viz-muted); line-height: 1.4; }
-
-.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: var(--ot-size-caption); color: var(--viz-ink-2); }
-.legendItem { display: inline-flex; align-items: center; gap: 6px; }
-.legendBox { width: 10px; height: 10px; border-radius: var(--ot-radius); flex: none; display: inline-block; }
-.legendLine { width: 14px; height: 2px; border-radius: var(--ot-radius); flex: none; display: inline-block; }
-
-.tooltip {
-  position: absolute; top: 0; pointer-events: none; z-index: 2;
-  display: flex; flex-direction: column; gap: 3px; padding: 8px 10px;
-  background: var(--viz-surface); border: 1px solid var(--viz-grid); border-radius: var(--ot-radius);
-  box-shadow: var(--ot-shadow-raised); font-size: var(--ot-size-caption); color: var(--viz-ink-2); white-space: nowrap;
-}
-.tooltip strong { color: var(--viz-ink); font-weight: var(--ot-weight-bold); }
-.tooltipRow { display: inline-flex; align-items: center; gap: 6px; }
-.tooltipRow b { color: var(--viz-ink); font-weight: var(--ot-weight-bold); }
-
-.tableToggle { font-size: var(--ot-size-caption); color: var(--viz-muted); }
-.tableToggle summary { cursor: pointer; width: fit-content; }
-.dataTable { border-collapse: collapse; margin-top: 6px; font-size: var(--ot-size-caption); font-variant-numeric: tabular-nums; }
-.dataTable th, .dataTable td { padding: 3px 10px 3px 0; text-align: right; color: var(--viz-ink-2); }
-.dataTable th:first-child, .dataTable td:first-child { text-align: left; }
-.dataTable th { font-weight: var(--ot-weight-bold); color: var(--viz-ink); }
-
-.barList { display: flex; flex-direction: column; gap: 7px; }
-.barRow {
-  display: grid; grid-template-columns: minmax(120px, 38%) 1fr auto minmax(0, auto);
-  align-items: center; gap: 10px; font-size: var(--ot-size-body);
-}
-.barLabel { color: var(--viz-ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.barTrack { height: 14px; display: flex; }
-.barFill { height: 100%; border-radius: var(--ot-radius); min-width: 2px; }
-.barValue { color: var(--viz-ink); font-weight: var(--ot-weight-bold); font-variant-numeric: tabular-nums; text-align: right; }
-.barNote { color: var(--viz-muted); font-size: var(--ot-size-caption); white-space: nowrap; }
-@media (max-width: 520px) {
-  .barRow { grid-template-columns: 1fr auto; }
-  .barTrack { grid-column: 1 / -1; order: 3; }
-  .barNote { grid-column: 1 / -1; order: 4; }
+  display: flex;
+  flex-direction: column;
+  gap: var(--ot-space-04);
+  min-width: 0;
+  padding: var(--ot-space-05);
+  background: var(--ot-layer-01);
+  border: 1px solid var(--ot-border-subtle);
 }
 
-.split { display: flex; gap: 2px; height: 14px; }
-.split span { display: block; min-width: 2px; }
-.split span:first-child { border-radius: var(--ot-radius); }
-.split span:last-child { border-radius: var(--ot-radius); }
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ot-space-02) var(--ot-space-04);
+}
 
-.qualityGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.cardTitle {
+  margin: 0;
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-body-lg);
+  font-weight: var(--ot-weight-bold);
+}
 
-.srOnly {
-  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+.cardMeta {
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-body);
+}
+
+.muted {
+  color: var(--ot-text-helper);
+  font-size: var(--ot-size-caption);
+}
+
+.subTitle {
+  margin: var(--ot-space-03) 0 0;
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-body);
+  font-weight: var(--ot-weight-bold);
+}
+
+/* Узкая карточка: строки таблицы карточками, подпись колонки у каждого числа. Решает ширина самой карточки, а не
+   экрана: таблица людей (семь колонок) складывается раньше, таблицы в четыре колонки только на телефоне. */
+.card {
+  container-type: inline-size;
+}
+
+.chartEmpty {
+  margin: 0;
+  color: var(--ot-text-helper);
+  font-size: var(--ot-size-body);
+}
+
+.verdictGroup {
+  display: grid;
+  gap: var(--ot-space-03);
+}
+
+.groupHead {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ot-space-04);
+  padding-bottom: var(--ot-space-02);
+  border-bottom: 1px solid var(--ot-border-subtle);
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-body);
+  font-weight: var(--ot-weight-bold);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--ot-space-04);
+  margin: 0;
+}
+
+.facts div {
+  display: grid;
+  gap: var(--ot-space-01);
+  min-width: 0;
+}
+
+.facts dt {
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+}
+
+.facts dd {
+  margin: 0;
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-heading-03);
+  font-weight: var(--ot-weight-bold);
 }

@@ -1,33 +1,51 @@
-// Графики экрана «Статистика»: простой SVG без библиотек. Правила (скилл dataviz):
-// столбец ≤24px с закруглённым верхом и прямым основанием, 2px зазор цвета фона между
-// сегментами стопки, линии 2px, точки r=4 с кольцом фона, сетка: сплошной волосок,
-// легенда при 2+ сериях, подписи выборочно, подсказка по наведению и таблица-двойник.
-import { useState } from "react";
-import type { ReactNode } from "react";
-import { niceTicks } from "./analytics";
+// Графики экрана «Статистика»: SVG без библиотек, в пикселях контейнера, поэтому подписи не растут вместе с
+// шириной экрана. Правила: столбец не толще 24px с закруглённым верхом и прямым основанием, зазор 2px
+// цвета фона между сегментами стопки, сетка сплошным волоском, опорная линия пунктиром 1,5px с подписью, легенда при
+// двух сериях и больше, подписи оси через интервал, подсказка по наведению и с клавиатуры (стрелки), таблица-двойник
+// для читалки экрана.
+import { useEffect, useRef, useState } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
+import { labelStep, niceTicks } from "./analytics";
 import type { Delta } from "./analytics";
-import styles from "./Statistics.module.css";
+import styles from "./charts.module.css";
 
-export type Category = { key: string; label: string; partial?: boolean };
-export type Series = { key: string; label: string; color: string; values: (number | null)[] };
+export type Category = { key: string; label: string; title: string };
+export type Series = { key: string; label: string; color: string; values: number[] };
 type Format = (value: number | null) => string;
 
-const W = 560;
-const H = 210;
-const M = { top: 14, right: 16, bottom: 26, left: 48 };
+const H = 220;
+const M = { top: 18, right: 12, bottom: 28, left: 48 };
+const FALLBACK_WIDTH = 560;
+
+/** Ширина контейнера в пикселях: график рисуется в ней, а не растягивается картинкой. */
+function useWidth<T extends HTMLElement>() {
+  const ref = useRef<T | null>(null);
+  const [width, setWidth] = useState(FALLBACK_WIDTH);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = Math.round(entry.contentRect.width);
+      if (next > 0) setWidth(next);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
 
 function roundedTop(x: number, y: number, w: number, h: number, r = 4): string {
   const rr = Math.max(0, Math.min(r, w / 2, h));
   return `M${x},${y + h}L${x},${y + rr}Q${x},${y} ${x + rr},${y}L${x + w - rr},${y}Q${x + w},${y} ${x + w},${y + rr}L${x + w},${y + h}Z`;
 }
 
-export function Legend({ items }: { items: { label: string; color: string; line?: boolean }[] }) {
+export function Legend({ items }: { items: { label: string; color: string }[] }) {
   if (items.length < 2) return null;
   return (
     <div className={styles.legend}>
       {items.map((item) => (
         <span key={item.label} className={styles.legendItem}>
-          <span className={item.line ? styles.legendLine : styles.legendBox} style={{ background: item.color }} />
+          <span className={styles.legendBox} style={{ background: item.color }} aria-hidden="true" />
           {item.label}
         </span>
       ))}
@@ -35,66 +53,24 @@ export function Legend({ items }: { items: { label: string; color: string; line?
   );
 }
 
-function ChartTable({ categories, series, format }: { categories: Category[]; series: Series[]; format: Format }) {
+function TableTwin({ title, categories, series, format }: {
+  title: string; categories: Category[]; series: Series[]; format: Format;
+}) {
   return (
-    <details className={styles.tableToggle}>
-      <summary>Показать таблицей</summary>
-      <table className={styles.dataTable}>
-        <thead>
-          <tr>
-            <th>Месяц</th>
-            {series.map((s) => <th key={s.key}>{s.label}</th>)}
+    <table className={styles.srOnly}>
+      <caption>{title}</caption>
+      <thead>
+        <tr><th scope="col">Интервал</th>{series.map((s) => <th key={s.key} scope="col">{s.label}</th>)}</tr>
+      </thead>
+      <tbody>
+        {categories.map((c, i) => (
+          <tr key={c.key}>
+            <th scope="row">{c.title}</th>
+            {series.map((s) => <td key={s.key}>{format(s.values[i] ?? 0)}</td>)}
           </tr>
-        </thead>
-        <tbody>
-          {categories.map((c, i) => (
-            <tr key={c.key}>
-              <td>{c.label}{c.partial ? "*" : ""}</td>
-              {series.map((s) => <td key={s.key}>{format(s.values[i])}</td>)}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </details>
-  );
-}
-
-function Tooltip({ x, title, rows }: { x: number; title: string; rows: { label: string; value: string; color: string }[] }) {
-  // Подсказка, дополнение, а не единственный путь к числу: всё есть в таблице-двойнике.
-  const left = `${Math.min(78, Math.max(4, (x / W) * 100 - 10))}%`;
-  return (
-    <div className={styles.tooltip} style={{ left }} role="status">
-      <strong>{title}</strong>
-      {rows.map((row) => (
-        <span key={row.label} className={styles.tooltipRow}>
-          <span className={styles.legendBox} style={{ background: row.color }} />
-          {row.label}: <b>{row.value}</b>
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function YAxis({ ticks, y, format }: { ticks: number[]; y: (v: number) => number; format: Format }) {
-  return (
-    <g>
-      {ticks.map((t) => (
-        <g key={t}>
-          <line x1={M.left} x2={W - M.right} y1={y(t)} y2={y(t)} className={t === 0 ? styles.axis : styles.grid} />
-          <text x={M.left - 6} y={y(t) + 4} textAnchor="end" className={styles.tick}>{format(t)}</text>
-        </g>
-      ))}
-    </g>
-  );
-}
-
-function Reference({ value, label, y }: { value: number; label: string; y: (v: number) => number }) {
-  return (
-    <g>
-      <line x1={M.left} x2={W - M.right} y1={y(value)} y2={y(value)} className={styles.reference} />
-      {/* Подпись, слева: справа, у последнего месяца, её перекрывают концы линий и столбцы. */}
-      <text x={M.left + 4} y={y(value) - 5} textAnchor="start" className={styles.referenceLabel}>{label}</text>
-    </g>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -104,171 +80,194 @@ type ChartProps = {
   series: Series[];
   format: Format;
   axisFormat?: Format;
+  /** Опорная линия (бюджет, цель): пунктир с подписью. */
   reference?: { value: number; label: string };
-  footnote?: ReactNode;
   /** Ось счёта: деления только целые. */
   integerAxis?: boolean;
+  /** Пустой период: вместо графика короткая строка. */
+  empty?: ReactNode;
 };
 
-/** Столбцы, при нескольких сериях: стопкой (часть целого за месяц). */
-export function ColumnChart({ title, categories, series, format, axisFormat, reference, footnote, integerAxis = false }: ChartProps) {
+/** Столбцы, при нескольких сериях стопкой: часть целого за интервал. */
+export function ColumnChart({ title, categories, series, format, axisFormat, reference, integerAxis = false, empty }: ChartProps) {
+  const [plotRef, width] = useWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
   const totals = categories.map((_, i) => series.reduce((sum, s) => sum + (s.values[i] ?? 0), 0));
+  const nothing = totals.every((value) => value === 0);
   const ticks = niceTicks(Math.max(...totals, reference?.value ?? 0, 1), 4, integerAxis);
   const top = ticks[ticks.length - 1];
+  const plotW = Math.max(width - M.left - M.right, 40);
   const plotH = H - M.top - M.bottom;
   const y = (v: number) => M.top + plotH - (v / top) * plotH;
-  const band = (W - M.left - M.right) / Math.max(categories.length, 1);
-  const bw = Math.min(24, band * 0.5);
+  const band = plotW / Math.max(categories.length, 1);
+  const bw = Math.max(2, Math.min(24, band * 0.6));
+  // Шаг подписей по самой длинной подписи: около 6,6 px на знак при 12 px и зазор между подписями.
+  const longest = Math.max(...categories.map((c) => c.label.length), 1);
+  const step = labelStep(categories.length, plotW, longest * 6.6 + 10);
   const last = categories.length - 1;
+  const center = (i: number) => M.left + band * i + band / 2;
+
+  function onKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const shift = event.key === "ArrowLeft" ? -1 : 1;
+    setActive((current) => Math.min(last, Math.max(0, (current ?? last) + shift)));
+  }
+
   return (
     <figure className={styles.chart}>
       <figcaption className={styles.chartTitle}>{title}</figcaption>
-      <Legend items={series.map((s) => ({ label: s.label, color: s.color }))} />
-      <div className={styles.plot}>
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title}>
-          <YAxis ticks={ticks} y={y} format={axisFormat ?? format} />
-          {categories.map((c, i) => {
-            const x = M.left + band * i + (band - bw) / 2;
-            let base = 0;
-            let topIndex = -1;
-            series.forEach((s, si) => { if ((s.values[i] ?? 0) > 0) topIndex = si; });
-            return (
-              <g key={c.key} opacity={c.partial ? 0.6 : 1}>
-                {series.map((s, si) => {
-                  const v = s.values[i] ?? 0;
-                  if (v <= 0) return null;
-                  const y0 = y(base);
-                  const y1 = y(base + v);
-                  const gap = base > 0 ? 2 : 0;
-                  base += v;
-                  const h = Math.max(0, y0 - y1 - gap);
-                  return si === topIndex
-                    ? <path key={s.key} d={roundedTop(x, y1, bw, h)} fill={s.color} />
-                    : <rect key={s.key} x={x} y={y1} width={bw} height={h} fill={s.color} />;
-                })}
-                <text x={x + bw / 2} y={H - 8} textAnchor="middle" className={styles.tick}>
-                  {c.label}{c.partial ? "*" : ""}
-                </text>
-                {i === last && totals[i] > 0 && (
-                  <text x={x + bw / 2} y={y(totals[i]) - 6} textAnchor="middle" className={styles.valueLabel}>
-                    {format(totals[i])}
-                  </text>
-                )}
-                <rect x={M.left + band * i} y={M.top} width={band} height={plotH} fill="transparent"
+      {nothing && empty ? <p className={styles.chartEmpty}>{empty}</p> : (
+        <>
+          <Legend items={series.map((s) => ({ label: s.label, color: s.color }))} />
+          <div ref={plotRef} className={styles.plot} tabIndex={0} onKeyDown={onKey}
+            onFocus={() => setActive((current) => current ?? last)} onBlur={() => setActive(null)}
+            aria-label={`${title}. Стрелки влево и вправо показывают значения по интервалам.`}>
+            <svg width={width} height={H} viewBox={`0 0 ${width} ${H}`} aria-hidden="true">
+              {ticks.map((t) => (
+                <g key={t}>
+                  <line x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} className={t === 0 ? styles.axis : styles.grid} />
+                  <text x={M.left - 8} y={y(t) + 4} textAnchor="end" className={styles.tick}>{(axisFormat ?? format)(t)}</text>
+                </g>
+              ))}
+              {categories.map((c, i) => {
+                const x = center(i) - bw / 2;
+                let base = 0;
+                let topIndex = -1;
+                series.forEach((s, si) => { if ((s.values[i] ?? 0) > 0) topIndex = si; });
+                const lastLabel = i === last && band < 64;
+                return (
+                  <g key={c.key} className={active === i ? styles.barActive : undefined}>
+                    {series.map((s, si) => {
+                      const v = s.values[i] ?? 0;
+                      if (v <= 0) return null;
+                      const y0 = y(base);
+                      const y1 = y(base + v);
+                      const gap = base > 0 ? 2 : 0;
+                      base += v;
+                      const h = Math.max(1, y0 - y1 - gap);
+                      return si === topIndex
+                        ? <path key={s.key} d={roundedTop(x, y0 - gap - h, bw, h)} fill={s.color} />
+                        : <rect key={s.key} x={x} y={y0 - gap - h} width={bw} height={h} fill={s.color} />;
+                    })}
+                    {(last - i) % step === 0 && (
+                      <text x={lastLabel ? M.left + band * (i + 1) : center(i)} y={H - 8}
+                        textAnchor={lastLabel ? "end" : "middle"} className={styles.tick}>
+                        {c.label}
+                      </text>
+                    )}
+                    {i === last && totals[i] > 0 && (
+                      <text x={center(i)} y={y(totals[i]) - 6} textAnchor={band < 64 ? "end" : "middle"}
+                        className={styles.valueLabel}>
+                        {format(totals[i])}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+              {reference && reference.value > 0 && (() => {
+                // У правого края стоит и подпись последнего столбца: если они рядом по высоте, подпись линии слева.
+                const crowded = totals[last] > 0 && Math.abs(y(totals[last]) - y(reference.value)) < 18;
+                return (
+                  <g>
+                    <line x1={M.left} x2={width - M.right} y1={y(reference.value)} y2={y(reference.value)}
+                      className={styles.reference} />
+                    <text x={crowded ? M.left + 4 : width - M.right - 2} y={y(reference.value) - 6}
+                      textAnchor={crowded ? "start" : "end"} className={styles.referenceLabel}>
+                      {reference.label}
+                    </text>
+                  </g>
+                );
+              })()}
+              {categories.map((c, i) => (
+                <rect key={c.key} x={M.left + band * i} y={M.top} width={band} height={plotH} fill="transparent"
                   onMouseEnter={() => setActive(i)} onMouseLeave={() => setActive(null)} />
-              </g>
-            );
-          })}
-          {reference && <Reference value={reference.value} label={reference.label} y={y} />}
-        </svg>
-        {active != null && (
-          <Tooltip
-            x={M.left + band * active + band / 2}
-            title={`${categories[active].label}${categories[active].partial ? " (месяц идёт)" : ""}`}
-            rows={series.map((s) => ({ label: s.label, value: format(s.values[active]), color: s.color }))}
-          />
-        )}
-      </div>
-      {footnote && <p className={styles.footnote}>{footnote}</p>}
-      <ChartTable categories={categories} series={series} format={format} />
+              ))}
+            </svg>
+            {active != null && categories[active] && (
+              <Tooltip x={center(active)} width={width} title={categories[active].title}
+                rows={series.map((s) => ({ label: s.label, value: format(s.values[active] ?? 0), color: s.color }))}
+                total={series.length > 1 ? format(totals[active]) : null} />
+            )}
+          </div>
+          <TableTwin title={title} categories={categories} series={series} format={format} />
+        </>
+      )}
     </figure>
   );
 }
 
-/** Линии: динамика нескольких однородных мер на одной оси. */
-export function LineChart({ title, categories, series, format, axisFormat, reference, footnote, integerAxis = false }: ChartProps) {
-  const [active, setActive] = useState<number | null>(null);
-  const values = series.flatMap((s) => s.values.filter((v): v is number => v != null));
-  const ticks = niceTicks(Math.max(...values, reference?.value ?? 0, 1), 4, integerAxis);
-  const top = ticks[ticks.length - 1];
-  const plotH = H - M.top - M.bottom;
-  const y = (v: number) => M.top + plotH - (v / top) * plotH;
-  const band = (W - M.left - M.right) / Math.max(categories.length, 1);
-  const x = (i: number) => M.left + band * i + band / 2;
-  const last = categories.length - 1;
+function Tooltip({ x, width, title, rows, total }: {
+  x: number; width: number; title: string; rows: { label: string; value: string; color: string }[]; total: string | null;
+}) {
+  // Справа от столбца, у правого края: слева от него; подсказка не уходит за край и не закрывает ось.
+  const side = x > width * 0.6 ? { right: width - x + 14 } : { left: x + 14 };
   return (
-    <figure className={styles.chart}>
-      <figcaption className={styles.chartTitle}>{title}</figcaption>
-      <Legend items={series.map((s) => ({ label: s.label, color: s.color, line: true }))} />
-      <div className={styles.plot}>
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title}>
-          <YAxis ticks={ticks} y={y} format={axisFormat ?? format} />
-          {reference && <Reference value={reference.value} label={reference.label} y={y} />}
-          {categories.map((c, i) => (
-            <text key={c.key} x={x(i)} y={H - 8} textAnchor="middle" className={styles.tick}>
-              {c.label}{c.partial ? "*" : ""}
-            </text>
-          ))}
-          {active != null && <line x1={x(active)} x2={x(active)} y1={M.top} y2={M.top + plotH} className={styles.crosshair} />}
-          {series.map((s) => {
-            const points = s.values.map((v, i) => (v == null ? null : `${x(i)},${y(v)}`)).filter(Boolean).join(" ");
-            const lastValue = s.values[last];
-            return (
-              <g key={s.key}>
-                <polyline points={points} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-                {lastValue != null && <circle cx={x(last)} cy={y(lastValue)} r={4} fill={s.color} stroke="var(--viz-surface)" strokeWidth={2} />}
-              </g>
-            );
-          })}
-          {categories.map((c, i) => (
-            <rect key={c.key} x={M.left + band * i} y={M.top} width={band} height={plotH} fill="transparent"
-              onMouseEnter={() => setActive(i)} onMouseLeave={() => setActive(null)} />
-          ))}
-        </svg>
-        {active != null && (
-          <Tooltip
-            x={x(active)}
-            title={`${categories[active].label}${categories[active].partial ? " (месяц идёт)" : ""}`}
-            rows={series.map((s) => ({ label: s.label, value: format(s.values[active]), color: s.color }))}
-          />
-        )}
-      </div>
-      {footnote && <p className={styles.footnote}>{footnote}</p>}
-      <ChartTable categories={categories} series={series} format={format} />
-    </figure>
+    <div className={styles.tooltip} style={side} role="status">
+      <span className={styles.tooltipTitle}>{title}</span>
+      {rows.map((row) => (
+        <span key={row.label} className={styles.tooltipRow}>
+          <span className={styles.tooltipKey} style={{ background: row.color }} aria-hidden="true" />
+          <b>{row.value}</b> {row.label}
+        </span>
+      ))}
+      {total != null && <span className={styles.tooltipRow}><b>{total}</b> всего</span>}
+    </div>
   );
 }
 
 export type BarRow = { key: string; label: string; value: number; note?: ReactNode };
 
-/** Горизонтальные полосы: воронка, темы, источники. Одна серия: один цвет. */
+/** Горизонтальные полосы: путь статьи, оценки, темы. Одна серия: один цвет. */
 export function BarList({ rows, color, format, max }: { rows: BarRow[]; color: string; format: Format; max?: number }) {
   const top = max ?? Math.max(...rows.map((r) => r.value), 1);
   return (
-    <div className={styles.barList}>
+    <ul className={styles.barList}>
       {rows.map((row) => (
-        <div key={row.key} className={styles.barRow}>
+        <li key={row.key} className={styles.barRow}>
           <span className={styles.barLabel} title={row.label}>{row.label}</span>
-          <span className={styles.barTrack}>
-            <span className={styles.barFill} style={{ width: `${Math.max(0.5, (row.value / top) * 100)}%`, background: color }} />
+          <span className={styles.barTrack} aria-hidden="true">
+            {row.value > 0 && <span className={styles.barFill} style={{ width: `${Math.max(1, (row.value / top) * 100)}%`, background: color }} />}
           </span>
           <span className={styles.barValue}>{format(row.value)}</span>
-          <span className={styles.barNote}>{row.note}</span>
-        </div>
+          {row.note != null && <span className={styles.barNote}>{row.note}</span>}
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }
 
-/** Одна полоса «часть целого» (язык потока): 2px зазор между частями, легенда рядом. */
-export function SplitBar({ parts, format }: { parts: { label: string; value: number; color: string }[]; format: Format }) {
-  const total = parts.reduce((sum, p) => sum + p.value, 0) || 1;
+/** Одна полоса «часть целого» (затраты): 2px зазор между частями, имена и суммы в легенде под ней. */
+export function SegmentBar({ parts, format, label }: {
+  parts: { label: string; value: number; color: string }[]; format: Format; label: string;
+}) {
+  const shown = parts.filter((part) => part.value > 0);
+  const total = shown.reduce((sum, part) => sum + part.value, 0);
+  if (!total) return null;
   return (
-    <div>
-      <div className={styles.split}>
-        {parts.map((p) => (
-          <span key={p.label} style={{ flexGrow: p.value / total, background: p.color }} title={`${p.label}: ${format(p.value)}`} />
+    <div className={styles.segmentWrap}>
+      <div className={styles.segments} role="img"
+        aria-label={`${label}: ${shown.map((part) => `${part.label} ${format(part.value)}`).join(", ")}`}>
+        {shown.map((part) => (
+          <span key={part.label} style={{ flexGrow: part.value / total, background: part.color }}
+            title={`${part.label}: ${format(part.value)}`} />
         ))}
       </div>
-      <Legend items={parts.map((p) => ({ label: `${p.label} · ${format(p.value)}`, color: p.color }))} />
+      <div className={styles.legend}>
+        {shown.map((part) => (
+          <span key={part.label} className={styles.legendItem}>
+            <span className={styles.legendBox} style={{ background: part.color }} aria-hidden="true" />
+            {part.label} <b className={styles.legendValue}>{format(part.value)}</b>
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
 
-/** Тренд за полные месяцы: приглушённая линия, последняя точка: акцентом. */
+/** Тренд по интервалам периода: приглушённая линия, последняя точка акцентом. */
 export function Sparkline({ values }: { values: number[] }) {
-  if (values.length < 2) return null;
+  if (values.length < 2 || values.every((value) => value === 0)) return null;
   const w = 96;
   const h = 28;
   const max = Math.max(...values, 1);
@@ -285,7 +284,7 @@ export function Sparkline({ values }: { values: number[] }) {
   );
 }
 
-/** Плитка показателя: подпись · значение · дельта к названной базе · тренд. */
+/** Плитка показателя: подпись · значение · дельта к прошлому периоду · тренд. */
 export function StatTile({ label, value, sub, change, base, spark }: {
   label: string;
   value: string;
@@ -301,13 +300,12 @@ export function StatTile({ label, value, sub, change, base, spark }: {
       {sub && <span className={styles.tileSub}>{sub}</span>}
       {(change !== undefined || spark) && (
         <span className={styles.tileFoot}>
-          {/* База сравнения названа строкой над плитками; здесь: в подсказке и для чтеца. */}
           {change ? (
             <span className={styles[`delta_${change.tone}`]} title={base ? `Сравнение ${base}` : undefined}>
               <span aria-hidden="true">{change.arrow}</span> {change.text}
               {base && <span className={styles.srOnly}> {base}</span>}
             </span>
-          ) : change === null ? <span className={styles.deltaBase}>нет базы для сравнения</span> : <span />}
+          ) : change === null ? <span className={styles.deltaBase}>не с чем сравнить</span> : <span />}
           {spark && <Sparkline values={spark} />}
         </span>
       )}

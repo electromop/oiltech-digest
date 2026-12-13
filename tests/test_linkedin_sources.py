@@ -15,6 +15,7 @@ import pytest
 
 from oiltech_digest import api, cli
 from oiltech_digest.db import connection, linkedin_store, repository
+from tests.period_stats_support import no_cbr_rate
 
 ROOT = Path(__file__).resolve().parents[1]
 MSK = ZoneInfo("Europe/Moscow")
@@ -80,18 +81,19 @@ def test_linkedin_pages_skip_rss_search_and_full_text(isolated_db):
     assert site in found and page["id"] not in found
 
 
-def test_statistics_shows_apify_spend_as_its_own_area_and_not_as_ai(isolated_db):
+def test_statistics_shows_apify_spend_as_its_own_area_and_not_as_ai(isolated_db, monkeypatch):
     from oiltech_digest.db import analytics
 
+    no_cbr_rate(monkeypatch)
     linkedin_store.record_run(stage="linkedin_apify", model="harvestapi/linkedin-company-posts", cost_usd=0.07, ok=True)
     with connection.get_connection() as conn:
         conn.execute("INSERT INTO ai_processing_runs (stage, model, cost_usd) VALUES ('otbor', 'gpt-6-sol', 1.5)")
         conn.commit()
-    areas = {(row["area"], row["model"]): float(row["cost_usd"]) for row in repository.monthly_ai_cost(1)}
-    assert areas == {("linkedin_apify", "harvestapi/linkedin-company-posts"): pytest.approx(0.07),
-                     ("otbor", "gpt-6-sol"): 1.5}
-    month = analytics.monthly_analytics(1, include_cost=True)["ai_cost"][-1]
-    assert float(month["cost_usd"]) == 1.5  # расход сервиса не раздувает расход ИИ
+    today = datetime.now(analytics.MSK).date()
+    costs = analytics.period_stats(analytics.period(today, today))["costs"]
+    assert (costs["apify_usd"], costs["apify_runs"]) == (pytest.approx(0.07), 1)
+    assert costs["ai_usd"] == 1.5  # расход сервиса не раздувает расход ИИ
+    assert {row["area"] for row in costs["areas"]} == {"otbor"}
 
 
 def test_diagnostics_says_the_service_collects_the_page(isolated_db):

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -960,15 +960,38 @@ describe("App smoke", () => {
       .find((one) => one.querySelector(".sidebarSection")?.textContent === label);
     const items = (element: HTMLElement | undefined) =>
       element ? within(element).getAllByRole("button").map((one) => one.textContent) : [];
-    return { all: items(sidebar), settings: items(group("Настройки")), references: items(group("Справочники")) };
+    const groups = Array.from(sidebar.querySelectorAll<HTMLElement>(".sidebarSection")).map((one) => one.textContent);
+    return { all: items(sidebar), groups, settings: items(group("Настройки")), telegram: items(group("Telegram-аккаунт")) };
   }
 
-  it("«Группы компаний» и «Общества» в «Справочниках»; «Описания Компании» нет, пока раздел гипотезы выключен", async () => {
+  it("«Группы компаний» и «Общества» в «Настройках», группы «Справочники» нет; «Описания Компании» нет, пока раздел гипотезы выключен", async () => {
     const menu = await adminSidebar();
-    expect(menu.references).toEqual(["Группы компаний", "Общества"]);
-    expect(menu.settings).not.toContain("Группы компаний");
+    expect(menu.groups).toEqual(["Работа", "Telegram-аккаунт", "Настройки", "Администрирование"]);
+    expect(menu.settings).toEqual(["Источники", "Скоринг", "Теги", "Группы компаний", "Общества"]);
     expect(menu.all).not.toContain("Дочерние общества");
     expect(menu.all).not.toContain("Описание Компании");
+  });
+
+  it("группа «Telegram-аккаунт»: «Профиль», «Материалы», «Выпуски»; два пункта «Материалы» различает имя группы", async () => {
+    const menu = await adminSidebar();
+    expect(menu.telegram).toEqual(["Профиль", "Материалы", "Выпуски"]);
+    const navs = screen.getAllByRole("navigation", { name: "Telegram-аккаунт" });
+    expect(within(navs[0]).getByRole("button", { name: "Материалы" })).toBeInTheDocument();
+  });
+
+  it("значок раздела играет при нажатии на раздел и при повторном нажатии; при загрузке и наведении нет", async () => {
+    await adminSidebar();
+    const sidebar = document.querySelector(".sidebar") as HTMLElement;
+    expect(sidebar.querySelector(".iconPlay")).toBeNull();
+    const radar = within(sidebar).getByRole("button", { name: "Технологический радар" });
+    const wrap = radar.querySelector(".navIconWrap") as HTMLElement;
+    fireEvent.mouseEnter(radar);
+    expect(wrap.classList.contains("iconPlay")).toBe(false);
+    fireEvent.click(radar);
+    expect(wrap.classList.contains("iconPlay")).toBe(true);
+    wrap.classList.remove("iconPlay");
+    fireEvent.click(radar);
+    expect(wrap.classList.contains("iconPlay")).toBe(true);
   });
 
   it("включённый раздел гипотезы возвращает «Описание Компании» в «Настройки»", async () => {

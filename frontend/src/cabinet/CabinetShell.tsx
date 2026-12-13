@@ -8,15 +8,16 @@ import { IssuesTab } from "./IssuesTab";
 import { MaterialsTab } from "./MaterialsTab";
 import { MineTab } from "./MineTab";
 import { flushInterest, queueInterest } from "./interestQueue";
+import { screens, type ScreenId } from "../app/screens";
 
-// Кабинет: платформа в телефонной раскладке. Внизу четыре вкладки: «Лента», «Материалы», «Моё», «Выпуски»; разделов
+// Кабинет: платформа в телефонной раскладке. Внизу четыре вкладки: «Лента», «Материалы», «Профиль», «Выпуски»; разделов
 // для компьютера здесь нет. Смена вкладки без движения содержимого, вкладка подсвечивается.
 
 export type CabinetTab = "feed" | "materials" | "mine" | "issues";
 
 export type CabinetStart = { tab: CabinetTab; card: number | null; unrated: boolean };
 
-// Адрес раздела сайта в телефонной раскладке браузера («Открыть платформу» из Telegram ведёт в «Моё»): та же вкладка.
+// Адрес раздела сайта в телефонной раскладке браузера («Открыть платформу» из Telegram ведёт в «Профиль»): та же вкладка.
 const SCREEN_TABS: Record<string, string> = { mine: "mine", "my-materials": "materials", issues: "issues" };
 
 export function screenStart(search = typeof window !== "undefined" ? window.location.search : ""): string | null {
@@ -32,11 +33,13 @@ export function startFrom(param: string | null): CabinetStart {
   return { tab: "feed", card: null, unrated: false };
 }
 
+// Подписи вкладок те же, что у этих разделов в меню сайта (screens.ts): одно имя у одного места.
+const screenLabel = (id: ScreenId) => screens.find((screen) => screen.id === id)?.label ?? id;
 const TABS: Array<{ id: CabinetTab; label: string }> = [
   { id: "feed", label: "Лента" },
-  { id: "materials", label: "Материалы" },
-  { id: "mine", label: "Моё" },
-  { id: "issues", label: "Выпуски" },
+  { id: "materials", label: screenLabel("my-materials") },
+  { id: "mine", label: screenLabel("mine") },
+  { id: "issues", label: screenLabel("issues") },
 ];
 
 type Props = {

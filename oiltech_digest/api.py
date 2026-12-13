@@ -36,7 +36,7 @@ from oiltech_digest import (contract, feedback_agent, feedback_changes, feedback
                             signal_summary)
 from oiltech_digest import cabinet_materials, material_readiness, material_signals, summary_text
 from oiltech_digest import exchange_api, exchange_reactions, feedback_journal_api
-from oiltech_digest import request_guard, security_headers, session_info
+from oiltech_digest import request_guard, security_headers, session_info, stats_export
 from oiltech_digest import (bot_api, cabinet_api, downloads_api, interest, interest_api, materials_api,
                             profile_api)
 from oiltech_digest.db import profile_store, telegram_links_store
@@ -2561,40 +2561,37 @@ def _fail_with_done_part(job_id: int, payload: ExternalWorkerFailRequest) -> boo
     return True
 
 
-@app.get("/api/stats/monthly")
-def monthly_stats(
-    months: int = Query(6, ge=1, le=24),
-    user: dict[str, Any] = Depends(require_admin),
-) -> dict[str, Any]:
-    """Месячные результаты платформы + активность ВСЕХ пользователей.
+def _stats_period(since: date = Query(...), until: date = Query(...)) -> analytics.Period:
+    """Период «Статистики» из адреса: дни по Москве; неверный период отказывает 422 с текстом для человека."""
+    try:
+        return analytics.period(since, until)
+    except analytics.BadPeriod as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
-    ADMIN-ONLY по решению владельца: раздел сводный, показывает работу каждого
-    пользователя и общий итог. Гейт стоит здесь, на API, а не только во фронте:
-    аудит изоляции 24.07 показал, что фронтовый гейт без серверного (брендинг,
-    maintenance) означает, что любой залогиненный получает данные запросом в обход UI.
-    """
-    return _clean(
-        {
-            "months": months,
-            "platform": repository.monthly_platform_stats(months),
-            "ai_cost": repository.monthly_ai_cost(months),
-            "activity": repository.monthly_user_activity(months, user_id=None),
-            "activity_scope": "all",
-        }
+
+@app.get("/api/stats/period")
+def stats_period(
+    user: dict[str, Any] = Depends(require_admin),
+    period: analytics.Period = Depends(_stats_period),
+) -> dict[str, Any]:
+    """«Статистика» за период: сигналы, работа каждого человека, оценки, затраты, лента, источники, темы, интерес.
+    Только администратору: в ответе работа каждого пользователя и деньги; гейт на API, а не только во фронте."""
+    return _clean(analytics.period_stats(period))
+
+
+@app.get("/api/stats/period/export")
+def stats_period_export(
+    user: dict[str, Any] = Depends(require_admin),
+    period: analytics.Period = Depends(_stats_period),
+) -> Response:
+    """Та же «Статистика» книгой Excel, лист на блок экрана."""
+    data = _clean(analytics.period_stats(period))
+    return Response(
+        stats_export.workbook(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{stats_export.filename(data)}"',
+                 "Cache-Control": "no-store"},
     )
-
-
-@app.get("/api/analytics/monthly")
-def analytics_monthly(
-    months: int = Query(6, ge=1, le=24),
-    user: dict[str, Any] = Depends(require_admin),
-) -> dict[str, Any]:
-    """Месячная аналитика платформы: воронка, источники, темы, скорость, цели ГД.
-
-    Только администратору: решение владельца 19.09 («показываем только админам»):
-    в ответе стоимость ИИ, коммерческая сторона. Гейт на API, а не только во фронте
-    (аудит изоляции 24.07)."""
-    return _clean(analytics.monthly_analytics(months, include_cost=True))
 
 
 @app.get("/api/maintenance/status")

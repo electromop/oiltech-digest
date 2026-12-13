@@ -13,7 +13,7 @@ export const ADMIN_SCREENS = new Set<ScreenId>([
   // Описание Компании для агента гипотезы (#162): права как у тегов (ADR 0004).
   "company-description",
   // Статистика сводная (видно работу КАЖДОГО пользователя), решение владельца:
-  // раздел только для администраторов. Серверный гейт на /api/stats/monthly тоже
+  // раздел только для администраторов. Серверный гейт на /api/stats/period тоже
   // require_admin: фронтовый гейт без серверного: это дыра (аудит изоляции 24.07).
   "statistics",
   // Журнал обмена с потребителем выпуска (#198): только администратору, сервер участнику отвечает 403.
@@ -78,8 +78,7 @@ export const screens: ScreenDef[] = [
   {
     id: "company-parents",
     // Решение владельца 20.10: фильтр «всё про компанию» показывает и дочерние компании по этому списку «дочка →
-    // мать». Компании из новостей, не общества Компании: 22.11 экран переименован из «Дочерних обществ» и перенесён
-    // в «Справочники» (решение владельца: на отбор, баллы и выпуск список не влияет).
+    // мать». Компании из новостей, не общества Компании: на отбор, баллы и выпуск список не влияет.
     label: "Группы компаний",
   },
   {
@@ -95,9 +94,10 @@ export const screens: ScreenDef[] = [
     id: "statistics",
     label: "Статистика",
   },
-  // Разделы кабинета есть и на сайте: настройки учётки, свои материалы с путём, выпуски закрытых месяцев.
-  { id: "mine", label: "Моё" },
-  { id: "my-materials", label: "Мои материалы" },
+  // Разделы кабинета есть и на сайте, в группе «Telegram-аккаунт»: профиль (учётка и связка с Telegram), свои
+  // материалы с путём, выпуски закрытых месяцев. «Мои» не пишется: группа уже говорит, что это своё.
+  { id: "mine", label: "Профиль" },
+  { id: "my-materials", label: "Материалы" },
   { id: "issues", label: "Выпуски" },
   { id: "societies", label: "Общества" },
 ];
@@ -108,18 +108,14 @@ export const navGroups: NavGroup[] = [
     screens: ["business-feed", "signal-radar", "digest", "colleague-materials", "feedback-journal", "exchange-journal"],
   },
   {
-    label: "Моё",
+    label: "Telegram-аккаунт",
     screens: ["mine", "my-materials", "issues"],
   },
   {
+    // Списки для людей и фильтров («Группы компаний», «Общества») живут здесь же, отдельной группы у них нет: агенты
+    // их не читают, справочники «Отбора» и «Карточки», которые задают работу агентов, живут в коде.
     label: "Настройки",
-    screens: ["sources", "scoring", "tags", "company-description"],
-  },
-  {
-    // «Справочники» в меню (решение владельца 22.11): списки для людей и фильтров, агенты их не читают. Справочники
-    // «Отбора» и «Карточки», которые задают работу агентов, живут в коде, а не здесь.
-    label: "Справочники",
-    screens: ["company-parents", "societies"],
+    screens: ["sources", "scoring", "tags", "company-description", "company-parents", "societies"],
   },
   {
     label: "Администрирование",
@@ -127,11 +123,14 @@ export const navGroups: NavGroup[] = [
   },
 ];
 
-// Экраны, адресуемые через ?screen=<id>. jobs/maintenance в меню нет (служебные, только по ссылке).
-// ?screen=documents (прежний раздел документов) ведёт в «Материалы».
+// Экраны, адресуемые через ?screen=<id>: после обновления страницы экран остаётся тем же, ссылку можно переслать
+// (участнику экран администратора по ссылке не открывается, ScreenContent). jobs/maintenance в меню нет (служебные,
+// только по ссылке). ?screen=documents (прежний раздел документов) ведёт в «Материалы». «Описания Компании» здесь
+// нет: при выключенном разделе гипотезы экрана нет совсем.
 export const URL_ADDRESSABLE: ScreenId[] = ["jobs", "maintenance", "sources", "signal-radar", "business-feed", "digest", "colleague-materials",
   // Значок «ждёт решения в журнале» на карточке ведёт сюда: ?screen=feedback-journal&signal=…&action=… (#189).
-  "feedback-journal", "exchange-journal", "mine", "my-materials", "issues"];
+  "feedback-journal", "exchange-journal", "mine", "my-materials", "issues",
+  "scoring", "tags", "company-parents", "societies", "users", "statistics"];
 
 // Первый экран: «Бизнес-лента».
 const DEFAULT_SCREEN: ScreenId = "business-feed";

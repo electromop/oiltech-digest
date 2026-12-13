@@ -127,7 +127,7 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
 
   // Потерянный телефон: связка с Telegram и сессии кабинета этой учётки закрываются, сессии сайта остаются.
   async function handleUnlink(target: User) {
-    if (!(await askConfirm(`Учётка ${target.email}: кабинет в Telegram откроется снова только после новой связки в «Моё».`,
+    if (!(await askConfirm(`Учётка ${target.email}: кабинет в Telegram откроется снова только после новой связки в разделе «Профиль».`,
       { title: "Отвязать Telegram?", confirm: "Отвязать" }))) return;
     try {
       setBusy(true);

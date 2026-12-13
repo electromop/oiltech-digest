@@ -8,7 +8,7 @@ import { confirmAction, haptic, inTelegram } from "../telegram/webApp";
 import { ErrorState, LoadingState, failureOf, type LoadFailure } from "../features/shared/ScreenState";
 import { TelegramLinkPanel } from "./TelegramLinkPanel";
 
-// «Моё»: настройки учётки (имя по желанию, общество из списка администратора, тема), связка с Telegram и выход.
+// «Профиль»: настройки учётки (имя по желанию, общество из списка администратора, тема), связка с Telegram и выход.
 // Подборки, отчёт о вкладе, подписки и вклад встают сюда же следующими разделами.
 
 type Props = {
@@ -93,7 +93,7 @@ export function MineTab({ onUnauthorized, onLogout, onProfile, showToast }: Prop
   return (
     <section className="cabinetMine" aria-labelledby="cabinet-mine-heading">
       <div className="cabinetSectionHeader">
-        <h1 id="cabinet-mine-heading">Моё</h1>
+        <h1 id="cabinet-mine-heading">Профиль</h1>
       </div>
       <form className="panel cabinetForm" noValidate onSubmit={(event) => {
         event.preventDefault();

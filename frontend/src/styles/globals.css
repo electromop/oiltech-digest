@@ -2110,7 +2110,6 @@
    видно подписью и полосой слева; правка, разбор и удаление: строкой действий внизу карточки. */
 .materialsBotHint {
   margin: 0;
-  max-width: 72ch;
   color: var(--ot-text-secondary);
 }
 

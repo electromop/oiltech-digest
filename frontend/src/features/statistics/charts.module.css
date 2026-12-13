@@ -1,0 +1,268 @@
+/* Графики и плитки «Статистики»: цвета серий --viz-* из tokens.css, текст цветами текста, движение не здесь. */
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ot-space-02);
+  min-width: 0;
+  padding: var(--ot-space-05);
+  background: var(--ot-layer-01);
+  border: 1px solid var(--ot-border-subtle);
+}
+
+.tileLabel {
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-body);
+}
+
+.tileValue {
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-heading-04);
+  font-weight: var(--ot-weight-bold);
+  line-height: 1.15;
+}
+
+.tileSub {
+  color: var(--ot-text-helper);
+  font-size: var(--ot-size-caption);
+  line-height: 1.4;
+}
+
+.tileFoot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--ot-space-03);
+  margin-top: auto;
+  padding-top: var(--ot-space-02);
+  font-size: var(--ot-size-caption);
+}
+
+.spark {
+  width: 96px;
+  height: 28px;
+  flex: none;
+}
+
+.delta_good { color: var(--viz-good); }
+.delta_bad { color: var(--viz-bad); }
+.delta_flat, .delta_neutral { color: var(--ot-text-secondary); }
+.deltaBase { color: var(--ot-text-helper); }
+
+/* --- Графики --- */
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ot-space-03);
+  min-width: 0;
+  margin: 0;
+}
+
+.chartTitle {
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-body);
+  font-weight: var(--ot-weight-bold);
+}
+
+.chartEmpty {
+  margin: 0;
+  color: var(--ot-text-helper);
+  font-size: var(--ot-size-body);
+}
+
+.plot {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.plot:focus-visible {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: 2px;
+}
+
+.plot svg {
+  display: block;
+  overflow: visible;
+}
+
+.grid { stroke: var(--viz-grid); stroke-width: 1; }
+.axis { stroke: var(--viz-axis); stroke-width: 1; }
+.tick { fill: var(--viz-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.valueLabel { fill: var(--viz-ink-2); font-size: 12px; font-weight: var(--ot-weight-bold); }
+.reference { stroke: var(--viz-ink-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
+/* Подпись опорной линии с подложкой цвета фона: читается и поверх столбцов. */
+.referenceLabel {
+  fill: var(--viz-ink-2);
+  font-size: 12px;
+  paint-order: stroke;
+  stroke: var(--viz-surface);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.barActive :is(path, rect) { filter: brightness(1.15); }
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ot-space-02) var(--ot-space-05);
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+}
+
+.legendBox {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+}
+
+.legendValue {
+  color: var(--ot-text-primary);
+  font-weight: var(--ot-weight-bold);
+}
+
+.tooltip {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ot-space-02);
+  padding: var(--ot-space-03) var(--ot-space-04);
+  background: var(--viz-surface);
+  border: 1px solid var(--viz-grid);
+  box-shadow: var(--ot-shadow-raised);
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tooltipTitle {
+  color: var(--ot-text-primary);
+  font-weight: var(--ot-weight-bold);
+}
+
+.tooltipRow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+}
+
+.tooltipRow b {
+  color: var(--ot-text-primary);
+  font-weight: var(--ot-weight-bold);
+}
+
+.tooltipKey {
+  display: inline-block;
+  width: 12px;
+  height: 2px;
+}
+
+/* --- Полосы --- */
+.barList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ot-space-03);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.barRow {
+  display: grid;
+  grid-template-columns: minmax(8rem, 38%) minmax(3rem, 1fr) auto;
+  align-items: center;
+  gap: var(--ot-space-04);
+  font-size: var(--ot-size-body);
+}
+
+.barRow:has(.barNote) {
+  grid-template-columns: minmax(8rem, 34%) minmax(3rem, 1fr) auto minmax(3rem, auto);
+}
+
+.barLabel {
+  overflow: hidden;
+  color: var(--ot-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.barTrack {
+  display: flex;
+  height: 12px;
+}
+
+.barFill {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+}
+
+.barValue {
+  color: var(--ot-text-primary);
+  font-weight: var(--ot-weight-bold);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.barNote {
+  color: var(--ot-text-helper);
+  font-size: var(--ot-size-caption);
+  text-align: right;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .barRow,
+  .barRow:has(.barNote) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .barTrack {
+    order: 3;
+    grid-column: 1 / -1;
+  }
+
+  .barNote {
+    order: 4;
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+}
+
+.segmentWrap {
+  display: grid;
+  gap: var(--ot-space-03);
+}
+
+.segments {
+  display: flex;
+  gap: 2px;
+  height: 16px;
+}
+
+.segments span {
+  display: block;
+  min-width: 3px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

@@ -232,7 +232,7 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
 - Материалы и документы: `/api/materials`, `/api/documents`.
 - Настройки: `/api/sources` (с `scrape`, `diagnose`, `archive`), `GET /api/source-health`, `/api/tags`,
   `/api/scoring-criteria`, `/api/company-parents`, `/api/company-description`.
-- Отчёты: `/api/reports/ai-cost`, `/api/reports/ai-article-cost`, `/api/stats/monthly`, `/api/analytics/monthly`.
+- Отчёты: `/api/reports/ai-cost`, `/api/reports/ai-article-cost`, `/api/stats/period` (и выгрузка в Excel `/api/stats/period/export`).
 - Внешние воркеры и бот: `/api/external-worker/*`, только с токеном воркера.
 
 ## 9. Что видит пользователь

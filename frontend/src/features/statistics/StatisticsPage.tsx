@@ -1,328 +1,125 @@
-import { useEffect, useMemo, useState } from "react";
-import { getMonthlyAnalytics, getMonthlyStats } from "../../api/stats";
-import type { MonthlyAnalytics, MonthlyStats } from "../../api/types";
-import { AnalyticsOverview } from "./AnalyticsOverview";
-import { InterestPanel } from "./InterestPanel";
-import { monthLabel, trimLeadingEmpty } from "./analytics";
+import { useEffect, useState } from "react";
+import { ApiError } from "../../api/client";
+import { getPeriodStats, periodExportUrl } from "../../api/stats";
+import type { PeriodStats } from "../../api/types";
+import { ErrorState, LoadingState, failureOf } from "../shared/ScreenState";
+import type { LoadFailure } from "../shared/ScreenState";
+import { PeriodPicker } from "./PeriodPicker";
+import { moscowToday, presetRange, rangeLabel } from "./period";
+import type { Preset, Range } from "./period";
+import { CostsCard, KeyNumbers, PeopleCard, VerdictsCard } from "./StatsKey";
+import { FeedCard, InterestCard, SourcesCard, ThemesCard, Trends } from "./StatsMore";
 import styles from "./Statistics.module.css";
-
-type ToastWriter = (text: string, tone?: "default" | "error") => void;
 
 type Props = {
   onUnauthorized: () => void;
-  showToast: ToastWriter;
+  showToast: (text: string, tone?: "default" | "error") => void;
 };
 
-// Порядок и подписи статусов разметки. Держим здесь один раз: и колонки таблицы,
-// и подсчёт итогов идут по этому списку, поэтому новый статус добавляется в одном месте.
-const MARK_STATUSES = ["noise", "duplicate", "digest", "archive"] as const;
-const MARK_LABELS: Record<string, string> = {
-  noise: "Шум",
-  duplicate: "Дубликаты",
-  digest: "В дайджест",
-  archive: "Архив",
-};
-
-const PERIODS = [3, 6, 12] as const;
-
-// Чей расход ИИ (ai_cost.area): лента: без пометки.
-const AREA_LABELS: Record<string, string> = {
-  radar: "радар · ",
-  signal_card: "карточка сигнала · ",
-  otbor: "«Отбор» · ",
-  feedback_review: "разбор ОС · ",
-  rule_check: "автопроверка правил · ",
-  feedback_mark: "агент ОС: разметка и атрибуты · ",
-  feedback_weekly: "недельное сведение правил · ",
-  text_fit: "подгонка текста человека · ",
-};
-
-// Расход внешних сервисов в том же учёте, но не ИИ: в «Затраты на ИИ» не входит, у него своя панель.
-const SERVICE_AREA = "linkedin_apify";
-
-function pct(part: number, total: number): string {
-  if (!total) return "—";
-  return `${Math.round((100 * part) / total)}%`;
-}
-
+// «Статистика» (только администратору): сначала ключевое за период, потом подробно. Период выбирается одной строкой
+// сверху и задаёт все блоки сразу; выгрузка в Excel берёт тот же период.
 export function StatisticsPage({ onUnauthorized, showToast }: Props) {
-  const [data, setData] = useState<MonthlyStats | null>(null);
-  const [analytics, setAnalytics] = useState<MonthlyAnalytics | null>(null);
-  const [months, setMonths] = useState<number>(6);
-  const [month, setMonth] = useState<string | null>(null);
+  // «Сегодня» по Москве на каждый показ: экран, открытый через полночь, не застревает во вчерашних сутках.
+  const today = moscowToday();
+  const [preset, setPreset] = useState<Preset>("week");
+  const [range, setRange] = useState<Range>(() => presetRange("week", today));
+  const [data, setData] = useState<PeriodStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState<LoadFailure>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    void reload(months);
-  }, [months]);
+    let cancelled = false;
+    setLoading(true);
+    setFailed(null);
+    getPeriodStats(range.since, range.until)
+      .then((body) => {
+        if (!cancelled) setData(body);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        if (error instanceof ApiError && error.status === 401) {
+          onUnauthorized();
+          return;
+        }
+        if (error instanceof ApiError && error.status === 422) {
+          showToast(error.message, "error");
+          return;
+        }
+        setFailed(failureOf(error));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [range.since, range.until, attempt]);
 
-  async function reload(period: number) {
-    try {
-      setLoading(true);
-      const [stats, overview] = await Promise.all([getMonthlyStats(period), getMonthlyAnalytics(period)]);
-      setData(stats);
-      setAnalytics(overview);
-    } catch (error) {
-      if (error instanceof Error && error.message.includes("401")) {
-        onUnauthorized();
-        return;
-      }
-      showToast(error instanceof Error ? error.message : "Не удалось загрузить статистику", "error");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  // Стоимость ИИ сворачиваем по месяцам (в ответе строка на каждую модель).
-  const costByMonth = useMemo(() => {
-    const acc = new Map<string, { runs: number; cost: number; models: string[] }>();
-    for (const row of data?.ai_cost ?? []) {
-      if (row.area === SERVICE_AREA) continue;
-      const cur = acc.get(row.month) ?? { runs: 0, cost: 0, models: [] };
-      cur.runs += row.runs;
-      cur.cost += Number(row.cost_usd ?? 0);
-      // Радар и агент «Карточка сигнала», с пометкой: та же модель у ленты и у них: разные строки расхода.
-      const area = AREA_LABELS[row.area ?? ""] ?? "";
-      if (row.model) cur.models.push(`${area}${row.model.split("-2")[0]} · $${Number(row.cost_usd ?? 0).toFixed(2)}`);
-      acc.set(row.month, cur);
-    }
-    return acc;
-  }, [data]);
-
-  // Сбор LinkedIn через Apify по месяцам: запуски сервиса и их стоимость.
-  const serviceByMonth = useMemo(() => {
-    const acc = new Map<string, { runs: number; cost: number }>();
-    for (const row of data?.ai_cost ?? []) {
-      if (row.area !== SERVICE_AREA) continue;
-      const cur = acc.get(row.month) ?? { runs: 0, cost: 0 };
-      cur.runs += row.runs;
-      cur.cost += Number(row.cost_usd ?? 0);
-      acc.set(row.month, cur);
-    }
-    return acc;
-  }, [data]);
-
-  // Активность: сводка по пользователю за весь период + строка общего итога.
-  // Владелец просил именно так: «статистика по юзеру и общая, в общей всё совместить».
-  const activity = useMemo(() => {
-    const byUser = new Map<string, Record<string, number>>();
-    const total: Record<string, number> = {};
-    for (const row of data?.activity ?? []) {
-      const key = row.person || row.email || `id ${row.user_id}`;
-      const bucket = byUser.get(key) ?? {};
-      bucket[row.status] = (bucket[row.status] ?? 0) + row.marks;
-      byUser.set(key, bucket);
-      total[row.status] = (total[row.status] ?? 0) + row.marks;
-    }
-    const rows = [...byUser.entries()]
-      .map(([email, marks]) => ({
-        email,
-        marks,
-        sum: MARK_STATUSES.reduce((acc, s) => acc + (marks[s] ?? 0), 0),
-      }))
-      .sort((a, b) => b.sum - a.sum);
-    const totalSum = MARK_STATUSES.reduce((acc, s) => acc + (total[s] ?? 0), 0);
-    return { rows, total, totalSum };
-  }, [data]);
-
-  const platform = data?.platform ?? [];
-  const grand = useMemo(() => {
-    return platform.reduce(
-      (acc, r) => ({
-        collected: acc.collected + r.collected,
-        relevant: acc.relevant + r.relevant,
-        rejected: acc.rejected + r.rejected,
-        hidden: acc.hidden + r.hidden,
-        digest_ready: acc.digest_ready + r.digest_ready,
-      }),
-      { collected: 0, relevant: 0, rejected: 0, hidden: 0, digest_ready: 0 },
-    );
-  }, [platform]);
-
-  const totalCost = [...costByMonth.values()].reduce((acc, v) => acc + v.cost, 0);
-  const serviceCost = [...serviceByMonth.values()].reduce((acc, v) => acc + v.cost, 0);
-  const shownMonths = useMemo(() => trimLeadingEmpty(analytics?.months ?? []), [analytics]);
-  const selectedMonth = month && shownMonths.some((m) => m.month === month)
-    ? month
-    : shownMonths[shownMonths.length - 1]?.month ?? null;
+  const shown = data && data.period.since === range.since && data.period.until === range.until ? data.period : null;
+  const caption = shown
+    ? `${capitalize(rangeLabel(shown.since, shown.until))} · для сравнения ${rangeLabel(shown.previous.since, shown.previous.until)}`
+    : capitalize(rangeLabel(range.since, range.until));
 
   return (
     <section className="screenStack">
       <header className="screenHeader">
         <div>
-          <h1>Статистика платформы</h1>
-          <p className="muted">Месячные результаты работы платформы и активность пользователей.</p>
+          <h1>Статистика</h1>
+          <p className={styles.caption}>{caption}</p>
         </div>
-        <div className="settingsActions periodSwitch" role="group" aria-label="Период">
-          {PERIODS.map((p) => (
-            <button
-              key={p}
-              type="button"
-              className={p === months ? "primaryButton" : "ghostButton"}
-              aria-pressed={p === months}
-              onClick={() => setMonths(p)}
-            >
-              {p} мес
-            </button>
-          ))}
+        <div className={styles.controls}>
+          <PeriodPicker preset={preset} range={range} today={today} onChange={(next, nextRange) => {
+            setPreset(next);
+            setRange(nextRange);
+          }} />
+          <a className="ghostButton" href={periodExportUrl(range.since, range.until)} download>
+            <DownloadIcon />
+            Выгрузить в Excel
+          </a>
         </div>
       </header>
 
-      {loading && !analytics && <div className="emptyState">Считаем статистику…</div>}
-      {analytics && selectedMonth && (
-        <div className={styles.viz} style={{ display: "flex", flexDirection: "column", gap: 16, opacity: loading ? 0.6 : 1 }}>
-          <div className={styles.chips} role="group" aria-label="Месяц">
-            {shownMonths.map((m) => (
-              <button key={m.month} type="button" aria-pressed={m.month === selectedMonth}
-                className={`${styles.chip} ${m.month === selectedMonth ? styles.chipActive : ""}`}
-                onClick={() => setMonth(m.month)}>
-                {monthLabel(m.month)}{m.complete ? "" : " · идёт"}
-              </button>
-            ))}
+      {!data && failed ? (
+        <ErrorState what="статистику" offline={failed === "offline"} onRetry={() => setAttempt((value) => value + 1)} />
+      ) : !data ? (
+        <LoadingState label="Считаем статистику" onRetry={() => setAttempt((value) => value + 1)} />
+      ) : (
+        <div className={`${styles.body} ${loading ? styles.reloading : ""}`} aria-busy={loading}>
+          {failed && (
+            <ErrorState what="статистику за новый период" offline={failed === "offline"}
+              onRetry={() => setAttempt((value) => value + 1)} />
+          )}
+          <KeyNumbers data={data} />
+          <PeopleCard data={data} />
+          <div className={styles.grid2}>
+            <VerdictsCard data={data} />
+            <CostsCard data={data} />
           </div>
-          <AnalyticsOverview data={analytics} months={shownMonths} month={selectedMonth} />
+          <Trends data={data} />
+          <div className={styles.grid2}>
+            <FeedCard data={data} />
+            <SourcesCard data={data} />
+          </div>
+          <div className={styles.grid2}>
+            <ThemesCard data={data} />
+            <InterestCard data={data} />
+          </div>
         </div>
       )}
-
-      {data && (
-        <>
-          <section className="panel">
-            <div className="panelHeader">
-              <h3>Воронка по месяцам — таблица</h3>
-              <div className="statusPill">
-                {grand.collected} собрано · {grand.digest_ready} годных
-              </div>
-            </div>
-            <div className="benchmarkTable statsTable">
-              <div className="benchmarkRow statsRow benchmarkHead">
-                <span>Месяц</span>
-                <span>Собрано</span>
-                <span>Релевантно</span>
-                <span>Отклонено</span>
-                <span>Скрыто</span>
-                <span>Годных ≥60</span>
-                <span>Ср. балл</span>
-              </div>
-              {platform.map((row) => (
-                <div className="benchmarkRow statsRow" key={row.month}>
-                  <span>{row.month}</span>
-                  <span>{row.collected}</span>
-                  <span>
-                    {row.relevant} <span className="muted">({pct(row.relevant, row.collected)})</span>
-                  </span>
-                  <span>{row.rejected}</span>
-                  <span>{row.hidden}</span>
-                  <span>{row.digest_ready}</span>
-                  <span>{row.avg_score ?? "—"}</span>
-                </div>
-              ))}
-              <div className="benchmarkRow statsRow statsTotalRow">
-                <span>ИТОГО</span>
-                <span>{grand.collected}</span>
-                <span>
-                  {grand.relevant} <span className="muted">({pct(grand.relevant, grand.collected)})</span>
-                </span>
-                <span>{grand.rejected}</span>
-                <span>{grand.hidden}</span>
-                <span>{grand.digest_ready}</span>
-                <span>—</span>
-              </div>
-            </div>
-            <p className="muted statsNote">
-              «Годных ≥60» — статьи, прошедшие порог отбора в дайджест. Падение этой колонки при
-              росте «Собрано» означает, что новые источники приносят объём, а не пользу.
-            </p>
-          </section>
-
-          <section className="panel">
-            <div className="panelHeader">
-              <h3>Затраты на ИИ</h3>
-              <div className="statusPill">${totalCost.toFixed(2)} за период</div>
-            </div>
-            <div className="benchmarkTable statsTable">
-              <div className="benchmarkRow statsCostRow benchmarkHead">
-                <span>Месяц</span>
-                <span>Вызовов</span>
-                <span>Стоимость</span>
-                <span>По моделям</span>
-              </div>
-              {[...costByMonth.entries()].map(([month, v]) => (
-                <div className="benchmarkRow statsCostRow" key={month}>
-                  <span>{month}</span>
-                  <span>{v.runs}</span>
-                  <span>${v.cost.toFixed(2)}</span>
-                  <span className="muted">{v.models.join(" · ")}</span>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {serviceByMonth.size > 0 ? (
-            <section className="panel">
-              <div className="panelHeader">
-                <h3>Сбор LinkedIn через Apify</h3>
-                <div className="statusPill">${serviceCost.toFixed(2)} за период</div>
-              </div>
-              <div className="benchmarkTable statsTable">
-                <div className="benchmarkRow statsCostRow benchmarkHead">
-                  <span>Месяц</span>
-                  <span>Запусков</span>
-                  <span>Стоимость</span>
-                  <span />
-                </div>
-                {[...serviceByMonth.entries()].map(([month, v]) => (
-                  <div className="benchmarkRow statsCostRow" key={month}>
-                    <span>{month}</span>
-                    <span>{v.runs}</span>
-                    <span>${v.cost.toFixed(2)}</span>
-                    <span />
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : null}
-
-          <section className="panel">
-            <div className="panelHeader">
-              <h3>Работа пользователей</h3>
-              <div className="statusPill">{activity.totalSum} пометок</div>
-            </div>
-            {activity.rows.length === 0 ? (
-              <div className="emptyState">За период никто ничего не размечал.</div>
-            ) : (
-              <div className="benchmarkTable statsTable">
-                <div className="benchmarkRow statsUserRow benchmarkHead">
-                  <span>Пользователь</span>
-                  {MARK_STATUSES.map((s) => (
-                    <span key={s}>{MARK_LABELS[s]}</span>
-                  ))}
-                  <span>Всего</span>
-                </div>
-                {activity.rows.map((row) => (
-                  <div className="benchmarkRow statsUserRow" key={row.email}>
-                    <span>{row.email}</span>
-                    {MARK_STATUSES.map((s) => (
-                      <span key={s}>{row.marks[s] ?? 0}</span>
-                    ))}
-                    <span>{row.sum}</span>
-                  </div>
-                ))}
-                <div className="benchmarkRow statsUserRow statsTotalRow">
-                  <span>ИТОГО</span>
-                  {MARK_STATUSES.map((s) => (
-                    <span key={s}>{activity.total[s] ?? 0}</span>
-                  ))}
-                  <span>{activity.totalSum}</span>
-                </div>
-              </div>
-            )}
-          </section>
-
-          <InterestPanel onError={(error) => {
-            if ((error as { status?: number } | null)?.status === 401) onUnauthorized();
-          }} />
-        </>
-      )}
     </section>
+  );
+}
+
+function capitalize(text: string): string {
+  return text ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
+function DownloadIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} aria-hidden="true">
+      <path d="M8 2.5v8M4.5 7 8 10.5 11.5 7" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M3 13.5h10" strokeLinecap="round" />
+    </svg>
   );
 }

@@ -13,7 +13,7 @@ export const REOPEN_TEXT = "Данные Telegram устарели: закрой
 // Данных запуска нет (кабинет открыт кнопкой клавиатуры или ссылкой без них): не «устарели», а откуда его открывать.
 export const NO_DATA_TEXT = "Кабинет открывается кнопкой «Кабинет» в чате с ботом: закройте это окно и нажмите её.";
 
-// Почему кабинета нет: текст, надо ли открыть его заново, и вопрос о связке, если пришёл код из «Моё».
+// Почему кабинета нет: текст, надо ли открыть его заново, и вопрос о связке, если пришёл код из «Профиля».
 export type TelegramGate = { reason: string; reopen: boolean; confirm?: LinkConfirmation; code?: string };
 export type TelegramEntry = { session: CabinetSession; start: CabinetStart } | { gate: TelegramGate };
 
