@@ -5,9 +5,9 @@ from tests.bot_support import ADMIN_TG, MEMBER_TG, bot, channel, post, ready, is
 from tests.test_admission import _sql
 
 
-def press(tg_user_id, signal_id, verdict):
+def press(tg_user_id, signal_id, verdict, confirmed=False):
     response = post("/api/external-worker/channel/feedback",
-                    {"tg_user_id": tg_user_id, "signal_id": signal_id, "verdict": verdict})
+                    {"tg_user_id": tg_user_id, "signal_id": signal_id, "verdict": verdict, "confirmed": confirmed})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -40,13 +40,21 @@ def test_member_press_writes_a_mark_like_the_site_without_actions(channel):
     assert "@" not in str(answer)
 
 
-def test_admin_noise_press_removes_the_card_like_the_site(channel):
+def test_admin_noise_press_asks_to_confirm_and_then_removes_the_card_like_the_site(channel):
+    # «Шум» администратора убирает карточку с платформы для всех: одно случайное касание в ленте так не делает.
     signal = ready(channel["a"]["hi"])
 
-    answer = press(ADMIN_TG, signal, "reject")
+    assert press(ADMIN_TG, signal, "reject") == {"ok": True, "saved": False, "reason": "confirm"}
+    assert marks(signal) == []
 
+    answer = press(ADMIN_TG, signal, "reject", confirmed=True)
     assert answer["saved"] is True and answer["removed"] is True
     assert marks(signal) == [(channel["admin"].id, "reject", True)]
+
+
+def test_member_noise_press_needs_no_confirmation(channel):
+    signal = ready(channel["a"]["hi"])
+    assert press(MEMBER_TG, signal, "reject")["saved"] is True
 
 
 def test_unlinked_number_and_hidden_card_get_no_mark(channel):

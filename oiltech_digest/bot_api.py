@@ -88,6 +88,7 @@ class ChannelPress(BaseModel):
     tg_user_id: int = Field(gt=0)
     signal_id: int = Field(gt=0)
     verdict: str = Field(max_length=40)
+    confirmed: bool = False  # второе касание «Шума» администратора
 
 
 @router.post("/api/external-worker/channel/feedback")
@@ -95,7 +96,7 @@ def channel_press(payload: ChannelPress, _: None = Depends(require_worker)) -> d
     """Кнопка оценки под постом: отметка от связанной учётки нажавшего тем же путём, что с сайта."""
     if payload.verdict not in channel_feedback.VERDICTS:
         raise HTTPException(status_code=422, detail="Оценка не из кнопок канала")
-    return channel_feedback.press(payload.tg_user_id, payload.signal_id, payload.verdict)
+    return channel_feedback.press(payload.tg_user_id, payload.signal_id, payload.verdict, confirmed=payload.confirmed)
 
 
 # --- очередь сообщений бота ---------------------------------------------------------------------------------------

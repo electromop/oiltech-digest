@@ -31,6 +31,8 @@ CUSTOM = {"📣": "5309984423003823246", "📈": "5350305691942788490", "👀": 
           "📝": "5373251851074415873", "📱": "5409357944619802453", "📰": "5434144690511290129"}
 # Кнопки оценки под постом: код в данных кнопки (до 64 байт) и оценка шкалы платформы (channel_feedback.VERDICTS).
 PRESS_CODES = {"s": "strong_signal", "u": "approved", "w": "watch_later", "n": "reject"}
+# Второе касание «Шума» администратора: подтверждение, что карточку убрать с платформы для всех.
+NOISE_CONFIRMED = "N"
 CAPTION_MAX = 1024
 TEXT_MAX = 4096
 NOTES = {"model": "🤖 <i>Суть составила модель</i>", "human": "✍️ <i>Суть написал человек</i>"}
@@ -137,6 +139,12 @@ def press_answer(answer: dict[str, Any], signal_id: int, bot_username: str, refu
             return "Карточка снята с платформы", None, None
         if answer.get("reason") == "limit":
             return "Слишком много оценок за час: продолжите чуть позже", None, None
+        if answer.get("reason") == "confirm":
+            markup = {"inline_keyboard": [[{"text": "Убрать с платформы", "style": "danger",
+                                            "callback_data": f"c:{int(signal_id)}:{NOISE_CONFIRMED}"}]]}
+            return ("Подтвердите: «Шум» уберёт карточку с платформы",
+                    "«Шум» от администратора уберёт карточку с платформы для всех и пост из канала. Вернуть её можно "
+                    "только на сайте. Убрать?", markup)
         return ("Оценки ставят участники платформы: свяжите Telegram в «Профиле» на сайте",
                 "Оценки ставят участники платформы. Свяжите Telegram с учёткой в разделе «Профиль» на сайте платформы, "
                 "затем нажмите оценку ещё раз.", refusal_markup)
@@ -273,9 +281,10 @@ def file_size(value: int | None) -> str:
     return f"{value / 1024 / 1024:.1f} МБ".replace(".", ",")
 
 
-def card_text(data: dict[str, Any], *, author: str, header: str, when: datetime | None = None) -> str:
-    """Карточка материала: и на проверку автору, и итоговая в группе. Не длиннее сообщения Telegram: описание получает,
-    что осталось."""
+def card_text(data: dict[str, Any], *, author: str, header: str, when: datetime | None = None,
+              public: bool = False) -> str:
+    """Карточка материала: и на проверку автору, и итоговая в группе (public: без оценки автора и его комментария, они
+    остаются в карточке автора и на платформе). Не длиннее сообщения Telegram: описание получает, что осталось."""
     kind = data.get("kind") or "event"
     head = [f"{KIND_ICONS.get(kind, '•')} <b>{esc(header)}</b> · {esc(cm.KINDS.get(kind, kind))}", "",
             f"<b>{esc(str(data.get('title') or 'Без заголовка'))}</b>", ""]
@@ -287,10 +296,11 @@ def card_text(data: dict[str, Any], *, author: str, header: str, when: datetime 
         tail.append(f"📎 {esc(data['file_name'])}" + (f" · {size}" if size else ""))
     companies = clip(", ".join(data.get("companies") or []), _CARD_COMPANIES_SHOWN)
     tail.append(f"🏢 Компании: {esc(companies) if companies else 'не указаны'}")
-    verdict = cm.VERDICT_LABELS.get(str(data.get("verdict") or ""), "не выбрана")
-    tail.append(f"⭐ Оценка: <b>{esc(verdict)}</b>")
-    if data.get("verdict_comment"):
-        tail.append(f"💬 {esc(clip(str(data['verdict_comment']), _CARD_COMMENT_SHOWN))}")
+    if not public:
+        verdict = cm.VERDICT_LABELS.get(str(data.get("verdict") or ""), "не выбрана")
+        tail.append(f"⭐ Оценка: <b>{esc(verdict)}</b>")
+        if data.get("verdict_comment"):
+            tail.append(f"💬 {esc(clip(str(data['verdict_comment']), _CARD_COMMENT_SHOWN))}")
     stamp = (when or datetime.now(MSK)).astimezone(MSK).strftime("%d.%m.%Y %H:%M")
     tail.append(f"👤 {esc(author)} · {stamp} МСК")
     # Описание получает, что осталось от предела сообщения, с запасом на знак обрезки и перевод строки.

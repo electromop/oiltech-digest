@@ -542,10 +542,13 @@ class MaterialsBot:
             return
         self._ack(query, "Материал принят")
         self.dialogs.pop((dialog.chat_id, dialog.user_id), None)
-        final = card_text(data, author=dialog.author, header=f"Материал №{saved['id']} принят на платформу")
+        header = f"Материал №{saved['id']} принят на платформу"
+        final = card_text(data, author=dialog.author, header=header)
         self.tg.call("editMessageText", chat_id=dialog.chat_id, message_id=dialog.card_id, text=final,
                      parse_mode="HTML", disable_web_page_preview=True, reply_markup={"inline_keyboard": []})
-        self._post_to_groups(dialog.user_id, final, saved["id"])
+        # В группу без оценки автора и его комментария: в Telegram чужие оценки и тексты обратной связи не уходят.
+        self._post_to_groups(dialog.user_id, card_text(data, author=dialog.author, header=header, public=True),
+                             saved["id"])
         # Остаются итоговая карточка и у материала «файл» сообщение с файлом: коллеги открывают его в группе.
         self._cleanup(dialog, keep={dialog.card_id, data.get("_file_message") if data.get("kind") == "file" else None})
 

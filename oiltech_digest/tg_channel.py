@@ -168,13 +168,14 @@ class Channel:
     def on_press(self, query: dict[str, Any]) -> None:
         """Кнопка оценки под постом: отметка через ядро, ответ нажавшему лично."""
         _, signal, code = (str(query.get("data") or "").split(":", 2) + ["", ""])[:3]
-        verdict = tg_render.PRESS_CODES.get(code)
+        confirmed = code == tg_render.NOISE_CONFIRMED
+        verdict = tg_render.PRESS_CODES.get(code.lower() if confirmed else code)
         user = query.get("from") or {}
         if verdict is None or not signal.isdigit():
             ack(self.tg, self.error, query)
             return
         try:
-            answer = self.core.channel_press(int(user.get("id") or 0), int(signal), verdict)
+            answer = self.core.channel_press(int(user.get("id") or 0), int(signal), verdict, confirmed)
         except Exception as exc:  # noqa: BLE001 - ядро недоступно: человек узнаёт сразу, отметка не потеряна молча
             logger.warning("tg_channel_press_failed signal=%s error=%s", signal, type(exc).__name__)
             ack(self.tg, self.error, query, "Платформа сейчас недоступна, нажмите ещё раз чуть позже", alert=True)

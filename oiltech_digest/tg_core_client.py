@@ -122,10 +122,11 @@ class CoreClient:
             "version": version})
         response.raise_for_status()
 
-    def channel_press(self, tg_user_id: int, signal_id: int, verdict: str) -> dict[str, Any]:
-        """Кнопка оценки под постом: отметка от учётки нажавшего; без связки или по снятой карточке: saved False."""
+    def channel_press(self, tg_user_id: int, signal_id: int, verdict: str, confirmed: bool = False) -> dict[str, Any]:
+        """Кнопка оценки под постом: отметка от учётки нажавшего; без связки, по снятой карточке, сверх лимита или «Шум»
+        администратора без подтверждения: saved False."""
         response = self.session.post(f"{self.url}/api/external-worker/channel/feedback", timeout=20, json={
-            "tg_user_id": tg_user_id, "signal_id": signal_id, "verdict": verdict})
+            "tg_user_id": tg_user_id, "signal_id": signal_id, "verdict": verdict, "confirmed": confirmed})
         response.raise_for_status()
         return response.json()
 

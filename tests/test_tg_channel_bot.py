@@ -123,7 +123,7 @@ def test_removal_deletes_the_post_and_an_old_one_is_marked_removed_without_butto
 def test_press_saves_through_the_core_and_answers_only_the_presser(bot):
     press(bot, 4242, "c:41:u")
 
-    assert bot.core.pressed == (4242, 41, "approved")
+    assert bot.core.pressed == (4242, 41, "approved", False)
     [ack] = bot.tg.acks()
     assert ack["text"] == "Оценка сохранена: «Полезный сигнал»"
     [reply] = bot.tg.sent()
@@ -145,6 +145,21 @@ def test_press_without_link_offers_the_platform_a_gone_card_says_so_and_the_limi
     bot.core.answer = {"ok": True, "saved": False, "reason": "limit"}
     press(bot, 4242, "c:41:s", query_id="q3")
     assert "Слишком много оценок" in bot.tg.acks()[-1]["text"] and len(bot.tg.sent()) == 1
+
+
+def test_admin_noise_is_confirmed_by_a_second_press_in_a_personal_message(bot):
+    bot.core.answer = {"ok": True, "saved": False, "reason": "confirm"}
+    press(bot, 4343, "c:41:n")
+    assert bot.core.pressed == (4343, 41, "reject", False)
+    [question] = bot.tg.sent()
+    assert question["ephemeral_message_parameters"] == {"callback_query_id": "q1"}
+    assert "для всех" in question["text"]
+    assert question["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "c:41:N"
+
+    bot.core.answer = {"ok": True, "saved": True, "verdict": "reject", "label": "Шум", "removed": True, "repeat": False}
+    press(bot, 4343, "c:41:N", query_id="q2")
+    assert bot.core.pressed == (4343, 41, "reject", True)
+    assert "убрана" in bot.tg.acks()[-1]["text"]
 
 
 def test_press_when_the_core_is_down_tells_the_presser(bot):

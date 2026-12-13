@@ -68,6 +68,15 @@ def test_card_is_html_escaped():
     assert "<b>x</b>" not in text and "&lt;b&gt;x&lt;/b&gt;" in text and "&lt;script&gt;" in text
 
 
+def test_group_copy_of_the_card_has_no_author_rating_or_comment():
+    data = {"kind": "event", "title": "Контракт", "description": "Описание события", "verdict": "approved",
+            "verdict_comment": "Мой комментарий к оценке"}
+    own = tg_render.card_text(data, author="Иван", header="Материал №12 принят на платформу")
+    shared = tg_render.card_text(data, author="Иван", header="Материал №12 принят на платформу", public=True)
+    assert "Оценка" in own and "Мой комментарий" in own
+    assert "Оценка" not in shared and "Мой комментарий" not in shared and "Описание события" in shared
+
+
 def test_long_card_fits_telegram_message_limit():
     """Сообщение Telegram: до 4096 знаков после разбора HTML, в единицах UTF-16. Карточка с полями по
     максимуму туда не влезала: Telegram её не принимал, и ввод висел без объяснения."""

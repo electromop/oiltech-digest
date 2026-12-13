@@ -60,10 +60,10 @@ class Core(FakeCore):
     def channel_done(self, signal_id, op, *, ok, chat_id=None, message_id=None, version=None):
         self.done.append((signal_id, op, ok, chat_id, message_id, version))
 
-    def channel_press(self, tg_user_id, signal_id, verdict):
+    def channel_press(self, tg_user_id, signal_id, verdict, confirmed=False):
         if isinstance(self.answer, Exception):
             raise self.answer
-        self.pressed = (tg_user_id, signal_id, verdict)
+        self.pressed = (tg_user_id, signal_id, verdict, confirmed)
         return self.answer
 
     def events(self, events):

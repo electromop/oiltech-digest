@@ -378,6 +378,9 @@ def test_private_material_card_is_posted_to_the_group(env):
     to_group = [params for params in tg.sent() if params["chat_id"] == GROUP]
     assert len(core.saved) == 1 and len(to_group) == 1
     assert "Материал №12 принят на платформу" in to_group[0]["text"] and to_group[0].get("reply_markup") is None
+    # Оценка автора и его комментарий в группу не уходят (они остаются в его карточке и на платформе).
+    own = [params for method, params in tg.calls if method == "editMessageText" and params["chat_id"] == 6][-1]
+    assert "Оценка" in own["text"] and "Оценка" not in to_group[0]["text"]
     # Ядро запоминает карточку в группе: реакции на неё пойдут в «Интерес».
     assert core.registered == [{"chat_id": GROUP, "message_id": tg.next_id, "kind": "material_card", "ref": "12"}]
 
