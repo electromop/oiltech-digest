@@ -255,13 +255,26 @@ def test_browser_does_not_load_the_internal_network_and_drops_a_page_it_was_redi
     assert result["side_requests"] == 0, "WebSocket или всплывающее окно достучались до внутренней сети"
 
 
-# Страница шлёт запросы без перерыва, закрытие браузера застаёт их в обработке. Браузер, закрытый мимо контекста, с
-# обработчиком, что сам продолжает запрос, оставлял их висеть: asyncio писал «pipe closed by peer» и трассу
-# отменённой задачи, а под потоком гуще закрытие висело до срока рендера с тысячами трасс обработчиков.
+# Страница шлёт запросы без перерыва (свой сайт и «внутренняя сеть»), а проверка адреса идёт с задержкой, как
+# разрешение имени на сервере: закрытие браузера застаёт запросы в обработке. Браузер, закрытый мимо контекста, с
+# обработчиком, что сам продолжает запрос, оставлял их висеть до выхода из Playwright: asyncio писал трассу отменённой
+# задачи и «pipe closed by peer». Во время закрытия запрос во внутреннюю сеть не уходит, закрытие не ждёт срока рендера.
 FLOOD_CHILD = r"""
 import io, json, logging, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from oiltech_digest.ingestion import playwright_parser as pp, public_net
+
+hits = {"inside": 0}
+
+
+class Inside(BaseHTTPRequestHandler):
+    def do_GET(self):
+        hits["inside"] += 1
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
 
 
 class Site(BaseHTTPRequestHandler):
@@ -270,8 +283,9 @@ class Site(BaseHTTPRequestHandler):
             time.sleep(0.05)
             body, kind = b"ok", "text/plain"
         else:
-            script = ("let n = 0; setInterval(function () { for (let i = 0; i < 10; i++) "
-                      "{ fetch('/ping?' + n++).catch(function () {}); } }, 5)")
+            script = ("let n = 0; setInterval(function () { for (let i = 0; i < %d; i++) "
+                      "{ fetch('/ping?' + n++).catch(function () {}); } "
+                      "fetch('%s/x?' + n++).catch(function () {}); }, %d)" % (BURST, inside, TICK_MS))
             body = f"<!doctype html><html><body><p>site page flood</p><script>{script}</script></body></html>".encode()
             kind = "text/html; charset=utf-8"
         try:
@@ -286,48 +300,79 @@ class Site(BaseHTTPRequestHandler):
         pass
 
 
-class Listeners(io.TextIOBase):
-    errors = 0
-
-    def write(self, text):
-        Listeners.errors += text.count("Error occurred in event listener")
-        return len(text)
-
-
 class Keep(logging.Handler):
     def emit(self, record):
         records.append(record.getMessage()[:120])
 
 
-server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
-threading.Thread(target=server.serve_forever, daemon=True).start()
-site = f"http://127.0.0.1:{server.server_address[1]}"
-public_net.is_public_url = lambda url, cache=None: url.startswith(site)
+BURST, TICK_MS, CHECK_SECONDS = 1, 10, 0.005
+inside_server = ThreadingHTTPServer(("127.0.0.1", 0), Inside)
+site_server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+for server in (inside_server, site_server):
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+inside = f"http://localhost:{inside_server.server_address[1]}"
+site = f"http://127.0.0.1:{site_server.server_address[1]}"
+
+
+def slow_check(url, cache=None):
+    time.sleep(CHECK_SECONDS)
+    return url.startswith(site)
+
+
+public_net.is_public_url = slow_check
 public_net.is_internal_url = lambda url: not url.startswith(site)
 records = []
 asyncio_log = logging.getLogger("asyncio")
 asyncio_log.addHandler(Keep(logging.WARNING))
 asyncio_log.propagate = False
-real_stderr, sys.stderr = sys.stderr, Listeners()
-pages, seconds = 0, []
+# Ошибку слушателя Playwright печатает в stderr («Error occurred in event listener» и трассу): копим всё.
+real_stderr, sys.stderr = sys.stderr, io.StringIO()
+pages, statuses, seconds = 0, [], []
 for _ in range(3):
     started = time.monotonic()
     page = pp.fetch_rendered(site + "/flood", timeout_ms=10000, settle_ms=300)
     seconds.append(round(time.monotonic() - started, 1))
+    statuses.append(pp.last_fetch_status())
     pages += bool(page and b"site page flood" in page)
-sys.stderr = real_stderr
-print(json.dumps({"pages": pages, "seconds": seconds, "asyncio": records[:3], "asyncio_count": len(records),
-                  "listener_errors": Listeners.errors}), flush=True)
+printed, sys.stderr = sys.stderr.getvalue(), real_stderr
+print(json.dumps({"pages": pages, "statuses": statuses, "seconds": seconds, "asyncio": records[:3],
+                  "asyncio_count": len(records), "stderr": printed[:1500], "inside": hits["inside"]}), flush=True)
 """
 
 
-def test_browser_under_a_flood_of_requests_closes_without_traces(chromium):  # noqa: F811
+def test_browser_under_a_flood_of_requests_closes_quietly_and_keeps_the_guard(chromium):  # noqa: F811
     child = subprocess.run([sys.executable, "-c", FLOOD_CHILD], cwd=str(ROOT), capture_output=True, text=True,
                            env={**os.environ, "PROXY_URL": "", "PROXY_HOST_OVERRIDES": ""}, timeout=300)
     rows = [json.loads(line) for line in child.stdout.splitlines() if line.startswith("{")]
     assert rows, child.stderr[-2000:]
     result = rows[-1]
 
-    assert result["pages"] == 3
+    assert result["pages"] == 3, result
+    assert result["inside"] == 0, "запрос во внутреннюю сеть прошёл под потоком"
     assert result["asyncio_count"] == 0, result["asyncio"]
-    assert result["listener_errors"] == 0
+    assert "Traceback" not in result["stderr"] and "Error occurred" not in result["stderr"], result["stderr"]
+    # Срок рендера здесь 40 с: закрытие, что висит до него, тест ловит, а не принимает за успех.
+    assert max(result["seconds"]) < 20, result["seconds"]
+
+
+def test_guarded_browser_closes_its_context_first_and_a_failed_context_close_does_not_stop_it():
+    calls: list[str] = []
+
+    class Context:
+        def __init__(self, fails: bool) -> None:
+            self.fails = fails
+
+        def close(self) -> None:
+            calls.append("context")
+            if self.fails:
+                raise RuntimeError("браузер снят по сроку")
+
+    class Browser:
+        def close(self) -> None:
+            calls.append("browser")
+
+    public_net.close_guarded(Browser(), Context(fails=False))
+    public_net.close_guarded(Browser(), Context(fails=True))
+    public_net.close_guarded(Browser(), None)  # контекст не успел создаться
+
+    assert calls == ["context", "browser", "context", "browser", "browser"]
