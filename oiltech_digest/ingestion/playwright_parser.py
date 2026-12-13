@@ -269,6 +269,7 @@ def fetch_rendered(url: str, timeout_ms: int = 30_000, wait_until: str = "domcon
             deadline = _RenderDeadline(deadline_seconds, url, lambda: _browser_pid(marker))
             try:
                 browser = pw.chromium.launch(**launch_kwargs)
+                context = None
                 try:
                     deadline.watch(_browser_pid(marker))
                     context = browser.new_context(
@@ -300,7 +301,7 @@ def fetch_rendered(url: str, timeout_ms: int = 30_000, wait_until: str = "domcon
                         return _inside(url, "страница ушла во внутреннюю сеть, отброшена")
                 finally:
                     # close() тоже под сроком: у зависшего браузера висит и он.
-                    browser.close()
+                    public_net.close_guarded(browser, context)
             finally:
                 deadline.cancel()
         return html_content.encode("utf-8") if isinstance(html_content, str) else html_content
