@@ -33,13 +33,13 @@ export function PeriodPicker({ range, today, onChange }: Props) {
   return (
     <>
       <div className="field">
-        <label htmlFor="stats-since"><span>Период с</span></label>
+        <label htmlFor="stats-since" className={styles.periodLabel}><span>Период с</span></label>
         <input id="stats-since" type="date" value={draft.since} min={EARLIEST} max={today} aria-invalid={problem != null}
           onChange={(event) => change({ ...draft, since: event.target.value })} />
       </div>
       {/* Причина неверного периода под полем, но не в подписи: подпись остаётся именем поля. */}
       <div className="field">
-        <label htmlFor="stats-until"><span>по</span></label>
+        <label htmlFor="stats-until" className={styles.periodLabel}><span>по</span></label>
         <input id="stats-until" type="date" value={draft.until} min={draft.since || EARLIEST} max={today}
           aria-invalid={problem != null} aria-describedby={problem ? "stats-range-problem" : undefined}
           onChange={(event) => change({ ...draft, until: event.target.value })} />

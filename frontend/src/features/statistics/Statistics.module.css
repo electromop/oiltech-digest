@@ -15,6 +15,12 @@
   font-size: var(--ot-size-caption);
 }
 
+/* Подпись даты той же высоты строки, что подписи списков фильтров: поля встают ровно в одну линию. */
+.periodLabel {
+  font-size: var(--ot-size-caption);
+  line-height: var(--ot-leading-caption);
+}
+
 @media (max-width: 720px) {
   .controls {
     justify-content: flex-start;
