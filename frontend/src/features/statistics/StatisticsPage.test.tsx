@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import { getPeriodStats } from "../../api/stats";
+import { getDrillSignals, getStatsAnalysis } from "../../api/statsAnalysis";
+import { analysisFixture, drillFixture } from "./analysis/fixture.test-data";
 import { statsFixture } from "./fixture.test-data";
 import { addDays, moscowToday } from "./period";
 import { StatisticsPage } from "./StatisticsPage";
@@ -11,6 +13,11 @@ vi.mock("../../api/stats", () => ({
   getPeriodStats: vi.fn(),
   periodExportUrl: (since: string, until: string) => `/api/stats/period/export?since=${since}&until=${until}`,
 }));
+vi.mock("../../api/statsAnalysis", () => ({ getStatsAnalysis: vi.fn(), getDrillSignals: vi.fn() }));
+// Графики ECharts в jsdom не рисуются: в тестах экрана вместо них подпись, нажатия проверяются через «Открыть список».
+vi.mock("./analysis/EChart", () => ({ EChart: ({ label }: { label: string }) => <div role="img" aria-label={label} /> }));
+
+const NO_FILTERS = { showcase: null, country: null, theme: null };
 
 function renderPage() {
   return render(<StatisticsPage onUnauthorized={() => undefined} showToast={() => undefined} />);
@@ -18,86 +25,122 @@ function renderPage() {
 
 describe("«Статистика» за период", () => {
   beforeEach(() => {
-    vi.mocked(getPeriodStats).mockReset();
-    vi.mocked(getPeriodStats).mockResolvedValue(statsFixture);
+    vi.mocked(getPeriodStats).mockReset().mockResolvedValue(statsFixture);
+    vi.mocked(getStatsAnalysis).mockReset().mockResolvedValue(analysisFixture);
+    vi.mocked(getDrillSignals).mockReset().mockResolvedValue(drillFixture);
   });
 
-  it("по умолчанию неделя: ключевые числа сверху, месяцев и «Показать таблицей» нет", async () => {
+  it("по умолчанию месяц: вывод конвейера и плашки сверху, вкладка «Сигналы»", async () => {
     renderPage();
     const today = moscowToday();
-    expect(getPeriodStats).toHaveBeenCalledWith(addDays(today, -6), today);
+    expect(getPeriodStats).toHaveBeenCalledWith(addDays(today, -29), today);
+    expect(getStatsAnalysis).toHaveBeenCalledWith(addDays(today, -29), today, NO_FILTERS);
+    const conveyor = await screen.findByRole("region", { name: "Вывод за период" });
+    expect(conveyor).toHaveTextContent("пришло 700");
+    expect(conveyor).toHaveTextContent("отобрано 140");
+    expect(conveyor).toHaveTextContent("оценено 60");
+    expect(conveyor).toHaveTextContent("в дайджесте 7");
     const key = await screen.findByRole("region", { name: "Главное за период" });
-    expect(within(key).getByText("Пришло сигналов").parentElement).toHaveTextContent("700");
-    expect(within(key).getByText("Отобрано в ленты").parentElement).toHaveTextContent("140");
-    expect(within(key).getByText("Из них в дайджесте").parentElement).toHaveTextContent("7");
     expect(within(key).getByText("Работали").parentElement).toHaveTextContent("2 из 3");
-    expect(within(key).getByText("Затраты").parentElement).toHaveTextContent("1 620 ₽");
-    expect(screen.queryByText("Показать таблицей")).toBeNull();
-    expect(screen.queryByRole("button", { name: /мес$/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Неделя" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("tab", { name: "Сигналы" })).toHaveAttribute("aria-selected", "true");
+    for (const title of ["Воронка", "Источники", "Темы по дням", "Радар технологий", "Согласие людей с платформой"]) {
+      expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+    }
   });
 
-  it("«Сегодня» и «Месяц» берут один день и 30 дней по сегодня, выгрузка тот же период", async () => {
+  it("период и фильтры сверху задают оба запроса; выгрузка тот же период", async () => {
     const user = userEvent.setup();
     renderPage();
-    await screen.findByRole("region", { name: "Главное за период" });
+    await screen.findByRole("region", { name: "Вывод за период" });
     const today = moscowToday();
-    await user.click(screen.getByRole("button", { name: "Сегодня" }));
-    expect(getPeriodStats).toHaveBeenLastCalledWith(today, today);
+    await user.click(screen.getByRole("button", { name: "Неделя" }));
+    expect(getPeriodStats).toHaveBeenLastCalledWith(addDays(today, -6), today);
     expect(screen.getByRole("link", { name: "Выгрузить в Excel" }))
-      .toHaveAttribute("href", `/api/stats/period/export?since=${today}&until=${today}`);
-    await user.click(screen.getByRole("button", { name: "Месяц" }));
-    expect(getPeriodStats).toHaveBeenLastCalledWith(addDays(today, -29), today);
+      .toHaveAttribute("href", `/api/stats/period/export?since=${addDays(today, -6)}&until=${today}`);
+    await user.click(screen.getByRole("button", { name: "Техрадар" }));
+    expect(getStatsAnalysis).toHaveBeenLastCalledWith(addDays(today, -6), today, { ...NO_FILTERS, showcase: "technology" });
+    await user.selectOptions(screen.getByLabelText("Страна события"), "Россия");
+    expect(getStatsAnalysis).toHaveBeenLastCalledWith(addDays(today, -6), today,
+      { showcase: "technology", country: "Россия", theme: null });
+    expect(screen.getByText("Плашки считают весь период, без фильтров витрины, страны и темы.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Сбросить фильтры" }));
+    expect(getStatsAnalysis).toHaveBeenLastCalledWith(addDays(today, -6), today, NO_FILTERS);
   });
 
   it("свой период: две даты и «Показать»; конец раньше начала не отправляется", async () => {
     const user = userEvent.setup();
     renderPage();
-    await screen.findByRole("region", { name: "Главное за период" });
+    await screen.findByRole("region", { name: "Вывод за период" });
     await user.click(screen.getByRole("button", { name: "Период" }));
-    const since = screen.getByLabelText("С");
-    const until = screen.getByLabelText("По");
-    fireEvent.change(since, { target: { value: "2026-11-30" } });
-    fireEvent.change(until, { target: { value: "2026-11-01" } });
+    fireEvent.change(screen.getByLabelText("С"), { target: { value: "2026-11-30" } });
+    fireEvent.change(screen.getByLabelText("По"), { target: { value: "2026-11-01" } });
     expect(screen.getByRole("button", { name: "Показать" })).toBeDisabled();
-    expect(screen.getByText("Конец раньше начала")).toBeInTheDocument();
-    fireEvent.change(until, { target: { value: "2026-12-07" } });
+    fireEvent.change(screen.getByLabelText("По"), { target: { value: "2026-12-07" } });
     await user.click(screen.getByRole("button", { name: "Показать" }));
     expect(getPeriodStats).toHaveBeenLastCalledWith("2026-11-30", "2026-12-07");
+    expect(getStatsAnalysis).toHaveBeenLastCalledWith("2026-11-30", "2026-12-07", NO_FILTERS);
   });
 
-  it("кто и сколько сделал: таблица с итогом и долей, без действий свёрнуты", async () => {
+  it("нажатие на этап открывает список справа, фильтры не меняются; карточка ведёт в витрину", async () => {
+    const user = userEvent.setup();
     renderPage();
-    const card = (await screen.findByRole("heading", { name: "Кто и сколько сделал" })).closest("section") as HTMLElement;
-    const table = within(card).getByRole("table");
-    expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent))
-      .toEqual(["Участник", "Обратная связь", "«В дайджест»", "Решения", "Материалы", "Всего", "Доля"]);
-    const ann = within(table).getByText("Анна (ann@example.test)").closest("tr") as HTMLElement;
-    expect(within(ann).getByText("37")).toBeInTheDocument();
-    expect(within(ann).getByText("74%")).toBeInTheDocument();
-    expect(within(table).queryByText("idle@example.test")).toBeNull();
-    expect(within(card).getByText("Без действий: 1 человек")).toBeInTheDocument();
+    const conveyor = await screen.findByRole("region", { name: "Вывод за период" });
+    const calls = vi.mocked(getStatsAnalysis).mock.calls.length;
+    await user.click(within(conveyor).getByRole("button", { name: /в дайджесте/ }));
+    const drawer = await screen.findByRole("dialog", { name: "В дайджесте за период" });
+    expect(getDrillSignals).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), NO_FILTERS, { stage: "digest" },
+      { q: "", sort: "new", offset: 0 });
+    await user.click(await within(drawer).findByRole("button", { name: /Alpha и Beta подписали контракт/ }));
+    expect(within(drawer).getByRole("link", { name: "Открыть в витрине" })).toHaveAttribute("href", "?screen=signal-radar&q=501");
+    expect(within(drawer).getByRole("link", { name: "Новость" })).toHaveAttribute("rel", "noopener noreferrer");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(getStatsAnalysis).toHaveBeenCalledTimes(calls);
   });
 
-  it("оценки по группам, затраты по статьям с курсом, графики с понятными заголовками", async () => {
+  it("элемент графика выбирается и из списка «Открыть список»", async () => {
+    const user = userEvent.setup();
     renderPage();
-    const verdicts = (await screen.findByRole("heading", { name: "Какие оценки ставили" })).closest("section") as HTMLElement;
+    const card = (await screen.findByRole("heading", { name: "Темы по дням" })).closest("section") as HTMLElement;
+    await user.selectOptions(within(card).getByLabelText("Открыть список: Темы по дням"), "0");
+    await screen.findByRole("dialog");
+    expect(getDrillSignals).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), NO_FILTERS,
+      { cell_theme: "Бурение", bucket: "2026-12-13T00:00" }, expect.anything());
+  });
+
+  it("«Взаимодействия»: партнёр из списка переходит в центр и открывает общие сигналы пары", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "Взаимодействия" }));
+    const center = await screen.findByLabelText("Компания в центре");
+    expect(center).toHaveValue("Alpha");
+    const list = screen.getByRole("complementary", { name: "Партнёры и частые пары" });
+    await user.click(within(list).getByRole("button", { name: /^Beta/ }));
+    expect(getDrillSignals).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), NO_FILTERS,
+      { company: "Beta", partner: "Alpha" }, expect.anything());
+    expect(screen.getByLabelText("Компания в центре")).toHaveValue("Beta");
+    expect(screen.getByRole("button", { name: "← Назад: Alpha" })).toBeInTheDocument();
+  });
+
+  it("«Работа и затраты»: кто сколько сделал, оценки и затраты по статьям", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "Работа и затраты" }));
+    const people = (await screen.findByRole("heading", { name: "Кто и сколько сделал" })).closest("section") as HTMLElement;
+    expect(within(within(people).getByRole("table")).getByText("Анна (ann@example.test)")).toBeInTheDocument();
+    const verdicts = screen.getByRole("heading", { name: "Какие оценки ставили" }).closest("section") as HTMLElement;
     expect(within(verdicts).getByText("42 отметки")).toBeInTheDocument();
-    expect(within(verdicts).getByText("Хорошие").nextSibling).toHaveTextContent("12");
     const costs = screen.getByRole("heading", { name: "Затраты" }).closest("section") as HTMLElement;
-    expect(within(costs).getByText("«Отбор»")).toBeInTheDocument();
     expect(within(costs).getByText(/Курс ЦБ 80,00 ₽ за \$ на 12\.12\.2026/)).toBeInTheDocument();
-    const captions = Array.from(document.querySelectorAll("figcaption")).map((node) => node.textContent);
-    expect(captions).toEqual(["Пришло сигналов по дням", "Отобрано в ленты по дням", "Действия людей по дням",
-      "Сколько человек что-то сделали по дням", "Затраты по дням, ₽", "Где открывали платформу по дням"]);
+    expect(screen.getByRole("heading", { name: "Куда ушли деньги" })).toBeInTheDocument();
   });
 
   it("ошибка сервера: состояние ошибки, «Повторить» перечитывает", async () => {
-    vi.mocked(getPeriodStats).mockReset();
-    vi.mocked(getPeriodStats).mockRejectedValueOnce(new ApiError(500, "Внутренняя ошибка")).mockResolvedValue(statsFixture);
+    vi.mocked(getStatsAnalysis).mockReset().mockRejectedValueOnce(new ApiError(500, "Внутренняя ошибка"))
+      .mockResolvedValue(analysisFixture);
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Повторить" }));
-    expect(await screen.findByRole("region", { name: "Главное за период" })).toBeInTheDocument();
-    expect(getPeriodStats).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole("region", { name: "Вывод за период" })).toBeInTheDocument();
+    expect(getStatsAnalysis).toHaveBeenCalledTimes(2);
   });
 });

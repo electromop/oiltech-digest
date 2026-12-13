@@ -11,7 +11,8 @@ COPY frontend/src ./src
 # Свои копии сторонних скриптов (библиотека мини-приложений Telegram): сборка кладёт их в dist как есть.
 COPY frontend/public ./public
 
-RUN npm ci
+# Зависимости без их скриптов установки; скрипт нужен только сборщику esbuild (его бинарник), он запускается отдельно.
+RUN npm ci --ignore-scripts && npm rebuild esbuild
 RUN npm exec vite build
 
 

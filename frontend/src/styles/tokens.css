@@ -197,6 +197,13 @@
   --viz-s1: #1f5fcc;
   --viz-s2: #0f9a90;
   --viz-s3: #e8530e;
+  /* Четвёртая категория и шкала «меньше-больше» для тепловых карт и карты мира (проверены скриптом палитры: все пары,
+     дальтонизм, контраст с поверхностью). */
+  --viz-s4: #a3367e;
+  --viz-seq-0: var(--blue-10);
+  --viz-seq-1: var(--blue-30);
+  --viz-seq-2: var(--viz-s1);
+  --viz-seq-3: var(--blue-90);
   --viz-tier-light: var(--blue-30);
   --viz-tier-dark: var(--blue-90);
   --viz-good: var(--green-60);

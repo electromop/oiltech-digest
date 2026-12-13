@@ -13,11 +13,16 @@ import { MaterialsPage } from "../features/materials/MaterialsPage";
 import { ScoringPage } from "../features/scoring/ScoringPage";
 import { SignalRadarPage } from "../features/signals/SignalRadarPage";
 import { SourcesPage } from "../features/sources/SourcesPage";
-import { StatisticsPage } from "../features/statistics/StatisticsPage";
 import { TagsPage } from "../features/tags/TagsPage";
 import { SocietiesPage } from "../features/users/SocietiesPage";
 import { UsersPage } from "../features/users/UsersPage";
 import { ADMIN_SCREENS, type ScreenId } from "./screens";
+import { lazy, Suspense } from "react";
+import { LoadingState } from "../features/shared/ScreenState";
+
+// «Статистика» грузится отдельным куском: в нём библиотека графиков и карта мира, остальным экранам они не нужны.
+const StatisticsPage = lazy(() => import("../features/statistics/StatisticsPage").then((module) => ({
+  default: module.StatisticsPage })));
 
 type Props = {
   screen: ScreenId;
@@ -83,7 +88,11 @@ export function ScreenContent(props: Props) {
     case "users":
       return <UsersPage {...common} currentUserId={props.userId} />;
     case "statistics":
-      return <StatisticsPage {...common} />;
+      return (
+        <Suspense fallback={<LoadingState label="Загружаем статистику" onRetry={() => window.location.reload()} />}>
+          <StatisticsPage {...common} />
+        </Suspense>
+      );
     case "mine":
       return (
         <MineTab {...common} onLogout={props.onLogout} onProfile={props.onProfile} botUsername={props.botUsername}
