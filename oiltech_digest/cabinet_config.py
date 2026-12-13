@@ -65,3 +65,6 @@ TELEGRAM_LOGIN_ATTEMPTS_RETENTION_DAYS = _int("TELEGRAM_LOGIN_ATTEMPTS_RETENTION
 # Адрес кабинета (мини-приложения): читает бот на внешнем узле (.env.external-worker) для кнопки меню «Кабинет» и кнопки
 # на /start. Пусто: кнопок нет, бот принимает материалы как раньше.
 CABINET_URL = os.environ.get("CABINET_URL", "").strip()
+# Канал сигналов: принятые с этого момента (ГГГГ-ММ-ДД или с временем; без пояса: по Москве) сильные и полезные карточки
+# бот публикует в закрытый канал платформы. Пусто: канал выключен, ядро боту постов не даёт.
+SIGNAL_CHANNEL_SINCE = os.environ.get("SIGNAL_CHANNEL_SINCE", "").strip()

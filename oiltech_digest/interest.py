@@ -34,11 +34,14 @@ KINDS: dict[str, str] = {
     "bot_reaction": "Реакция на сообщение бота",
     "channel_button": "Кнопка оценки в канале",
     "channel_join": "Вступил в канал",
+    "channel_reaction": "Реакция в канале",
     "thanks": "Благодарность",
 }
 # Что шлёт клиент: просмотры и «Отправить коллеге». Остальное пишет сервер.
 CLIENT_KINDS = frozenset({"open_cabinet", "open_card", "share_card"})
 PLACES = ("cabinet", "site", "bot")
+# Реакции в канале анонимны: Telegram сообщает только их число, поэтому событие пишется без учётки и номера.
+ANONYMOUS_KINDS = frozenset({"channel_reaction"})
 
 
 class TooMany(Exception):
@@ -57,7 +60,8 @@ def place_of(user: dict[str, Any] | None, header: str | None) -> str:
 def record(user_id: int | None, kind: str, place: str, *, signal_id: int | None = None,
            tg_user_id: int | None = None) -> None:
     """Записать одно событие действия. Сбой записи действие не роняет: в журнал, и дальше."""
-    if kind not in KINDS or place not in PLACES or (user_id is None and tg_user_id is None):
+    if kind not in KINDS or place not in PLACES or (user_id is None and tg_user_id is None
+                                                     and kind not in ANONYMOUS_KINDS):
         logger.warning("interest: событие не записано: вид %s, место %s", kind, place)
         return
     try:
