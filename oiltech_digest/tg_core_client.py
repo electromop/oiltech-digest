@@ -61,17 +61,6 @@ class CoreClient:
         retryable = response.status_code >= 500 or response.status_code in {401, 408, 429}
         raise CoreError(detail or f"платформа ответила {response.status_code}", retryable=retryable)
 
-    def notices(self) -> list[dict[str, Any]]:
-        """Итоги «Отбора», которых авторы ещё не получили (#131)."""
-        response = self.session.get(f"{self.url}/api/external-worker/materials/notices", timeout=20)
-        response.raise_for_status()
-        return response.json()["notices"]
-
-    def notice_sent(self, material_id: int, outcome: str) -> None:
-        response = self.session.post(f"{self.url}/api/external-worker/materials/notices",
-                                     json={"material_id": material_id, "outcome": outcome}, timeout=20)
-        response.raise_for_status()
-
     def linked(self, tg_user_id: int) -> bool:
         """Связан ли номер Telegram с допущенной учёткой платформы."""
         response = self.session.get(f"{self.url}/api/external-worker/cabinet/person",

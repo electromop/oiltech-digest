@@ -48,8 +48,9 @@ OilTech Digest собирает публикации о нефтесервисе
 - `signal_discovery.py`, `signal_research.py`, `signal_dedup.py`, `signal_search_trial.py`: радар (прогон, поиск,
   «Дедуп», пробный прогон);
 - `signal_feedback.py`, `signal_training.py`, `signal_reference.py`: обратная связь, выгрузки, эталон заказчика;
-- `colleague_materials.py`, `material_signals.py`, `tg_materials_bot.py`, `tg_materials_notices.py`: материалы
-  коллег и бот;
+- `colleague_materials.py`, `material_signals.py`, `tg_materials_bot.py`: материалы коллег и бот; `tg_group.py`,
+  `tg_outbox.py`, `tg_channel.py`, `tg_render.py`: группа, сводка недели и уведомления, канал сигналов; на ядре
+  `bot_outbox.py`, `signal_channel.py`, `channel_feedback.py`, `bot_blocks.py`, `bot_events.py`;
 - `auth.py`, `admission.py`: вход и допуск по коду; `brand_fonts.py`: шрифт бренда с сервера; `feed_window.py`:
   окно месяца ленты;
 - `db/`: `schema.sql` (вся схема), `connection.py` (`init_db()`), `repository.py` (основные запросы) и хранилища
