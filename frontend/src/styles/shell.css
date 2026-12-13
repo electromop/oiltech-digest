@@ -140,9 +140,9 @@
 .sidebarSection {
   padding: var(--ot-space-04) var(--ot-space-05) var(--ot-space-03);
   color: var(--ot-text-secondary);
-  font-size: var(--ot-size-caption);
-  line-height: var(--ot-leading-caption);
-  letter-spacing: var(--ot-tracking-caption);
+  font-size: var(--ot-size-body);
+  line-height: var(--ot-leading-compact);
+  letter-spacing: var(--ot-tracking-body);
 }
 
 .nav {
@@ -156,11 +156,13 @@
   gap: var(--ot-space-04);
   min-height: var(--ot-control-sm);
   width: 100%;
-  padding: var(--ot-space-02) var(--ot-space-05);
+  /* Справа почти без отступа: самая длинная подпись жирным умещается в строку и запасным шрифтом. */
+  padding: var(--ot-space-02) var(--ot-space-02) var(--ot-space-02) var(--ot-space-05);
   border: 0;
   background: transparent;
   color: var(--ot-text-secondary);
   text-align: left;
+  font-size: var(--ot-size-body-lg);
   font-weight: var(--ot-weight-regular);
   line-height: var(--ot-leading-compact);
   transition: background-color var(--ot-duration-fast-02) var(--ot-ease-standard),
@@ -176,9 +178,17 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1rem;
-  height: 1rem;
+  width: 1.5rem;
+  height: 1.5rem;
   color: var(--ot-icon-secondary);
+}
+
+/* Значки нарисованы в сетке 16, в меню они 24px; линия 2px (1,35 в единицах сетки). */
+.navButtonIcon svg,
+.mobileNavIcon svg {
+  width: 1.5rem;
+  height: 1.5rem;
+  stroke-width: 1.35;
 }
 
 .navButtonLabel {
@@ -238,9 +248,10 @@
   padding-top: var(--ot-space-03);
 }
 
+/* Строка свёрнутого меню 40px: весь рельс с кнопкой «Развернуть» помещается в окно ноутбука. */
 .shell.sidebarCollapsed .navButton {
   justify-content: center;
-  min-height: var(--ot-control-lg);
+  min-height: var(--ot-control-md);
   padding: 0;
 }
 
@@ -420,6 +431,7 @@
     background: transparent;
     color: var(--ot-text-secondary);
     text-align: left;
+    font-size: var(--ot-size-body-lg);
   }
 
   .mobileNavButton:focus-visible {
@@ -444,8 +456,8 @@
   .mobileNavIcon {
     flex: none;
     display: inline-flex;
-    width: 1rem;
-    height: 1rem;
+    width: 1.5rem;
+    height: 1.5rem;
     color: var(--ot-icon-secondary);
   }
 
