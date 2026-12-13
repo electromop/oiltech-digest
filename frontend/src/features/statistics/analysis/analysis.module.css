@@ -152,12 +152,12 @@
 }
 
 /* --- Карточки графиков --- */
+/* Ширина явная, а не flex-basis: в карточке элементы идут столбиком, и flex-basis стал бы высотой. */
 .picker {
   display: grid;
-  flex: 0 1 22rem;
   gap: var(--ot-space-02);
+  width: min(22rem, 100%);
   min-width: 0;
-  max-width: min(22rem, 100%);
   color: var(--ot-text-secondary);
   font-size: var(--ot-size-caption);
 }
