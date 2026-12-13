@@ -23,7 +23,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from oiltech_digest import auth, config, lanes
-from oiltech_digest.db import connection
+from oiltech_digest.db import connection, telegram_links_store
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +68,7 @@ def revoke(user_id: int) -> None:
         conn.execute("UPDATE users SET admitted_at = NULL, updated_at = now() WHERE id = %s", (user_id,))
         conn.execute("DELETE FROM user_sessions WHERE user_id = %s", (user_id,))
         conn.execute("DELETE FROM admission_codes WHERE user_id = %s", (user_id,))
-        conn.execute("DELETE FROM telegram_links WHERE user_id = %s", (user_id,))
+        telegram_links_store.drop(conn, user_id)
         conn.execute("DELETE FROM telegram_link_codes WHERE user_id = %s", (user_id,))
         conn.commit()
 
@@ -79,7 +79,7 @@ def after_own_password_change(user_id: int, keep_session: str | None) -> None:
     with connection.get_connection() as conn:
         conn.execute("DELETE FROM user_sessions WHERE user_id = %s AND session_token IS DISTINCT FROM %s",
                      (user_id, keep_session))
-        conn.execute("DELETE FROM telegram_links WHERE user_id = %s", (user_id,))
+        telegram_links_store.drop(conn, user_id)
         conn.execute("DELETE FROM telegram_link_codes WHERE user_id = %s", (user_id,))
         conn.commit()
 

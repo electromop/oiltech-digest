@@ -136,3 +136,11 @@ class CoreClient:
         response = self.session.post(f"{self.url}/api/external-worker/bot/events", json={"events": events},
                                      timeout=15)
         response.raise_for_status()
+
+    def bot_messages(self, messages: list[dict[str, Any]]) -> None:
+        """Публичные сообщения бота в группах (карточка материала): реакции на них идут в «Интерес»."""
+        if not messages:
+            return
+        response = self.session.post(f"{self.url}/api/external-worker/bot/messages", json={"messages": messages},
+                                     timeout=15)
+        response.raise_for_status()

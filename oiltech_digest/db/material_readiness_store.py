@@ -32,7 +32,8 @@ _KEYS = {"process_articles": ("article_ids", "reserved_article_ids")}
 _SIGNAL_KEYS = ("signal_ids",)
 
 
-def _present(column: str) -> str:
+def present_sql(column: str) -> str:
+    """Поле написано: не пусто и не одни пробелы."""
     return f"(COALESCE(btrim({column}), '') <> '')"
 
 
@@ -49,14 +50,14 @@ def signal_states(conn, signal_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
         f"""
         SELECT s.id, s.origin, s.otbor_decision, s.summary, s.title_ru, s.card_set_by,
                CASE WHEN s.origin = '{SIGNAL_ORIGIN_FEED}' THEN s.origin_article_id END AS article_id,
-               ({_present('corr.corrected_thesis')} OR {_present('s.summary')}) AS has_summary,
-               ({_present('corr.corrected_title')} OR {_present('s.title_ru')}) AS has_title,
+               ({present_sql('corr.corrected_thesis')} OR {present_sql('s.summary')}) AS has_summary,
+               ({present_sql('corr.corrected_title')} OR {present_sql('s.title_ru')}) AS has_title,
                s.card_recipe IS NOT NULL AS has_card,
                (s.scores_recipe IS NOT NULL AND s.scores_stale_since IS NULL) AS has_scores,
                COALESCE({SCORES_DUE_SQL}, FALSE) AS scores_due,
                COALESCE({_PAST_OTBOR_SQL}, FALSE) AS card_path,
                COALESCE({_ACCEPTED_SQL}, FALSE) AS summary_path,
-               {_present('c.summary')} AS article_summary, {_present('c.title_ru')} AS article_title,
+               {present_sql('c.summary')} AS article_summary, {present_sql('c.title_ru')} AS article_title,
                COALESCE({feed_window.relevance_sql('a', 'c')}, FALSE) AS article_accepted
         FROM signals s
         {corrections_lateral('s')}
@@ -77,7 +78,7 @@ def article_states(conn, article_ids: Sequence[int]) -> dict[int, dict[str, Any]
         return {}
     rows = conn.cursor(row_factory=dict_row).execute(
         f"""
-        SELECT a.id AS article_id, {_present('c.summary')} AS article_summary, {_present('c.title_ru')} AS article_title,
+        SELECT a.id AS article_id, {present_sql('c.summary')} AS article_summary, {present_sql('c.title_ru')} AS article_title,
                COALESCE({feed_window.relevance_sql('a', 'c')}, FALSE) AS article_accepted
         FROM articles a
         LEFT JOIN article_cards c ON c.article_id = a.id

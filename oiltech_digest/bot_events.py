@@ -2,9 +2,10 @@
 сообщения бота в группах, вступление в канал сигналов и реакции на посты канала.
 
 Учётка события: по связке номера Telegram, без связки событие пишется с номером Telegram (реакцию в группе может
-поставить и несвязанный). Реакция в группе считается, только если сообщение бота: сводка недели (bot_messages) или
-итоговая карточка материала. Реакции в канале анонимны: Telegram сообщает только их число у поста, поэтому каждая
-прибавившаяся реакция пишется событием без учётки, с сигналом поста."""
+поставить и несвязанный). Реакция в группе считается, только если сообщение бота: сводка недели или карточка материала
+в группе (bot_messages; бот сообщает о них ядру) или карточка материала, внесённого в группе прежним ботом. Реакции в
+канале анонимны: Telegram сообщает только их число у поста, поэтому прибавившиеся реакции пишутся событиями без учётки,
+с сигналом поста, не больше REACTIONS_PER_UPDATE за раз."""
 
 from __future__ import annotations
 
@@ -15,6 +16,9 @@ from oiltech_digest.db import connection, telegram_links_store
 
 PERSONAL_KINDS = frozenset({"summary_button", "block_button", "bot_reaction", "channel_join"})
 CHANNEL_REACTIONS = "channel_reactions"
+REACTIONS_PER_UPDATE = 50
+# Публичные сообщения бота в группах, которые он сообщает ядру (реакции на них идут в «Интерес»).
+MESSAGE_KINDS = frozenset({"material_card"})
 
 
 def _account(tg_user_id: int | None) -> int | None:
@@ -43,10 +47,24 @@ def _channel_reactions(chat_id: int, message_id: int, count: int) -> int:
         signal_id, before = int(row[0]), int(row[1])
         conn.execute("UPDATE channel_posts SET reactions = %s WHERE signal_id = %s", (max(0, int(count)), signal_id))
         conn.commit()
-    added = max(0, int(count) - before)
-    for _ in range(added):
-        interest.record(None, "channel_reaction", "bot", signal_id=signal_id)
-    return added
+    added = min(REACTIONS_PER_UPDATE, max(0, int(count) - before))
+    return interest.record_anonymous("channel_reaction", "bot", signal_id=signal_id, count=added)
+
+
+def register_messages(messages: list[dict[str, Any]]) -> int:
+    """Бот опубликовал в группах свои сообщения (карточку материала): запомнить их, чтобы реакции на них считались.
+    Чужой вид отбрасывается. Сколько записано."""
+    written = 0
+    with connection.get_connection() as conn:
+        for message in messages:
+            if str(message.get("kind") or "") not in MESSAGE_KINDS:
+                continue
+            written += conn.execute(
+                "INSERT INTO bot_messages (chat_id, message_id, kind, ref) VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (int(message["chat_id"]), int(message["message_id"]), message["kind"],
+                 str(message.get("ref") or "") or None)).rowcount
+        conn.commit()
+    return written
 
 
 def record(events: list[dict[str, Any]]) -> int:

@@ -75,6 +75,21 @@ def record(user_id: int | None, kind: str, place: str, *, signal_id: int | None 
         logger.warning("interest: событие %s не записано", kind, exc_info=True)
 
 
+def record_anonymous(kind: str, place: str, *, signal_id: int | None, count: int) -> int:
+    """Несколько анонимных событий одного вида одной вставкой (реакции на пост канала). Сколько записано."""
+    if kind not in ANONYMOUS_KINDS or place not in PLACES or count <= 0:
+        return 0
+    try:
+        with connection.get_connection() as conn:
+            conn.execute("INSERT INTO interest_events (kind, place, signal_id)"
+                         " SELECT %s, %s, %s FROM generate_series(1, %s)", (kind, place, signal_id, int(count)))
+            conn.commit()
+    except Exception:  # noqa: BLE001 - интерес считается, действие человека важнее
+        logger.warning("interest: события %s не записаны", kind, exc_info=True)
+        return 0
+    return int(count)
+
+
 def record_batch(user_id: int, place: str, events: list[dict[str, Any]]) -> int:
     """Пачка событий от клиента: только CLIENT_KINDS, не больше INTEREST_BATCH_MAX, учётке не больше
     INTEREST_EVENTS_PER_MINUTE в минуту и INTEREST_EVENTS_PER_DAY в сутки (сверх TooMany). «Открыл карточку» той же

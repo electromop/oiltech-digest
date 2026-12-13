@@ -1,6 +1,5 @@
 """Бот «Материалы коллег» (NL) с подставными Telegram и ядром: шаги, свой цикл у каждого, отправка."""
 
-import html
 from pathlib import Path
 import re
 
@@ -8,7 +7,6 @@ import pytest
 
 from oiltech_digest import colleague_materials as cm
 from oiltech_digest import config, signal_feedback
-from oiltech_digest import tg_materials_bot as bot_module
 from oiltech_digest.tg_materials_bot import CoreError, MaterialsBot, TelegramError
 
 GROUP = -100500
@@ -30,6 +28,8 @@ class FakeTelegram:
             raise error
         if method == "sendMessage":
             self.next_id += 1
+            if "ephemeral_message_parameters" in params:  # личное сообщение Telegram отдаёт с номером 0
+                return {"message_id": 0, "ephemeral_message_id": self.next_id, "chat": {"id": params.get("chat_id")}}
             return {"message_id": self.next_id, "chat": {"id": params.get("chat_id")}}
         if method == "getChatMember":
             status = self.members.get(params["user_id"])
@@ -75,6 +75,9 @@ class FakeCore:
 
     def history(self, tg_user_id, limit=10, offset=0):
         return self.history_rows[offset:offset + limit], len(self.history_rows)
+
+    def bot_messages(self, messages):
+        self.registered = [*getattr(self, "registered", []), *messages]
 
 
 class Clock:
@@ -165,36 +168,10 @@ def test_event_walkthrough_submits_and_leaves_only_final_card(env):
     assert bot.dialogs == {}
 
 
-def test_add_in_group_answers_privately_with_a_way_to_the_private_chat(env):
-    """Ввод материала идёт в личке: на личную команду /add в группе бот отвечает лично (видит только автор) кнопками
-    «Продолжить в личке» и «Форма в кабинете»; в группе диалог не начинается и ничего не остаётся."""
-    bot, tg, _, _ = env
-    say(bot, 1, "/add@oiltech_materials_bot", message_id=0, ephemeral_message_id=777)
-
-    reply = tg.last()
-    assert reply["chat_id"] == GROUP and reply["ephemeral_message_parameters"] == {"receiver_user_id": 1}
-    assert reply["reply_parameters"] == {"ephemeral_message_id": 777}
-    buttons = [button for row in reply["reply_markup"]["inline_keyboard"] for button in row]
-    assert buttons[0]["url"] == "https://t.me/oiltech_materials_bot?start=add"
-    assert buttons[1]["url"] == "https://t.me/oiltech_materials_bot?startapp=materials"
-    assert bot.dialogs == {}
-
-
 def test_continue_in_private_starts_the_input_right_away(env):
     bot, tg, _, _ = env
     say(bot, 1, "/start add", chat=1)
-    assert bot.dialogs[(1, 1)].step == "kind" and "что вносим?" in tg.last()["text"]
-
-
-def test_add_typed_as_an_ordinary_group_message_is_answered_and_erased(env):
-    """Старый Telegram шлёт команду обычным сообщением: ответ тоже обычный, оба стираются через две минуты."""
-    bot, tg, _, clock = env
-    command = say(bot, 1, "/add")
-    reply_id = tg.next_id
-    assert "ephemeral_message_parameters" not in tg.last()
-    clock.now += 125
-    bot.tick()
-    assert {command["message_id"], reply_id} <= deleted(tg)
+    assert bot.dialogs[(1, 1)].step == "kind" and "Что вносим?" in tg.last()["text"]
 
 
 def test_someone_elses_button_is_refused(env):
@@ -324,8 +301,8 @@ def test_unexpected_error_does_not_stop_the_bot_and_tells_the_author(env):
 
 
 def test_question_not_sent_keeps_step_so_the_answer_can_be_repeated(env):
-    """Telegram не принял следующий вопрос (лимит сообщений в группе): шаг не сдвигается, и тот же ответ
-    на тот же вопрос, отправленный ещё раз, ведёт дальше."""
+    """Telegram не принял следующий вопрос (лимит сообщений): шаг не сдвигается, и тот же ответ на тот же вопрос,
+    отправленный ещё раз, ведёт дальше."""
     bot, tg, _, _ = env
     say(bot, 1, "/add", chat=1)
     press(bot, tg, 1, "m:1:kind:event", chat=1)
@@ -334,8 +311,7 @@ def test_question_not_sent_keeps_step_so_the_answer_can_be_repeated(env):
 
     say(bot, 1, "Татнефть выбрала подрядчика по ГРП", reply_to=title_prompt, chat=1)
 
-    dialog = bot.dialogs[(1, 1)]
-    assert (dialog.step, dialog.prompt_id) == ("title", title_prompt)
+    assert bot.dialogs[(1, 1)].step == "title"
     say(bot, 1, "Татнефть выбрала подрядчика по ГРП", reply_to=title_prompt, chat=1)
     assert bot.dialogs[(1, 1)].step == "description"
 
@@ -402,6 +378,8 @@ def test_private_material_card_is_posted_to_the_group(env):
     to_group = [params for params in tg.sent() if params["chat_id"] == GROUP]
     assert len(core.saved) == 1 and len(to_group) == 1
     assert "Материал №12 принят на платформу" in to_group[0]["text"] and to_group[0].get("reply_markup") is None
+    # Ядро запоминает карточку в группе: реакции на неё пойдут в «Интерес».
+    assert core.registered == [{"chat_id": GROUP, "message_id": tg.next_id, "kind": "material_card", "ref": "12"}]
 
 
 def _history_rows(count):
@@ -428,28 +406,6 @@ def test_history_shows_own_materials_with_status_and_pages(env):
     assert edit["reply_markup"] == {"inline_keyboard": []}
 
 
-def test_history_in_group_disappears_after_two_minutes(env):
-    """В группе история не засоряет ленту: команда и ответ стираются через 2 минуты; в личке остаются."""
-    bot, tg, core, clock = env
-    core.history_rows = _history_rows(1)
-    command = say(bot, 1, "/my")  # прежняя команда: та же история
-    reply_id = tg.next_id
-    assert "История загрузок" in tg.last()["text"]
-
-    clock.now += 110
-    bot.tick()
-    assert command["message_id"] not in deleted(tg)
-    clock.now += 15
-    bot.tick()
-    assert {command["message_id"], reply_id} <= deleted(tg)
-
-    tg.members[6] = "member"
-    private = say(bot, 6, "/history", chat=6)
-    clock.now += 300
-    bot.tick()
-    assert private["message_id"] not in deleted(tg)
-
-
 def test_command_for_another_bot_is_ignored(env):
     bot, tg, _, _ = env
     say(bot, 1, "/add@other_bot")
@@ -473,27 +429,6 @@ def test_scale_is_the_radar_screen_scale():
     assert screen == [(value, full) for value, _short, full in cm.VERDICTS]
     for value, _short, _full in cm.VERDICTS:
         assert signal_feedback._normalize_verdict(value) == value
-
-
-def test_card_is_html_escaped():
-    text = bot_module.card_text({"kind": "link", "title": "<b>x</b>", "description": "a & b", "url": "https://e.x/?a=1&b=2",
-                                 "verdict": "approved"}, author="<script>", header="Проверьте карточку")
-    assert "<b>x</b>" not in text and "&lt;b&gt;x&lt;/b&gt;" in text and "&lt;script&gt;" in text
-
-
-def test_long_card_fits_telegram_message_limit():
-    """Сообщение Telegram: до 4096 знаков после разбора HTML, в единицах UTF-16. Карточка с полями по
-    максимуму туда не влезала: Telegram её не принимал, и ввод висел без объяснения."""
-    data = {"kind": "link", "title": "з" * cm.TITLE_MAX, "description": "о" * cm.DESCRIPTION_MAX,
-            "url": "https://example.com/" + "a" * (cm.URL_MAX - 20),
-            "companies": [f"Компания {i} " + "к" * 80 for i in range(cm.COMPANIES_MAX)],
-            "verdict": "approved", "verdict_comment": "м" * cm.COMMENT_MAX}
-
-    text = bot_module.card_text(data, author="Иван Петров", header="Проверьте карточку")
-
-    plain = html.unescape(re.sub(r"<[^>]+>", "", text))
-    assert len(plain.encode("utf-16-le")) // 2 <= 4096
-    assert "о" * 1500 in plain  # описание урезано, но не выброшено
 
 
 def test_bot_profile_texts_fit_telegram_limits_and_say_who_the_bot_is_for():

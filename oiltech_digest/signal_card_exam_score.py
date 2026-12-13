@@ -20,6 +20,7 @@ from datetime import date, timedelta
 import re
 from typing import Any
 
+from oiltech_digest import feed_window
 from oiltech_digest.event_dates import DAY, FROM_TEXT, period_end
 from oiltech_digest.word_forms import Companies, named_among, words
 
@@ -287,8 +288,7 @@ class CompanyNames:
 
 # --- Даты в тексте -------------------------------------------------------------------------------
 
-_RU_MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
-              "ноября", "декабря")
+_RU_MONTHS = feed_window.MONTHS_GENITIVE
 _EN_MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
               "november", "december")
 

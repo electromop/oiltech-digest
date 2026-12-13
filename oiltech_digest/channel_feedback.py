@@ -4,13 +4,15 @@
 (signal_feedback.record_feedback): у администратора поле оценки действует сразу («Шум» убирает карточку в «Убрано
 людьми»), у участника отметка ждёт решения администратора, как на сайте. Несвязанному номеру и по карточке, которой нет
 в витринах, отметки нет: бот предлагает связать учётку или пишет, что карточка снята. То же нажатие ещё раз в течение
-минуты отметку не двоит. Нажатие и отметка пишутся событиями интереса с местом «бот»."""
+минуты отметку не двоит; больше CHANNEL_PRESSES_PER_HOUR нажатий за час с учётки не принимается (каждая отметка ставит
+разметку агентом ОС, а её предохранитель общий). Нажатие (и несвязанного: с номером Telegram) и отметка пишутся
+событиями интереса с местом «бот»."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from oiltech_digest import cabinet_share, interest
+from oiltech_digest import cabinet_config, cabinet_share, interest
 from oiltech_digest import colleague_materials as cm
 from oiltech_digest.db import connection, telegram_links_store
 
@@ -21,15 +23,18 @@ _SHORT = {value: short for value, short, _full in cm.VERDICTS}
 
 def press(tg_user_id: int, signal_id: int, verdict: str) -> dict[str, Any]:
     """Нажатие кнопки оценки: saved и подпись оценки, removed (карточка убрана отметкой администратора), repeat (то же
-    нажатие только что было); без отметки: saved False и причина (unlinked, gone)."""
+    нажатие только что было); без отметки: saved False и причина (unlinked, gone, limit)."""
     if verdict not in VERDICTS:
         raise ValueError(f"Оценка не из кнопок канала: {verdict!r}")
     person = telegram_links_store.user_of_telegram(int(tg_user_id))
     if person is None or person.get("admitted_at") is None:
+        interest.record(None, "channel_button", "bot", signal_id=int(signal_id), tg_user_id=int(tg_user_id))
         return {"ok": True, "saved": False, "reason": "unlinked"}
     if cabinet_share.open_fields(int(signal_id)) is None:
         return {"ok": True, "saved": False, "reason": "gone"}
     user_id = int(person["id"])
+    if _presses_last_hour(user_id) >= cabinet_config.CHANNEL_PRESSES_PER_HOUR:
+        return {"ok": True, "saved": False, "reason": "limit"}
     answer = {"ok": True, "saved": True, "verdict": verdict, "label": _SHORT[verdict], "removed": False,
               "repeat": _pressed_just_now(user_id, int(signal_id), verdict)}
     if answer["repeat"]:
@@ -42,6 +47,13 @@ def press(tg_user_id: int, signal_id: int, verdict: str) -> dict[str, Any]:
     interest.record(user_id, "feedback_saved", "bot", signal_id=int(signal_id))
     answer["removed"] = bool(result.get("removed"))
     return answer
+
+
+def _presses_last_hour(user_id: int) -> int:
+    with connection.get_connection() as conn:
+        return int(conn.execute(
+            "SELECT count(*) FROM interest_events WHERE user_id = %s AND kind = 'channel_button'"
+            " AND created_at > now() - interval '1 hour'", (user_id,)).fetchone()[0])
 
 
 def _pressed_just_now(user_id: int, signal_id: int, verdict: str) -> bool:

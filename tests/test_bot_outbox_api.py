@@ -7,7 +7,7 @@ import pytest
 
 from oiltech_digest import bot_outbox
 from oiltech_digest.feed_window import MSK
-from tests.bot_support import MEMBER_TG, bot, channel, post, ready, issue  # noqa: F401: фикстуры
+from tests.bot_support import ADMIN_TG, MEMBER_TG, bot, channel, post, ready, issue  # noqa: F401: фикстуры
 from tests.test_admission import _sql
 
 
@@ -91,7 +91,7 @@ def test_weekly_summary_goes_to_groups_once_after_the_slice(channel, monkeypatch
     payload = summary["payload"]
     assert payload["label"] == "21-27 сентября" and payload["strong"] == 1 and payload["useful"] == 1
     assert [card["id"] for card in payload["cards"]][0] == first
-    assert set(payload["cards"][0]) == {"id", "title", "theme_code", "hashtag", "score", "band", "step"}
+    assert set(payload["cards"][0]) == {"id", "title", "theme_code", "hashtag", "score", "band"}
     done(summary["id"], result={"posts": [{"chat_id": -100500, "message_id": 77}]})
 
     at(monkeypatch, 2026, 9, 29, 10, 0)
@@ -117,3 +117,50 @@ def test_issue_release_is_announced_to_linked_people_right_after_the_month_close
     assert len(items) == expected * 2  # участник и администратор
     if expected:
         assert {item["payload"]["month"] for item in items} == {"2026-08"}
+
+
+def test_message_queued_by_day_and_taken_at_night_waits_for_the_morning(bot, monkeypatch):
+    # Тихие часы проверяются и при выдаче: бот, забравший очередь ночью, не пишет человеку до утра.
+    material(bot)
+    bot_outbox.produce(datetime(2026, 9, 29, 21, 0, tzinfo=MSK))
+    at(monkeypatch, 2026, 9, 29, 23, 0)
+    assert claim() == []
+    at(monkeypatch, 2026, 9, 30, 8, 5)
+    assert [item["kind"] for item in claim()] == ["material_outcome"]
+
+
+def test_retry_tells_the_bot_where_the_personal_message_already_went(bot, monkeypatch):
+    at(monkeypatch, 2026, 9, 29, 12, 0)
+    material(bot)
+    [item] = claim()
+    assert item["done_groups"] == []
+    done(item["id"], "failed", {"private": "failed", "groups": [-100500]})
+    [again] = claim()
+    assert again["id"] == item["id"] and again["done_groups"] == [-100500]
+
+
+def _kicks():
+    return [item for item in claim() if item["kind"] == "channel_kick"]
+
+
+def test_unlinking_telegram_removes_the_number_from_the_channel_once(bot, monkeypatch):
+    from oiltech_digest.db import telegram_links_store
+
+    at(monkeypatch, 2026, 9, 29, 12, 0)
+    assert telegram_links_store.unlink(bot["colleague"].id) is True
+    [kick] = _kicks()
+    assert kick["audience"] == "channel" and kick["payload"] == {"tg_user_id": MEMBER_TG}
+    done(kick["id"])
+    assert _kicks() == []
+
+
+def test_revoked_admission_and_own_password_change_remove_from_the_channel_unless_linked_again(bot, monkeypatch):
+    from oiltech_digest import admission
+
+    at(monkeypatch, 2026, 9, 29, 12, 0)
+    admission.revoke(bot["admin"].id)
+    _sql("INSERT INTO telegram_links (user_id, tg_user_id) VALUES (%s, %s)", (bot["admin"].id, ADMIN_TG))
+    assert _kicks() == []  # номер снова связан до выдачи: исключать не нужно
+
+    admission.after_own_password_change(bot["colleague"].id, None)
+    assert [kick["payload"] for kick in _kicks()] == [{"tg_user_id": MEMBER_TG}]

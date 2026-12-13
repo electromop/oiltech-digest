@@ -18,18 +18,11 @@ TOP, MATERIALS_SHOWN = 3, 5
 
 
 def unrated(user_id: int) -> dict[str, Any]:
-    month = feed_window.month_key(feed_window._now().astimezone(feed_window.MSK).date().replace(day=1))
-    total, candidates = 0, []
+    month = feed_window.month_key(feed_window.current().today.replace(day=1))
+    total, top = repository.unrated_overview(int(user_id), month, top=TOP)
     with connection.get_connection() as conn:
-        for showcase in ("business", "technology"):
-            clauses, params = repository._radar_filters(showcase=showcase, month=month, unrated_by=int(user_id))
-            where = " AND ".join(clauses)
-            total += int(conn.execute(f"SELECT count(*) FROM signals s WHERE {where}", params).fetchone()[0])
-            candidates += conn.execute(f"SELECT s.id, s.score FROM signals s WHERE {where}"
-                                       " ORDER BY s.score DESC, s.id DESC LIMIT %s", [*params, TOP]).fetchall()
-        top = [int(row[0]) for row in sorted(candidates, key=lambda row: (-float(row[1] or 0), -int(row[0])))[:TOP]]
         fields = signal_channel.open_fields(conn, top)
-    keys = ("id", "title", "theme_code", "score", "band", "step")
+    keys = ("id", "title", "theme_code", "score", "band")
     return {"kind": UNRATED, "month": month, "month_label": feed_window.month_label(feed_window.parse_month(month)),
             "total": total, "cards": [{key: fields[one][key] for key in keys} for one in top if one in fields]}
 

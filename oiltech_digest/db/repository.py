@@ -1981,6 +1981,21 @@ def _radar_filters(*, maturity: str | None = None, theme: str | None = None, q: 
     return clauses, params
 
 
+def unrated_overview(user_id: int, month: str, *, top: int = 3) -> tuple[int, list[int]]:
+    """Сколько карточек обеих витрин месяца человек ещё не оценил (тот же фильтр «Не оценено мной», что в витрине) и
+    top из них с наибольшим баллом."""
+    total, candidates = 0, []
+    with get_connection() as conn:
+        for showcase in ("business", "technology"):
+            clauses, params = _radar_filters(showcase=showcase, month=month, unrated_by=int(user_id))
+            where = " AND ".join(clauses)
+            total += int(conn.execute(f"SELECT count(*) FROM signals s WHERE {where}", params).fetchone()[0])
+            candidates += conn.execute(f"SELECT s.id, s.score FROM signals s WHERE {where}"
+                                       " ORDER BY s.score DESC, s.id DESC LIMIT %s", [*params, int(top)]).fetchall()
+    ranked = sorted(candidates, key=lambda row: (-float(row[1] or 0), -int(row[0])))
+    return total, [int(row[0]) for row in ranked[:int(top)]]
+
+
 def list_signals(*, maturity: str | None = None, theme: str | None = None, limit: int = 50,
                  q: str | None = None, since: date | str | None = None,
                  until: date | str | None = None, min_score: float | None = None,
@@ -2868,7 +2883,10 @@ def set_user_password(user_id: int, password: str) -> None:
 
 
 def delete_user(user_id: int) -> None:
+    from oiltech_digest.db import telegram_links_store
+
     with get_connection() as conn:
+        telegram_links_store.drop(conn, user_id)  # номер учётки уходит и из канала сигналов
         conn.execute("DELETE FROM user_sessions WHERE user_id = %s", (user_id,))
         conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
         conn.commit()

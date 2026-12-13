@@ -3,9 +3,11 @@
 В канал уходят сильные и полезные карточки витрин (бизнес-лента и технологический радар), готовые к показу: принятые с
 даты запуска канала (SIGNAL_CHANNEL_SINCE), с «Карточкой», баллами второго вызова, сутью и заголовком (те же условия,
 что у готовности материала выпуска). Каждая карточка уходит один раз (channel_posts): бот берёт публикацию на время и
-отвечает, что опубликовал. Пост несёт только открытые поля: заголовок, тему, балл со ступенью, начало сути, публикацию и
-картинку; почты, текстов обратной связи и чужих оценок в нём нет. Правка карточки меняет отпечаток полей (version), и
-бот правит пост; карточка ушла с витрин или опустилась ниже «полезного»: бот убирает пост. Убранная снова не уходит.
+отвечает, что опубликовал. Пост несёт только открытые поля: заголовок, тему, балл со ступенью, начало сути (и кто её
+написал: модель или человек), публикацию и картинку; почты, текстов обратной связи и чужих оценок в нём нет. Правка
+карточки меняет отпечаток полей (version), и бот правит пост; пока баллы пересчитываются, пост ждёт. Карточка ушла с
+витрин или опустилась ниже «полезного»: бот убирает пост, убранная снова не уходит. Правку и снятие, которые Telegram
+раз за разом не принимает, ядро после EDIT_ATTEMPTS попыток больше не предлагает.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from psycopg.rows import dict_row
 
 from oiltech_digest import cabinet_config, signal_scoring, summary_text
 from oiltech_digest.db import connection, showcase_cards
+from oiltech_digest.db.material_readiness_store import present_sql
 from oiltech_digest.db.issue_edits_store import PICTURE_PLACEHOLDER
 from oiltech_digest.db.repository import _BUSINESS_VISIBLE_SQL, _RADAR_VISIBLE_SQL, SYSTEM_TAG_UNCLASSIFIED
 from oiltech_digest.feed_window import MSK
@@ -31,20 +34,24 @@ BANDS = ("strong", "useful")
 # Публикация берётся на столько секунд; не ответившему боту она предлагается снова, но не больше POST_ATTEMPTS раз.
 CLAIM_SECONDS = 300
 POST_ATTEMPTS = 3
+# Правка или снятие поста, которые Telegram не принял столько раз подряд, больше не предлагаются.
+EDIT_ATTEMPTS = 5
 # Тема хештегом по теме из 13 (код заглушки темы выпуска): касание хештега показывает все посты темы в канале.
 HASHTAGS = {"market": "рынок", "geology": "геологоразведка", "drilling": "бурение", "completion": "заканчивание",
             "production": "добыча", "chemistry": "химия", "hse": "безопасность", "fracturing": "ГРП",
             "workover": "КРС", "logistics": "логистика", "energy": "энергетика", "integrity": "диагностика",
             "automation": "автоматизация"}
 
-_VISIBLE = f"(({_BUSINESS_VISIBLE_SQL}) OR ({_RADAR_VISIBLE_SQL}))"
-_PRESENT = "NULLIF(btrim(COALESCE({}, '')), '') IS NOT NULL"
-# Карточка готова к посту: «Карточка» и баллы второго вызова есть и не пересчитываются, заголовок и суть написаны
-# (правка людей тоже считается), ступень сильная или полезная. Условия видимости те же, что у витрин.
-_QUALIFIES = (f"{_VISIBLE} AND s.score_band IN ('strong', 'useful') AND s.card_recipe IS NOT NULL"
-              " AND s.scores_recipe IS NOT NULL AND s.scores_stale_since IS NULL"
-              f" AND ({_PRESENT.format('corr.corrected_title')} OR {_PRESENT.format('s.title_ru')})"
-              f" AND ({_PRESENT.format('corr.corrected_thesis')} OR {_PRESENT.format('s.summary')})")
+# Карточка в одной из витрин (условия видимости те же, что у витрин).
+VISIBLE_SQL = f"(({_BUSINESS_VISIBLE_SQL}) OR ({_RADAR_VISIBLE_SQL}))"
+# Пост остаётся: карточка в витрине, ступень сильная или полезная, заголовок и суть написаны (правка людей тоже).
+_SHOWABLE = (f"{VISIBLE_SQL} AND s.score_band IN ('strong', 'useful')"
+             f" AND ({present_sql('corr.corrected_title')} OR {present_sql('s.title_ru')})"
+             f" AND ({present_sql('corr.corrected_thesis')} OR {present_sql('s.summary')})")
+# Новая карточка готова к посту: ещё и «Карточка» с баллами второго вызова, которые не пересчитываются.
+_QUALIFIES = (f"{_SHOWABLE} AND s.card_recipe IS NOT NULL AND s.scores_recipe IS NOT NULL"
+              " AND s.scores_stale_since IS NULL")
+_TITLE_SHOWN, _PUBLISHER_SHOWN = 300, 100
 
 
 def since() -> datetime | None:
@@ -80,25 +87,29 @@ def open_fields(conn, signal_ids: list[int]) -> dict[int, dict[str, Any]]:
         theme = card.get("theme") if card.get("theme") and card.get("theme") != SYSTEM_TAG_UNCLASSIFIED else None
         found = digest_materials.theme_of(theme)
         code = found.placeholder if found else None
-        unscored = signal_scoring.unscored(card)
-        score = None if unscored else round(float(card.get("score") or 0))
+        score = None if signal_scoring.unscored(card) else round(float(card.get("score") or 0))
         publication = (publications.get(signal_id) or [{}])[0]
         own_picture = card.get("issue_picture") != PICTURE_PLACEHOLDER
+        human = bool((card.get("corrected_thesis") or "").strip()) or (card.get("card_set_by") or {}).get("summary") == "human"
         fields[signal_id] = {
             "id": signal_id,
-            "title": showcase_cards.shown_title(card) or "",
-            "theme": theme,
+            "title": _clip(showcase_cards.shown_title(card) or "", _TITLE_SHOWN),
             "theme_code": code,
             "hashtag": HASHTAGS.get(code or ""),
             "score": score,
             "band": card.get("score_band"),
-            "step": None if unscored else signal_scoring.step_word(score, card.get("score_band")),
             "lead": summary_text.lead(card.get("summary") or ""),
+            # Суть правил или написал человек (правка выпуска, описание автора материала): пост не пишет «модель».
+            "lead_by": "human" if human else "model",
             "url": publication.get("source_url"),
-            "publisher": publication.get("publisher"),
+            "publisher": _clip(publication.get("publisher") or "", _PUBLISHER_SHOWN) or None,
             "image_url": images.get(signal_id) if own_picture else None,
         }
     return fields
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def version(fields: dict[str, Any]) -> str:
@@ -108,8 +119,9 @@ def version(fields: dict[str, Any]) -> str:
 
 
 def tasks(limit: int = 5) -> list[dict[str, Any]]:
-    """Что боту сделать с каналом сейчас: убрать посты карточек, ушедших с витрин; поправить посты изменившихся; опубликовать
-    новые (самые ранние первыми, публикация берётся на CLAIM_SECONDS). Канал выключен: ничего."""
+    """Что боту сделать с каналом сейчас: убрать посты карточек, ушедших с витрин; поправить посты изменившихся (пока
+    баллы пересчитываются, пост ждёт); опубликовать до limit новых (самые ранние первыми, публикация берётся на
+    CLAIM_SECONDS). Правка и снятие новых не теснят. Канал выключен: ничего."""
     start = since()
     if start is None:
         return []
@@ -119,16 +131,19 @@ def tasks(limit: int = 5) -> list[dict[str, Any]]:
         cur.execute(
             f"""
             SELECT p.signal_id, p.chat_id, p.message_id, p.version,
-                   EXISTS (SELECT 1 FROM signals s {corrections} WHERE s.id = p.signal_id AND {_QUALIFIES}) AS qualifies
+                   EXISTS (SELECT 1 FROM signals s {corrections} WHERE s.id = p.signal_id AND {_SHOWABLE}) AS showable,
+                   EXISTS (SELECT 1 FROM signals s WHERE s.id = p.signal_id
+                           AND s.scores_stale_since IS NOT NULL) AS rescoring
             FROM channel_posts p
-            WHERE p.status = 'posted'
+            WHERE p.status = 'posted' AND p.attempts < %s
             ORDER BY p.posted_at, p.signal_id
-            """
+            """,
+            (EDIT_ATTEMPTS,),
         )
         posted = cur.fetchall()
         removals = [{"op": "remove", "signal_id": int(row["signal_id"]), "chat_id": row["chat_id"],
-                     "message_id": row["message_id"]} for row in posted if not row["qualifies"]]
-        alive = [row for row in posted if row["qualifies"]]
+                     "message_id": row["message_id"]} for row in posted if not row["showable"]]
+        alive = [row for row in posted if row["showable"] and not row["rescoring"]]
         current = open_fields(conn, [int(row["signal_id"]) for row in alive])
         edits = []
         for row in alive:
@@ -136,8 +151,7 @@ def tasks(limit: int = 5) -> list[dict[str, Any]]:
             if fields is not None and version(fields) != row["version"]:
                 edits.append({"op": "edit", "signal_id": int(row["signal_id"]), "chat_id": row["chat_id"],
                               "message_id": row["message_id"], "version": version(fields), "post": fields})
-        room = max(0, int(limit) - len(removals) - len(edits))
-        posts = _claim_new(conn, cur, start, room, corrections) if room else []
+        posts = _claim_new(conn, cur, start, int(limit), corrections)
         conn.commit()
     return (removals + edits)[:int(limit)] + posts
 
@@ -188,18 +202,23 @@ def done(signal_id: int, op: str, *, ok: bool, chat_id: int | None = None, messa
             if ok:
                 cur = conn.execute(
                     "UPDATE channel_posts SET status = 'posted', chat_id = %s, message_id = %s, version = %s,"
-                    " posted_at = now(), claimed_until = NULL WHERE signal_id = %s AND status = 'pending'",
+                    " posted_at = now(), claimed_until = NULL, attempts = 0"
+                    " WHERE signal_id = %s AND status = 'pending'",
                     (chat_id, message_id, version_key, signal_id))
             else:
                 cur = conn.execute("UPDATE channel_posts SET claimed_until = NULL WHERE signal_id = %s"
                                    " AND status = 'pending'", (signal_id,))
+        elif not ok and op in ("edit", "remove"):
+            # Telegram не принял: попытка засчитана; после EDIT_ATTEMPTS подряд пост больше не предлагается.
+            cur = conn.execute("UPDATE channel_posts SET attempts = attempts + 1 WHERE signal_id = %s"
+                               " AND status = 'posted'", (signal_id,))
         elif op == "edit":
-            cur = conn.execute("UPDATE channel_posts SET version = %s, edited_at = now() WHERE signal_id = %s"
-                               " AND status = 'posted'", (version_key, signal_id)) if ok else None
+            cur = conn.execute("UPDATE channel_posts SET version = %s, edited_at = now(), attempts = 0"
+                               " WHERE signal_id = %s AND status = 'posted'", (version_key, signal_id))
         elif op == "remove":
-            cur = conn.execute("UPDATE channel_posts SET status = 'removed', removed_at = now() WHERE signal_id = %s"
-                               " AND status = 'posted'", (signal_id,)) if ok else None
+            cur = conn.execute("UPDATE channel_posts SET status = 'removed', removed_at = now(), attempts = 0"
+                               " WHERE signal_id = %s AND status = 'posted'", (signal_id,))
         else:
             raise ValueError(f"Неизвестное действие с постом: {op!r}")
         conn.commit()
-    return cur is None or cur.rowcount > 0
+    return cur.rowcount > 0

@@ -271,70 +271,56 @@ CASE
 END"""
 
 
-def pending_notices(*, limit: int = 20) -> list[dict[str, Any]]:
-    """Итоги «Отбора», которых автор материала ещё не получил: куда и в ответ на что писать (чат и карточка
-    материала), кому (автор) и текст. Текст: простой, разметку и упоминание добавляет бот."""
+def _pending(*, columns: str, materials: str, unless: str = "", limit: int) -> list[dict[str, Any]]:
+    """Материалы с итогом «Отбора», который автору ещё не сообщён (и не помечен тихим): строка материала (его columns),
+    поля итога и сам итог (outcome). materials: какие материалы смотреть; unless: ещё условие на строку o."""
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
             f"""
             WITH counted AS ({otbor_store.SIGNAL_TRIES_SQL}),
             outcomes AS (
-              SELECT m.id, m.title, m.tg_chat_id, m.tg_message_id, m.tg_user_id, m.tg_author, m.notified_outcome,
+              SELECT m.id, m.title, m.notified_outcome, {columns},
                      s.signal_category, s.reject_reason, s.verdict_reason, s.otbor_disputed, s.otbor_failure_reason,
                      {_OUTCOME_SQL} AS outcome
               FROM colleague_materials m
               JOIN signals s ON s.id = m.signal_id
               LEFT JOIN counted t ON t.id = s.id
-              -- Ответ на карточку материала в чате: у материала из кабинета её нет.
-              WHERE m.tg_chat_id IS NOT NULL AND m.tg_message_id IS NOT NULL AND m.tg_user_id IS NOT NULL
-            )
-            SELECT * FROM outcomes
-            WHERE outcome IS NOT NULL AND outcome IS DISTINCT FROM notified_outcome
-              AND notified_outcome IS DISTINCT FROM %(silent)s
-            ORDER BY id
-            LIMIT %(limit)s
-            """,
-            {"attempts": int(config.OTBOR_ATTEMPTS), "days": int(config.OTBOR_NEW_DAYS), "limit": int(limit),
-             "silent": SILENT},
-        )
-        rows = cur.fetchall()
-    reasons = {value["code"]: value["label"] for value in load_dictionaries()["reject_reason"]["values"]}
-    return [{"material_id": int(row["id"]), "outcome": row["outcome"], "chat_id": int(row["tg_chat_id"]),
-             "reply_to": int(row["tg_message_id"]), "user_id": int(row["tg_user_id"]), "author": row["tg_author"],
-             "text": notice_text(row, reasons)} for row in rows]
-
-
-def pending_outcomes(*, limit: int = 50) -> list[dict[str, Any]]:
-    """Итоги «Отбора» для очереди бота (bot_outbox): материалы учётки (из бота и из кабинета), чей итог автору ещё не
-    сообщён и ещё не поставлен в очередь; кому (учётка автора) и текст. Тот же итог и текст, что у pending_notices."""
-    with connection.get_connection() as conn:
-        cur = conn.cursor(row_factory=dict_row)
-        cur.execute(
-            f"""
-            WITH counted AS ({otbor_store.SIGNAL_TRIES_SQL}),
-            outcomes AS (
-              SELECT m.id, m.title, m.user_id, m.notified_outcome,
-                     s.signal_category, s.reject_reason, s.verdict_reason, s.otbor_disputed, s.otbor_failure_reason,
-                     {_OUTCOME_SQL} AS outcome
-              FROM colleague_materials m
-              JOIN signals s ON s.id = m.signal_id
-              LEFT JOIN counted t ON t.id = s.id
-              WHERE m.user_id IS NOT NULL
+              WHERE {materials}
             )
             SELECT * FROM outcomes o
             WHERE o.outcome IS NOT NULL AND o.outcome IS DISTINCT FROM o.notified_outcome
-              AND o.notified_outcome IS DISTINCT FROM %(silent)s
-              AND NOT EXISTS (SELECT 1 FROM bot_outbox b
-                              WHERE b.dedupe_key = 'material_outcome:' || o.id || ':' || o.outcome)
+              AND o.notified_outcome IS DISTINCT FROM %(silent)s{f" AND {unless}" if unless else ""}
             ORDER BY o.id
             LIMIT %(limit)s
             """,
             {"attempts": int(config.OTBOR_ATTEMPTS), "days": int(config.OTBOR_NEW_DAYS), "limit": int(limit),
              "silent": SILENT},
         )
-        rows = cur.fetchall()
-    reasons = {value["code"]: value["label"] for value in load_dictionaries()["reject_reason"]["values"]}
+        return cur.fetchall()
+
+
+def _reasons() -> dict[str, str]:
+    return {value["code"]: value["label"] for value in load_dictionaries()["reject_reason"]["values"]}
+
+
+def pending_notices(*, limit: int = 20) -> list[dict[str, Any]]:
+    """Итоги «Отбора» для прежней сборки бота: куда и в ответ на что писать (чат и карточка материала), кому (автор) и
+    текст. Текст: простой, разметку и упоминание добавляет бот."""
+    rows = _pending(columns="m.tg_chat_id, m.tg_message_id, m.tg_user_id, m.tg_author", limit=limit,
+                    # Ответ на карточку материала в чате: у материала из кабинета её нет.
+                    materials="m.tg_chat_id IS NOT NULL AND m.tg_message_id IS NOT NULL AND m.tg_user_id IS NOT NULL")
+    reasons = _reasons()
+    return [{"material_id": int(row["id"]), "outcome": row["outcome"], "chat_id": int(row["tg_chat_id"]),
+             "reply_to": int(row["tg_message_id"]), "user_id": int(row["tg_user_id"]), "author": row["tg_author"],
+             "text": notice_text(row, reasons)} for row in rows]
+
+
+def pending_outcomes(*, limit: int = 50, unless: str = "") -> list[dict[str, Any]]:
+    """Итоги «Отбора» для очереди сообщений бота: материалы учётки (из бота и из кабинета), чей итог автору ещё не
+    сообщён; кому (учётка автора) и текст. unless: условие очереди на строку o (итог ещё не поставлен)."""
+    rows = _pending(columns="m.user_id", materials="m.user_id IS NOT NULL", unless=unless, limit=limit)
+    reasons = _reasons()
     return [{"material_id": int(row["id"]), "outcome": row["outcome"], "user_id": int(row["user_id"]),
              "text": notice_text(row, reasons)} for row in rows]
 

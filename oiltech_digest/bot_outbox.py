@@ -1,9 +1,10 @@
 """Очередь сообщений бота кабинета (bot_outbox): что боту на внешнем узле отправить в Telegram.
 
-Три вида. Итог «Отбора» по материалу и выход выпуска закрытого месяца: лично человеку (бот пишет ему в группе личным
-сообщением и копией в личный чат), только связанной допущенной учётке и не в тихие часы её часового пояса (с 22:00 до
-08:00: такое сообщение ждёт утра). Сводка недели: общая, во все рабочие группы бота, раз в неделю после часа недельного
-среза ОС, за прошлую неделю: пять главных карточек и числа недели. Сообщения несут только открытые поля карточек и
+Итог «Отбора» по материалу и выход выпуска закрытого месяца: лично человеку (бот пишет ему в группе личным сообщением и
+копией в личный чат), только связанной допущенной учётке и не в тихие часы её часового пояса (с 22:00 до 08:00: такое
+сообщение ждёт утра; час проверяется и при выдаче, и при повторе). Сводка недели: общая, во все рабочие группы бота, раз
+в неделю после часа недельного среза ОС, за прошлую неделю: пять главных карточек и числа недели. Исключение из канала
+сигналов: номер, чью связку сняли (ставит telegram_links_store.drop). Сообщения несут только открытые поля карточек и
 числа; почты, текстов обратной связи и чужих оценок в них нет.
 
 Очередь наполняется при каждом обращении бота (claim): так итог «Отбора» уходит через минуту, а сводка сразу после
@@ -21,14 +22,15 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from oiltech_digest import config, feedback_settings, material_signals, signal_channel
+from oiltech_digest import cabinet_config, config, feedback_settings, material_signals, signal_channel
 from oiltech_digest.db import connection, profile_store
-from oiltech_digest.feed_window import MSK, month_key, month_label, parse_month
+from oiltech_digest.db.telegram_links_store import CHANNEL_KICK
+from oiltech_digest.feed_window import MONTHS_GENITIVE, MSK, month_key, month_label, parse_month
 
 logger = logging.getLogger(__name__)
 
 MATERIAL_OUTCOME, ISSUE_RELEASED, WEEKLY_SUMMARY = "material_outcome", "issue_released", "weekly_summary"
-QUIET_FROM, QUIET_TO = 22, 8
+QUIET_FROM, QUIET_TO = cabinet_config.QUIET_FROM, cabinet_config.QUIET_TO
 CLAIM_SECONDS = 300
 ATTEMPTS = 5
 # Выход выпуска объявляется только в первые столько часов после закрытия месяца: бот, поднятый позже, старый выпуск не
@@ -36,8 +38,9 @@ ATTEMPTS = 5
 ISSUE_NOTICE_HOURS = 48
 PERSONAL_DAYS, SUMMARY_DAYS = 7, 2
 WEEKLY_CARDS = 5
-_MONTHS_GENITIVE = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
-                    "ноября", "декабря")
+# Итог по материалу ещё не в очереди: ключ повтора тот же, что ставит _material_outcomes.
+_OUTCOME_NOT_QUEUED = ("NOT EXISTS (SELECT 1 FROM bot_outbox b"
+                       " WHERE b.dedupe_key = 'material_outcome:' || o.id || ':' || o.outcome)")
 
 
 def _now() -> datetime:
@@ -85,7 +88,7 @@ def produce(now: datetime) -> None:
 
 
 def _material_outcomes(now: datetime) -> None:
-    outcomes = material_signals.pending_outcomes()
+    outcomes = material_signals.pending_outcomes(unless=_OUTCOME_NOT_QUEUED)
     if not outcomes:
         return
     with connection.get_connection() as conn:
@@ -108,8 +111,8 @@ def _week_start(local: datetime) -> date:
 
 def week_label(first: date, last: date) -> str:
     if first.month == last.month:
-        return f"{first.day}-{last.day} {_MONTHS_GENITIVE[last.month - 1]}"
-    return f"с {first.day} {_MONTHS_GENITIVE[first.month - 1]} по {last.day} {_MONTHS_GENITIVE[last.month - 1]}"
+        return f"{first.day}-{last.day} {MONTHS_GENITIVE[last.month - 1]}"
+    return f"с {first.day} {MONTHS_GENITIVE[first.month - 1]} по {last.day} {MONTHS_GENITIVE[last.month - 1]}"
 
 
 def _weekly_summary(now: datetime) -> None:
@@ -145,7 +148,7 @@ def weekly_payload(conn, first: date, last: date) -> dict[str, Any]:
         f"""
         SELECT count(*) AS total, count(*) FILTER (WHERE s.score_band = 'strong') AS strong,
                count(*) FILTER (WHERE s.score_band = 'useful') AS useful
-        FROM signals s WHERE {signal_channel._VISIBLE} AND {window}
+        FROM signals s WHERE {signal_channel.VISIBLE_SQL} AND {window}
         """,
         {"first": first, "last": last},
     )
@@ -153,14 +156,14 @@ def weekly_payload(conn, first: date, last: date) -> dict[str, Any]:
     cur.execute(
         f"""
         SELECT s.id FROM signals s
-        WHERE {signal_channel._VISIBLE} AND {window} AND s.score_band IN ('strong', 'useful')
+        WHERE {signal_channel.VISIBLE_SQL} AND {window} AND s.score_band IN ('strong', 'useful')
         ORDER BY s.score DESC, s.id LIMIT %(cards)s
         """,
         {"first": first, "last": last, "cards": WEEKLY_CARDS},
     )
     ids = [int(row["id"]) for row in cur.fetchall()]
     fields = signal_channel.open_fields(conn, ids)
-    keys = ("id", "title", "theme_code", "hashtag", "score", "band", "step")
+    keys = ("id", "title", "theme_code", "hashtag", "score", "band")
     return {"week_from": first.isoformat(), "week_to": last.isoformat(), "label": week_label(first, last),
             "total": int(numbers["total"]), "strong": int(numbers["strong"]), "useful": int(numbers["useful"]),
             "cards": [{key: fields[one][key] for key in keys} for one in ids if one in fields]}
@@ -188,8 +191,9 @@ def _issue_released(now: datetime) -> None:
 
 def claim(limit: int = 10, now: datetime | None = None) -> list[dict[str, Any]]:
     """Наполнить очередь и выдать боту, что пора отправить: личное сообщение с номером Telegram адресата и его именем
-    (без имени: «коллега» решает бот), общее для групп. Личное, у адресата которого больше нет связки или допуска,
-    закрывается без отправки; просроченное тоже."""
+    (без имени: «коллега» решает бот) и группами, куда оно уже дошло при прошлой попытке; общее для групп; исключение
+    из канала. Личное, у адресата которого больше нет связки или допуска, закрывается без отправки; личное, у адресата
+    которого сейчас тихие часы, ждёт его утра; исключение номера, снова связанного с учёткой, не нужно."""
     now = now or _now()
     produce(now)
     with connection.get_connection() as conn:
@@ -198,7 +202,10 @@ def claim(limit: int = 10, now: datetime | None = None) -> list[dict[str, Any]]:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
             """
-            SELECT o.id, o.kind, o.user_id, o.payload, l.tg_user_id, u.display_name, u.admitted_at
+            SELECT o.id, o.kind, o.user_id, o.payload, o.result, l.tg_user_id, u.display_name, u.admitted_at,
+                   u.timezone,
+                   EXISTS (SELECT 1 FROM telegram_links k WHERE o.kind = %(kick)s
+                           AND k.tg_user_id = (o.payload->>'tg_user_id')::bigint) AS relinked
             FROM bot_outbox o
             LEFT JOIN telegram_links l ON l.user_id = o.user_id
             LEFT JOIN users u ON u.id = o.user_id
@@ -208,23 +215,42 @@ def claim(limit: int = 10, now: datetime | None = None) -> list[dict[str, Any]]:
             LIMIT %(limit)s
             FOR UPDATE OF o SKIP LOCKED
             """,
-            {"now": now, "attempts": ATTEMPTS, "limit": int(limit)},
+            {"now": now, "attempts": ATTEMPTS, "limit": int(limit), "kick": CHANNEL_KICK},
         )
         items = []
         for row in cur.fetchall():
-            personal = row["user_id"] is not None
-            if personal and (row["tg_user_id"] is None or row["admitted_at"] is None):
-                conn.execute("UPDATE bot_outbox SET status = 'skipped', done_at = %s, result = %s WHERE id = %s",
-                             (now, Jsonb({"reason": "нет связки с Telegram"}), row["id"]))
-                continue
-            conn.execute("UPDATE bot_outbox SET attempts = attempts + 1, claimed_until = %s WHERE id = %s",
-                         (now + timedelta(seconds=CLAIM_SECONDS), row["id"]))
-            items.append({"id": int(row["id"]), "kind": row["kind"], "audience": "person" if personal else "groups",
-                          "tg_user_id": int(row["tg_user_id"]) if personal else None,
-                          "name": profile_store.public_name(row["display_name"]) if personal else None,
-                          "payload": row["payload"]})
+            item = _claimed(conn, row, now)
+            if item is not None:
+                items.append(item)
         conn.commit()
     return items
+
+
+def _claimed(conn, row: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+    """Строка очереди, взятая боту на CLAIM_SECONDS; None: не сейчас (закрыта или ждёт утра адресата)."""
+    personal = row["user_id"] is not None
+    if personal and (row["tg_user_id"] is None or row["admitted_at"] is None):
+        conn.execute("UPDATE bot_outbox SET status = 'skipped', done_at = %s, result = %s WHERE id = %s",
+                     (now, Jsonb({"reason": "нет связки с Telegram"}), row["id"]))
+        return None
+    if row["kind"] == CHANNEL_KICK and row["relinked"]:
+        conn.execute("UPDATE bot_outbox SET status = 'skipped', done_at = %s, result = %s WHERE id = %s",
+                     (now, Jsonb({"reason": "номер снова связан с учёткой"}), row["id"]))
+        return None
+    if personal:
+        morning = quiet_until(row["timezone"], now)
+        if morning > now:  # поставлено днём, а бот забирает ночью (или это повтор): ждёт утра адресата
+            conn.execute("UPDATE bot_outbox SET not_before = %s WHERE id = %s", (morning, row["id"]))
+            return None
+    conn.execute("UPDATE bot_outbox SET attempts = attempts + 1, claimed_until = %s WHERE id = %s",
+                 (now + timedelta(seconds=CLAIM_SECONDS), row["id"]))
+    item = {"id": int(row["id"]), "kind": row["kind"], "payload": row["payload"],
+            "audience": "person" if personal else ("channel" if row["kind"] == CHANNEL_KICK else "groups"),
+            "tg_user_id": int(row["tg_user_id"]) if personal else None,
+            "name": profile_store.public_name(row["display_name"]) if personal else None}
+    if personal:
+        item["done_groups"] = [int(chat) for chat in ((row["result"] or {}).get("groups") or [])]
+    return item
 
 
 SENT, FAILED, UNDELIVERABLE = "sent", "failed", "undeliverable"
@@ -247,9 +273,8 @@ def finish(item_id: int, status: str, result: dict[str, Any] | None = None) -> b
             conn.execute("UPDATE bot_outbox SET claimed_until = NULL, result = %s WHERE id = %s",
                          (Jsonb(result), item_id))
         else:
-            final = FAILED if status == FAILED else status
             conn.execute("UPDATE bot_outbox SET status = %s, done_at = now(), claimed_until = NULL, result = %s"
-                         " WHERE id = %s", (final, Jsonb(result), item_id))
+                         " WHERE id = %s", (status, Jsonb(result), item_id))
         if status == SENT and kind == WEEKLY_SUMMARY:
             for one in result.get("posts") or []:
                 conn.execute("INSERT INTO bot_messages (chat_id, message_id, kind, ref) VALUES (%s, %s, %s, %s)"

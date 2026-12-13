@@ -17,6 +17,7 @@ from typing import Any
 import requests
 
 from oiltech_digest import cabinet_config
+from oiltech_digest.tg_render import card_link
 
 logger = logging.getLogger(__name__)
 
@@ -33,11 +34,6 @@ INLINE_PLACEHOLDER = "номер карточки"
 
 def cabinet_url() -> str:
     return cabinet_config.CABINET_URL
-
-
-def card_link(bot_username: str, signal_id: int) -> str:
-    """Ссылка в кабинет на карточку: главное мини-приложение бота с параметром запуска."""
-    return f"https://t.me/{bot_username}?startapp=s{int(signal_id)}"
 
 
 def configure(tg: Any) -> None:

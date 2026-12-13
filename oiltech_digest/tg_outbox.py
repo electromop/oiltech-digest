@@ -1,10 +1,12 @@
-"""Очередь сообщений бота на стороне бота: сводка недели в группы и личные уведомления.
+"""Очередь сообщений бота на стороне бота: сводка недели в группы, личные уведомления, исключение из канала.
 
 Что и когда отправить, решает ядро (bot_outbox, тихие часы людей уже учтены): бот забирает очередь раз в минуту и
 отвечает итогом. Сводка недели: в каждую рабочую группу картинкой с подписью и кнопками, закрепляется без звука, прошлая
 сводка открепляется. Личное уведомление: копия в личный чат с ботом и личное (эфемерное) сообщение в каждой рабочей
-группе, где человек состоит: эфемерное может не дойти или исчезнуть, поэтому важное всегда есть и в личке. Не дошло никуда
-потому, что писать некуда (бот не начат, человек не в группах): «доставить некуда», без повторов."""
+группе, где человек состоит: эфемерное может не дойти или исчезнуть, поэтому важное всегда есть и в личке. Копия в личку
+не дошла из-за сбоя Telegram: повтор, и в группы, куда личное уже дошло, второй раз не пишется. Не дошло никуда потому,
+что писать некуда (бот не начат, человек не в группах): «доставить некуда», без повторов. Исключение из канала делает
+канал (Channel.kick)."""
 
 from __future__ import annotations
 
@@ -15,10 +17,10 @@ from typing import Any, Callable
 
 from oiltech_digest import tg_render
 from oiltech_digest.tg_channel import COVERS
+from oiltech_digest.tg_shared import is_member, send_personal
 
 logger = logging.getLogger(__name__)
 
-MEMBER_STATUSES = frozenset({"creator", "administrator", "member", "restricted"})
 MEMBERSHIP_SECONDS = 600
 _FORBIDDEN = ("403", "chat not found", "bot can't initiate", "bot was blocked", "user is deactivated")
 
@@ -26,13 +28,14 @@ _FORBIDDEN = ("403", "chat not found", "bot can't initiate", "bot was blocked", 
 class Outbox:
     def __init__(self, tg: Any, core: Any, *, chat_ids: list[int], bot_username: str = "",
                  telegram_error: type[Exception] = Exception, covers: Path = COVERS,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, kick: Callable[[int], str] | None = None) -> None:
         self.tg, self.core = tg, core
         self.chat_ids = sorted(chat_ids)
         self.bot_username = bot_username
         self.error = telegram_error
         self.covers = covers
         self.clock = clock
+        self.kick = kick
         self.week_file_id: str | None = None
         self._members: dict[tuple[int, int], tuple[bool, float]] = {}
 
@@ -43,7 +46,7 @@ class Outbox:
         items = self.core.outbox_claim()
         for item in items:
             try:
-                status, result = (self._summary(item) if item["audience"] == "groups" else self._personal(item))
+                status, result = self._deliver(item)
             except Exception as exc:  # noqa: BLE001 - одно сообщение не держит очередь
                 logger.exception("tg_outbox_item_crashed item=%s", item.get("id"))
                 status, result = "failed", {"error": type(exc).__name__}
@@ -52,6 +55,15 @@ class Outbox:
             except Exception as exc:  # noqa: BLE001 - ядро повторит выдачу после срока
                 logger.warning("tg_outbox_ack_failed item=%s error=%s", item.get("id"), type(exc).__name__)
         return len(items)
+
+    def _deliver(self, item: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        if item["audience"] == "person":
+            return self._personal(item)
+        if item["audience"] == "channel":
+            if self.kick is None:
+                return "failed", {"error": "канал не задан"}
+            return self.kick(int((item.get("payload") or {})["tg_user_id"])), {}
+        return self._summary(item)
 
     # --- сводка недели ------------------------------------------------------------------------------------------------
 
@@ -96,37 +108,36 @@ class Outbox:
     def _personal(self, item: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         user_id = int(item["tg_user_id"])
         text, markup = tg_render.notice_message(item, self.bot_username)
-        result: dict[str, Any] = {"private": None, "groups": []}
-        transient = False
+        done = {int(chat) for chat in item.get("done_groups") or []}
+        result: dict[str, Any] = {"private": None, "groups": sorted(done)}
         try:
             self.tg.call("sendMessage", chat_id=user_id, text=text, parse_mode="HTML", reply_markup=markup,
                          link_preview_options={"is_disabled": True})
             result["private"] = "sent"
         except self.error as exc:
-            forbidden = any(sign in str(exc) for sign in _FORBIDDEN)
-            result["private"] = "forbidden" if forbidden else "failed"
-            transient = not forbidden
+            result["private"] = "forbidden" if any(sign in str(exc) for sign in _FORBIDDEN) else "failed"
         for chat_id in self.chat_ids:
-            if not self._member(chat_id, user_id):
+            if chat_id in done or not self._member(chat_id, user_id):
                 continue
             try:
-                self.tg.call("sendMessage", chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=markup,
-                             link_preview_options={"is_disabled": True},
-                             ephemeral_message_parameters={"receiver_user_id": user_id})
+                send_personal(self.tg, self.error, chat_id=chat_id, text=text, parse_mode="HTML", reply_markup=markup,
+                              link_preview_options={"is_disabled": True},
+                              ephemeral_message_parameters={"receiver_user_id": user_id})
                 result["groups"].append(chat_id)
             except self.error as exc:
                 logger.info("tg_outbox_ephemeral_failed chat=%s error=%s", chat_id, exc)
+        if result["private"] == "failed":
+            return "failed", result  # копия в личку важнее личного в группе: повтор, группы уже не повторяются
         if result["private"] == "sent" or result["groups"]:
             return "sent", result
-        return ("failed" if transient else "undeliverable"), result
+        return "undeliverable", result
 
     def _member(self, chat_id: int, user_id: int) -> bool:
         cached = self._members.get((chat_id, user_id))
         if cached and self.clock() - cached[1] < MEMBERSHIP_SECONDS:
             return cached[0]
         try:
-            info = self.tg.call("getChatMember", chat_id=chat_id, user_id=user_id) or {}
-            member = info.get("status") in MEMBER_STATUSES or bool(info.get("is_member"))
+            member = is_member(self.tg.call("getChatMember", chat_id=chat_id, user_id=user_id))
         except self.error:
             member = False
         self._members[(chat_id, user_id)] = (member, self.clock())

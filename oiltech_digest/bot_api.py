@@ -1,5 +1,7 @@
-"""Точки ядра для бота кабинета на внешнем узле (токен воркера, как у бота материалов): кто этот номер Telegram и
-открытые поля карточки для сообщения в Telegram.
+"""Точки ядра для бота кабинета на внешнем узле (токен воркера, как у бота материалов): кто этот номер Telegram,
+открытые поля карточки для сообщения в Telegram, задачи канала сигналов и итоги по ним, кнопки оценки канала, очередь
+сообщений бота и итоги по ней, личный блок по кнопкам сводки недели, события интереса и публичные сообщения бота в
+группах.
 
 Бот живёт на NL: с ядра Telegram недоступен, а токен бота только там. В ответах только то, что можно показать в
 Telegram: открытые поля карточки и числа; почты, текстов обратной связи и чужих оценок нет."""
@@ -149,3 +151,20 @@ class BotEvents(BaseModel):
 def bot_interest(payload: BotEvents, _: None = Depends(require_worker)) -> dict[str, Any]:
     """События интереса от бота: кнопки сводки и личного блока, реакции, вступление в канал и реакции канала."""
     return {"ok": True, "written": bot_events.record([event.model_dump() for event in payload.events])}
+
+
+class BotMessage(BaseModel):
+    chat_id: int
+    message_id: int = Field(gt=0)
+    kind: str = Field(max_length=40)
+    ref: str | None = Field(default=None, max_length=40)
+
+
+class BotMessages(BaseModel):
+    messages: list[BotMessage] = Field(default_factory=list, max_length=20)
+
+
+@router.post("/api/external-worker/bot/messages")
+def bot_messages(payload: BotMessages, _: None = Depends(require_worker)) -> dict[str, Any]:
+    """Публичные сообщения бота в группах (карточка материала): реакции на них пишутся событиями интереса."""
+    return {"ok": True, "written": bot_events.register_messages([one.model_dump() for one in payload.messages])}

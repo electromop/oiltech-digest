@@ -71,6 +71,23 @@ def test_bot_events_count_buttons_reactions_on_bot_messages_and_channel_reaction
     assert events("channel_reaction") == [(None, None, signal), (None, None, signal)]
 
 
+def test_material_card_in_the_group_counts_reactions_and_channel_reaction_growth_is_capped(channel):
+    from oiltech_digest import bot_events
+
+    signal = ready(channel["a"]["hi"])
+    assert post("/api/external-worker/bot/messages", {"messages": [
+        {"chat_id": -100500, "message_id": 90, "kind": "material_card", "ref": "12"},
+        {"chat_id": -100500, "message_id": 91, "kind": "made_up"}]}).json()["written"] == 1
+    _sql("INSERT INTO channel_posts (signal_id, chat_id, message_id, status, reactions)"
+         " VALUES (%s, -100777, 501, 'posted', 0)", (signal,))
+
+    written = post("/api/external-worker/bot/events", {"events": [
+        {"kind": "bot_reaction", "tg_user_id": MEMBER_TG, "chat_id": -100500, "message_id": 90},
+        {"kind": "channel_reactions", "chat_id": -100777, "message_id": 501, "count": 1_000_000}]}).json()["written"]
+    assert written == 1 + bot_events.REACTIONS_PER_UPDATE
+    assert len(events("channel_reaction")) == bot_events.REACTIONS_PER_UPDATE
+
+
 def test_cabinet_sets_the_device_timezone_and_a_made_up_one_is_refused(bot):
     person = bot["colleague"]
     assert person.put("/api/profile", json={"timezone": "Asia/Vladivostok"}).json()["profile"]["timezone"] == \

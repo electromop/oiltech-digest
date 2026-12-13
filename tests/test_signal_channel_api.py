@@ -25,11 +25,11 @@ def test_strong_ready_card_is_offered_once_with_open_fields_only(channel):
     assert task["op"] == "post" and task["signal_id"] == signal and task["version"]
     card = task["post"]
     assert card["title"] == "Буровой подрядчик получил контракт на 40 скважин"
-    assert card["band"] == "strong" and card["score"] == 82 and card["step"] == "сильный"
+    assert card["band"] == "strong" and card["score"] == 82 and card["lead_by"] == "model"
     assert card["theme_code"] == "drilling" and card["hashtag"] == "бурение"
     assert card["lead"].startswith("Сервисная компания выиграла тендер")
     assert card["url"] == "https://news.example.org/hi"
-    assert set(card) == {"id", "title", "theme", "theme_code", "hashtag", "score", "band", "step", "lead", "url",
+    assert set(card) == {"id", "title", "theme_code", "hashtag", "score", "band", "lead", "lead_by", "url",
                          "publisher", "image_url"}
     assert "@" not in str(card)
 
@@ -109,3 +109,37 @@ def test_channel_points_need_the_worker_token(channel):
     from oiltech_digest import api
 
     assert TestClient(api.app).get("/api/external-worker/channel/tasks").status_code == 401
+
+
+def test_post_waits_while_scores_are_recalculated_and_is_edited_after(channel):
+    # «Не тот блок» или смена стадии ставят пересчёт баллов: пост не снимается навсегда, а ждёт и потом правится.
+    signal = ready(channel["a"]["hi"])
+    [task] = tasks()
+    posted(signal, task["version"])
+
+    _sql("UPDATE signals SET scores_stale_since = now(), score = 70 WHERE id = %s", (signal,))
+    assert tasks() == []
+    _sql("UPDATE signals SET scores_stale_since = NULL, score = 75 WHERE id = %s", (signal,))
+    [edit] = tasks()
+    assert edit["op"] == "edit" and edit["post"]["score"] == 75
+
+
+def test_edit_that_telegram_keeps_refusing_stops_and_does_not_hold_new_posts(channel):
+    signal = ready(channel["a"]["hi"])
+    [task] = tasks()
+    posted(signal, task["version"])
+    _sql("UPDATE signals SET title_ru = 'Буровой подрядчик получил контракт на 60 скважин' WHERE id = %s", (signal,))
+    for _attempt in range(5):
+        [edit] = tasks()
+        assert edit["op"] == "edit"
+        assert post("/api/external-worker/channel/posts", {"signal_id": signal, "op": "edit", "ok": False}).status_code == 200
+    assert tasks() == []
+
+    fresh = ready(channel["a"]["mid"], band="useful", score=60)
+    assert [(one["op"], one["signal_id"]) for one in tasks()] == [("post", fresh)]
+
+
+def test_summary_written_by_a_person_is_marked_in_the_post(channel):
+    signal = ready(channel["a"]["hi"], card_set_by={"summary": "human"})
+    [task] = tasks()
+    assert task["signal_id"] == signal and task["post"]["lead_by"] == "human"

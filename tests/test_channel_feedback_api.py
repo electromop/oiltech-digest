@@ -56,7 +56,8 @@ def test_unlinked_number_and_hidden_card_get_no_mark(channel):
     _sql("UPDATE signals SET otbor_decision = 'reject' WHERE id = %s", (signal,))
     assert press(MEMBER_TG, signal, "approved") == {"ok": True, "saved": False, "reason": "gone"}
     assert marks(signal) == []
-    assert interest("channel_button") == []
+    # Нажатие несвязанного номера в «Интересе» есть, без учётки (с номером Telegram); отметки нет.
+    assert interest("channel_button") == [(None, "bot", signal)]
 
 
 def test_same_press_again_does_not_double_the_mark(channel):
@@ -76,3 +77,14 @@ def test_only_the_four_channel_verdicts_are_taken(channel):
     response = post("/api/external-worker/channel/feedback",
                     {"tg_user_id": MEMBER_TG, "signal_id": signal, "verdict": "merge_duplicate"})
     assert response.status_code == 422
+
+
+def test_too_many_presses_in_an_hour_are_not_taken(channel, monkeypatch):
+    from oiltech_digest import cabinet_config
+
+    monkeypatch.setattr(cabinet_config, "CHANNEL_PRESSES_PER_HOUR", 2)
+    signal = ready(channel["a"]["hi"])
+    assert press(MEMBER_TG, signal, "approved")["saved"] is True
+    assert press(MEMBER_TG, signal, "watch_later")["saved"] is True
+    assert press(MEMBER_TG, signal, "strong_signal") == {"ok": True, "saved": False, "reason": "limit"}
+    assert len(marks(signal)) == 2
