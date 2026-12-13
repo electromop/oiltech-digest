@@ -9,8 +9,10 @@ import { installTelegram, uninstallTelegram, type FakeTelegram } from "../telegr
 
 type Route = (url: string, init?: RequestInit) => unknown;
 
+// Пояс учётки совпадает с поясом машины: кабинет не сохраняет его, и запросы тестов про другое не путаются.
 const USER = { id: 7, email: "member@example.test", role: "user", display_name: "Анна", theme: "system",
-  session_kind: "cabinet", bot_username: "oiltech_test_bot", feedback_tab: false, hypothesis_enabled: false };
+  session_kind: "cabinet", bot_username: "oiltech_test_bot", feedback_tab: false, hypothesis_enabled: false,
+  timezone: new Intl.DateTimeFormat().resolvedOptions().timeZone };
 const SUMMARY = { total: 0, new_7d: 0, in_digest: 0, with_feedback: 0, merged: 0, matching: 0, themes: [], unrated: 0,
   months: [], month: "2026-12" };
 
@@ -44,8 +46,15 @@ const BASE: Record<string, Route> = {
   "GET /api/materials/mine": () => ({ ok: true, materials: [], total: 0, verdicts: [] }),
   "GET /api/profile": () => ({ ok: true, societies: [{ id: 1, name: "Общество Север" }], profile: {
     id: 7, email: "member@example.test", role: "user", display_name: "Анна", society_id: null, society: null,
-    theme: "system", telegram_linked: true, telegram_username: "anna", telegram_linked_at: null } }),
+    theme: "system", timezone: "Europe/Moscow", telegram_linked: true, telegram_username: "anna",
+    telegram_linked_at: null } }),
 };
+
+// Часовой пояс устройства в тесте: Intl отдаёт пояс машины, поэтому он подменяется.
+function deviceZone(zone: string) {
+  const real = new Intl.DateTimeFormat().resolvedOptions();
+  return vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ ...real, timeZone: zone });
+}
 
 function bearer(calls: Array<{ url: string; init?: RequestInit }>, path: string) {
   const matching = calls.filter((item) => item.url.startsWith(path));
@@ -86,6 +95,33 @@ describe("кабинет в Telegram", () => {
     expect(telegram.app.disableVerticalSwipes).toHaveBeenCalled();
     // Разделов для компьютера в телефонной раскладке нет.
     expect(screen.queryByText("Источники")).toBeNull();
+  });
+
+  it("часовой пояс устройства уходит в учётку, если он другой: по нему тихие часы бота", async () => {
+    const zone = deviceZone("Asia/Novosibirsk");
+    const calls = serve({ ...BASE, "POST /api/auth/telegram": () => ({ ok: true, user: { ...USER, timezone: "Europe/Moscow" },
+      token: "cab-token", expires_in: 43200, start_param: null }),
+    "PUT /api/profile": (_url, init) => ({ ok: true, profile: { id: 7, email: "member@example.test", role: "user",
+      display_name: "Анна", society_id: null, society: null, theme: "system", telegram_linked: true,
+      telegram_username: "anna", telegram_linked_at: null, ...JSON.parse(String(init?.body)) } }) });
+    render(<App />);
+    await waitFor(() => expect(calls.filter((item) => item.url === "/api/profile" && item.init?.method === "PUT"))
+      .toHaveLength(1));
+    const put = calls.find((item) => item.url === "/api/profile" && item.init?.method === "PUT");
+    expect(JSON.parse(String(put?.init?.body))).toEqual({ timezone: "Asia/Novosibirsk" });
+    expect(bearer(calls, "/api/profile")).toBe("Bearer cab-token");
+    zone.mockRestore();
+  });
+
+  it("пояс устройства тот же, что в учётке: в учётку ничего не уходит", async () => {
+    const zone = deviceZone("Europe/Moscow");
+    const calls = serve({ ...BASE, "POST /api/auth/telegram": () => ({ ok: true, user: { ...USER, timezone: "Europe/Moscow" },
+      token: "cab-token", expires_in: 43200, start_param: null }) });
+    render(<App />);
+    await screen.findByRole("navigation", { name: "Разделы кабинета" });
+    await waitFor(() => expect(calls.some((item) => item.url.startsWith("/api/signals/summary"))).toBe(true));
+    expect(calls.some((item) => item.url === "/api/profile" && item.init?.method === "PUT")).toBe(false);
+    zone.mockRestore();
   });
 
   it("несвязанный номер: отказ с путём через сайт, пароля в Telegram нет; код из «Профиля» называет учётку, связывает «Связать»", async () => {

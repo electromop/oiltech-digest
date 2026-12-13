@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { ApiError } from "../../api/client";
 import { getSignalDictionaries, getSignalSearchHealth } from "../../api/signals";
-import type {
-  SignalDictionaries, SignalFilters, SignalMonth, SignalSearchHealth, SignalShowcase, SignalSort, SignalTile,
-} from "../../api/signals";
+import type { SignalDictionaries, SignalFilters, SignalMonth, SignalSearchHealth, SignalShowcase, SignalSort,
+  SignalTile } from "../../api/signals";
 import { SignalCard } from "./SignalCard";
 import { CARD_EVIDENCE_LIMIT } from "./SignalCardDetail";
-import { EMPTY_CARD_FILTERS, anyCardFilter } from "./SignalCardFilters";
-import type { CardFilterValues } from "./SignalCardFilters";
+import { EMPTY_CARD_FILTERS, anyCardFilter, type CardFilterValues } from "./SignalCardFilters";
 import { RADAR_TIME_ZONE, dayOfMonth, monthName } from "./signalCardFormat";
 import { ShowcaseGroups } from "./ShowcaseGroups";
 import { ShowcaseToolbar } from "./ShowcaseToolbar";
@@ -39,8 +37,9 @@ type Props = {
   cabinet?: boolean;
   // Бот кабинета: ссылка «Отправить коллеге» вне Telegram.
   botUsername?: string | null;
-  // Открыть сразу: карточку по номеру (ссылка в кабинет) или режим «Не оценено мной».
+  // Открыть сразу: карточку по номеру (ссылка в кабинет; openForm: с формой оценки) или «Не оценено мной».
   openCard?: number | null;
+  openForm?: boolean;
   startUnrated?: boolean;
 };
 
@@ -115,7 +114,7 @@ const REFRESH_ICON = (
 
 export function SignalRadarPage({
   onUnauthorized, showToast, isAdmin = false, showcase = "technology", hypothesisEnabled = false, cabinet = false,
-  botUsername = null, openCard = null, startUnrated = false,
+  botUsername = null, openCard = null, openForm = false, startUnrated = false,
 }: Props) {
   const business = showcase === "business";
   const screenText = SCREENS[showcase];
@@ -176,7 +175,8 @@ export function SignalRadarPage({
     summary: data.summary, groups: data.groups, dropCard: data.dropCard, narrow, unrated, openCard,
     botUsername: botUsername ?? null, showToast,
   });
-  const actions = useSignalCardActions(data, showToast, handleError, { onFeedbackSaved: flow.openNextUnrated });
+  const actions = useSignalCardActions(data, showToast, handleError,
+    { onFeedbackSaved: flow.openNextUnrated, openFeedbackFor: openForm ? openCard : null });
   const summary = data.summary;
 
   useEffect(() => {

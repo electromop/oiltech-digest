@@ -1,16 +1,12 @@
-"""Бот «Материалы коллег»: приём материалов для нефтесервиса из рабочей группы Telegram (NL).
+"""Бот кабинета на внешнем узле: приём материалов для нефтесервиса в личке, рабочая группа (tg_group), канал сигналов
+(tg_channel), очередь сообщений ядра (tg_outbox), кабинет (tg_cabinet). Тексты и кнопки: tg_render.
 
-Сотрудник пишет /add, бот ведёт его по шагам: тип (ссылка, файл, событие) → ссылка или
-файл → заголовок → описание → компании → оценка по шкале эксперта заказчика (те же девять пунктов, что
-у карточки радара) → комментарий к оценке → карточка на проверку → «Отправить». Материал
-уходит в ядро (`/api/external-worker/materials`, токен воркера) и виден на экране
-«Материалы коллег»; в группе остаётся итоговая карточка.
-
-Каждый работает в своём цикле. Диалог, по паре (чат, человек): ответы других участников его
-не двигают, а нажатие чужой кнопки бот отклоняет. В группе бот просит ответить на свой вопрос
-(ForceReply, selective): такие ответы бот получает и в режиме приватности, ему не нужно читать
-всю переписку группы. Промежуточные вопросы бот после отправки стирает: в ленте группы
-остаются ответы автора и итоговая карточка.
+Сотрудник пишет /add в личке с ботом (в группе /add отвечает кнопкой «Продолжить в личке»), бот ведёт его по шагам: тип
+(ссылка, файл, событие) → ссылка или файл → заголовок → описание → компании → оценка по шкале эксперта заказчика (те же
+девять пунктов, что у карточки радара) → комментарий к оценке → карточка на проверку → «Отправить». Материал уходит в ядро
+(`/api/external-worker/materials`, токен воркера) и виден на экране «Материалы»; итоговая карточка уходит и в рабочие
+группы автора. Диалог по паре (чат, человек); нажатие чужой кнопки бот отклоняет. Промежуточные вопросы бот после
+отправки стирает.
 
 Почему NL, а не ядро: с РФ-адреса Telegram недоступен (тот же довод, что у кода допуска,
 admission.py). Почему свой цикл getUpdates, а не очередь ядра: бот должен отвечать за секунды,
@@ -33,8 +29,14 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from oiltech_digest import cabinet_config, config, tg_cabinet, tg_render
 from oiltech_digest import colleague_materials as cm
-from oiltech_digest import config, contract, tg_cabinet, tg_materials_notices
+from oiltech_digest.tg_channel import Channel
+from oiltech_digest.tg_group import Group
+from oiltech_digest.tg_outbox import Outbox
+from oiltech_digest.tg_core_client import CoreClient, CoreError  # noqa: F401: прежние имена модуля
+from oiltech_digest.tg_render import KIND_ICONS, card_text, history_text
+from oiltech_digest.tg_shared import is_member
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +44,11 @@ _TELEGRAM_API = "https://api.telegram.org"
 _MSK = ZoneInfo("Europe/Moscow")
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 _POLL_SECONDS = 50
+# Очередь сообщений и посты канала бот забирает у ядра не чаще раза в минуту: итог «Отбора» приходит минутами.
+_ROUND_SECONDS = 60
+# Реакции Telegram присылает, только если их перечислить явно; заявки на вступление: администратору канала.
+ALLOWED_UPDATES = ["message", "callback_query", "inline_query", "chat_join_request", "message_reaction",
+                   "message_reaction_count"]
 _HELLO_EVERY_SECONDS = 300
 # Связан ли номер Telegram с учёткой: «да» держится 5 минут, «нет» 30 секунд.
 _LINKED_CACHE_SECONDS = 300
@@ -49,13 +56,6 @@ _UNLINKED_CACHE_SECONDS = 30
 _HISTORY_PAGE = 10
 # В группе /history и ответ на неё стираются через столько секунд: лента группы: для материалов.
 _GROUP_REPLY_SECONDS = 120
-_CARD_DESCRIPTION_MAX = 2500
-# Сообщение Telegram: до 4096 знаков после разбора HTML, в единицах UTF-16. В карточке на показ ссылка,
-# компании и комментарий урезаются, описание получает остаток; полный текст: на платформе.
-_TELEGRAM_TEXT_MAX = 4096
-_CARD_URL_SHOWN, _CARD_COMPANIES_SHOWN, _CARD_COMMENT_SHOWN = 300, 600, 600
-
-KIND_ICONS = {"link": "🔗", "file": "📎", "event": "📰"}
 
 COMMANDS = [
     ("add", "Внести материал"),
@@ -88,42 +88,8 @@ STEP_PROMPTS = {
     "comment": ("<b>Комментарий к оценке</b> — почему так. Без комментария — отправьте «-».", "Комментарий"),
 }
 
-HELP = (
-    "<b>Материалы коллег</b> — полезное для нефтесервисных обществ, с упором на бизнес: сделки и "
-    "контракты, рынок и цены, заказчики и конкуренты, регулирование, кадры, финансы.\n\n"
-    "<b>Как внести</b>\n"
-    "/add — бот проведёт по шагам. В группе отвечайте на вопросы бота <i>ответом</i> (reply) — "
-    "так бот не спутает ваши ответы с чужими. Удобнее в личке — напишите боту туда.\n\n"
-    "<b>Формат</b>\n"
-    "1. Тип: 🔗 ссылка + описание · 📎 файл + описание · 📰 событие своими словами\n"
-    "2. Ссылка или файл (до {max_mb} МБ)\n"
-    "3. Заголовок — одной строкой\n"
-    "4. Описание — что произошло и чем важно (от {min_desc} символов)\n"
-    "5. Компании — через запятую, можно пропустить\n"
-    "6. Оценка по шкале платформы\n"
-    "7. Комментарий к оценке — можно пропустить\n"
-    "Перед отправкой бот покажет карточку целиком.\n\n"
-    "<b>Шкала оценки</b> (та же, что на платформе)\n{verdicts}\n\n"
-    "/history: история и статус ваших материалов · /cancel: отменить ввод"
-)
-
-
-def _help_text() -> str:
-    verdicts = "\n".join(f"• {html.escape(label)}" for _value, _short, label in cm.VERDICTS)
-    return HELP.format(max_mb=config.TG_MATERIALS_MAX_FILE_BYTES // 1024 // 1024,
-                       min_desc=cm.DESCRIPTION_MIN, verdicts=verdicts)
-
-
 class TelegramError(RuntimeError):
     """Bot API не принял запрос. Текст без токена бота."""
-
-
-class CoreError(RuntimeError):
-    """Ядро не приняло материал. retryable: сбой связи или ядра, а не отказ по существу."""
-
-    def __init__(self, message: str, *, retryable: bool) -> None:
-        super().__init__(message)
-        self.retryable = retryable
 
 
 class TelegramApi:
@@ -142,6 +108,22 @@ class TelegramApi:
         except requests.RequestException as exc:
             # В тексте исключения requests: адрес запроса, а в нём токен.
             raise TelegramError(f"Telegram недоступен: {type(exc).__name__}") from None
+        return self._result(method, response)
+
+    def upload(self, method: str, field: str, path: Any, **params: Any) -> Any:
+        """Запрос с файлом (обложка поста канала, сводки недели): поля формой, сложные значения JSON."""
+        payload = {key: value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                   for key, value in params.items() if value is not None}
+        try:
+            with open(path, "rb") as handle:
+                response = self.session.post(f"{_TELEGRAM_API}/bot{self.token}/{method}", data=payload,
+                                             files={field: (getattr(path, "name", "cover.jpg"), handle, "image/jpeg")},
+                                             timeout=120)
+        except requests.RequestException as exc:
+            raise TelegramError(f"Telegram недоступен: {type(exc).__name__}") from None
+        return self._result(method, response)
+
+    def _result(self, method: str, response: Any) -> Any:
         try:
             body = response.json()
         except ValueError:
@@ -165,91 +147,14 @@ class TelegramApi:
         return response.content
 
 
-class CoreClient:
-    def __init__(self, core_api_url: str, token: str, worker_id: str) -> None:
-        if not core_api_url:
-            raise ValueError("CORE_API_URL is required for tg-materials-bot")
-        if not token:
-            raise ValueError("EXTERNAL_WORKER_TOKEN is required for tg-materials-bot")
-        self.url = core_api_url.rstrip("/")
-        self.worker_id = worker_id
-        self.session = requests.Session()
-        self.session.headers.update({
-            "Authorization": f"Bearer {token}",
-            contract.HEADER_BUILD: config.OILTECH_BUILD,
-            contract.HEADER_CONTRACT: str(contract.CONTRACT),
-        })
-
-    def hello(self) -> None:
-        response = self.session.post(f"{self.url}/api/external-worker/materials/hello",
-                                     json={"worker_id": self.worker_id}, timeout=20)
-        response.raise_for_status()
-
-    def save(self, material: dict[str, Any], file: tuple[str, bytes] | None) -> dict[str, Any]:
-        files = {"file": (file[0], file[1], "application/octet-stream")} if file else None
-        try:
-            response = self.session.post(
-                f"{self.url}/api/external-worker/materials",
-                data={"material": json.dumps(material, ensure_ascii=False), "worker_id": self.worker_id},
-                files=files, timeout=120,
-            )
-        except requests.RequestException as exc:
-            raise CoreError(f"платформа недоступна ({type(exc).__name__})", retryable=True) from None
-        if response.status_code == 200:
-            return response.json()["material"]
-        try:
-            detail = str(response.json().get("detail") or "")
-        except ValueError:
-            detail = ""
-        retryable = response.status_code >= 500 or response.status_code in {401, 408, 429}
-        raise CoreError(detail or f"платформа ответила {response.status_code}", retryable=retryable)
-
-    def notices(self) -> list[dict[str, Any]]:
-        """Итоги «Отбора», которых авторы ещё не получили (#131)."""
-        response = self.session.get(f"{self.url}/api/external-worker/materials/notices", timeout=20)
-        response.raise_for_status()
-        return response.json()["notices"]
-
-    def notice_sent(self, material_id: int, outcome: str) -> None:
-        response = self.session.post(f"{self.url}/api/external-worker/materials/notices",
-                                     json={"material_id": material_id, "outcome": outcome}, timeout=20)
-        response.raise_for_status()
-
-    def linked(self, tg_user_id: int) -> bool:
-        """Связан ли номер Telegram с допущенной учёткой платформы."""
-        response = self.session.get(f"{self.url}/api/external-worker/cabinet/person",
-                                    params={"tg_user_id": tg_user_id}, timeout=10)
-        response.raise_for_status()
-        return bool(response.json().get("linked"))
-
-    def shared_card(self, tg_user_id: int, signal_id: int) -> dict[str, Any] | None:
-        """Открытые поля карточки для «Отправить коллеге»; номер не связан или карточки нет в витринах: None."""
-        response = self.session.get(f"{self.url}/api/external-worker/cabinet/card",
-                                    params={"tg_user_id": tg_user_id, "signal_id": signal_id}, timeout=10)
-        if response.status_code == 404:
-            return None
-        response.raise_for_status()
-        return response.json()["card"]
-
-    def history(self, tg_user_id: int, limit: int = 10, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
-        """Материалы автора, новые первыми, и сколько их всего; ядро старее бота total не отдаёт: тогда счёт по странице."""
-        response = self.session.get(f"{self.url}/api/external-worker/materials",
-                                    params={"tg_user_id": tg_user_id, "limit": limit, "offset": offset}, timeout=20)
-        response.raise_for_status()
-        body = response.json()
-        return body["materials"], int(body.get("total", len(body["materials"])))
-
-
 @dataclass
 class Dialog:
     chat_id: int
     user_id: int
     author: str
     username: str | None
-    private: bool
     step: str = "kind"
     data: dict[str, Any] = field(default_factory=dict)
-    prompt_id: int | None = None      # вопрос, на который ждём ответ
     bot_messages: list[int] = field(default_factory=list)  # что стереть после отправки
     user_messages: list[int] = field(default_factory=list)  # /add и ответы автора: тоже стираются
     card_id: int | None = None
@@ -261,84 +166,54 @@ def _author(user: dict[str, Any]) -> str:
     return name or (f"@{user['username']}" if user.get("username") else f"id{user.get('id')}")
 
 
-def _size(value: int | None) -> str:
-    if not value:
-        return ""
-    if value < 1024 * 1024:
-        return f"{max(1, round(value / 1024))} КБ"
-    return f"{value / 1024 / 1024:.1f} МБ".replace(".", ",")
-
-
-def _clip(value: str, limit: int) -> str:
-    return value if len(value) <= limit else value[:limit].rstrip() + "…"
-
-
-def _visible_len(text: str) -> int:
-    """Длина так, как её считает Telegram: текст после разбора HTML, в единицах UTF-16."""
-    return len(html.unescape(re.sub(r"<[^>]+>", "", text)).encode("utf-16-le")) // 2
-
-
-def card_text(data: dict[str, Any], *, author: str, header: str, when: datetime | None = None) -> str:
-    """Карточка материала: и на проверку автору, и итоговая в группе."""
-    esc = html.escape
-    kind = data.get("kind") or "event"
-    head = [f"{KIND_ICONS.get(kind, '•')} <b>{esc(header)}</b> · {esc(cm.KINDS.get(kind, kind))}", "",
-            f"<b>{esc(str(data.get('title') or '—'))}</b>", ""]
-    tail = [""]
-    if data.get("url"):
-        tail.append(f"🔗 {esc(_clip(str(data['url']), _CARD_URL_SHOWN))}")
-    if data.get("file_name"):
-        size = _size(data.get("file_size"))
-        tail.append(f"📎 {esc(data['file_name'])}" + (f" · {size}" if size else ""))
-    companies = _clip(", ".join(data.get("companies") or []), _CARD_COMPANIES_SHOWN)
-    tail.append(f"🏢 Компании: {esc(companies) if companies else '—'}")
-    verdict = cm.VERDICT_LABELS.get(str(data.get("verdict") or ""), "—")
-    tail.append(f"⭐ Оценка: <b>{esc(verdict)}</b>")
-    if data.get("verdict_comment"):
-        tail.append(f"💬 {esc(_clip(str(data['verdict_comment']), _CARD_COMMENT_SHOWN))}")
-    stamp = (when or datetime.now(_MSK)).astimezone(_MSK).strftime("%d.%m.%Y %H:%M")
-    tail.append(f"👤 {esc(author)} · {stamp} МСК")
-    # Описание получает, что осталось от предела сообщения, с запасом на знак обрезки и перевод строки.
-    room = _TELEGRAM_TEXT_MAX - 8 - _visible_len("\n".join(head + tail))
-    description = _clip(str(data.get("description") or ""), max(0, min(_CARD_DESCRIPTION_MAX, room)))
-    return "\n".join([*head, esc(description) or "—", *tail])
-
-
-def history_text(rows: list[dict[str, Any]], total: int, offset: int = 0) -> str:
-    """Страница истории: номер, дата, заголовок, оценка автора (коротко) и статус материала."""
-    if not total:
-        return "Ваших материалов пока нет. Внести первый: /add."
-    shorts = {value: short for value, short, _full in cm.VERDICTS}
-    lines = [f"📋 <b>История загрузок</b> · всего {total}", ""]
-    for row in rows:
-        when = str(row.get("created_at") or "")[:10]
-        day = ".".join(reversed(when.split("-"))) if when else ""
-        verdict = shorts.get(str(row.get("verdict") or ""), str(row.get("verdict_label") or ""))
-        status = str(row.get("status_label") or "Принят на платформу")
-        lines.append(f"{KIND_ICONS.get(row.get('kind'), '•')} №{row['id']} · {html.escape(day)} · "
-                     f"<b>{html.escape(str(row.get('title') or ''))}</b>")
-        lines.append(f"     ⭐ {html.escape(verdict)} · {html.escape(status)}")
-    if total > len(rows):
-        lines += ["", f"Показаны с {offset + 1} по {offset + len(rows)}."]
-    return "\n".join(lines)
-
-
 def _button(text: str, data: str) -> dict[str, str]:
     return {"text": text, "callback_data": data}
+
+
+def _update_kind(update: dict[str, Any]) -> str:
+    """Вид обновления для журнала (без текста и людей): «message/group/command», «callback_query» и так далее."""
+    kind = next((key for key in update if key != "update_id"), "?")
+    message = update.get("message")
+    if isinstance(message, dict):
+        chat_type = (message.get("chat") or {}).get("type") or "?"
+        text = str(message.get("text") or "")
+        what = "command" if text.startswith("/") else ("ephemeral" if message.get("ephemeral_message_id") else "text")
+        if not text:
+            what = next((key for key in ("reply_to_message", "pinned_message", "new_chat_members", "left_chat_member",
+                                         "photo", "document") if key in message), "other")
+        return f"{kind}/{chat_type}/{what}"
+    return kind
 
 
 class MaterialsBot:
     """Логика бота без сети: Telegram и ядро приходят снаружи (в тестах: подставные)."""
 
-    def __init__(self, tg: Any, core: Any, *, chat_ids: list[int], clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, tg: Any, core: Any, *, chat_ids: list[int], clock: Callable[[], float] = time.monotonic,
+                 channel_id: int | None = None) -> None:
         self.tg = tg
         self.core = core
         self.chat_ids = set(chat_ids)
         self.clock = clock
         self.dialogs: dict[tuple[int, int], Dialog] = {}
-        self.username = ""
         self._linked: dict[int, tuple[bool, float]] = {}
         self._later: list[tuple[float, int, int]] = []  # (когда, чат, сообщение): стереть позже, tick()
+        self.group = Group(tg, core, chat_ids=self.chat_ids, telegram_error=TelegramError,
+                           delete_later=self._delete_later)
+        self.channel = Channel(tg, core, chat_id=channel_id, telegram_error=TelegramError, clock=clock)
+        self.outbox = Outbox(tg, core, chat_ids=sorted(self.chat_ids), telegram_error=TelegramError, clock=clock,
+                             kick=self.channel.kick)
+        self.username = ""
+
+    @property
+    def username(self) -> str:
+        return self._username
+
+    @username.setter
+    def username(self, value: str) -> None:
+        """Имя бота (для ссылок в кабинет) знают и группа, и канал, и очередь."""
+        self._username = value
+        for part in (self.group, self.channel, self.outbox):
+            part.bot_username = value
 
     # --- вход ---------------------------------------------------------------------------------
 
@@ -351,10 +226,18 @@ class MaterialsBot:
             elif "inline_query" in update:
                 # Несвязанному ответ без карточек, кнопка ведёт в личку с ботом, где отказ с путём через платформу.
                 tg_cabinet.answer_inline(self.tg, self.core, update["inline_query"], bot_username=self.username)
+            elif "chat_join_request" in update:
+                self.channel.on_join(update["chat_join_request"], self._link_state)
+            elif "message_reaction" in update:
+                self.group.on_reaction(update["message_reaction"])
+            elif "message_reaction_count" in update:
+                self.channel.on_reactions(update["message_reaction_count"])
         except TelegramError as exc:
-            logger.warning("tg_materials_update_failed update=%s error=%s", update.get("update_id"), exc)
+            logger.warning("tg_materials_update_failed update=%s kind=%s error=%s", update.get("update_id"),
+                           _update_kind(update), exc)
         except Exception:  # noqa: BLE001 - упавший процесс получил бы это обновление снова: петля перезапусков
-            logger.exception("tg_materials_update_crashed update=%s", update.get("update_id"))
+            logger.exception("tg_materials_update_crashed update=%s kind=%s", update.get("update_id"),
+                             _update_kind(update))
             self._tell_crash(update)
 
     def _tell_crash(self, update: dict[str, Any]) -> None:
@@ -371,27 +254,30 @@ class MaterialsBot:
         except Exception:  # noqa: BLE001 - сообщить об ошибке: по возможности, не ценой второго падения
             logger.warning("tg_materials_crash_notice_failed update=%s", update.get("update_id"))
 
-    def _is_linked(self, user_id: int) -> bool:
-        """Номер Telegram связан с допущенной учёткой платформы. Ответ ядра держится недолго: «да» 5 минут, «нет»
-        30 секунд (связавший Telegram не ждёт); ядро не ответило: «нет» без запоминания."""
+    def _link_state(self, user_id: int) -> bool | None:
+        """Связан ли номер Telegram с допущенной учёткой платформы: да, нет или None (ядро не ответило). Ответ ядра
+        держится недолго: «да» 5 минут, «нет» 30 секунд (связавший Telegram не ждёт); «не знаем» не запоминается."""
         cached = self._linked.get(user_id)
         if cached and self.clock() - cached[1] < (_LINKED_CACHE_SECONDS if cached[0] else _UNLINKED_CACHE_SECONDS):
             return cached[0]
         try:
             linked = bool(self.core.linked(user_id))
-        except Exception:  # noqa: BLE001 - ядро недоступно: отказ, а не пропуск без проверки
+        except Exception:  # noqa: BLE001 - ядро недоступно: не знаем
             logger.warning("tg_materials_link_check_failed user=%s", user_id)
-            return False
+            return None
         self._linked[user_id] = (linked, self.clock())
         return linked
+
+    def _is_linked(self, user_id: int) -> bool:
+        """Связан ли номер; ядро не ответило: «нет» (отказ, а не пропуск без проверки)."""
+        return bool(self._link_state(user_id))
 
     def _refuse(self, chat: dict[str, Any], message: dict[str, Any]) -> None:
         """Отказ несвязанному: в личке с кнопкой на платформу, в группе коротким ответом, который потом стирается."""
         if chat.get("type") == "private":
             self._send(chat["id"], tg_cabinet.REFUSAL, markup=tg_cabinet.refusal_markup())
             return
-        sent = self._send(chat["id"], tg_cabinet.REFUSAL_SHORT, reply_to=message.get("message_id"))
-        self._delete_later(int(chat["id"]), [message.get("message_id"), (sent or {}).get("message_id")])
+        self.group.reply(chat, message, tg_cabinet.REFUSAL_SHORT)
 
     def _allowed(self, chat: dict[str, Any]) -> bool:
         """Где бот работает: в личке со связанной учёткой (её проверка раньше) и в рабочих группах из настройки.
@@ -416,19 +302,25 @@ class MaterialsBot:
         text = str(message.get("text") or message.get("caption") or "").strip()
         command = self._command(text)
         key = (int(chat["id"]), int(user["id"]))
-        # В группе бот отвечает только на свои команды и ответы в своём диалоге: обычную переписку не трогает.
-        if chat.get("type") != "private" and not command and key not in self.dialogs:
+        # В группе бот отвечает только на свои команды (лично): обычную переписку не трогает, ввод идёт в личке.
+        if chat.get("type") != "private" and not command:
             return
         if not self._is_linked(int(user["id"])):
             self._refuse(chat, message)
             return
         if not self._allowed(chat):
             return
-        if command == "start" and chat.get("type") == "private" and tg_cabinet.start_markup():
+        if chat.get("type") != "private":
+            self.group.on_command(command, chat, message)
+            return
+        if command == "start" and text.split()[1:2] == ["add"]:
+            self._start(chat, user, message)  # «Продолжить в личке» из группы
+            return
+        if command == "start" and tg_cabinet.start_markup():
             self._send(chat["id"], tg_cabinet.START_TEXT, markup=tg_cabinet.start_markup())
             return
         if command in {"start", "help"}:
-            self._send(chat["id"], _help_text(), reply_to=message.get("message_id"))
+            self._send(chat["id"], tg_render.help_text(), reply_to=message.get("message_id"))
             return
         if command in {"add", "new"}:
             self._start(chat, user, message)
@@ -446,9 +338,6 @@ class MaterialsBot:
             if chat.get("type") == "private":
                 self._send(chat["id"], "Чтобы внести материал, отправьте /add. Формат и шкала — /help.")
             return
-        replied = (message.get("reply_to_message") or {}).get("message_id")
-        if not dialog.private and replied != dialog.prompt_id:
-            return  # в группе ход диалога: только ответом на свой вопрос
         self._answer(dialog, message, text)
 
     def _dialog(self, key: tuple[int, int]) -> Dialog | None:
@@ -470,11 +359,8 @@ class MaterialsBot:
         previous = self.dialogs.pop(key, None)
         if previous:
             self._cleanup(previous)
-        dialog = Dialog(chat_id=key[0], user_id=key[1], author=_author(user),
-                        username=user.get("username"), private=chat.get("type") == "private",
+        dialog = Dialog(chat_id=key[0], user_id=key[1], author=_author(user), username=user.get("username"),
                         touched=self.clock())
-        # На это сообщение автора бот отвечает вопросами: ForceReply с selective показывается
-        # тому, на чьё сообщение ответ, и тем, кто упомянут, остальным в группе нет.
         dialog.data["_last_user_message"] = message.get("message_id")
         if own and message.get("message_id"):
             dialog.user_messages.append(int(message["message_id"]))
@@ -482,42 +368,30 @@ class MaterialsBot:
         buttons = [[_button(f"{KIND_ICONS[kind]} {label}", f"m:{dialog.user_id}:kind:{kind}")]
                    for kind, label in cm.KINDS.items()]
         buttons.append([_button("✖ Отмена", f"m:{dialog.user_id}:cancel:")])
-        sent = self._send(dialog.chat_id, f"{self._intro(dialog)}что вносим?\n\nСсылку или файл — с описанием; "
-                                          f"событие — описанием своими словами.",
+        sent = self._send(dialog.chat_id, "Что вносим?\n\nСсылку или файл с описанием; событие описанием своими словами.",
                           reply_to=message.get("message_id"), markup={"inline_keyboard": buttons})
         self._remember(dialog, sent)
 
-    @staticmethod
-    def _intro(dialog: Dialog) -> str:
-        # В группе, упоминание автора: видно, чей это вопрос, и ForceReply адресован ему.
-        if dialog.private:
-            return ""
-        return f'<a href="tg://user?id={dialog.user_id}">{html.escape(dialog.author)}</a>, '
-
     def _ask(self, dialog: Dialog, step: str, *, note: str = "") -> None:
-        # Шаг сдвигается только после того, как Telegram принял вопрос: при сбое (лимит сообщений в
-        # группе) диалог остаётся на прежнем вопросе, и тот же ответ, отправленный ещё раз, ведёт дальше.
+        # Шаг сдвигается только после того, как Telegram принял вопрос: при сбое диалог остаётся на прежнем вопросе,
+        # и тот же ответ, отправленный ещё раз, ведёт дальше.
         prompt_key = "description_event" if step == "description" and dialog.data.get("kind") == "event" else step
         text, placeholder = STEP_PROMPTS[prompt_key]
         text = text.format(max_mb=config.TG_MATERIALS_MAX_FILE_BYTES // 1024 // 1024)
-        body = (f"{html.escape(note)}\n\n" if note else "") + self._intro(dialog) + text
-        if not dialog.private:
-            body += "\n<i>Ответьте на это сообщение.</i>"
+        body = (f"{html.escape(note)}\n\n" if note else "") + text
         sent = self._send(dialog.chat_id, body, markup={
             "force_reply": True, "selective": True, "input_field_placeholder": placeholder[:64],
         }, reply_to=dialog.data.get("_last_user_message"))
         self._remember(dialog, sent)
         dialog.step = step
-        dialog.prompt_id = sent.get("message_id") if sent else None
 
     def _ask_verdict(self, dialog: Dialog) -> None:
         rows = [[_button(short, f"m:{dialog.user_id}:verdict:{value}")] for value, short, _full in cm.VERDICTS]
         scale = "\n".join(f"• {html.escape(full)}" for _value, _short, full in cm.VERDICTS)
-        sent = self._send(dialog.chat_id, f"{self._intro(dialog)}<b>ваша оценка</b> — по шкале платформы:\n\n{scale}",
+        sent = self._send(dialog.chat_id, f"<b>Ваша оценка</b> по шкале платформы:\n\n{scale}",
                           markup={"inline_keyboard": rows})
         self._remember(dialog, sent)
         dialog.step = "verdict"
-        dialog.prompt_id = None
 
     def _answer(self, dialog: Dialog, message: dict[str, Any], text: str) -> None:
         dialog.touched = self.clock()
@@ -571,7 +445,7 @@ class MaterialsBot:
             self._ask(dialog, "file", note="⚠️ Здесь нужен файл — приложите его ответом на сообщение.")
             return
         if size and size > config.TG_MATERIALS_MAX_FILE_BYTES:
-            self._ask(dialog, "file", note=f"⚠️ Файл {_size(size)}: бот принимает до "
+            self._ask(dialog, "file", note=f"⚠️ Файл {tg_render.file_size(size)}: бот принимает до "
                                            f"{config.TG_MATERIALS_MAX_FILE_BYTES // 1024 // 1024} МБ.")
             return
         dialog.data.update({"file_id": file_id, "file_name": name, "file_size": size,
@@ -588,13 +462,19 @@ class MaterialsBot:
         sent = self._send(dialog.chat_id, text, markup=markup,
                           reply_to=dialog.data.get("_file_message") or dialog.data.get("_last_user_message"))
         dialog.step = "confirm"
-        dialog.prompt_id = None
         dialog.card_id = sent.get("message_id") if sent else None
 
     # --- кнопки -------------------------------------------------------------------------------
 
     def _on_callback(self, query: dict[str, Any]) -> None:
-        parts = str(query.get("data") or "").split(":", 3)
+        data = str(query.get("data") or "")
+        if data.startswith("c:"):
+            self.channel.on_press(query)  # кнопка оценки под постом канала: связку проверяет ядро
+            return
+        if data.startswith("w:"):
+            self.group.on_block(query, linked=self._is_linked(int((query.get("from") or {}).get("id") or 0)))
+            return
+        parts = data.split(":", 3)
         user = query.get("from") or {}
         message = query.get("message") or {}
         chat = message.get("chat") or {}
@@ -662,24 +542,35 @@ class MaterialsBot:
             return
         self._ack(query, "Материал принят")
         self.dialogs.pop((dialog.chat_id, dialog.user_id), None)
-        final = card_text(data, author=dialog.author, header=f"Материал №{saved['id']} принят на платформу")
+        header = f"Материал №{saved['id']} принят на платформу"
+        final = card_text(data, author=dialog.author, header=header)
         self.tg.call("editMessageText", chat_id=dialog.chat_id, message_id=dialog.card_id, text=final,
                      parse_mode="HTML", disable_web_page_preview=True, reply_markup={"inline_keyboard": []})
-        if dialog.private:
-            self._post_to_groups(dialog.user_id, final)
+        # В группу без оценки автора и его комментария: в Telegram чужие оценки и тексты обратной связи не уходят.
+        self._post_to_groups(dialog.user_id, card_text(data, author=dialog.author, header=header, public=True),
+                             saved["id"])
         # Остаются итоговая карточка и у материала «файл» сообщение с файлом: коллеги открывают его в группе.
         self._cleanup(dialog, keep={dialog.card_id, data.get("_file_message") if data.get("kind") == "file" else None})
 
-    def _post_to_groups(self, user_id: int, text: str) -> None:
-        """Материал из лички, и в рабочие группы автора: группа видит всё, что внесено, как бы ни вносили."""
+    def _post_to_groups(self, user_id: int, text: str, material_id: int) -> None:
+        """Материал из лички, и в рабочие группы автора: группа видит всё, что внесено, как бы ни вносили. Ядро
+        запоминает эти карточки: реакции на них идут в «Интерес»."""
+        posted = []
         for chat_id in sorted(self.chat_ids):
             try:
-                info = self.tg.call("getChatMember", chat_id=chat_id, user_id=user_id) or {}
-                if info.get("status") in {"creator", "administrator", "member"} or info.get("is_member"):
-                    self._send(chat_id, text)
+                if is_member(self.tg.call("getChatMember", chat_id=chat_id, user_id=user_id)):
+                    sent = self._send(chat_id, text)
+                    if sent.get("message_id"):
+                        posted.append({"chat_id": chat_id, "message_id": int(sent["message_id"]),
+                                       "kind": "material_card", "ref": str(material_id)})
             except TelegramError as exc:
                 # Материал уже на платформе: сбой показа в группе ввод не ломает.
                 logger.warning("tg_materials_group_post_failed chat=%s error=%s", chat_id, exc)
+        if posted:
+            try:
+                self.core.bot_messages(posted)
+            except Exception as exc:  # noqa: BLE001 - реакции не посчитаются, материал на месте
+                logger.warning("tg_materials_bot_messages_failed error=%s", type(exc).__name__)
 
     # --- прочие команды -----------------------------------------------------------------------
 
@@ -716,9 +607,16 @@ class MaterialsBot:
         due = self.clock() + _GROUP_REPLY_SECONDS
         self._later += [(due, chat_id, int(message_id)) for message_id in message_ids if message_id]
 
-    def notify(self) -> int:
-        """Итоги «Отбора» авторам (#131, tg_materials_notices): сколько разобрано."""
-        return tg_materials_notices.deliver(self.core, self._send, TelegramError)
+    def round(self) -> None:
+        """Раз в минуту: очередь сообщений (сводка недели, личные уведомления, исключение из канала) и посты канала с
+        отложенными заявками. Сбой одной части не держит другую и не роняет бота (иначе restart-петля)."""
+        for part, name in ((self.outbox.deliver, "outbox"), (lambda: self.channel.sync(self._link_state), "channel")):
+            try:
+                part()
+            except (requests.RequestException, TelegramError) as exc:
+                logger.warning("tg_materials_round_failed part=%s error=%s", name, type(exc).__name__)
+            except Exception:  # noqa: BLE001 - ошибка в коде части: в журнал, следующая часть и цикл идут дальше
+                logger.exception("tg_materials_round_crashed part=%s", name)
 
     def tick(self) -> None:
         """Отложенная уборка группы; цикл зовёт её между опросами Telegram (опрос длится до 50 с)."""
@@ -790,6 +688,9 @@ def configure_profile(tg: TelegramApi) -> str:
         ("setMyDescription", {"description": DESCRIPTION}),
         ("setMyShortDescription", {"short_description": SHORT_DESCRIPTION}),
         ("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in COMMANDS]}),
+        # В группах команды личные: команду и ответ бота видит только автор.
+        ("setMyCommands", {"commands": [{"command": c, "description": d, "is_ephemeral": True} for c, d in COMMANDS],
+                           "scope": {"type": "all_group_chats"}}),
     ):
         try:
             tg.call(method, **params)
@@ -831,7 +732,7 @@ def run(*, core_api_url: str | None = None, token: str | None = None, worker_id:
         return
 
     tg = TelegramApi(config.TG_MATERIALS_BOT_TOKEN)
-    bot = MaterialsBot(tg, core, chat_ids=config.TG_MATERIALS_CHAT_IDS)
+    bot = MaterialsBot(tg, core, chat_ids=config.TG_MATERIALS_CHAT_IDS, channel_id=cabinet_config.TG_SIGNAL_CHANNEL_ID)
     while not stop["flag"] and not bot.username:
         hello()
         try:
@@ -839,19 +740,20 @@ def run(*, core_api_url: str | None = None, token: str | None = None, worker_id:
         except TelegramError as exc:
             logger.warning("tg_materials_getme_failed error=%s", exc)
             time.sleep(15)
-    logger.info("tg_materials_bot_started username=%s chats=%s", bot.username, sorted(bot.chat_ids))
+    logger.info("tg_materials_bot_started username=%s chats=%s channel=%s", bot.username, sorted(bot.chat_ids),
+                cabinet_config.TG_SIGNAL_CHANNEL_ID)
     offset: int | None = None
     pause = 1.0
-    last_notices: float | None = None
+    last_round: float | None = None
     while not stop["flag"]:
         hello()
         bot.tick()
-        if last_notices is None or time.monotonic() - last_notices >= tg_materials_notices.NOTICES_EVERY_SECONDS:
-            bot.notify()
-            last_notices = time.monotonic()
+        if last_round is None or time.monotonic() - last_round >= _ROUND_SECONDS:
+            bot.round()
+            last_round = time.monotonic()
         try:
             updates = tg.call("getUpdates", http_timeout=_POLL_SECONDS + 15, timeout=_POLL_SECONDS,
-                              offset=offset, allowed_updates=["message", "callback_query", "inline_query"])
+                              offset=offset, allowed_updates=ALLOWED_UPDATES)
             pause = 1.0
         except TelegramError as exc:
             logger.warning("tg_materials_poll_failed error=%s", exc)

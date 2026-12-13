@@ -15,6 +15,7 @@ type Props = {
   showToast: (text: string, tone?: "default" | "error") => void;
   openCard?: number | null;
   startUnrated?: boolean;
+  startForm?: boolean;
 };
 
 const SHOWCASES = [
@@ -23,7 +24,7 @@ const SHOWCASES = [
 ] as const;
 
 export function FeedTab({ user, isAdmin, hypothesisEnabled, onUnauthorized, showToast, openCard = null,
-  startUnrated = false }: Props) {
+  startUnrated = false, startForm = false }: Props) {
   const [showcase, setShowcase] = useState<"business" | "technology">("business");
 
   // Ссылка в кабинет на карточку: в какой она витрине, говорит выборка бизнес-ленты по номеру.
@@ -65,6 +66,7 @@ export function FeedTab({ user, isAdmin, hypothesisEnabled, onUnauthorized, show
         showToast={showToast}
         botUsername={user.bot_username}
         openCard={openCard}
+        openForm={startForm}
         startUnrated={startUnrated}
       />
     </div>

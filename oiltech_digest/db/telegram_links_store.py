@@ -12,9 +12,11 @@ import hashlib
 import re
 import secrets
 from typing import Any
+import uuid
 
 from psycopg import errors as pg_errors
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from oiltech_digest import cabinet_config
 from oiltech_digest.db import connection
@@ -130,7 +132,8 @@ def user_of_telegram(tg_user_id: int) -> dict[str, Any] | None:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
             """
-            SELECT u.id, u.email, u.role, u.created_at, u.display_name, u.society_id, u.theme, u.admitted_at
+            SELECT u.id, u.email, u.role, u.created_at, u.display_name, u.society_id, u.theme, u.timezone,
+                   u.admitted_at
             FROM telegram_links l JOIN users u ON u.id = l.user_id
             WHERE l.tg_user_id = %s
             """,
@@ -169,14 +172,37 @@ def link(user_id: int, tg_user_id: int, tg_username: str | None) -> bool:
     return True
 
 
+# Сообщение очереди бота (bot_outbox): исключить номер из канала сигналов, связка снята. Живёт неделю.
+CHANNEL_KICK = "channel_kick"
+CHANNEL_KICK_DAYS = 7
+
+
+def drop(conn, user_id: int) -> int | None:
+    """Снять связку учётки в транзакции вызывающего. Канал сигналов только для связанных учёток, поэтому номер, который был
+    связан, бот исключит из канала (задача в очереди бота; номер, связанный снова до её выдачи, не исключается). Связки
+    не было: None, иначе номер Telegram."""
+    row = conn.execute("DELETE FROM telegram_links WHERE user_id = %s RETURNING tg_user_id", (user_id,)).fetchone()
+    if row is None:
+        return None
+    tg_user_id = int(row[0])
+    conn.execute(
+        # Выдать сразу, по каким бы часам очередь ни смотрела (у бота свои, у базы свои).
+        "INSERT INTO bot_outbox (kind, dedupe_key, payload, not_before, expires_at)"
+        " VALUES (%s, %s, %s, to_timestamp(0), now() + make_interval(days => %s))",
+        (CHANNEL_KICK, f"{CHANNEL_KICK}:{tg_user_id}:{uuid.uuid4().hex}", Jsonb({"tg_user_id": tg_user_id}),
+         CHANNEL_KICK_DAYS),
+    )
+    return tg_user_id
+
+
 def unlink(user_id: int) -> bool:
-    """Отвязать Telegram учётки и закрыть её сессии кабинета. Связки не было: False (сессии кабинета всё равно
-    закрываются)."""
+    """Отвязать Telegram учётки и закрыть её сессии кабинета; номер уходит из канала сигналов. Связки не было: False
+    (сессии кабинета всё равно закрываются)."""
     with connection.get_connection() as conn:
-        deleted = conn.execute("DELETE FROM telegram_links WHERE user_id = %s", (user_id,)).rowcount
+        dropped = drop(conn, user_id)
         conn.execute("DELETE FROM user_sessions WHERE user_id = %s AND kind = 'cabinet'", (user_id,))
         conn.commit()
-    return bool(deleted)
+    return dropped is not None
 
 
 def close_cabinet_session(token: str) -> None:

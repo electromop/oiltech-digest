@@ -17,6 +17,7 @@ class ProfilePatch(BaseModel):
     display_name: str | None = Field(default=None, max_length=500)
     society_id: int | None = None
     theme: str | None = Field(default=None, max_length=20)
+    timezone: str | None = Field(default=None, max_length=200)
 
 
 class SocietyIn(BaseModel):

@@ -82,7 +82,8 @@ function toggled(current: Set<number>, signalId: number): Set<number> {
 
 // После сохранённой отметки: витрина в режиме «Не оценено мной» открывает следующую неоценённую карточку и отдаёт
 // хвост сообщения («Осталось не оценённых: N.»), вне режима ничего.
-type ActionOptions = { onFeedbackSaved?: (signalId: number) => string | undefined };
+// openFeedbackFor: у этой карточки форма оценки открыта сразу (ссылка «Ещё» под постом канала сигналов).
+type ActionOptions = { onFeedbackSaved?: (signalId: number) => string | undefined; openFeedbackFor?: number | null };
 
 function withTail(text: string, tail: string | undefined): string {
   return tail ? `${text.replace(/[.!]?$/, ".")} ${tail}` : text;
@@ -92,7 +93,8 @@ export function useSignalCardActions(showcase: Showcase, showToast: ToastWriter,
   onError: (error: unknown, fallback: string) => void, options: ActionOptions = {}) {
   const [saving, setSaving] = useState<Record<number, boolean>>({});
   const [drafts, setDrafts] = useState<Record<number, FeedbackDraft>>({});
-  const [feedbackOpen, setFeedbackOpen] = useState<Set<number>>(new Set());
+  const [feedbackOpen, setFeedbackOpen] = useState<Set<number>>(
+    () => new Set(options.openFeedbackFor ? [options.openFeedbackFor] : []));
   const [returnOpen, setReturnOpen] = useState<Set<number>>(new Set());
   // Отметка «В дайджест» только что поставлена: короткая подсветка кнопки и плашки «В дайджесте».
   const [digestFlash, setDigestFlash] = useState<number | null>(null);

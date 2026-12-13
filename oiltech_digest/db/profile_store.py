@@ -14,6 +14,7 @@ from psycopg.rows import dict_row
 
 from oiltech_digest.db import connection
 
+TIMEZONE_MAX = 64
 NAME_MAX = 80
 SOCIETY_MAX = 120
 THEMES = ("system", "light", "dark")
@@ -99,7 +100,7 @@ def profile(user_id: int) -> dict[str, Any] | None:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
             """
-            SELECT u.id, u.email, u.role, u.display_name, u.society_id, s.name AS society, u.theme,
+            SELECT u.id, u.email, u.role, u.display_name, u.society_id, s.name AS society, u.theme, u.timezone,
                    l.tg_user_id IS NOT NULL AS telegram_linked, l.tg_username AS telegram_username,
                    l.linked_at AS telegram_linked_at
             FROM users u
@@ -114,8 +115,9 @@ def profile(user_id: int) -> dict[str, Any] | None:
 
 
 def update_profile(user_id: int, changes: dict[str, Any]) -> dict[str, Any] | None:
-    """Записать имя, общество или тему (только переданные поля). Пустое имя стирает имя; society_id None снимает
-    общество; чужое значение: InvalidProfile."""
+    """Записать имя, общество, тему или часовой пояс (только переданные поля). Пустое имя стирает имя; society_id None
+    снимает общество; чужое значение: InvalidProfile. Часовой пояс шлёт кабинет с устройства (имя из базы поясов, например
+    Europe/Moscow): по нему бот молчит ночью."""
     fields: dict[str, Any] = {}
     if "display_name" in changes:
         fields["display_name"] = clean_text(changes["display_name"], maximum=NAME_MAX, what="Имя") or None
@@ -125,6 +127,8 @@ def update_profile(user_id: int, changes: dict[str, Any]) -> dict[str, Any] | No
         if changes["theme"] not in THEMES:
             raise InvalidProfile("Тема: как в системе, светлая или тёмная")
         fields["theme"] = changes["theme"]
+    if "timezone" in changes:
+        fields["timezone"] = _timezone(changes["timezone"])
     with connection.get_connection() as conn:
         if "society_id" in changes:
             society_id = changes["society_id"]
@@ -139,6 +143,19 @@ def update_profile(user_id: int, changes: dict[str, Any]) -> dict[str, Any] | No
                          (*fields.values(), user_id))
             conn.commit()
     return profile(user_id)
+
+
+def _timezone(value: Any) -> str:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    name = str(value or "").strip()
+    if not name or len(name) > TIMEZONE_MAX or name.startswith(("/", ".")) or ".." in name:
+        raise InvalidProfile("Часовой пояс: имя из базы поясов, например Europe/Moscow")
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise InvalidProfile("Часовой пояс: имя из базы поясов, например Europe/Moscow") from None
+    return name
 
 
 # --- общества ------------------------------------------------------------------------------------------------------

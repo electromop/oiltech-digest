@@ -191,6 +191,12 @@ describe("лента кабинета в браузере телефона", () 
     expect(await within(dialog).findByRole("button", { name: "Сохранить" })).toBeInTheDocument();
   });
 
+  it("ссылка «Ещё» из канала сигналов открывает карточку сразу с формой оценки", async () => {
+    renderFeed({ openCard: 23, openForm: true });
+    const dialog = await screen.findByRole("dialog", { name: "Цифровой двойник куста" });
+    expect(await within(dialog).findByRole("button", { name: "Сохранить" })).toBeInTheDocument();
+  });
+
   it("лист оценки тянется вниз за полоску: недалеко встаёт на место, дальше 96 px закрывается", async () => {
     renderFeed();
     const dialog = await openCard("Роботизированная буровая");
@@ -220,5 +226,16 @@ describe("лента кабинета в браузере телефона", () 
     fireEvent.click(within(dialog).getByRole("button", { name: "Отправить коллеге" }));
     expect(open.mock.calls[0][0]).toContain(encodeURIComponent("https://t.me/oiltech_test_bot?startapp=s22"));
     open.mockRestore();
+  });
+});
+
+describe("параметр запуска кабинета", () => {
+  it("карточка, карточка с формой оценки, «Не оценено мной» и вкладки", async () => {
+    const { startFrom } = await import("./CabinetShell");
+    expect(startFrom("s23")).toEqual({ tab: "feed", card: 23, unrated: false, form: false });
+    expect(startFrom("f23")).toEqual({ tab: "feed", card: 23, unrated: false, form: true });
+    expect(startFrom("unrated")).toEqual({ tab: "feed", card: null, unrated: true, form: false });
+    expect(startFrom("materials")).toEqual({ tab: "materials", card: null, unrated: false, form: false });
+    expect(startFrom("f<script>")).toEqual({ tab: "feed", card: null, unrated: false, form: false });
   });
 });

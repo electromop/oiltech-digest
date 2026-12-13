@@ -6,9 +6,11 @@ import type { ThemePreference } from "../api/types";
 import { applyTheme } from "../theme/theme";
 import { confirmAction, haptic, inTelegram } from "../telegram/webApp";
 import { ErrorState, LoadingState, failureOf, type LoadFailure } from "../features/shared/ScreenState";
+import { TelegramExtras } from "./TelegramExtras";
 import { TelegramLinkPanel } from "./TelegramLinkPanel";
 
-// «Профиль»: настройки учётки (имя по желанию, общество из списка администратора, тема), связка с Telegram и выход.
+// «Профиль»: настройки учётки (имя по желанию, общество из списка администратора, тема), связка с Telegram (у
+// связанной: пояс и тихие часы бота, разрешение писать в личку, канал сигналов) и выход.
 // Подборки, отчёт о вкладе, подписки и вклад встают сюда же следующими разделами.
 
 type Props = {
@@ -16,6 +18,8 @@ type Props = {
   onLogout: () => void;
   onProfile: (profile: Profile) => void;
   showToast: (text: string, tone?: "default" | "error") => void;
+  botUsername?: string | null;
+  channelUrl?: string | null;
 };
 
 const THEMES: Array<{ value: ThemePreference; label: string }> = [
@@ -24,7 +28,7 @@ const THEMES: Array<{ value: ThemePreference; label: string }> = [
   { value: "dark", label: "Тёмная" },
 ];
 
-export function MineTab({ onUnauthorized, onLogout, onProfile, showToast }: Props) {
+export function MineTab({ onUnauthorized, onLogout, onProfile, showToast, botUsername = null, channelUrl = null }: Props) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [societies, setSocieties] = useState<Society[]>([]);
   const [name, setName] = useState("");
@@ -139,6 +143,8 @@ export function MineTab({ onUnauthorized, onLogout, onProfile, showToast }: Prop
         {profile.telegram_linked ? (
           <>
             <p>Связан{profile.telegram_username ? ` с @${profile.telegram_username}` : ""}: кабинет в Telegram открывается без пароля.</p>
+            <TelegramExtras timezone={profile.timezone} botUsername={botUsername} channelUrl={channelUrl}
+              showToast={showToast} />
             <button type="button" className="dangerButton" onClick={() => void unlink()}>Отвязать Telegram</button>
           </>
         ) : (

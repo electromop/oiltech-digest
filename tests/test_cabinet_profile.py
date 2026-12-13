@@ -57,6 +57,34 @@ def test_wrong_profile_values_are_refused(member, patch, word):
     assert response.status_code == 422 and word in response.json()["detail"]
 
 
+def test_device_time_zone_is_saved_and_returned_by_the_session(member):
+    client, _ = member
+    assert client.get("/api/auth/me").json()["user"]["timezone"] == "Europe/Moscow"
+    saved = client.put("/api/profile", json={"timezone": "Asia/Novosibirsk"}).json()["profile"]
+    assert saved["timezone"] == "Asia/Novosibirsk"
+    assert client.get("/api/auth/me").json()["user"]["timezone"] == "Asia/Novosibirsk"
+
+
+@pytest.mark.parametrize("zone", ["Mars/Olympus", "../../etc/passwd", "/etc/localtime", "Europe/" + "x" * 70, ""])
+def test_unknown_time_zone_is_refused(member, zone):
+    client, _ = member
+    response = client.put("/api/profile", json={"timezone": zone})
+    assert response.status_code == 422 and "часовой пояс" in response.json()["detail"].lower()
+    assert client.get("/api/auth/me").json()["user"]["timezone"] == "Europe/Moscow"
+
+
+def test_session_gives_the_signal_channel_link_only_when_it_is_set(member, monkeypatch):
+    from oiltech_digest import cabinet_config
+
+    client, _ = member
+    monkeypatch.setattr(cabinet_config, "SIGNAL_CHANNEL_URL", "")
+    assert client.get("/api/auth/me").json()["user"]["signal_channel_url"] is None
+    monkeypatch.setattr(cabinet_config, "SIGNAL_CHANNEL_URL", "https://t.me/+AbCdEf123")
+    assert client.get("/api/auth/me").json()["user"]["signal_channel_url"] == "https://t.me/+AbCdEf123"
+    monkeypatch.setattr(cabinet_config, "SIGNAL_CHANNEL_URL", "javascript:alert(1)")
+    assert client.get("/api/auth/me").json()["user"]["signal_channel_url"] is None
+
+
 def test_empty_name_clears_it_and_society_can_be_removed(member, admin):
     admin_client, _ = admin
     society = admin_client.post("/api/societies", json={"name": "Общество Север"}).json()["society"]
