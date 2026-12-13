@@ -95,3 +95,55 @@ class CoreClient:
         response.raise_for_status()
         body = response.json()
         return body["materials"], int(body.get("total", len(body["materials"])))
+
+    # --- кабинет: личный блок, очередь сообщений, канал, события интереса --------------------------------------------
+
+    def block(self, tg_user_id: int, kind: str) -> dict[str, Any] | None:
+        """Личный блок по кнопке сводки недели; номер не связан: None."""
+        response = self.session.get(f"{self.url}/api/external-worker/cabinet/block",
+                                    params={"tg_user_id": tg_user_id, "kind": kind}, timeout=15)
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        return response.json()["block"]
+
+    def outbox_claim(self, limit: int = 10) -> list[dict[str, Any]]:
+        """Что отправить сейчас: сводка недели в группы и личные уведомления (тихие часы ядро уже соблюло)."""
+        response = self.session.post(f"{self.url}/api/external-worker/bot/outbox/claim", params={"limit": limit},
+                                     timeout=30)
+        response.raise_for_status()
+        return response.json()["items"]
+
+    def outbox_done(self, item_id: int, status: str, result: dict[str, Any] | None = None) -> None:
+        response = self.session.post(f"{self.url}/api/external-worker/bot/outbox/{int(item_id)}",
+                                     json={"status": status, "result": result or {}}, timeout=20)
+        response.raise_for_status()
+
+    def channel_tasks(self, limit: int = 5) -> list[dict[str, Any]]:
+        """Что сделать с каналом сигналов: убрать, поправить, опубликовать посты."""
+        response = self.session.get(f"{self.url}/api/external-worker/channel/tasks", params={"limit": limit},
+                                    timeout=30)
+        response.raise_for_status()
+        return response.json()["tasks"]
+
+    def channel_done(self, signal_id: int, op: str, *, ok: bool, chat_id: int | None = None,
+                     message_id: int | None = None, version: str | None = None) -> None:
+        response = self.session.post(f"{self.url}/api/external-worker/channel/posts", timeout=20, json={
+            "signal_id": signal_id, "op": op, "ok": ok, "chat_id": chat_id, "message_id": message_id,
+            "version": version})
+        response.raise_for_status()
+
+    def channel_press(self, tg_user_id: int, signal_id: int, verdict: str) -> dict[str, Any]:
+        """Кнопка оценки под постом: отметка от учётки нажавшего; без связки или по снятой карточке: saved False."""
+        response = self.session.post(f"{self.url}/api/external-worker/channel/feedback", timeout=20, json={
+            "tg_user_id": tg_user_id, "signal_id": signal_id, "verdict": verdict})
+        response.raise_for_status()
+        return response.json()
+
+    def events(self, events: list[dict[str, Any]]) -> None:
+        """События интереса от бота пачкой; сбой не роняет действие человека."""
+        if not events:
+            return
+        response = self.session.post(f"{self.url}/api/external-worker/bot/events", json={"events": events},
+                                     timeout=15)
+        response.raise_for_status()

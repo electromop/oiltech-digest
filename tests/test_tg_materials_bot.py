@@ -30,7 +30,7 @@ class FakeTelegram:
             raise error
         if method == "sendMessage":
             self.next_id += 1
-            return {"message_id": self.next_id, "chat": {"id": params["chat_id"]}}
+            return {"message_id": self.next_id, "chat": {"id": params.get("chat_id")}}
         if method == "getChatMember":
             status = self.members.get(params["user_id"])
             if status is None:
@@ -123,18 +123,19 @@ def prompt_id(tg):
     return tg.next_id
 
 
-def answer(bot, tg, uid, text=None, **extra):
-    return say(bot, uid, text, reply_to=prompt_id(tg), **extra)
+def answer(bot, tg, uid, text=None, *, chat=None, **extra):
+    """Ответ автора на вопрос бота: ввод материала идёт в личке, чат лички: номер автора."""
+    return say(bot, uid, text, reply_to=prompt_id(tg), chat=chat or uid, **extra)
 
 
 def walk_event(bot, tg, uid=1):
     """Ввод события целиком; возвращает номера сообщений автора (/add и ответы)."""
-    sent = [say(bot, uid, "/add@oiltech_materials_bot")]
-    press(bot, tg, uid, f"m:{uid}:kind:event")
+    sent = [say(bot, uid, "/add@oiltech_materials_bot", chat=uid)]
+    press(bot, tg, uid, f"m:{uid}:kind:event", chat=uid)
     sent.append(answer(bot, tg, uid, "Татнефть выбрала подрядчика по ГРП"))
     sent.append(answer(bot, tg, uid, "Итог тендера: три года, объём вырос на 20 % — конкурент взял объём."))
     sent.append(answer(bot, tg, uid, "Татнефть, ТаграС"))
-    press(bot, tg, uid, f"m:{uid}:verdict:watch_later")
+    press(bot, tg, uid, f"m:{uid}:verdict:watch_later", chat=uid)
     sent.append(answer(bot, tg, uid, "-"))
     return [message["message_id"] for message in sent]
 
@@ -150,13 +151,13 @@ def test_event_walkthrough_submits_and_leaves_only_final_card(env):
     card = tg.last()
     assert "Проверьте карточку" in card["text"] and "Наблюдать — рано, нужен следующий этап" in card["text"]
 
-    press(bot, tg, 1, "m:1:send:", message_id=tg.next_id)
+    press(bot, tg, 1, "m:1:send:", chat=1, message_id=tg.next_id)
 
     material, file = core.saved[0]
     assert file is None
     assert material["kind"] == "event" and material["companies"] == ["Татнефть", "ТаграС"]
     assert material["verdict"] == "watch_later" and material["verdict_comment"] is None
-    assert (material["tg_chat_id"], material["tg_message_id"], material["tg_user_id"]) == (GROUP, tg.next_id, 1)
+    assert (material["tg_chat_id"], material["tg_message_id"], material["tg_user_id"]) == (1, tg.next_id, 1)
     edits = [p for m, p in tg.calls if m == "editMessageText"]
     assert "Материал №12 принят на платформу" in edits[0]["text"]
     # После записи в группе остаётся только итоговая карточка: вопросы бота, /add и ответы автора стёрты.
@@ -164,78 +165,91 @@ def test_event_walkthrough_submits_and_leaves_only_final_card(env):
     assert bot.dialogs == {}
 
 
-def test_two_people_in_group_do_not_mix(env):
-    bot, tg, core, _ = env
-    say(bot, 1, "/add")
-    press(bot, tg, 1, "m:1:kind:event")
-    first_prompt = prompt_id(tg)
-    say(bot, 2, "/add")
-    press(bot, tg, 2, "m:2:kind:link")
-    second_prompt = prompt_id(tg)
+def test_add_in_group_answers_privately_with_a_way_to_the_private_chat(env):
+    """Ввод материала идёт в личке: на личную команду /add в группе бот отвечает лично (видит только автор) кнопками
+    «Продолжить в личке» и «Форма в кабинете»; в группе диалог не начинается и ничего не остаётся."""
+    bot, tg, _, _ = env
+    say(bot, 1, "/add@oiltech_materials_bot", message_id=0, ephemeral_message_id=777)
 
-    say(bot, 1, "Заголовок Ивана про сделку", reply_to=first_prompt)
-    say(bot, 2, "https://example.com/news?id=1.", reply_to=second_prompt)
-    say(bot, 2, "чужой ответ на вопрос Ивана", reply_to=first_prompt)  # не его вопрос: молчим
+    reply = tg.last()
+    assert reply["chat_id"] == GROUP and reply["ephemeral_message_parameters"] == {"receiver_user_id": 1}
+    assert reply["reply_parameters"] == {"ephemeral_message_id": 777}
+    buttons = [button for row in reply["reply_markup"]["inline_keyboard"] for button in row]
+    assert buttons[0]["url"] == "https://t.me/oiltech_materials_bot?start=add"
+    assert buttons[1]["url"] == "https://t.me/oiltech_materials_bot?startapp=materials"
+    assert bot.dialogs == {}
 
-    assert bot.dialogs[(GROUP, 1)].data["title"] == "Заголовок Ивана про сделку"
-    assert bot.dialogs[(GROUP, 1)].step == "description"
-    assert bot.dialogs[(GROUP, 2)].data["url"] == "https://example.com/news?id=1"
-    assert bot.dialogs[(GROUP, 2)].step == "title"
+
+def test_continue_in_private_starts_the_input_right_away(env):
+    bot, tg, _, _ = env
+    say(bot, 1, "/start add", chat=1)
+    assert bot.dialogs[(1, 1)].step == "kind" and "что вносим?" in tg.last()["text"]
+
+
+def test_add_typed_as_an_ordinary_group_message_is_answered_and_erased(env):
+    """Старый Telegram шлёт команду обычным сообщением: ответ тоже обычный, оба стираются через две минуты."""
+    bot, tg, _, clock = env
+    command = say(bot, 1, "/add")
+    reply_id = tg.next_id
+    assert "ephemeral_message_parameters" not in tg.last()
+    clock.now += 125
+    bot.tick()
+    assert {command["message_id"], reply_id} <= deleted(tg)
 
 
 def test_someone_elses_button_is_refused(env):
     bot, tg, _, _ = env
-    say(bot, 1, "/add")
-    press(bot, tg, 2, "m:1:kind:event")
+    say(bot, 1, "/add", chat=1)
+    press(bot, tg, 2, "m:1:kind:event", chat=2)
 
     assert tg.acks()[-1]["show_alert"] is True
     assert "другого участника" in tg.acks()[-1]["text"]
-    assert bot.dialogs[(GROUP, 1)].step == "kind"
+    assert bot.dialogs[(1, 1)].step == "kind"
 
 
-def test_group_messages_without_reply_do_not_move_dialog(env):
+def test_group_chatter_does_not_move_the_private_input(env):
     bot, tg, _, _ = env
-    say(bot, 1, "/add")
-    press(bot, tg, 1, "m:1:kind:event")
+    say(bot, 1, "/add", chat=1)
+    press(bot, tg, 1, "m:1:kind:event", chat=1)
     say(bot, 1, "просто реплика в чате")
 
-    assert bot.dialogs[(GROUP, 1)].step == "title" and "title" not in bot.dialogs[(GROUP, 1)].data
+    assert bot.dialogs[(1, 1)].step == "title" and "title" not in bot.dialogs[(1, 1)].data
 
 
-def test_prompt_is_force_reply_addressed_to_author(env):
+def test_private_prompt_is_force_reply_without_mention(env):
     bot, tg, _, _ = env
-    added = say(bot, 1, "/add")
-    press(bot, tg, 1, "m:1:kind:event")
+    added = say(bot, 1, "/add", chat=1)
+    press(bot, tg, 1, "m:1:kind:event", chat=1)
 
     prompt = tg.last()
-    assert prompt["reply_markup"]["force_reply"] is True and prompt["reply_markup"]["selective"] is True
+    assert prompt["reply_markup"]["force_reply"] is True
     assert prompt["reply_parameters"]["message_id"] == added["message_id"]
-    assert 'href="tg://user?id=1"' in prompt["text"]
+    assert 'href="tg://user?id=1"' not in prompt["text"]  # в личке без упоминания
 
 
 def test_invalid_answer_reasks_with_reason(env):
     bot, tg, _, _ = env
-    say(bot, 1, "/add")
-    press(bot, tg, 1, "m:1:kind:link")
+    say(bot, 1, "/add", chat=1)
+    press(bot, tg, 1, "m:1:kind:link", chat=1)
     answer(bot, tg, 1, "не ссылка")
 
-    assert bot.dialogs[(GROUP, 1)].step == "url"
+    assert bot.dialogs[(1, 1)].step == "url"
     assert "⚠️ Нужна ссылка" in tg.last()["text"]
 
 
 def test_file_with_caption_takes_title_and_is_uploaded(env):
     bot, tg, core, _ = env
     tg.files["F1"] = b"%PDF"
-    say(bot, 1, "/add")
-    press(bot, tg, 1, "m:1:kind:file")
+    say(bot, 1, "/add", chat=1)
+    press(bot, tg, 1, "m:1:kind:file", chat=1)
     file_message = answer(bot, tg, 1, document={"file_id": "F1", "file_name": "Обзор рынка ГРП.pdf", "file_size": 4},
                           caption="Обзор рынка ГРП за 9 месяцев")
-    assert bot.dialogs[(GROUP, 1)].step == "description"
+    assert bot.dialogs[(1, 1)].step == "description"
     answer(bot, tg, 1, "Рынок ГРП вырос, у независимых подрядчиков доля 40 %, ценовое давление.")
     answer(bot, tg, 1, "-")
-    press(bot, tg, 1, "m:1:verdict:background_material")
+    press(bot, tg, 1, "m:1:verdict:background_material", chat=1)
     answer(bot, tg, 1, "Пригодится для дайджеста")
-    press(bot, tg, 1, "m:1:send:", message_id=tg.next_id)
+    press(bot, tg, 1, "m:1:send:", chat=1, message_id=tg.next_id)
 
     material, file = core.saved[0]
     assert file == ("Обзор рынка ГРП.pdf", b"%PDF")
@@ -249,11 +263,11 @@ def test_file_with_caption_takes_title_and_is_uploaded(env):
 
 def test_cancel_clears_the_whole_input(env):
     bot, tg, _, _ = env
-    added = say(bot, 1, "/add")
-    press(bot, tg, 1, "m:1:kind:event")
+    added = say(bot, 1, "/add", chat=1)
+    press(bot, tg, 1, "m:1:kind:event", chat=1)
     title = answer(bot, tg, 1, "Заголовок материала про сделку")
 
-    press(bot, tg, 1, "m:1:cancel:")
+    press(bot, tg, 1, "m:1:cancel:", chat=1)
 
     assert {added["message_id"], title["message_id"]} <= deleted(tg)
     assert bot.dialogs == {}
@@ -261,11 +275,11 @@ def test_cancel_clears_the_whole_input(env):
 
 def test_too_big_file_is_refused_before_download(env):
     bot, tg, _, _ = env
-    say(bot, 1, "/add")
-    press(bot, tg, 1, "m:1:kind:file")
+    say(bot, 1, "/add", chat=1)
+    press(bot, tg, 1, "m:1:kind:file", chat=1)
     answer(bot, tg, 1, document={"file_id": "BIG", "file_name": "x.zip", "file_size": 50 * 1024 * 1024})
 
-    assert bot.dialogs[(GROUP, 1)].step == "file"
+    assert bot.dialogs[(1, 1)].step == "file"
     assert "до 20 МБ" in tg.last()["text"]
 
 
@@ -274,12 +288,12 @@ def test_core_failure_keeps_dialog_for_retry(env):
     walk_event(bot, tg)
     core.error = CoreError("платформа недоступна (ConnectionError)", retryable=True)
 
-    press(bot, tg, 1, "m:1:send:", message_id=tg.next_id)
+    press(bot, tg, 1, "m:1:send:", chat=1, message_id=tg.next_id)
 
     assert "ещё раз" in tg.acks()[-1]["text"]
-    assert (GROUP, 1) in bot.dialogs
+    assert (1, 1) in bot.dialogs
     core.error = None
-    press(bot, tg, 1, "m:1:send:", message_id=bot.dialogs[(GROUP, 1)].card_id)
+    press(bot, tg, 1, "m:1:send:", chat=1, message_id=bot.dialogs[(1, 1)].card_id)
     assert len(core.saved) == 1 and bot.dialogs == {}
 
 
@@ -289,11 +303,11 @@ def test_account_limit_on_the_platform_is_shown_as_is_and_keeps_the_dialog(env):
     walk_event(bot, tg)
     core.error = CoreError("Не больше 20 материалов в час. Попробуйте через 12 мин.", retryable=True)
 
-    press(bot, tg, 1, "m:1:send:", message_id=tg.next_id)
+    press(bot, tg, 1, "m:1:send:", chat=1, message_id=tg.next_id)
 
     alert = tg.acks()[-1]["text"]
     assert alert.startswith("Не сохранено: Не больше 20 материалов в час. Попробуйте через 12 мин. Нажмите")
-    assert ".." not in alert and (GROUP, 1) in bot.dialogs
+    assert ".." not in alert and (1, 1) in bot.dialogs
 
 
 def test_unexpected_error_does_not_stop_the_bot_and_tells_the_author(env):
@@ -303,35 +317,35 @@ def test_unexpected_error_does_not_stop_the_bot_and_tells_the_author(env):
     walk_event(bot, tg)
     core.error = KeyError("material")  # ответ ядра не той формы: не CoreError
 
-    press(bot, tg, 1, "m:1:send:", message_id=tg.next_id)
+    press(bot, tg, 1, "m:1:send:", chat=1, message_id=tg.next_id)
 
     assert "что-то пошло не так" in tg.acks()[-1]["text"].lower()
-    assert (GROUP, 1) in bot.dialogs  # ввод цел: можно нажать «Отправить» ещё раз
+    assert (1, 1) in bot.dialogs  # ввод цел: можно нажать «Отправить» ещё раз
 
 
 def test_question_not_sent_keeps_step_so_the_answer_can_be_repeated(env):
     """Telegram не принял следующий вопрос (лимит сообщений в группе): шаг не сдвигается, и тот же ответ
     на тот же вопрос, отправленный ещё раз, ведёт дальше."""
     bot, tg, _, _ = env
-    say(bot, 1, "/add")
-    press(bot, tg, 1, "m:1:kind:event")
+    say(bot, 1, "/add", chat=1)
+    press(bot, tg, 1, "m:1:kind:event", chat=1)
     title_prompt = prompt_id(tg)
     tg.fail_next_send = TelegramError("Telegram sendMessage: 429 Too Many Requests: retry after 3")
 
-    say(bot, 1, "Татнефть выбрала подрядчика по ГРП", reply_to=title_prompt)
+    say(bot, 1, "Татнефть выбрала подрядчика по ГРП", reply_to=title_prompt, chat=1)
 
-    dialog = bot.dialogs[(GROUP, 1)]
+    dialog = bot.dialogs[(1, 1)]
     assert (dialog.step, dialog.prompt_id) == ("title", title_prompt)
-    say(bot, 1, "Татнефть выбрала подрядчика по ГРП", reply_to=title_prompt)
-    assert bot.dialogs[(GROUP, 1)].step == "description"
+    say(bot, 1, "Татнефть выбрала подрядчика по ГРП", reply_to=title_prompt, chat=1)
+    assert bot.dialogs[(1, 1)].step == "description"
 
 
 def test_double_press_after_success_does_not_resend(env):
     bot, tg, core, _ = env
     walk_event(bot, tg)
     card = tg.next_id
-    press(bot, tg, 1, "m:1:send:", message_id=card)
-    press(bot, tg, 1, "m:1:send:", message_id=card)
+    press(bot, tg, 1, "m:1:send:", chat=1, message_id=card)
+    press(bot, tg, 1, "m:1:send:", chat=1, message_id=card)
 
     assert len(core.saved) == 1
     assert "уже отправлен" in tg.acks()[-1]["text"]
@@ -339,8 +353,8 @@ def test_double_press_after_success_does_not_resend(env):
 
 def test_abandoned_dialog_expires(env):
     bot, tg, _, clock = env
-    say(bot, 1, "/add")
-    press(bot, tg, 1, "m:1:kind:event")
+    say(bot, 1, "/add", chat=1)
+    press(bot, tg, 1, "m:1:kind:event", chat=1)
     clock.now += 31 * 60
 
     answer(bot, tg, 1, "Поздний заголовок материала")
@@ -399,7 +413,7 @@ def test_history_shows_own_materials_with_status_and_pages(env):
     bot, tg, core, clock = env
     core.history_rows = _history_rows(12)
 
-    say(bot, 1, "/history")
+    say(bot, 1, "/history", chat=1)
 
     reply_id, page = tg.next_id, tg.last()
     assert "История загрузок" in page["text"] and "всего 12" in page["text"]
@@ -407,7 +421,7 @@ def test_history_shows_own_materials_with_status_and_pages(env):
     assert "Полезный сигнал" in page["text"] and "Принят на платформу" in page["text"]
     assert page["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "m:1:history:10"
 
-    press(bot, tg, 1, "m:1:history:10", message_id=reply_id)
+    press(bot, tg, 1, "m:1:history:10", chat=1, message_id=reply_id)
 
     edit = [params for method, params in tg.calls if method == "editMessageText"][-1]
     assert edit["message_id"] == reply_id and "№2" in edit["text"] and "№1" in edit["text"]

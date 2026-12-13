@@ -491,6 +491,9 @@ TG_MATERIALS_CHAT_IDS = [
     int(item) for item in os.environ.get("TG_MATERIALS_CHAT_IDS", "").replace(" ", "").split(",")
     if item.lstrip("-").isdigit()
 ]
+# Закрытый канал сигналов (-100…): бот публикует в него сильные и полезные карточки и отвечает на кнопки оценки под
+# постами (бот администратор канала). Пусто: канала нет, остальное работает.
+TG_SIGNAL_CHANNEL_ID = int(os.environ.get("TG_SIGNAL_CHANNEL_ID", "0").strip() or 0) or None
 # Bot API отдаёт боту файлы до 20 МБ (getFile): больше бот скачать не может.
 TG_MATERIALS_MAX_FILE_BYTES = int(os.environ.get("TG_MATERIALS_MAX_FILE_BYTES", str(20 * 1024 * 1024)))
 # Брошенный на полпути ввод забывается через столько минут.

@@ -34,7 +34,10 @@ from zoneinfo import ZoneInfo
 import requests
 
 from oiltech_digest import colleague_materials as cm
-from oiltech_digest import config, tg_cabinet
+from oiltech_digest import config, tg_cabinet, tg_render
+from oiltech_digest.tg_channel import Channel
+from oiltech_digest.tg_group import Group
+from oiltech_digest.tg_outbox import Outbox
 from oiltech_digest.tg_core_client import CoreClient, CoreError  # noqa: F401: прежние имена модуля
 
 logger = logging.getLogger(__name__)
@@ -43,6 +46,11 @@ _TELEGRAM_API = "https://api.telegram.org"
 _MSK = ZoneInfo("Europe/Moscow")
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
 _POLL_SECONDS = 50
+# Очередь сообщений и посты канала бот забирает у ядра не чаще раза в минуту: итог «Отбора» приходит минутами.
+_ROUND_SECONDS = 60
+# Реакции Telegram присылает, только если их перечислить явно; заявки на вступление: администратору канала.
+ALLOWED_UPDATES = ["message", "callback_query", "inline_query", "chat_join_request", "message_reaction",
+                   "message_reaction_count"]
 _HELLO_EVERY_SECONDS = 300
 # Связан ли номер Telegram с учёткой: «да» держится 5 минут, «нет» 30 секунд.
 _LINKED_CACHE_SECONDS = 300
@@ -135,6 +143,22 @@ class TelegramApi:
         except requests.RequestException as exc:
             # В тексте исключения requests: адрес запроса, а в нём токен.
             raise TelegramError(f"Telegram недоступен: {type(exc).__name__}") from None
+        return self._result(method, response)
+
+    def upload(self, method: str, field: str, path: Any, **params: Any) -> Any:
+        """Запрос с файлом (обложка поста канала, сводки недели): поля формой, сложные значения JSON."""
+        payload = {key: value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                   for key, value in params.items() if value is not None}
+        try:
+            with open(path, "rb") as handle:
+                response = self.session.post(f"{_TELEGRAM_API}/bot{self.token}/{method}", data=payload,
+                                             files={field: (getattr(path, "name", "cover.jpg"), handle, "image/jpeg")},
+                                             timeout=120)
+        except requests.RequestException as exc:
+            raise TelegramError(f"Telegram недоступен: {type(exc).__name__}") from None
+        return self._result(method, response)
+
+    def _result(self, method: str, response: Any) -> Any:
         try:
             body = response.json()
         except ValueError:
@@ -248,15 +272,32 @@ def _button(text: str, data: str) -> dict[str, str]:
 class MaterialsBot:
     """Логика бота без сети: Telegram и ядро приходят снаружи (в тестах: подставные)."""
 
-    def __init__(self, tg: Any, core: Any, *, chat_ids: list[int], clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, tg: Any, core: Any, *, chat_ids: list[int], clock: Callable[[], float] = time.monotonic,
+                 channel_id: int | None = None) -> None:
         self.tg = tg
         self.core = core
         self.chat_ids = set(chat_ids)
         self.clock = clock
         self.dialogs: dict[tuple[int, int], Dialog] = {}
-        self.username = ""
         self._linked: dict[int, tuple[bool, float]] = {}
         self._later: list[tuple[float, int, int]] = []  # (когда, чат, сообщение): стереть позже, tick()
+        self.group = Group(tg, core, chat_ids=self.chat_ids, telegram_error=TelegramError,
+                           delete_later=self._delete_later, help_text=_help_text, history_text=history_text)
+        self.channel = Channel(tg, core, chat_id=channel_id, cabinet_url=tg_cabinet.cabinet_url(),
+                               telegram_error=TelegramError)
+        self.outbox = Outbox(tg, core, chat_ids=sorted(self.chat_ids), telegram_error=TelegramError, clock=clock)
+        self.username = ""
+
+    @property
+    def username(self) -> str:
+        return self._username
+
+    @username.setter
+    def username(self, value: str) -> None:
+        """Имя бота (для ссылок в кабинет) знают и группа, и канал, и очередь."""
+        self._username = value
+        for part in (self.group, self.channel, self.outbox):
+            part.bot_username = value
 
     # --- вход ---------------------------------------------------------------------------------
 
@@ -269,6 +310,13 @@ class MaterialsBot:
             elif "inline_query" in update:
                 # Несвязанному ответ без карточек, кнопка ведёт в личку с ботом, где отказ с путём через платформу.
                 tg_cabinet.answer_inline(self.tg, self.core, update["inline_query"], bot_username=self.username)
+            elif "chat_join_request" in update:
+                request = update["chat_join_request"]
+                self.channel.on_join(request, linked=self._is_linked(int((request.get("from") or {}).get("id") or 0)))
+            elif "message_reaction" in update:
+                self.group.on_reaction(update["message_reaction"])
+            elif "message_reaction_count" in update:
+                self.channel.on_reactions(update["message_reaction_count"])
         except TelegramError as exc:
             logger.warning("tg_materials_update_failed update=%s error=%s", update.get("update_id"), exc)
         except Exception:  # noqa: BLE001 - упавший процесс получил бы это обновление снова: петля перезапусков
@@ -308,8 +356,7 @@ class MaterialsBot:
         if chat.get("type") == "private":
             self._send(chat["id"], tg_cabinet.REFUSAL, markup=tg_cabinet.refusal_markup())
             return
-        sent = self._send(chat["id"], tg_cabinet.REFUSAL_SHORT, reply_to=message.get("message_id"))
-        self._delete_later(int(chat["id"]), [message.get("message_id"), (sent or {}).get("message_id")])
+        self.group.reply(chat, message, tg_cabinet.REFUSAL_SHORT)
 
     def _allowed(self, chat: dict[str, Any]) -> bool:
         """Где бот работает: в личке со связанной учёткой (её проверка раньше) и в рабочих группах из настройки.
@@ -334,15 +381,21 @@ class MaterialsBot:
         text = str(message.get("text") or message.get("caption") or "").strip()
         command = self._command(text)
         key = (int(chat["id"]), int(user["id"]))
-        # В группе бот отвечает только на свои команды и ответы в своём диалоге: обычную переписку не трогает.
-        if chat.get("type") != "private" and not command and key not in self.dialogs:
+        # В группе бот отвечает только на свои команды (лично): обычную переписку не трогает, ввод идёт в личке.
+        if chat.get("type") != "private" and not command:
             return
         if not self._is_linked(int(user["id"])):
             self._refuse(chat, message)
             return
         if not self._allowed(chat):
             return
-        if command == "start" and chat.get("type") == "private" and tg_cabinet.start_markup():
+        if chat.get("type") != "private":
+            self.group.on_command(command, chat, message)
+            return
+        if command == "start" and text.split()[1:2] == ["add"]:
+            self._start(chat, user, message)  # «Продолжить в личке» из группы
+            return
+        if command == "start" and tg_cabinet.start_markup():
             self._send(chat["id"], tg_cabinet.START_TEXT, markup=tg_cabinet.start_markup())
             return
         if command in {"start", "help"}:
@@ -364,9 +417,6 @@ class MaterialsBot:
             if chat.get("type") == "private":
                 self._send(chat["id"], "Чтобы внести материал, отправьте /add. Формат и шкала — /help.")
             return
-        replied = (message.get("reply_to_message") or {}).get("message_id")
-        if not dialog.private and replied != dialog.prompt_id:
-            return  # в группе ход диалога: только ответом на свой вопрос
         self._answer(dialog, message, text)
 
     def _dialog(self, key: tuple[int, int]) -> Dialog | None:
@@ -512,7 +562,14 @@ class MaterialsBot:
     # --- кнопки -------------------------------------------------------------------------------
 
     def _on_callback(self, query: dict[str, Any]) -> None:
-        parts = str(query.get("data") or "").split(":", 3)
+        data = str(query.get("data") or "")
+        if data.startswith("c:"):
+            self.channel.on_press(query)  # кнопка оценки под постом канала: связку проверяет ядро
+            return
+        if data.startswith("w:"):
+            self.group.on_block(query, linked=self._is_linked(int((query.get("from") or {}).get("id") or 0)))
+            return
+        parts = data.split(":", 3)
         user = query.get("from") or {}
         message = query.get("message") or {}
         chat = message.get("chat") or {}
@@ -634,9 +691,14 @@ class MaterialsBot:
         due = self.clock() + _GROUP_REPLY_SECONDS
         self._later += [(due, chat_id, int(message_id)) for message_id in message_ids if message_id]
 
-    def notify(self) -> int:
-        """Итоги «Отбора» авторам (#131, tg_materials_notices): сколько разобрано."""
-        return tg_materials_notices.deliver(self.core, self._send, TelegramError)
+    def round(self) -> None:
+        """Раз в минуту: очередь сообщений (сводка недели, личные уведомления) и посты канала. Сбой ядра или Telegram
+        одной части не держит другую."""
+        for part, name in ((self.outbox.deliver, "outbox"), (self.channel.sync, "channel")):
+            try:
+                part()
+            except (requests.RequestException, TelegramError) as exc:
+                logger.warning("tg_materials_round_failed part=%s error=%s", name, type(exc).__name__)
 
     def tick(self) -> None:
         """Отложенная уборка группы; цикл зовёт её между опросами Telegram (опрос длится до 50 с)."""
@@ -708,6 +770,9 @@ def configure_profile(tg: TelegramApi) -> str:
         ("setMyDescription", {"description": DESCRIPTION}),
         ("setMyShortDescription", {"short_description": SHORT_DESCRIPTION}),
         ("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in COMMANDS]}),
+        # В группах команды личные: команду и ответ бота видит только автор.
+        ("setMyCommands", {"commands": [{"command": c, "description": d, "is_ephemeral": True} for c, d in COMMANDS],
+                           "scope": {"type": "all_group_chats"}}),
     ):
         try:
             tg.call(method, **params)
@@ -749,7 +814,7 @@ def run(*, core_api_url: str | None = None, token: str | None = None, worker_id:
         return
 
     tg = TelegramApi(config.TG_MATERIALS_BOT_TOKEN)
-    bot = MaterialsBot(tg, core, chat_ids=config.TG_MATERIALS_CHAT_IDS)
+    bot = MaterialsBot(tg, core, chat_ids=config.TG_MATERIALS_CHAT_IDS, channel_id=config.TG_SIGNAL_CHANNEL_ID)
     while not stop["flag"] and not bot.username:
         hello()
         try:
@@ -757,19 +822,20 @@ def run(*, core_api_url: str | None = None, token: str | None = None, worker_id:
         except TelegramError as exc:
             logger.warning("tg_materials_getme_failed error=%s", exc)
             time.sleep(15)
-    logger.info("tg_materials_bot_started username=%s chats=%s", bot.username, sorted(bot.chat_ids))
+    logger.info("tg_materials_bot_started username=%s chats=%s channel=%s", bot.username, sorted(bot.chat_ids),
+                config.TG_SIGNAL_CHANNEL_ID)
     offset: int | None = None
     pause = 1.0
-    last_notices: float | None = None
+    last_round: float | None = None
     while not stop["flag"]:
         hello()
         bot.tick()
-        if last_notices is None or time.monotonic() - last_notices >= tg_materials_notices.NOTICES_EVERY_SECONDS:
-            bot.notify()
-            last_notices = time.monotonic()
+        if last_round is None or time.monotonic() - last_round >= _ROUND_SECONDS:
+            bot.round()
+            last_round = time.monotonic()
         try:
             updates = tg.call("getUpdates", http_timeout=_POLL_SECONDS + 15, timeout=_POLL_SECONDS,
-                              offset=offset, allowed_updates=["message", "callback_query", "inline_query"])
+                              offset=offset, allowed_updates=ALLOWED_UPDATES)
             pause = 1.0
         except TelegramError as exc:
             logger.warning("tg_materials_poll_failed error=%s", exc)

@@ -62,15 +62,19 @@ def _accumulated(monkeypatch, material):
 
 
 class _Telegram:
-    """Подставной Telegram бота: отправленные сообщения; ошибка следующей отправки: fail."""
+    """Подставной Telegram бота: отправленные сообщения (sent); ошибка каждой отправки: fail. Автор материалов в рабочей
+    группе не состоит: итог приходит ему копией в личку."""
 
     def __init__(self, fail=None):
         self.sent, self.fail = [], fail
 
     def call(self, method, http_timeout=30, **params):
+        if method == "getChatMember":
+            return {"status": "left"}
         if method == "sendMessage" and self.fail:
             raise self.fail
-        self.sent.append(params)
+        if method == "sendMessage":
+            self.sent.append(params)
         return {"message_id": 500 + len(self.sent)}
 
 
@@ -80,7 +84,34 @@ def _bot(telegram):
     session = _Core(api.app)
     session.headers.update(dict(core.session.headers))
     core.session = session
-    return tg_materials_bot.MaterialsBot(telegram, core, chat_ids=[-100500])
+    bot = tg_materials_bot.MaterialsBot(telegram, core, chat_ids=[-100500])
+    bot.username = "oiltech_materials_bot"
+    return bot
+
+
+def _deliver(telegram):
+    """Бот забирает очередь сообщений: итоги «Отбора» уходят автору (его учётка связана с Telegram 9001)."""
+    return _bot(telegram).outbox.deliver()
+
+
+@pytest.fixture(autouse=True)
+def author(isolated_db, monkeypatch):
+    """Автор материалов из бота: связанная допущенная учётка (бот обслуживает только таких); часы очереди сообщений:
+    четверг 12:00 по Москве, не тихие часы и не день сводки недели."""
+    from datetime import datetime
+
+    from oiltech_digest import bot_outbox
+    from oiltech_digest.db import connection
+    from oiltech_digest.feed_window import MSK
+
+    monkeypatch.setattr(bot_outbox, "_now", lambda: datetime(2026, 10, 1, 12, 0, tzinfo=MSK))
+    person = repository.create_user("author@example.test", "long-enough-password", "user")
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE users SET admitted_at = now(), display_name = 'Иван Иванов' WHERE id = %s",
+                     (person["id"],))
+        conn.execute("INSERT INTO telegram_links (user_id, tg_user_id) VALUES (%s, 9001)", (person["id"],))
+        conn.commit()
+    return person
 
 
 def _card(monkeypatch, answers):
@@ -130,14 +161,13 @@ def test_material_becomes_a_signal_passes_the_pipeline_and_keeps_the_author_fiel
     assert TITLE not in showcase(user, "business", feedback="without")
     assert colleague_materials.get_material(material["id"])["signal_id"] == card["id"]
 
-    # Итог, автору: бот отвечает на карточку материала в группе, с упоминанием автора; второй раз не шлёт.
+    # Итог автору: копией в личку (в группе он лично получил бы то же); второй раз не шлёт.
     telegram = _Telegram()
-    assert _bot(telegram).notify() == 1
+    assert _deliver(telegram) == 1
     [message] = telegram.sent
-    assert (message["chat_id"], message["reply_parameters"]["message_id"]) == (-100500, 78)
-    assert message["text"].startswith('<a href="tg://user?id=9001">Иван Иванов</a>, материал №')
-    assert "взят на платформу: бизнес-лента" in message["text"]
-    assert _bot(telegram).notify() == 0 and len(telegram.sent) == 1
+    assert message["chat_id"] == 9001 and "Итог по вашему материалу" in message["text"]
+    assert "Материал №" in message["text"] and "взят на платформу: бизнес-лента" in message["text"]
+    assert _deliver(telegram) == 0 and len(telegram.sent) == 1
 
 
 def test_author_title_is_not_edited_even_off_the_rules(user, contour, monkeypatch):
@@ -181,7 +211,7 @@ def test_rejected_material_is_its_signal_in_the_rejected_list_and_the_author_hea
     [rejected] = api_get("/api/signals", admin, section="otbor:oil_gas_no_link")
     assert (rejected["title"], rejected["origin"], rejected["maturity"]) == (TITLE, "material", "reject")
     telegram = _Telegram()
-    _bot(telegram).notify()
+    _deliver(telegram)
     [message] = telegram.sent
     assert "не взят: Нефтегаз без связи с нефтесервисом. Котировки нефти без связи с нефтесервисом" in message["text"]
 
@@ -192,10 +222,10 @@ def test_material_answered_off_rules_tells_the_author_there_is_no_decision(user,
     decide(monkeypatch, {TITLE: {"decision": "accept"}})
 
     telegram = _Telegram()
-    _bot(telegram).notify()
-    # Материал из лички: ответ в личку, без упоминания и с заглавной буквы.
+    _deliver(telegram)
+    # Итог в личку, с заглавной буквы.
     [message] = telegram.sent
-    assert message["chat_id"] == 9001 and message["text"].startswith("По материалу №")
+    assert message["chat_id"] == 9001 and "По материалу №" in message["text"]
     assert "решения нет: ответ не по правилам" in message["text"]
 
 
@@ -206,10 +236,10 @@ def test_technical_failure_reaches_the_author_only_once_the_tries_are_over(user,
     # Первый сбой, «Отбор» повторит: это ещё не итог, автору писать рано.
     decide(monkeypatch, {TITLE: AIClientError("timeout")})
     telegram = _Telegram()
-    assert _bot(telegram).notify() == 0
+    assert _deliver(telegram) == 0
     decide(monkeypatch, {TITLE: AIClientError("timeout")})
 
-    assert _bot(telegram).notify() == 1
+    assert _deliver(telegram) == 1
     assert "решения нет: модель: timeout" in telegram.sent[0]["text"]
 
 
@@ -217,10 +247,11 @@ def test_undeliverable_notice_is_not_retried_forever_but_a_failed_send_is(user, 
     _send(_material())
     decide(monkeypatch, {TITLE: answer()})
 
-    assert _bot(_Telegram(fail=tg_materials_bot.TelegramError("Telegram sendMessage: 500 Internal"))).notify() == 0
-    assert _bot(_Telegram(fail=tg_materials_bot.TelegramError("Telegram sendMessage: 403 bot was kicked"))).notify() == 1
+    # Сбой Telegram: итог остаётся в очереди и уходит снова; писать некуда (бот заблокирован): закрыт без повторов.
+    assert _deliver(_Telegram(fail=tg_materials_bot.TelegramError("Telegram sendMessage: 500 Internal"))) == 1
+    assert _deliver(_Telegram(fail=tg_materials_bot.TelegramError("Telegram sendMessage: 403 bot was kicked"))) == 1
     telegram = _Telegram()
-    assert _bot(telegram).notify() == 0 and telegram.sent == []
+    assert _deliver(telegram) == 0 and telegram.sent == []
 
 
 def test_link_material_whose_address_a_radar_card_holds_is_its_own_signal(user, admin, contour, monkeypatch):
@@ -304,9 +335,9 @@ def test_silent_accumulated_materials_tell_no_author_but_a_new_material_does(use
     run_worker("external-ai-bulk")
 
     telegram = _Telegram()
-    assert _bot(telegram).notify() == 1
+    assert _deliver(telegram) == 1
     [message] = telegram.sent
-    assert message["reply_parameters"]["message_id"] == 79
+    assert "взят на платформу" in message["text"]
     # Следующий итог (человек вернул отклонённое) тоже уходит молча.
     signal_id = colleague_materials.get_material(material["id"])["signal_id"]
     response = api_request("POST", f"/api/signals/{signal_id}/return", admin, {
@@ -314,7 +345,7 @@ def test_silent_accumulated_materials_tell_no_author_but_a_new_material_does(use
         "signal_category": "business"})
     assert response.status_code == 200, response.text
     assert {TITLE, LATE_TITLE} <= set(showcase(user, "business"))
-    assert _bot(telegram).notify() == 0 and len(telegram.sent) == 1
+    assert _deliver(telegram) == 0 and len(telegram.sent) == 1
 
 
 NEW_TITLE = "Татнефть продлила контракт с подрядчиком по ГРП до 2029 года"
