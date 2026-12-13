@@ -248,13 +248,13 @@ def test_channel_reactions_go_to_the_core_as_a_count(bot):
 
 
 def test_summary_button_gives_the_personal_block_only_to_the_presser(bot):
-    bot.core.blocks["unrated"] = {"kind": "unrated", "month": "2026-12", "month_label": "Декабрь 2026", "total": 2,
+    bot.core.blocks["unrated"] = {"kind": "unrated", "month": "2026-12", "month_label": "декабрь 2026", "total": 2,
                                   "cards": [{**CARD, "id": 7}]}
     press(bot, 4242, "w:unrated", chat=GROUP)
 
     [reply] = bot.tg.sent()
     assert reply["ephemeral_message_parameters"] == {"callback_query_id": "q1"}
-    assert "без вашей оценки 2 карточки" in reply["text"] and f"startapp=s7" in reply["text"]
+    assert "Декабрь 2026: без вашей оценки 2 карточки" in reply["text"] and "startapp=s7" in reply["text"]
     assert bot.core.events_sent == [{"kind": "summary_button", "tg_user_id": 4242}]
 
     bot.core.unlinked.add(5555)
@@ -284,6 +284,26 @@ def test_history_in_the_group_is_a_personal_reply_to_a_personal_command(bot):
     assert reply["ephemeral_message_parameters"] == {"receiver_user_id": 4242}
     assert "История загрузок" in reply["text"]
     assert reply["reply_markup"]["inline_keyboard"][0][0]["url"] == f"https://t.me/{BOT}?startapp=materials"
+
+
+def test_late_personal_reply_still_reaches_the_author_without_the_link_to_the_command(bot):
+    # Ответ на личную команду Telegram принимает только в первые секунды: опоздавший уходит личным без привязки.
+    refused = []
+
+    def picky(method, http_timeout=30, **params):
+        if method == "sendMessage" and "ephemeral_message_id" in str(params.get("reply_parameters")):
+            refused.append(params)
+            raise TelegramError("Telegram sendMessage: 400 Bad Request: REPLY_TO_INVALID")
+        return Telegram.call(bot.tg, method, http_timeout, **params)
+
+    bot.tg.call = picky
+    bot.handle({"update_id": 6, "message": {"message_id": 0, "ephemeral_message_id": 99, "chat": {"id": GROUP,
+                "type": "supergroup"}, "from": {"id": 4242, "first_name": "Иван"}, "text": "/add@oiltech_test_bot"}})
+
+    assert len(refused) == 1
+    [reply] = bot.tg.sent()
+    assert reply["ephemeral_message_parameters"] == {"receiver_user_id": 4242} and "reply_parameters" not in reply
+    assert reply["text"] == tg_render.GROUP_ADD
 
 
 # --- очередь сообщений -----------------------------------------------------------------------------------------------

@@ -40,8 +40,16 @@ class Group:
                                   "link_preview_options": {"is_disabled": True}}
         ephemeral = message.get("ephemeral_message_id")
         if ephemeral:
-            self.tg.call("sendMessage", **params, reply_parameters={"ephemeral_message_id": ephemeral},
-                         ephemeral_message_parameters={"receiver_user_id": user_id})
+            personal = {"receiver_user_id": user_id}
+            try:
+                self.tg.call("sendMessage", **params, reply_parameters={"ephemeral_message_id": ephemeral},
+                             ephemeral_message_parameters=personal)
+            except self.error as exc:
+                # Ответ на личную команду Telegram принимает только в первые секунды (ядро могло ответить медленно):
+                # опоздавший уходит тем же личным сообщением, только без привязки к команде.
+                if "REPLY_TO_INVALID" not in str(exc):
+                    raise
+                self.tg.call("sendMessage", **params, ephemeral_message_parameters=personal)
             return
         if message.get("message_id"):
             params["reply_parameters"] = {"message_id": message["message_id"], "allow_sending_without_reply": True}

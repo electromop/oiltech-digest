@@ -174,7 +174,8 @@ def block_message(block: dict[str, Any], bot_username: str) -> tuple[str, dict[s
     total = int(block.get("total") or 0)
     markup = {"inline_keyboard": [[{"text": "Открыть «Не оценено мной»", "url": cabinet_link(bot_username, "unrated"),
                                     "icon_custom_emoji_id": CUSTOM["👀"]}]]}
-    month = esc(str(block.get("month_label") or ""))
+    label = str(block.get("month_label") or "")
+    month = esc(label[:1].upper() + label[1:])  # строка начинается с месяца: «Декабрь 2026: …»
     if not total:
         return f"{ce('👀')} <b>Вам на оценку</b>\n{month}: вы оценили все карточки. Спасибо!", markup
     lines = [f"{ce('👀')} <b>Вам на оценку</b>",

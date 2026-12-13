@@ -269,6 +269,21 @@ def _button(text: str, data: str) -> dict[str, str]:
     return {"text": text, "callback_data": data}
 
 
+def _update_kind(update: dict[str, Any]) -> str:
+    """Вид обновления для журнала (без текста и людей): «message/group/command», «callback_query» и так далее."""
+    kind = next((key for key in update if key != "update_id"), "?")
+    message = update.get("message")
+    if isinstance(message, dict):
+        chat_type = (message.get("chat") or {}).get("type") or "?"
+        text = str(message.get("text") or "")
+        what = "command" if text.startswith("/") else ("ephemeral" if message.get("ephemeral_message_id") else "text")
+        if not text:
+            what = next((key for key in ("reply_to_message", "pinned_message", "new_chat_members", "left_chat_member",
+                                         "photo", "document") if key in message), "other")
+        return f"{kind}/{chat_type}/{what}"
+    return kind
+
+
 class MaterialsBot:
     """Логика бота без сети: Telegram и ядро приходят снаружи (в тестах: подставные)."""
 
@@ -318,9 +333,11 @@ class MaterialsBot:
             elif "message_reaction_count" in update:
                 self.channel.on_reactions(update["message_reaction_count"])
         except TelegramError as exc:
-            logger.warning("tg_materials_update_failed update=%s error=%s", update.get("update_id"), exc)
+            logger.warning("tg_materials_update_failed update=%s kind=%s error=%s", update.get("update_id"),
+                           _update_kind(update), exc)
         except Exception:  # noqa: BLE001 - упавший процесс получил бы это обновление снова: петля перезапусков
-            logger.exception("tg_materials_update_crashed update=%s", update.get("update_id"))
+            logger.exception("tg_materials_update_crashed update=%s kind=%s", update.get("update_id"),
+                             _update_kind(update))
             self._tell_crash(update)
 
     def _tell_crash(self, update: dict[str, Any]) -> None:
