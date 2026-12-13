@@ -196,6 +196,13 @@
   cursor: pointer;
 }
 
+.sectionCount {
+  margin-left: var(--ot-space-02);
+  color: var(--ot-text-helper);
+  font-size: var(--ot-size-caption);
+  font-weight: var(--ot-weight-regular);
+}
+
 .sectionList {
   display: grid;
   gap: var(--ot-space-04);

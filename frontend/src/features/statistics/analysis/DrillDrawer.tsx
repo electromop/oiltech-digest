@@ -223,7 +223,7 @@ function SignalCard({ item, onBack }: { item: DrillItem; onBack: () => void }) {
 function Section({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
   return (
     <details className={styles.cardSection} open={count > 0 && title === "Публикации"}>
-      <summary>{title} <span className={styles.drillMeta}>{count}</span></summary>
+      <summary>{title} <span className={styles.sectionCount}>{count}</span></summary>
       {count ? <ul className={styles.sectionList}>{children}</ul> : <p className={styles.drillMeta}>Нет.</p>}
     </details>
   );

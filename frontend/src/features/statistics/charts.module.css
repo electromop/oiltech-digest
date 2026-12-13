@@ -91,15 +91,6 @@
 .tick { fill: var(--viz-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .valueLabel { fill: var(--viz-ink-2); font-size: 12px; font-weight: var(--ot-weight-bold); }
 .reference { stroke: var(--viz-ink-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
-/* Подпись опорной линии с подложкой цвета фона: читается и поверх столбцов. */
-.referenceLabel {
-  fill: var(--viz-ink-2);
-  font-size: 12px;
-  paint-order: stroke;
-  stroke: var(--viz-surface);
-  stroke-width: 4px;
-  stroke-linejoin: round;
-}
 .barActive :is(path, rect) { filter: brightness(1.15); }
 
 .legend {
@@ -121,6 +112,13 @@
   flex: none;
   width: 10px;
   height: 10px;
+}
+
+.legendDash {
+  display: inline-block;
+  flex: none;
+  width: 16px;
+  border-top: 1.5px dashed;
 }
 
 .legendValue {
