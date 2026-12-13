@@ -1,5 +1,5 @@
 /* «Статистика»: фильтры сверху, вывод конвейера, вкладки, графики и боковая панель списка. Цвета только ролями
-   tokens.css; движение в motion.css (классы statsDrawer, statsScrim, statsPanel, statsDrawerView). */
+   tokens.css; движение в motion.css (классы statsDrawer, statsPanel, statsDrawerView). */
 
 /* --- Фильтры и вывод конвейера --- */
 /* Период, витрина, страна, тема и «Сбросить» одной строкой; на планшете в две. */

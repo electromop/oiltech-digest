@@ -67,12 +67,16 @@ def cards(isolated_db):
     c = _card("C", countries=(), people=("Beta", "Alpha"), event="внедрение", cls="робототехника", days_ago=3)
     pending = _card("D", origin="radar", decision=None, days_ago=1)
     old = _card("E", score=70, band="useful", days_ago=10)
+    # Убранная из витрин: «Не брать» администратора уводит карточку, а отметка остаётся в согласии.
+    removed = _card("F", score=85, band="strong", decision="reject", days_ago=20)
     _exec("INSERT INTO signal_marks (signal_id, status) VALUES (%s, 'digest')", (b,))
     user = _user("u1@example.ru")
     _mark(user, a, "strong_signal")
+    _mark(user, a, "approved")  # вторая хорошая отметка той же карточки: в клетке сигнал считается один раз
     _mark(user, b, "reject")
     _mark(user, old, "overrated")
-    return {"a": a, "b": b, "c": c, "d": pending, "e": old, "user": user}
+    _mark(user, removed, "reject")
+    return {"a": a, "b": b, "c": c, "d": pending, "e": old, "f": removed, "user": user}
 
 
 def test_analysis_counts_showcase_cards_and_the_whole_stream(cards):
@@ -84,9 +88,9 @@ def test_analysis_counts_showcase_cards_and_the_whole_stream(cards):
     assert sum(n for _t, _b, n in data["themes"]["cells"]) == 3
     assert data["tech"] == {"classes": ["робототехника"], "maturities": ["пилот/ОПИ", "не определено"],
                             "cells": [[0, 0, 1], [0, 1, 1]]}
-    # Отметка на старой карточке тоже в счёте согласия: период у отметки, а не у карточки.
+    # Отметка на старой и на убранной из витрин карточке тоже в счёте согласия: период у отметки, а не у карточки.
     assert {(g, s): n for g, s, n in data["agreement"]["cells"]} == {("good", "strong"): 1, ("bad", "watch"): 1,
-                                                                     ("fix", "useful"): 1}
+                                                                     ("fix", "useful"): 1, ("bad", "strong"): 1}
     assert data["countries"] == [{"country": "Бразилия", "count": 1, "technology": 0},
                                  {"country": "Россия", "count": 1, "technology": 1}]
     network = data["network"]
@@ -104,6 +108,8 @@ def test_filters_narrow_showcase_cards_but_not_the_stream(cards):
     russia = stats.analysis(_week(), stats.Filters(country="Россия"))
     assert russia["conveyor"]["selected"] == 1
     assert russia["options"]["countries"] == ["Бразилия", "Россия"]  # выбор страны не сужает сам себя
+    business = stats.analysis(_week(), stats.Filters(showcase="business"))
+    assert business["agreement"]["cells"] == [["bad", "watch", 1]]  # витрина согласия по категории карточки
     mining = stats.analysis(_week(), stats.Filters(theme="Добыча"))
     assert mining["conveyor"]["selected"] == 1 and mining["network"]["pairs"] == [[0, 1, 1, False]]
     with pytest.raises(stats.BadRequest):
@@ -149,6 +155,7 @@ def test_signals_behind_each_kind_of_element(cards):
     assert _ids(stats.Element(tech_class="робототехника", maturity="не определено")) == [c]
     assert _ids(stats.Element(verdict_group="good", step="strong")) == [a]
     assert _ids(stats.Element(verdict_group="fix", step="useful")) == [cards["e"]]
+    assert _ids(stats.Element(verdict_group="bad", step="strong")) == [cards["f"]]
     assert _ids(stats.Element(country="Бразилия")) == [b]
     assert _ids(stats.Element(company="Alpha")) == [a, b, c]
     assert _ids(stats.Element(company="Alpha", partner="Beta")) == [a, c]

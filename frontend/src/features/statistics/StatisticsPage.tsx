@@ -11,6 +11,8 @@ import { ConveyorLine } from "./analysis/ConveyorLine";
 import { DrillDrawer } from "./analysis/DrillDrawer";
 import type { Drill } from "./analysis/drill";
 import { InteractionsTab } from "./analysis/InteractionsTab";
+import { MoreTab } from "./analysis/MoreTab";
+import { ErrorBoundary } from "../../app/ErrorBoundary";
 import { SignalsTab } from "./analysis/SignalsTab";
 import { StatsFiltersBar } from "./analysis/StatsFilters";
 import { WorkTab } from "./analysis/WorkTab";
@@ -29,10 +31,10 @@ type Props = {
 // Карта мира со своими данными грузится, только когда открыли её вкладку.
 const MapTab = lazy(() => import("./analysis/MapTab"));
 
-type Tab = "signals" | "map" | "graph" | "work";
+type Tab = "signals" | "map" | "graph" | "work" | "more";
 const TABS: { id: Tab; label: string }[] = [
   { id: "signals", label: "Сигналы" }, { id: "map", label: "Карта мира" }, { id: "graph", label: "Взаимодействия" },
-  { id: "work", label: "Работа и затраты" },
+  { id: "work", label: "Работа и затраты" }, { id: "more", label: "Подробно" },
 ];
 const NO_FILTERS: StatsFilters = { showcase: null, country: null, theme: null };
 
@@ -154,8 +156,10 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
       </div>
 
       <div key={tab} id={`stats-panel-${tab}`} role="tabpanel" aria-labelledby={`stats-tab-${tab}`} className="statsPanel">
-        {tab === "work" ? (
-          period.data ? <WorkTab data={period.data} theme={theme} /> : <LoadingState label="Считаем статистику" onRetry={period.retry} />
+        {tab === "work" || tab === "more" ? (
+          !period.data ? <LoadingState label="Считаем статистику" onRetry={period.retry} />
+            : tab === "work" ? <WorkTab data={period.data} theme={theme} filtered={filtered} />
+              : <MoreTab data={period.data} filtered={filtered} />
         ) : !analysis.data && analysis.failed ? (
           <ErrorState what="сигналы за период" offline={analysis.failed === "offline"} onRetry={analysis.retry} />
         ) : !analysis.data ? (
@@ -164,9 +168,11 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
           <div className={analysis.loading ? styles.reloading : ""} aria-busy={analysis.loading}>
             {tab === "signals" && <SignalsTab data={analysis.data} theme={theme} onDrill={setDrill} />}
             {tab === "map" && (
-              <Suspense fallback={<LoadingState label="Загружаем карту мира" onRetry={() => window.location.reload()} />}>
-                <MapTab data={analysis.data} theme={theme} onDrill={setDrill} />
-              </Suspense>
+              <ErrorBoundary title="Карта не загрузилась: обновите страницу">
+                <Suspense fallback={<LoadingState label="Загружаем карту мира" onRetry={() => window.location.reload()} />}>
+                  <MapTab data={analysis.data} theme={theme} onDrill={setDrill} />
+                </Suspense>
+              </ErrorBoundary>
             )}
             {tab === "graph" && <InteractionsTab data={analysis.data} theme={theme} onDrill={setDrill} />}
           </div>

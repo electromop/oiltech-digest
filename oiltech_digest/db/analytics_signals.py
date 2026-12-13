@@ -16,7 +16,7 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from oiltech_digest import colleague_materials, config, signal_card_filters
-from oiltech_digest.db import analytics, collection_methods, connection, repository, showcase_cards
+from oiltech_digest.db import analytics, connection, repository, showcase_cards
 
 SHOWCASES = ("technology", "business")
 STEPS = {"strong": "Сильный сигнал", "useful": "Полезный сигнал", "watch": "Наблюдать", "weak": "Слабый",
@@ -49,6 +49,10 @@ _CLASS_SET = "COALESCE(s.technology_class, '') NOT IN ('', 'неприменим
 _PARTICIPANTS = ("jsonb_array_elements(CASE WHEN jsonb_typeof(s.participants_json) = 'array'"
                  " THEN s.participants_json ELSE '[]'::jsonb END) p")
 _MARKS = f"sfe.user_id IS NOT NULL AND {repository.FEEDBACK_IS_BLOCK_SQL}"
+# Группа оценки отметки (хорошие, нейтральные, плохие, поправки), без оценки и прежние оценки; коды из словаря кода.
+_GROUP = ("(CASE COALESCE(NULLIF(sfe.verdict, ''), 'none') "
+          + " ".join(f"WHEN '{verdict}' THEN '{group}'" for verdict, group in analytics._VERDICT_GROUP.items())
+          + " WHEN 'none' THEN 'none' ELSE 'other' END)")
 
 
 class BadRequest(ValueError):
@@ -99,7 +103,7 @@ def _params(p: analytics.Period, f: Filters) -> dict[str, Any]:
     strong, useful, watch = (float(value) for value in config.SIGNAL_SCORE_BANDS[:3])
     return {"start": p.start, "end": p.end, "unit": p.unit, "unclassified": repository.SYSTEM_TAG_UNCLASSIFIED,
             "no_theme": repository.NO_THEME, "band_strong": strong, "band_useful": useful, "band_watch": watch,
-            "country": f.country, "theme": f.theme, "top_sources": TOP_SOURCES}
+            "showcase": f.showcase, "country": f.country, "theme": f.theme, "top_sources": TOP_SOURCES}
 
 
 def _filtered(f: Filters, *, period: bool = True, country: bool = True) -> str:
@@ -107,6 +111,20 @@ def _filtered(f: Filters, *, period: bool = True, country: bool = True) -> str:
     parts = [_STREAM if period else "COALESCE(s.selector, '') <> 'otbor_trial'",
              _SHOWCASE_SQL.get(f.showcase or "", _VISIBLE)]
     if f.country and country:
+        parts.append("%(country)s = ANY(s.event_countries)")
+    if f.theme:
+        parts.append(f"{_THEME} = %(theme)s")
+    return " AND ".join(parts)
+
+
+def _marked(f: Filters) -> str:
+    """Карточки с отметками людей для согласия с платформой: витрина по категории карточки, а не по нынешней
+    видимости («Не брать» и «Шум» администратора убирают карточку из витрин, а отметка остаётся), страна события и
+    тема из фильтров. Период здесь у отметки, а не у карточки."""
+    parts = ["COALESCE(s.selector, '') <> 'otbor_trial'"]
+    if f.showcase:
+        parts.append("s.signal_category = %(showcase)s")
+    if f.country:
         parts.append("%(country)s = ANY(s.event_countries)")
     if f.theme:
         parts.append(f"{_THEME} = %(theme)s")
@@ -158,9 +176,10 @@ _SOURCES_SQL = f"""
 
 
 def _agreement_sql(where: str) -> str:
-    """Отметки людей за период на карточках витрин (с фильтрами, без периода карточки) по оценке и ступени балла."""
+    """Сколько карточек получили за период отметку с такой оценкой, по ступени их балла: в клетке столько же сигналов,
+    сколько в списке за ней."""
     return f"""
-        SELECT COALESCE(NULLIF(sfe.verdict, ''), 'none') AS verdict, {_STEP} AS step, count(*) AS n
+        SELECT {_GROUP} AS grp, {_STEP} AS step, count(DISTINCT s.id) AS n
         FROM signal_feedback_events sfe
         JOIN signals s ON s.id = sfe.signal_id
         WHERE {_MARKS} AND {analytics._in_period('sfe.created_at')} AND {where}
@@ -189,7 +208,7 @@ def analysis(p: analytics.Period, f: Filters) -> dict[str, Any]:
         arrived = int(cur.fetchone()["arrived"])
         cur.execute(_SOURCES_SQL, params)
         sources = cur.fetchall()
-        cur.execute(_agreement_sql(_filtered(f, period=False)), params)
+        cur.execute(_agreement_sql(_marked(f)), params)
         agreement = cur.fetchall()
         if f.country:
             cur.execute(f"SELECT DISTINCT unnest(s.event_countries) AS country FROM signals s "
@@ -209,8 +228,6 @@ def analysis(p: analytics.Period, f: Filters) -> dict[str, Any]:
         "agreement": _agreement_cells(agreement),
         "countries": _countries(rows),
         "network": _network(rows),
-        "labels": {"steps": STEPS, "verdict_groups": analytics.VERDICT_GROUPS, "methods": collection_methods.METHODS,
-                   "showcases": analytics.SHOWCASES},
     }
 
 
@@ -256,10 +273,7 @@ def _tech_cells(rows: list[dict]) -> dict[str, Any]:
 
 
 def _agreement_cells(rows: list[dict]) -> dict[str, Any]:
-    cells = Counter()
-    for row in rows:
-        cells[(_verdict_group(row["verdict"]), row["step"])] += int(row["n"])
-    return {"cells": [[group, step, n] for (group, step), n in sorted(cells.items())]}
+    return {"cells": [[row["grp"], row["step"], int(row["n"])] for row in sorted(rows, key=lambda row: (row["grp"], row["step"]))]}
 
 
 def _countries(rows: list[dict]) -> list[dict[str, Any]]:
@@ -343,7 +357,7 @@ def _element_where(p: analytics.Period, f: Filters, e: Element, params: dict[str
         verdict = {"none": "COALESCE(sfe.verdict, '') = ''",
                    "other": "NOT (COALESCE(sfe.verdict, '') = '' OR sfe.verdict = ANY(%(known)s))"}.get(
             e.verdict_group, "sfe.verdict = ANY(%(verdicts)s)")
-        return (f"{_filtered(f, period=False)} AND {_STEP} = %(step)s AND EXISTS (SELECT 1 FROM signal_feedback_events "
+        return (f"{_marked(f)} AND {_STEP} = %(step)s AND EXISTS (SELECT 1 FROM signal_feedback_events "
                 f"sfe WHERE sfe.signal_id = s.id AND {_MARKS} AND {analytics._in_period('sfe.created_at')} AND {verdict})")
     if e.country:
         try:

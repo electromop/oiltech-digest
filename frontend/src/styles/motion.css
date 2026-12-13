@@ -66,7 +66,7 @@
     animation: otPushIn var(--ot-duration-sheet-in) var(--ot-ease-push) both;
   }
 
-  .statsScrim {
+  .statsDrawer::backdrop {
     animation: otFadeIn var(--ot-duration-moderate-02) var(--ot-ease-entrance) both;
   }
 

@@ -37,12 +37,18 @@ export function costsOption(parts: ReturnType<typeof costParts>, total: number, 
   };
 }
 
-export function WorkTab({ data, theme }: { data: PeriodStats; theme: ChartTheme }) {
+// Подпись на вкладках, которые считают весь период: фильтры витрины, страны и темы на них не действуют.
+export function FiltersNote() {
+  return <p className={pageStyles.muted}>Фильтры витрины, страны и темы на этот раздел не действуют: здесь весь период.</p>;
+}
+
+export function WorkTab({ data, theme, filtered }: { data: PeriodStats; theme: ChartTheme; filtered: boolean }) {
   const parts = useMemo(() => costParts(data, theme), [data, theme]);
   const total = data.costs.total_rub;
   const option = useMemo(() => costsOption(parts, total, theme), [parts, total, theme]);
   return (
     <div className={styles.tabGrid}>
+      {filtered && <div className={styles.wide}><FiltersNote /></div>}
       <div className={styles.wide}><PeopleCard data={data} /></div>
       <VerdictsCard data={data} />
       <CostsCard data={data} />

@@ -44,12 +44,6 @@ export type StatsAnalysis = {
     total_companies: number;
     total_pairs: number;
   };
-  labels: {
-    steps: Record<ScoreStep, string>;
-    verdict_groups: Record<VerdictGroup, string>;
-    methods: Record<string, string>;
-    showcases: Record<StatsShowcase, string>;
-  };
 };
 
 // Элемент графика: ровно один вид, имена полей как у параметров адреса.

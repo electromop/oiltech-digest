@@ -30,17 +30,31 @@ export function DrillDrawer({ drill, since, until, filters, onClose, onUnauthori
   const lastOpened = useRef<number | null>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<Element | null>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const pressedOnBackdrop = useRef(false);
+  // Номер последнего запроса: поздний ответ на прежний поиск или порядок список не перезаписывает.
+  const lastRequest = useRef(0);
   const key = JSON.stringify(drill.element);
 
   useEffect(() => {
     returnFocus.current = document.activeElement;
+    const dialog = dialogRef.current;
+    const native = Boolean(dialog && typeof dialog.showModal === "function");
+    if (dialog && native) dialog.showModal();
+    else dialog?.setAttribute("open", "");
     closeRef.current?.focus();
+    const root = document.documentElement;
+    const overflow = root.style.overflow;
+    root.style.overflow = "hidden";
+    // Без нативного окна (в тестах jsdom) Escape ловит документ; в браузере его ловит само окно (cancel).
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
-    document.addEventListener("keydown", onKey);
+    if (!native) document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
+      root.style.overflow = overflow;
+      if (dialog?.open && native) dialog.close();
       if (returnFocus.current instanceof HTMLElement) returnFocus.current.focus();
     };
   }, []);
@@ -56,24 +70,40 @@ export function DrillDrawer({ drill, since, until, filters, onClose, onUnauthori
   }, [key, query, sort, since, until, filters.showcase, filters.country, filters.theme]);
 
   async function load(offset: number) {
+    const request = ++lastRequest.current;
     setLoading(true);
     setFailed(false);
     try {
       const page = await getDrillSignals(since, until, filters, drill.element, { q: query, sort, offset });
+      if (request !== lastRequest.current) return;
       setTotal(page.total);
       setItems((current) => (offset ? [...current, ...page.items] : page.items));
     } catch (error) {
+      if (request !== lastRequest.current) return;
       if (error instanceof ApiError && error.status === 401) onUnauthorized();
       else setFailed(true);
     } finally {
-      setLoading(false);
+      if (request === lastRequest.current) setLoading(false);
     }
   }
 
   return (
-    <div className={styles.drawerRoot}>
-      <div className={`${styles.scrim} statsScrim`} onClick={onClose} aria-hidden="true" />
-      <aside className={`${styles.drawer} statsDrawer`} role="dialog" aria-modal="true" aria-labelledby="stats-drill-title">
+    <dialog ref={dialogRef} className={`${styles.drawer} statsDrawer`} aria-labelledby="stats-drill-title"
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        onClose();
+      }}
+      onPointerDown={(event) => {
+        pressedOnBackdrop.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        // Затемнение закрывает окно, если на нём и нажали, и отпустили (выделение текста за краем не закрывает).
+        const onBackdrop = event.target === event.currentTarget && pressedOnBackdrop.current;
+        pressedOnBackdrop.current = false;
+        if (onBackdrop) onClose();
+      }}>
+      <div className={styles.drawerInner}>
         <header className={styles.drawerHead}>
           <div>
             <h2 id="stats-drill-title" className={styles.drawerTitle}>{drill.title}</h2>
@@ -133,8 +163,8 @@ export function DrillDrawer({ drill, since, until, filters, onClose, onUnauthori
             )}
           </div>
         )}
-      </aside>
-    </div>
+      </div>
+    </dialog>
   );
 }
 

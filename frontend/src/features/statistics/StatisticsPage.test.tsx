@@ -95,7 +95,7 @@ describe("«Статистика» за период", () => {
     expect(getDrillSignals).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), NO_FILTERS, { stage: "digest" },
       { q: "", sort: "new", offset: 0 });
     await user.click(await within(drawer).findByRole("button", { name: /Alpha и Beta подписали контракт/ }));
-    expect(within(drawer).getByRole("link", { name: "Открыть в витрине" })).toHaveAttribute("href", "?screen=signal-radar&q=501");
+    expect(within(drawer).getByRole("link", { name: "Открыть в витрине" })).toHaveAttribute("href", "?screen=signal-radar&q=%23501");
     expect(within(drawer).getByRole("link", { name: "Новость" })).toHaveAttribute("rel", "noopener noreferrer");
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -124,6 +124,19 @@ describe("«Статистика» за период", () => {
       { company: "Beta", partner: "Alpha" }, expect.anything());
     expect(screen.getByLabelText("Компания в центре")).toHaveValue("Beta");
     expect(screen.getByRole("button", { name: "← Назад: Alpha" })).toBeInTheDocument();
+  });
+
+  it("«Подробно»: прежние блоки на месте; с фильтрами подпись, что они считают весь период", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("region", { name: "Вывод за период" });
+    await user.selectOptions(screen.getByLabelText("Витрина"), "business");
+    await user.click(screen.getByRole("tab", { name: "Подробно" }));
+    expect(await screen.findByText("Фильтры витрины, страны и темы на этот раздел не действуют: здесь весь период."))
+      .toBeInTheDocument();
+    const captions = Array.from(document.querySelectorAll("figcaption")).map((node) => node.textContent);
+    expect(captions).toContain("Пришло сигналов по дням");
+    expect(screen.queryByRole("button", { name: "Сделки и контракты" })).toBeNull();
   });
 
   it("«Работа и затраты»: кто сколько сделал, оценки и затраты по статьям", async () => {

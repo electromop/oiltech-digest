@@ -17,11 +17,11 @@ export const STATUS_LABELS: Record<DrillItem["status"], string> = {
   shown: "в витрине", rejected: "не взято «Отбором»", outside: "вне витрин",
 };
 
-// Карточка в витрине: поиск по номеру, витрина сама ищет во всех месяцах.
+// Карточка в витрине: поиск по номеру со знаком «#» (только номер, не текст), витрина сама ищет во всех месяцах.
 export function showcaseLink(item: DrillItem): string | null {
   if (item.status !== "shown" || !item.showcase) return null;
   const screen = item.showcase === "technology" ? "signal-radar" : "business-feed";
-  return `?screen=${screen}&q=${item.id}`;
+  return `?screen=${screen}&q=${encodeURIComponent(`#${item.id}`)}`;
 }
 
 export function shortDate(iso: string | null): string {

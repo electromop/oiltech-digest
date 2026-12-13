@@ -3,6 +3,7 @@ FROM node:22-alpine AS frontend-build
 WORKDIR /frontend
 
 COPY frontend/package.json frontend/package-lock.json ./
+COPY frontend/.npmrc ./.npmrc
 COPY frontend/tsconfig.json ./tsconfig.json
 COPY frontend/tsconfig.node.json ./tsconfig.node.json
 COPY frontend/vite.config.ts ./vite.config.ts
@@ -11,8 +12,8 @@ COPY frontend/src ./src
 # Свои копии сторонних скриптов (библиотека мини-приложений Telegram): сборка кладёт их в dist как есть.
 COPY frontend/public ./public
 
-# Зависимости без их скриптов установки; скрипт нужен только сборщику esbuild (его бинарник), он запускается отдельно.
-RUN npm ci --ignore-scripts && npm rebuild esbuild
+# Зависимости без их скриптов установки (frontend/.npmrc); скрипт нужен только сборщику esbuild, он запускается явно.
+RUN npm ci && npm rebuild esbuild --ignore-scripts=false
 RUN npm exec vite build
 
 

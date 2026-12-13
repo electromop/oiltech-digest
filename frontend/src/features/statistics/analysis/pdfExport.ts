@@ -88,7 +88,7 @@ function chartImage(option: ChartOption | ((width: number) => ChartOption), widt
 }
 
 function egoOption(data: StatsAnalysis, theme: ChartTheme, width: number): { option: ChartOption; center: string; height: number } | null {
-  const net = network(data.network, "all");
+  const net = network(data.network);
   const center = [...net.partners.keys()].sort((a, b) => (net.partners.get(b)?.length ?? 0) - (net.partners.get(a)?.length ?? 0)
     || (net.signals.get(b) ?? 0) - (net.signals.get(a) ?? 0) || a.localeCompare(b))[0];
   if (!center) return null;

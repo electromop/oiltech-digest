@@ -14,12 +14,6 @@ export const analysisFixture: StatsAnalysis = {
   countries: [{ country: "Россия", count: 30, technology: 20 }, { country: "Бразилия", count: 10, technology: 2 }],
   network: { companies: [["Alpha", 5, 3], ["Beta", 3, 1], ["Gamma", 2, 0]], pairs: [[0, 1, 2, true], [0, 2, 1, false]],
     total_companies: 3, total_pairs: 2 },
-  labels: {
-    steps: { strong: "Сильный сигнал", useful: "Полезный сигнал", watch: "Наблюдать", weak: "Слабый", none: "Без балла" },
-    verdict_groups: { good: "Хорошие", neutral: "Нейтральные", bad: "Плохие", fix: "Поправки", none: "Без оценки", other: "Прежние оценки" },
-    methods: { rss: "RSS" },
-    showcases: { technology: "Технологический радар", business: "Бизнес-лента" },
-  },
 };
 
 export const drillFixture: DrillPage = {

@@ -12,16 +12,14 @@ import { egoHeight, egoLayout } from "./egoLayout";
 import type { EgoItem, Partner } from "./egoLayout";
 import styles from "./analysis.module.css";
 
-export type Mode = "all" | "deal";
 type Network = { signals: Map<string, number>; tech: Map<string, number>; partners: Map<string, Partner[]>; pairs: [string, string, number, boolean][] };
 
-export function network(raw: StatsAnalysis["network"], mode: Mode): Network {
+export function network(raw: StatsAnalysis["network"]): Network {
   const signals = new Map(raw.companies.map(([name, n]) => [name, n]));
   const tech = new Map(raw.companies.map(([name, , t]) => [name, t]));
   const partners = new Map<string, Partner[]>();
   const pairs: Network["pairs"] = [];
   for (const [a, b, n, deal] of raw.pairs) {
-    if (mode === "deal" && !deal) continue;
     const nameA = raw.companies[a][0];
     const nameB = raw.companies[b][0];
     pairs.push([nameA, nameB, n, deal]);
@@ -52,14 +50,13 @@ function useWidth(ref: RefObject<HTMLElement>): number {
 // «Взаимодействия»: компания в центре, партнёры по общим сигналам. Нажатие на партнёра переносит его в центр (прежний
 // центр подсвечен, есть «Назад») и открывает справа их общие сигналы; нажатие на центр открывает сигналы компании.
 export function InteractionsTab({ data, theme, onDrill }: { data: StatsAnalysis; theme: ChartTheme; onDrill: (drill: Drill) => void }) {
-  const [mode, setMode] = useState<Mode>("all");
   const [center, setCenter] = useState<string | null>(null);
   const [trail, setTrail] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [allPartners, setAllPartners] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const width = useWidth(wrap) || 800;
-  const net = useMemo(() => network(data.network, mode), [data.network, mode]);
+  const net = useMemo(() => network(data.network), [data.network]);
   const ranked = useMemo(() => [...net.partners.keys()].sort((a, b) => (net.partners.get(b)?.length ?? 0)
     - (net.partners.get(a)?.length ?? 0) || (net.signals.get(b) ?? 0) - (net.signals.get(a) ?? 0) || a.localeCompare(b)), [net]);
   const current = center && net.partners.has(center) ? center : ranked[0] ?? null;
@@ -106,14 +103,6 @@ export function InteractionsTab({ data, theme, onDrill }: { data: StatsAnalysis;
     <div className={styles.tabGrid}>
       <section className={`${pageStyles.card} ${styles.wide}`} aria-label="Взаимодействия компаний">
         <div className={styles.graphTools}>
-          <div className="periodSwitch" role="group" aria-label="Связи">
-            {(["all", "deal"] as Mode[]).map((value) => (
-              <button key={value} type="button" className={mode === value ? "primaryButton" : "ghostButton"} aria-pressed={mode === value}
-                onClick={() => { setMode(value); setSelected(null); }}>
-                {value === "all" ? "Все совместные" : "Сделки и контракты"}
-              </button>
-            ))}
-          </div>
           <label className={styles.picker}>
             <span>Компания в центре</span>
             <select value={current ?? ""} onChange={(event) => { setCenter(event.target.value); setTrail([]); setSelected(null); }}>
@@ -192,7 +181,7 @@ export function drawItem(item: EgoItem | undefined, theme: ChartTheme, fonts: Fo
     const ty = item.y0 + item.h / 2;
     return { type: "group", enterFrom: { y: 10 * k }, enterAnimation: { duration: 520 * k, easing: "cubicOut" }, children: [
       { type: "rect", shape: { x: item.x0, y: item.y0, width: item.w, height: item.h, r: 6 },
-        style: { fill: theme.inverse, shadowBlur: 10, shadowColor: "rgba(0,0,0,.22)", shadowOffsetY: 2 },
+        style: { fill: theme.inverse },
         enterFrom: { style: { opacity: 0 } }, enterAnimation: { duration: 400 * k } },
       text(tx, ty - 8, item.label, theme.onColor, fonts.center, "center"),
       text(tx, ty + 11, item.sub, theme.onColor, fonts.small, "center"),

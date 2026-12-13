@@ -31,37 +31,38 @@ function token(styles: CSSStyleDeclaration, name: string, fallback: string): str
 }
 
 export function readChartTheme(): ChartTheme {
+  const light = lightChartTheme();
   const styles = getComputedStyle(document.documentElement);
   const read = (name: string, fallback: string) => token(styles, name, fallback);
   return {
-    font: read("--ot-font-sans", "Helvetica Neue, Arial, sans-serif"),
-    ink: read("--viz-ink", "#161616"),
-    ink2: read("--viz-ink-2", "#4d5868"),
-    muted: read("--viz-muted", "#6b7685"),
-    grid: read("--viz-grid", "#d7dde6"),
-    axis: read("--viz-axis", "#8a96a8"),
-    surface: read("--viz-surface", "#ffffff"),
-    layer: read("--ot-layer-02", "#f4f6f9"),
-    selected: read("--ot-layer-selected", "#dfe5ee"),
-    inverse: read("--ot-border-inverse", "#0a2a52"),
-    onColor: read("--ot-text-on-color", "#ffffff"),
-    s1: read("--viz-s1", "#1f5fcc"),
-    s2: read("--viz-s2", "#0f9a90"),
-    s3: read("--viz-s3", "#e8530e"),
-    s4: read("--viz-s4", "#6a4ce2"),
-    context: read("--viz-context", "#8a96a8"),
-    technology: read("--ot-kind-technology-fg", "#003da6"),
-    business: read("--ot-kind-business-fg", "#9a2e00"),
-    good: read("--viz-good", "#24a148"),
-    bad: read("--viz-bad", "#da1e28"),
-    seq: [read("--viz-seq-0", "#e6eefa"), read("--viz-seq-1", "#9bb8eb"), read("--viz-seq-2", "#1f5fcc"),
-      read("--viz-seq-3", "#002166")],
+    font: light.font,
+    ink: read("--viz-ink", light.ink),
+    ink2: read("--viz-ink-2", light.ink2),
+    muted: read("--viz-muted", light.muted),
+    grid: read("--viz-grid", light.grid),
+    axis: read("--viz-axis", light.axis),
+    surface: read("--viz-surface", light.surface),
+    layer: read("--ot-layer-02", light.layer),
+    selected: read("--ot-layer-selected", light.selected),
+    inverse: read("--ot-border-inverse", light.inverse),
+    onColor: read("--ot-text-on-color", light.onColor),
+    s1: read("--viz-s1", light.s1),
+    s2: read("--viz-s2", light.s2),
+    s3: read("--viz-s3", light.s3),
+    s4: read("--viz-s4", light.s4),
+    context: read("--viz-context", light.context),
+    technology: read("--ot-kind-technology-fg", light.technology),
+    business: read("--ot-kind-business-fg", light.business),
+    good: read("--viz-good", light.good),
+    bad: read("--viz-bad", light.bad),
+    seq: [read("--viz-seq-0", light.seq[0]), read("--viz-seq-1", light.seq[1]), read("--viz-seq-2", light.seq[2]),
+      read("--viz-seq-3", light.seq[3])],
     reduced: typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   };
 }
 
-// Светлая тема для выгрузки в PDF: лист всегда светлый, даже если экран в тёмной теме. Значения светлых ролей
-// tokens.css, шрифт экрана; без движения.
+// Светлая тема: для выгрузки в PDF (лист всегда светлый, даже если экран в тёмной теме) и запасные значения, когда
+// токен не прочитался. Значения светлых ролей tokens.css, шрифт экрана; без движения.
 export function lightChartTheme(): ChartTheme {
   const font = token(getComputedStyle(document.documentElement), "--ot-font-sans", "Helvetica Neue, Arial, sans-serif");
   return {

@@ -19,6 +19,7 @@ import { UsersPage } from "../features/users/UsersPage";
 import { ADMIN_SCREENS, type ScreenId } from "./screens";
 import { lazy, Suspense } from "react";
 import { LoadingState } from "../features/shared/ScreenState";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 // «Статистика» грузится отдельным куском: в нём библиотека графиков и карта мира, остальным экранам они не нужны.
 const StatisticsPage = lazy(() => import("../features/statistics/StatisticsPage").then((module) => ({
@@ -89,9 +90,12 @@ export function ScreenContent(props: Props) {
       return <UsersPage {...common} currentUserId={props.userId} />;
     case "statistics":
       return (
-        <Suspense fallback={<LoadingState label="Загружаем статистику" onRetry={() => window.location.reload()} />}>
-          <StatisticsPage {...common} />
-        </Suspense>
+        // Кусок экрана после выката может смениться: старая вкладка получит понятный отказ, а не белый экран.
+        <ErrorBoundary title="Статистика не загрузилась: обновите страницу">
+          <Suspense fallback={<LoadingState label="Загружаем статистику" onRetry={() => window.location.reload()} />}>
+            <StatisticsPage {...common} />
+          </Suspense>
+        </ErrorBoundary>
       );
     case "mine":
       return (
