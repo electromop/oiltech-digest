@@ -263,6 +263,7 @@ def _print(html_text: str) -> bytes:
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(args=["--no-sandbox"])
+            context = None
             try:
                 context = browser.new_context(service_workers="block")
                 # Картинки публикаций браузер грузит по адресам со страниц статей: во внутреннюю сеть не пускаем
@@ -280,7 +281,7 @@ def _print(html_text: str) -> bytes:
                 return page.pdf(format="A4", print_background=True, prefer_css_page_size=True, outline=True,
                                 tagged=True)
             finally:
-                browser.close()
+                public_net.close_guarded(browser, context)
     except PlaywrightError as exc:
         # Упал или не запустился сам браузер: ошибка Playwright не RuntimeError, и экран получал 500 (ревью PR #155).
         # Человеку понятный текст, причина в журнале.

@@ -109,17 +109,36 @@ def guard_browser(context: Any) -> None:
 
 
 def request_guard() -> Callable[[Any], None]:
-    """Обработчик route: запрос по http(s) во внутреннюю сеть обрывается, остальное идёт как есть."""
+    """Обработчик route: запрос по http(s) во внутреннюю сеть обрывается, остальное идёт как есть.
+
+    Пропущенный запрос продолжает сам Playwright (fallback, без обращения к браузеру из обработчика): он молча
+    бросает запрос, чья страница уже закрыта. Обработчик, что продолжает запрос сам, при закрытии и при снятии
+    браузера по сроку печатал трассу на каждый запрос в обработке."""
     verdicts: dict[str, bool] = {}
 
     def guard(route: Any) -> None:
         url = route.request.url
         if not url.lower().startswith(("http:", "https:")) or is_public_url(url, verdicts):
-            route.continue_()
+            route.fallback()
         else:
             route.abort("blockedbyclient")
 
     return guard
+
+
+def close_guarded(browser: Any, context: Any | None) -> None:
+    """Закрыть браузер с контекстом под guard_browser: сначала контекст, потом браузер.
+
+    С началом закрытия контекста Playwright придерживает новые запросы его страниц, не отдавая их обработчику, а те,
+    что уже в обработке, кончаются вместе со страницами. Браузер, закрытый сразу, оставлял запросы, пришедшие при
+    закрытии, висеть до выхода из Playwright: asyncio писал «pipe closed by peer» и трассу отменённой задачи. Сбой
+    закрытия контекста не мешает: браузер закрывает и его."""
+    if context is not None:
+        try:
+            context.close()
+        except Exception:  # noqa: BLE001: браузер зависший или снятый по сроку, его закрытие ниже
+            pass
+    browser.close()
 
 
 class _PublicOnly:

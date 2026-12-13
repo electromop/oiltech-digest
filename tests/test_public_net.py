@@ -152,8 +152,8 @@ def test_browser_requests_into_the_internal_network_are_aborted(monkeypatch):
         def __init__(self, url: str) -> None:
             self.request = type("Request", (), {"url": url})()
 
-        def continue_(self) -> None:
-            done.append(("continue", self.request.url))
+        def fallback(self) -> None:  # дальше запрос продолжит сам Playwright
+            done.append(("go on", self.request.url))
 
         def abort(self, reason: str) -> None:
             done.append((reason, self.request.url))
@@ -163,8 +163,8 @@ def test_browser_requests_into_the_internal_network_are_aborted(monkeypatch):
     guard(Route("http://10.0.0.5/admin"))
     guard(Route("data:image/png;base64,iVBORw0KGgo="))  # картинка внутри страницы: не сеть
 
-    assert done == [("continue", "https://site.example/news"), ("blockedbyclient", "http://10.0.0.5/admin"),
-                    ("continue", "data:image/png;base64,iVBORw0KGgo=")]
+    assert done == [("go on", "https://site.example/news"), ("blockedbyclient", "http://10.0.0.5/admin"),
+                    ("go on", "data:image/png;base64,iVBORw0KGgo=")]
 
 
 # Настоящий Chromium: обработчик запросов и проверку конечного адреса подделка вызова не проверит.
@@ -253,3 +253,81 @@ def test_browser_does_not_load_the_internal_network_and_drops_a_page_it_was_redi
     assert "secret" not in result["moved"] and result["moved_status"] == "error:internal_address"
     assert "secret" not in result["later"] and result["later_status"] == "error:internal_address"
     assert result["side_requests"] == 0, "WebSocket или всплывающее окно достучались до внутренней сети"
+
+
+# Страница шлёт запросы без перерыва, закрытие браузера застаёт их в обработке. Браузер, закрытый мимо контекста, с
+# обработчиком, что сам продолжает запрос, оставлял их висеть: asyncio писал «pipe closed by peer» и трассу
+# отменённой задачи, а под потоком гуще закрытие висело до срока рендера с тысячами трасс обработчиков.
+FLOOD_CHILD = r"""
+import io, json, logging, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from oiltech_digest.ingestion import playwright_parser as pp, public_net
+
+
+class Site(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/ping"):
+            time.sleep(0.05)
+            body, kind = b"ok", "text/plain"
+        else:
+            script = ("let n = 0; setInterval(function () { for (let i = 0; i < 10; i++) "
+                      "{ fetch('/ping?' + n++).catch(function () {}); } }, 5)")
+            body = f"<!doctype html><html><body><p>site page flood</p><script>{script}</script></body></html>".encode()
+            kind = "text/html; charset=utf-8"
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.end_headers()
+            self.wfile.write(body)
+        except OSError:
+            pass
+
+    def log_message(self, *args):
+        pass
+
+
+class Listeners(io.TextIOBase):
+    errors = 0
+
+    def write(self, text):
+        Listeners.errors += text.count("Error occurred in event listener")
+        return len(text)
+
+
+class Keep(logging.Handler):
+    def emit(self, record):
+        records.append(record.getMessage()[:120])
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+site = f"http://127.0.0.1:{server.server_address[1]}"
+public_net.is_public_url = lambda url, cache=None: url.startswith(site)
+public_net.is_internal_url = lambda url: not url.startswith(site)
+records = []
+asyncio_log = logging.getLogger("asyncio")
+asyncio_log.addHandler(Keep(logging.WARNING))
+asyncio_log.propagate = False
+real_stderr, sys.stderr = sys.stderr, Listeners()
+pages, seconds = 0, []
+for _ in range(3):
+    started = time.monotonic()
+    page = pp.fetch_rendered(site + "/flood", timeout_ms=10000, settle_ms=300)
+    seconds.append(round(time.monotonic() - started, 1))
+    pages += bool(page and b"site page flood" in page)
+sys.stderr = real_stderr
+print(json.dumps({"pages": pages, "seconds": seconds, "asyncio": records[:3], "asyncio_count": len(records),
+                  "listener_errors": Listeners.errors}), flush=True)
+"""
+
+
+def test_browser_under_a_flood_of_requests_closes_without_traces(chromium):  # noqa: F811
+    child = subprocess.run([sys.executable, "-c", FLOOD_CHILD], cwd=str(ROOT), capture_output=True, text=True,
+                           env={**os.environ, "PROXY_URL": "", "PROXY_HOST_OVERRIDES": ""}, timeout=300)
+    rows = [json.loads(line) for line in child.stdout.splitlines() if line.startswith("{")]
+    assert rows, child.stderr[-2000:]
+    result = rows[-1]
+
+    assert result["pages"] == 3
+    assert result["asyncio_count"] == 0, result["asyncio"]
+    assert result["listener_errors"] == 0
