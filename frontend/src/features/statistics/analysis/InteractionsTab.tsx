@@ -12,10 +12,10 @@ import { egoHeight, egoLayout } from "./egoLayout";
 import type { EgoItem, Partner } from "./egoLayout";
 import styles from "./analysis.module.css";
 
-type Mode = "all" | "deal";
+export type Mode = "all" | "deal";
 type Network = { signals: Map<string, number>; tech: Map<string, number>; partners: Map<string, Partner[]>; pairs: [string, string, number, boolean][] };
 
-function network(raw: StatsAnalysis["network"], mode: Mode): Network {
+export function network(raw: StatsAnalysis["network"], mode: Mode): Network {
   const signals = new Map(raw.companies.map(([name, n]) => [name, n]));
   const tech = new Map(raw.companies.map(([name, , t]) => [name, t]));
   const partners = new Map<string, Partner[]>();
@@ -177,14 +177,14 @@ export function InteractionsTab({ data, theme, onDrill }: { data: StatsAnalysis;
   );
 }
 
-type Fonts = { regular: string; bold: string; center: string; small: string };
+export type Fonts = { regular: string; bold: string; center: string; small: string };
 
 function text(x: number, y: number, value: string, fill: string, font: string, align: "left" | "center" | "right") {
   return { type: "text", silent: true, style: { x, y, text: value, fill, font, align, verticalAlign: "middle",
     textAlign: align, textVerticalAlign: "middle" } };
 }
 
-function drawItem(item: EgoItem | undefined, theme: ChartTheme, fonts: Fonts) {
+export function drawItem(item: EgoItem | undefined, theme: ChartTheme, fonts: Fonts) {
   if (!item) return null;
   const k = theme.reduced ? 0 : 1;
   if (item.kind === "center") {

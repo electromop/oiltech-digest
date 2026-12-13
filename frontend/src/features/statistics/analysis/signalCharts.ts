@@ -70,7 +70,7 @@ export function sourcesChart(data: StatsAnalysis, t: ChartTheme): ChartSpec {
   const drillOf = (row: (typeof rows)[number]): Drill => ({
     element: row.source_id ? { source: row.source_id } : { origin: row.origin === "material" ? "material" : "radar" },
     title: `Источник «${row.label}»`, note: STREAM_NOTE });
-  const labeled = new Set(rows.slice(0, 5).map((row) => row.label));
+  const labeled = new Set(rows.slice(0, 4).map((row) => row.label));
   const option = (width: number): ChartOption => ({
     ...base(t),
     grid: { left: 48, right: 24, top: 32, bottom: 44 },
@@ -183,9 +183,10 @@ export function agreementChart(data: StatsAnalysis, t: ChartTheme): ChartSpec {
       axisLine: { show: false }, axisLabel: { color: t.ink } },
     visualMap: { min: 0, max, show: false, inRange: { color: t.seq } },
     series: [{ type: "heatmap",
-      data: data.agreement.cells.map(([group, step, n]) => [steps.indexOf(step), groups.indexOf(group), n]),
-      label: { show: true, color: t.ink, fontSize: 12, formatter: (p: { value: [number, number, number] }) => formatInt(p.value[2]),
-        textBorderColor: t.surface, textBorderWidth: 2 },
+      // Число в клетке: на тёмной клетке светлым, на светлой тёмным.
+      data: data.agreement.cells.map(([group, step, n]) => ({ value: [steps.indexOf(step), groups.indexOf(group), n],
+        label: { color: n > max * 0.45 ? t.onColor : t.ink } })),
+      label: { show: true, fontSize: 12, formatter: (p: { value: [number, number, number] }) => formatInt(p.value[2]) },
       itemStyle: { borderColor: t.surface, borderWidth: 2, borderRadius: 2 },
       emphasis: { itemStyle: { borderColor: t.ink, borderWidth: 1.5 } } }],
   });

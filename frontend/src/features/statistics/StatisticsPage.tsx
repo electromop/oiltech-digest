@@ -71,6 +71,7 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
   const [filters, setFilters] = useState<StatsFilters>(NO_FILTERS);
   const [tab, setTab] = useState<Tab>("signals");
   const [drill, setDrill] = useState<Drill | null>(null);
+  const [exporting, setExporting] = useState(false);
   const theme = useChartTheme();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const period = useLoad<PeriodStats>(() => getPeriodStats(range.since, range.until), [range.since, range.until],
@@ -84,6 +85,23 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
     ? `${capitalize(rangeLabel(shown.since, shown.until))} · для сравнения ${rangeLabel(shown.previous.since, shown.previous.until)}`
     : capitalize(rangeLabel(range.since, range.until));
   const filtered = Boolean(filters.showcase || filters.country || filters.theme);
+  const filtersLabel = `Витрина: ${filters.showcase === "technology" ? "технологический радар" : filters.showcase === "business"
+    ? "бизнес-лента" : "обе"} · страна события: ${filters.country ?? "все"} · тема: ${filters.theme ?? "все"}`;
+
+  // PDF собирается в браузере: модуль выгрузки и библиотека PDF грузятся только по нажатию.
+  const exportPdf = async () => {
+    if (!analysis.data || !period.data) return;
+    setExporting(true);
+    try {
+      const { exportStatisticsPdf } = await import("./analysis/pdfExport");
+      await exportStatisticsPdf({ since: range.since, until: range.until, caption, filters: filtersLabel,
+        analysis: analysis.data, stats: period.data });
+    } catch {
+      showToast("PDF не собрался, попробуйте ещё раз", "error");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const onTabKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
@@ -108,6 +126,11 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
             <DownloadIcon />
             Выгрузить в Excel
           </a>
+          <button type="button" className="ghostButton" disabled={!analysis.data || !period.data || exporting}
+            aria-busy={exporting} onClick={() => void exportPdf()}>
+            <DownloadIcon />
+            {exporting ? "Собираем PDF" : "Выгрузить в PDF"}
+          </button>
         </div>
       </header>
 

@@ -11,7 +11,7 @@ import type { ChartTheme } from "./chartTheme";
 import styles from "./analysis.module.css";
 
 // Куда ушли деньги: шесть крупных статей ИИ, сбор LinkedIn и серверы, остальное одной долей «Прочее».
-function costParts(data: PeriodStats, theme: ChartTheme) {
+export function costParts(data: PeriodStats, theme: ChartTheme) {
   const { costs } = data;
   const areas = costs.areas.slice().sort((a, b) => b.cost_rub - a.cost_rub);
   const parts = areas.slice(0, 6).map((row) => ({ label: row.label, value: row.cost_rub }));
@@ -24,10 +24,8 @@ function costParts(data: PeriodStats, theme: ChartTheme) {
     ...part, color: part.label === "Прочее" ? theme.context : palette[index % palette.length] }));
 }
 
-export function WorkTab({ data, theme }: { data: PeriodStats; theme: ChartTheme }) {
-  const parts = useMemo(() => costParts(data, theme), [data, theme]);
-  const total = data.costs.total_rub;
-  const option = useMemo((): ChartOption => ({
+export function costsOption(parts: ReturnType<typeof costParts>, total: number, theme: ChartTheme): ChartOption {
+  return {
     ...base(theme),
     tooltip: { ...tooltip(theme), formatter: (p: { name: string; value: number }) => tipHtml(p.name, [
       ["Затраты", formatRub(p.value)], ["Доля", formatShare(share(p.value, total))]]) },
@@ -36,7 +34,13 @@ export function WorkTab({ data, theme }: { data: PeriodStats; theme: ChartTheme 
     series: [{ type: "pie", radius: ["52%", "80%"], center: ["50%", "50%"], avoidLabelOverlap: true, label: { show: false },
       itemStyle: { borderColor: theme.surface, borderWidth: 2 },
       data: parts.map((part) => ({ name: part.label, value: part.value, itemStyle: { color: part.color } })) }],
-  }), [parts, total, theme]);
+  };
+}
+
+export function WorkTab({ data, theme }: { data: PeriodStats; theme: ChartTheme }) {
+  const parts = useMemo(() => costParts(data, theme), [data, theme]);
+  const total = data.costs.total_rub;
+  const option = useMemo(() => costsOption(parts, total, theme), [parts, total, theme]);
   return (
     <div className={styles.tabGrid}>
       <div className={styles.wide}><PeopleCard data={data} /></div>

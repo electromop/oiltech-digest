@@ -60,6 +60,18 @@ export function readChartTheme(): ChartTheme {
   };
 }
 
+// Светлая тема для выгрузки в PDF: лист всегда светлый, даже если экран в тёмной теме. Значения светлых ролей
+// tokens.css, шрифт экрана; без движения.
+export function lightChartTheme(): ChartTheme {
+  const font = token(getComputedStyle(document.documentElement), "--ot-font-sans", "Helvetica Neue, Arial, sans-serif");
+  return {
+    font, ink: "#1a2532", ink2: "#46515f", muted: "#5c6776", grid: "#d9e3f3", axis: "#b5bfcb", surface: "#ffffff",
+    layer: "#f3f6fa", selected: "#dee5ef", inverse: "#042746", onColor: "#ffffff", s1: "#1f5fcc", s2: "#0f9a90",
+    s3: "#e8530e", s4: "#a3367e", context: "#b5bfcb", technology: "#003da6", business: "#9a2e00", good: "#21763c",
+    bad: "#a51c34", seq: ["#e6eefa", "#9bb8eb", "#1f5fcc", "#002166"], reduced: true,
+  };
+}
+
 // Тема графиков, которая пересчитывается при смене темы платформы (атрибут data-theme на <html>).
 export function useChartTheme(): ChartTheme {
   const [theme, setTheme] = useState(readChartTheme);

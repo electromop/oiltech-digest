@@ -41,15 +41,11 @@ function badges(rows: StatsAnalysis["countries"], width: number, limit: number) 
   return result;
 }
 
-// «Карта мира»: заливка по числу сигналов о событиях страны, кружки с числом, выбор страны из списка. Нажатие на
-// страну открывает её сигналы справа; фильтры экрана не меняются.
-export default function MapTab({ data, theme, onDrill }: { data: StatsAnalysis; theme: ChartTheme; onDrill: (drill: Drill) => void }) {
+export function worldMapOption(data: StatsAnalysis, theme: ChartTheme) {
   const rows = data.countries;
-  const counts = useMemo(() => new Map(rows.map((row) => [row.country, row])), [rows]);
+  const counts = new Map(rows.map((row) => [row.country, row]));
   const max = Math.max(1, ...rows.map((row) => row.count));
-  const drillOf = (country: string): Drill => ({ element: { in_country: country }, title: `Страна «${country}»`,
-    note: "сигналы о событиях в стране" });
-  const option = useMemo(() => (width: number): ChartOption => ({
+  return (width: number): ChartOption => ({
     ...base(theme),
     tooltip: { ...tooltip(theme), formatter: (p: { name: string }) => {
       const row = counts.get(p.name);
@@ -73,7 +69,17 @@ export default function MapTab({ data, theme, onDrill }: { data: StatsAnalysis; 
         emphasis: { scale: 1.15 },
         data: badges(rows, width, width < 600 ? 8 : 14) },
     ],
-  }), [rows, counts, max, theme]);
+  });
+}
+
+// «Карта мира»: заливка по числу сигналов о событиях страны, кружки с числом, выбор страны из списка. Нажатие на
+// страну открывает её сигналы справа; фильтры экрана не меняются.
+export default function MapTab({ data, theme, onDrill }: { data: StatsAnalysis; theme: ChartTheme; onDrill: (drill: Drill) => void }) {
+  const rows = data.countries;
+  const counts = useMemo(() => new Map(rows.map((row) => [row.country, row])), [rows]);
+  const drillOf = (country: string): Drill => ({ element: { in_country: country }, title: `Страна «${country}»`,
+    note: "сигналы о событиях в стране" });
+  const option = useMemo(() => worldMapOption(data, theme), [data, theme]);
 
   return (
     <div className={styles.tabGrid}>

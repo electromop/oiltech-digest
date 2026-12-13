@@ -16,6 +16,7 @@ vi.mock("../../api/stats", () => ({
 vi.mock("../../api/statsAnalysis", () => ({ getStatsAnalysis: vi.fn(), getDrillSignals: vi.fn() }));
 // Графики ECharts в jsdom не рисуются: в тестах экрана вместо них подпись, нажатия проверяются через «Открыть список».
 vi.mock("./analysis/EChart", () => ({ EChart: ({ label }: { label: string }) => <div role="img" aria-label={label} /> }));
+vi.mock("./analysis/pdfExport", () => ({ exportStatisticsPdf: vi.fn().mockResolvedValue(undefined) }));
 
 const NO_FILTERS = { showcase: null, country: null, theme: null };
 
@@ -133,6 +134,18 @@ describe("«Статистика» за период", () => {
     const costs = screen.getByRole("heading", { name: "Затраты" }).closest("section") as HTMLElement;
     expect(within(costs).getByText(/Курс ЦБ 80,00 ₽ за \$ на 12\.12\.2026/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Куда ушли деньги" })).toBeInTheDocument();
+  });
+
+  it("«Выгрузить в PDF» собирает файл за тот же период и фильтры", async () => {
+    const user = userEvent.setup();
+    const { exportStatisticsPdf } = await import("./analysis/pdfExport");
+    renderPage();
+    await screen.findByRole("region", { name: "Вывод за период" });
+    await screen.findByRole("region", { name: "Главное за период" });
+    await user.click(screen.getByRole("button", { name: "Выгрузить в PDF" }));
+    const today = moscowToday();
+    expect(exportStatisticsPdf).toHaveBeenCalledWith(expect.objectContaining({ since: addDays(today, -29), until: today,
+      filters: "Витрина: обе · страна события: все · тема: все", analysis: analysisFixture, stats: statsFixture }));
   });
 
   it("ошибка сервера: состояние ошибки, «Повторить» перечитывает", async () => {

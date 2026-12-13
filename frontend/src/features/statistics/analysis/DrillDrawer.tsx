@@ -5,7 +5,7 @@ import type { DrillItem, DrillSort, StatsFilters } from "../../../api/statsAnaly
 import { formatInt, plural } from "../analytics";
 import { GROUP_LABELS, SHOWCASE_SHORT, STATUS_LABELS, STEP_LABELS, shortDate, showcaseLink } from "./drill";
 import type { Drill } from "./drill";
-import styles from "./analysis.module.css";
+import styles from "./drawer.module.css";
 
 type Props = {
   drill: Drill;
