@@ -96,6 +96,21 @@ def test_edit_changes_the_caption_and_unchanged_text_still_counts(bot):
     assert bot.core.done[-1] == (41, "edit", True, None, None, "v3")
 
 
+def test_edit_puts_the_buttons_of_the_card_from_the_task(bot):
+    """Правка ставит подпись и кнопки карточки из задачи (оценка и «Ещё» ведут к ней), картинку поста не трогает. Так
+    пост склеенной копии, перешедший к главной копии группы, начинает вести к главной."""
+    bot.core.tasks = [{"op": "edit", "signal_id": 77, "chat_id": CHANNEL, "message_id": 501, "version": "v2",
+                       "post": {**CARD, "id": 77, "title": "Подрядчик пробурит 40 скважин на шельфе за два года"}}]
+    bot.round()
+    [edit] = bot.tg.made("editMessageCaption")
+    assert edit["message_id"] == 501 and "на шельфе за два года" in edit["caption"]
+    buttons = [button for row in edit["reply_markup"]["inline_keyboard"] for button in row]
+    assert {button["callback_data"].split(":")[1] for button in buttons if "callback_data" in button} == {"77"}
+    assert [button["url"] for button in buttons if "url" in button] == [f"https://t.me/{BOT}?startapp=f77"]
+    assert bot.tg.made("editMessageMedia") == [] and bot.tg.made("upload:editMessageMedia") == []
+    assert bot.core.done == [(77, "edit", True, None, None, "v2")]
+
+
 def test_edit_refused_by_telegram_is_reported_as_a_failed_attempt(bot):
     bot.tg.refuse["editMessageCaption"] = TelegramError("Telegram editMessageCaption: 400 Bad Request: CHAT_ADMIN_REQUIRED")
     bot.core.tasks = [{"op": "edit", "signal_id": 41, "chat_id": CHANNEL, "message_id": 501, "version": "v2",
