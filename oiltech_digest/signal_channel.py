@@ -165,6 +165,9 @@ def tasks(limit: int = 5) -> list[dict[str, Any]]:
         return []
     corrections = showcase_cards.corrections_lateral("s")
     with connection.get_connection() as conn:
+        # Без JIT: выборка новых постов перебирает сигналы с условиями витрин, и компиляция JIT занимала почти всё время
+        # вызова (8 с из 8,3; без неё запрос идёт 34 мс), а бот зовёт ядро каждую минуту.
+        conn.execute("SET LOCAL jit = off")
         for copy_id, root_id in conn.execute(_FOLLOW_MAIN).fetchall():
             logger.info("signal_channel: пост сигнала %s перешёл к главной копии %s", copy_id, root_id)
         cur = conn.cursor(row_factory=dict_row)
