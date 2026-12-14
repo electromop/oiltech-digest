@@ -2,8 +2,9 @@
 
 В канал уходят сильные и полезные карточки витрин (бизнес-лента и технологический радар), готовые к показу: принятые с
 даты запуска канала (SIGNAL_CHANNEL_SINCE), с «Карточкой», баллами второго вызова, сутью и заголовком (те же условия,
-что у готовности материала выпуска). Каждая карточка уходит один раз (channel_posts): бот берёт публикацию на время и
-отвечает, что опубликовал. Пост несёт только открытые поля: заголовок, тему, балл со ступенью, начало сути (и кто её
+что у готовности материала выпуска). Карточка ленты ещё ждёт сверку перепечаток: копию той же новости сверка склеит до
+поста, а не после. Каждая карточка уходит один раз (channel_posts): бот берёт публикацию на время и отвечает, что
+опубликовал. Пост несёт только открытые поля: заголовок, тему, балл со ступенью, начало сути (и кто её
 написал: модель или человек), публикацию и картинку; почты, текстов обратной связи и чужих оценок в нём нет. Правка
 карточки меняет отпечаток полей (version), и бот правит пост; пока баллы пересчитываются, пост ждёт. Карточка ушла с
 витрин или опустилась ниже «полезного»: бот убирает пост, убранная снова не уходит. Правку и снятие, которые Telegram
@@ -24,7 +25,9 @@ from oiltech_digest import cabinet_config, signal_scoring, summary_text
 from oiltech_digest.db import connection, showcase_cards
 from oiltech_digest.db.material_readiness_store import present_sql
 from oiltech_digest.db.issue_edits_store import PICTURE_PLACEHOLDER
-from oiltech_digest.db.repository import _BUSINESS_VISIBLE_SQL, _RADAR_VISIBLE_SQL, SYSTEM_TAG_UNCLASSIFIED
+from oiltech_digest.db.repository import (
+    _BUSINESS_VISIBLE_SQL, _RADAR_VISIBLE_SQL, SIGNAL_ORIGIN_FEED, SYSTEM_TAG_UNCLASSIFIED,
+)
 from oiltech_digest.feed_window import MSK
 from oiltech_digest.processing import digest_materials
 
@@ -48,9 +51,19 @@ VISIBLE_SQL = f"(({_BUSINESS_VISIBLE_SQL}) OR ({_RADAR_VISIBLE_SQL}))"
 _SHOWABLE = (f"{VISIBLE_SQL} AND s.score_band IN ('strong', 'useful')"
              f" AND ({present_sql('corr.corrected_title')} OR {present_sql('s.title_ru')})"
              f" AND ({present_sql('corr.corrected_thesis')} OR {present_sql('s.summary')})")
-# Новая карточка готова к посту: ещё и «Карточка» с баллами второго вызова, которые не пересчитываются.
+# Карточка ленты ждёт сверку перепечаток (find-reprints): её копию из другого издания или того же под новым адресом
+# сверка склеит, и пост дубля пришлось бы снимать. Ждёт сверку с записью, поставленную после того, как «Отбор» принял
+# карточку (пары сверка выбирает при постановке) и уже закончившуюся. Находки радара и материалы коллег сверка не
+# смотрит, им ждать нечего; сверки ещё не было: карточки ленты ждут.
+_REPRINTS_CHECKED = (
+    f"(s.origin <> '{SIGNAL_ORIGIN_FEED}' OR COALESCE(s.accepted_at, s.first_seen_at) < ("
+    "SELECT max(j.created_at) FROM background_jobs j WHERE j.kind = 'reprint_review' AND j.status = 'ok'"
+    " AND j.payload_json->>'dry_run' = 'false'))"
+)
+# Новая карточка готова к посту: ещё и «Карточка» с баллами второго вызова, которые не пересчитываются, и сверка
+# перепечаток.
 _QUALIFIES = (f"{_SHOWABLE} AND s.card_recipe IS NOT NULL AND s.scores_recipe IS NOT NULL"
-              " AND s.scores_stale_since IS NULL")
+              f" AND s.scores_stale_since IS NULL AND {_REPRINTS_CHECKED}")
 _TITLE_SHOWN, _PUBLISHER_SHOWN = 300, 100
 
 

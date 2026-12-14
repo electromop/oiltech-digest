@@ -1,7 +1,7 @@
 """Канал сигналов: точки ядра для бота. В канал уходят только сильные и полезные карточки витрин, каждая один раз и только
 с открытыми полями; правка карточки правит пост, снятие с платформы убирает пост."""
 
-from tests.bot_support import bot, channel, get, post, ready, issue  # noqa: F401: фикстуры
+from tests.bot_support import bot, channel, get, post, ready, reprint_check, issue  # noqa: F401: фикстуры
 from tests.test_admission import _sql
 
 
@@ -47,6 +47,40 @@ def test_watch_hidden_unready_and_earlier_cards_do_not_go_to_the_channel(channel
     ready(channel["a"]["nodate"], accepted_at="2025-12-31T12:00:00+03:00")
 
     assert tasks() == []
+
+
+def test_feed_card_waits_for_a_reprint_check_started_after_it_was_accepted(channel):
+    """Копию той же новости из другого издания сверка перепечаток склеит раньше, чем дубль попадёт в канал."""
+    reprint_check()
+    signal = ready(channel["a"]["hi"], reprints_checked=False)
+    assert tasks() == []
+
+    reprint_check(status="failed")
+    reprint_check(dry_run=True)
+    assert tasks() == []
+
+    reprint_check()
+    [task] = tasks()
+    assert task["op"] == "post" and task["signal_id"] == signal
+
+
+def test_copy_glued_by_the_reprint_check_never_reaches_the_channel(channel):
+    main = ready(channel["a"]["hi"], reprints_checked=False)
+    copy = ready(channel["a"]["mid"], reprints_checked=False)
+    assert tasks() == []
+
+    # Сверка склеила копию с главной: сигнал копии стал дублем.
+    _sql("UPDATE signals SET merged_into_signal_id = %s, merge_reason = 'перепечатка' WHERE id = %s", (main, copy))
+    reprint_check()
+    assert [task["signal_id"] for task in tasks()] == [main]
+
+
+def test_radar_finding_does_not_wait_for_the_reprint_check(channel):
+    """Сверка перепечаток смотрит только статьи ленты: находку радара ей ждать нечего."""
+    signal = ready(channel["a"]["hi"], reprints_checked=False)
+    _sql("UPDATE signals SET origin = 'radar' WHERE id = %s", (signal,))
+    [task] = tasks()
+    assert task["signal_id"] == signal
 
 
 def test_channel_is_off_without_a_start_date(bot):
