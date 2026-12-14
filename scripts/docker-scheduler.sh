@@ -90,8 +90,9 @@ EXTERNAL_REFETCH_LIMIT="${EXTERNAL_REFETCH_LIMIT:-100}"
 # Окно намеренно шире периода запуска: уже помеченные пары правило не выдаёт
 # повторно, поэтому перекрытие почти ничего не стоит, а пропуск дубля стоит того,
 # что заказчик снова видит четыре карточки одной новости.
-# Раз в REPRINTS_INTERVAL_HOURS часов по времени прошлого прогона в базе (0: выключено).
-REPRINTS_INTERVAL_HOURS="${REPRINTS_INTERVAL_HOURS:-12}"
+# Раз в REPRINTS_INTERVAL_HOURS часов по времени прошлого прогона в базе (0: выключено). Канал сигналов ждёт
+# сверку для каждой карточки ленты, поэтому период и есть задержка поста: 2 ч, а не 12.
+REPRINTS_INTERVAL_HOURS="${REPRINTS_INTERVAL_HOURS:-2}"
 REPRINTS_DAYS="${REPRINTS_DAYS:-7}"
 REPRINTS_LIMIT="${REPRINTS_LIMIT:-200}"
 # Прогон радара ставит только суточный шаг (enqueue-daily-signal-discovery): периодический шаг прежней цепочки снят 08.11.

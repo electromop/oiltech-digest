@@ -48,24 +48,30 @@ DEFAULT_MIN_OVERLAP = 0.35
 # (word_forms.title_stems). Английская статья и её русский пересказ, переписанный заголовок: из 45 пар ленты,
 # которые судья счёл одним событием, исходный заголовок ловил 5, а настоящие дубли лежат и ниже 0,35.
 DEFAULT_RU_MIN_OVERLAP = signal_dedup.PAIR_MIN_OVERLAP
+# Копии одного издания (то же издание выложило новость второй раз под новым адресом: World Oil, 14.12, bp и Serica
+# Energy) идут к судье только при почти одинаковом заголовке: похожие заголовки одного издания чаще разные новости о
+# той же компании. Серию (заголовки отличаются только числами: «Главные новости за 4 декабря») правило не берёт. Замер
+# 14.12 на проде за 7 дней: 4 настоящие копии сходятся на 0,83 и 1,0, сводки «Главные новости среды: топ-10» разных
+# дней на 0,6.
+DEFAULT_SAME_SOURCE_MIN_OVERLAP = 0.7
 DEFAULT_MAX_DAYS = 5
 BODY_LIMIT = 2500
 
 
 def find_candidates(days: int = 14, min_overlap: float = DEFAULT_MIN_OVERLAP,
                     max_days_apart: int = DEFAULT_MAX_DAYS, limit: int = 200,
-                    max_overlap: float = 1.0, ru_min_overlap: float | None = DEFAULT_RU_MIN_OVERLAP) -> list[dict]:
-    """Пары-кандидаты: разные источники, близкие даты, пересечение значимых слов исходного или русского
-    заголовка.
+                    max_overlap: float = 1.0, ru_min_overlap: float | None = DEFAULT_RU_MIN_OVERLAP,
+                    same_source_min_overlap: float | None = DEFAULT_SAME_SOURCE_MIN_OVERLAP) -> list[dict]:
+    """Пары-кандидаты: близкие даты, пересечение значимых слов исходного или русского заголовка.
 
-    Разные источники: обязательное условие, а не настройка. Внутри одного
-    издания повтор заголовка это серийная сводка («Топ-10 новостей дня»), и
-    схлопывание таких пар уже уничтожало сотни статей при попытке дедупа по
-    заголовку в июле.
+    Копии одного издания: только при почти одинаковом заголовке (same_source_min_overlap) и не серия. В июле
+    схлопывание по одному заголовку, без судьи, уничтожило сотни статей серийных сводок («Топ-10 новостей дня»):
+    серию правило не берёт, остальное решает судья по тексту.
     """
     return repository.reprint_candidates(
         days=days, min_overlap=min_overlap, max_overlap=max_overlap,
         max_days_apart=max_days_apart, limit=limit, ru_min_overlap=ru_min_overlap,
+        same_source_min_overlap=same_source_min_overlap,
     )
 
 

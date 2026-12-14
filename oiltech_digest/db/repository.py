@@ -4650,8 +4650,9 @@ def get_articles_for_external_refetch(article_ids: list[int]) -> list[dict]:
 def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
                        max_overlap: float = 1.0,
                        max_days_apart: int = 5, limit: int = 200,
-                       ru_min_overlap: float | None = None) -> list[dict]:
-    """Пары-кандидаты в перепечатки: разные источники, близкие даты, общие слова.
+                       ru_min_overlap: float | None = None,
+                       same_source_min_overlap: float | None = None) -> list[dict]:
+    """Пары-кандидаты в перепечатки: близкие даты, общие слова.
 
     Правило намеренно широкое: оно отвечает за полноту, а решает модель. Замер на
     случае заказчика от 08.09: настоящие дубли дали пересечение от 36% до 78%, то
@@ -4668,9 +4669,9 @@ def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
     ловил 5 из них; ниже 0,35 лежат и настоящие дубли (Halliburton и Keystone: World Oil и Drilling Contractor, 0,33;
     ADNOC и OpenAI: 0,30). overlap пары: лучшее из двух сходств, верхняя граница полосы max_overlap: по нему же.
 
-    Разные источники, условие, а не настройка: внутри одного издания повтор
-    заголовка это серийная сводка, и схлопывание таких пар уже уничтожало сотни
-    статей в июле.
+    Копии одного издания (новость выложена второй раз под новым адресом): только с same_source_min_overlap
+    (None: никогда) и не серия: заголовки, которые отличаются только числами (сводка дня), правило не берёт. В июле
+    схлопывание таких серий по заголовку, без судьи, уничтожило сотни статей.
     """
     with get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
@@ -4711,12 +4712,15 @@ def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
             -- Оба сходства пары считаются один раз (MATERIALIZED): иначе условие ниже вычисляло бы пересечения
             -- массивов заново в каждом месте, где они упомянуты. Заголовки — только у пар, прошедших отбор.
             p AS MATERIALIZED (
-              SELECT x.id AS a_id, y.id AS b_id,
+              SELECT x.id AS a_id, y.id AS b_id, y.source_id = x.source_id AS same_source,
                      {_jaccard_sql('x.toks', 'y.toks')} AS title_overlap,
                      {_jaccard_sql('x.ru_toks', 'y.ru_toks')} AS ru_overlap
               FROM t x
               JOIN t y ON y.id > x.id
-                      AND y.source_id <> x.source_id
+                      AND (y.source_id <> x.source_id
+                           OR (%(same_source)s AND (x.title = y.title
+                               OR regexp_replace(x.title, '[0-9]', '', 'g')
+                                  <> regexp_replace(y.title, '[0-9]', '', 'g'))))
                       AND (x.published_at IS NULL OR y.published_at IS NULL
                            OR abs(EXTRACT(EPOCH FROM (x.published_at - y.published_at)))
                               < %(apart)s * 86400)
@@ -4726,7 +4730,8 @@ def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
             FROM p
             JOIN t x ON x.id = p.a_id
             JOIN t y ON y.id = p.b_id
-            WHERE (p.title_overlap >= %(overlap)s OR p.ru_overlap >= %(ru_overlap)s)
+            WHERE CASE WHEN p.same_source THEN GREATEST(p.title_overlap, p.ru_overlap) >= %(same_overlap)s
+                       ELSE p.title_overlap >= %(overlap)s OR p.ru_overlap >= %(ru_overlap)s END
               AND GREATEST(p.title_overlap, p.ru_overlap) <= %(max_overlap)s
             -- Порядок намеренно НЕ по overlap. Замер 17.09 на живом корпусе: из 318
             -- пар за 14 дней только 57 тривиальных (100%%), а полоса, ради которой
@@ -4742,6 +4747,8 @@ def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
              "max_overlap": max_overlap, "limit": limit,
              # Без второго сходства, порог выше любого сходства: пару даёт только исходный заголовок.
              "ru_overlap": ru_min_overlap if ru_min_overlap is not None else 2,
+             "same_source": same_source_min_overlap is not None,
+             "same_overlap": same_source_min_overlap if same_source_min_overlap is not None else 2,
              "stem_len": word_forms.TITLE_STEM_LEN, "stop_words": sorted(word_forms.TITLE_STOP_WORDS)},
         )
         return cur.fetchall()
