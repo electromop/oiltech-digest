@@ -1,6 +1,8 @@
 """Бот кабинета в рабочей группе и очередь сообщений с подставными Telegram и ядром: личные команды и ответы, кнопки
 сводки недели, реакции, сводка недели, личные уведомления копией и лично, исключение из канала, устойчивость раунда."""
 
+import requests
+
 from oiltech_digest import tg_render
 from oiltech_digest.tg_materials_bot import TelegramError
 from tests.tg_bot_support import BOT, CARD, CHANNEL, Telegram, bot, press  # noqa: F401: фикстура bot
@@ -131,6 +133,16 @@ def test_summary_button_gives_the_personal_block_only_to_the_presser(bot):
     bot.core.unlinked.add(5555)
     press(bot, 5555, "w:materials", chat=GROUP, query_id="q2")
     assert bot.tg.acks()[-1]["show_alert"] is True and len(bot.tg.sent()) == 1
+
+
+def test_summary_button_answers_at_once_when_the_core_is_slow(bot):
+    """Ответ на нажатие Telegram ждёт около 15 с: ядро не ответило вовремя, нажавший узнаёт об этом сразу."""
+    bot.core.blocks["unrated"] = requests.Timeout("read timed out")
+    press(bot, 4242, "w:unrated", chat=GROUP)
+
+    [ack] = bot.tg.acks()
+    assert ack["show_alert"] is True and "нажмите ещё раз" in ack["text"]
+    assert bot.tg.sent() == []
 
 
 def test_added_reaction_in_the_group_is_counted_and_a_removed_one_is_not(bot):

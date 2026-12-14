@@ -49,19 +49,35 @@ def test_watch_hidden_unready_and_earlier_cards_do_not_go_to_the_channel(channel
     assert tasks() == []
 
 
-def test_feed_card_waits_for_a_reprint_check_started_after_it_was_accepted(channel):
-    """Копию той же новости из другого издания сверка перепечаток склеит раньше, чем дубль попадёт в канал."""
-    reprint_check()
+def test_feed_card_waits_for_a_completed_reprint_check_started_after_it_became_ready(channel):
+    """Копию той же новости сверка перепечаток склеит раньше, чем дубль попадёт в канал. Не в счёт: сверка до
+    готовности карточки и в минуту перед ней, упавшая, сухая, неполная (узкая полоса или пары сверх лимита) и та, где
+    судья ошибся хоть на одной паре."""
+    reprint_check(minutes_ago=30)
     signal = ready(channel["a"]["hi"], reprints_checked=False)
+    reprint_check(minutes_ago=9.5)  # через полминуты после готовности: пары могли выбрать до неё
     assert tasks() == []
 
-    reprint_check(status="failed")
-    reprint_check(dry_run=True)
+    for unfinished in ({"status": "failed"}, {"dry_run": True}, {"full_check": False}, {"errors": 2}):
+        reprint_check(**unfinished)
     assert tasks() == []
 
     reprint_check()
     [task] = tasks()
     assert task["op"] == "post" and task["signal_id"] == signal
+
+
+def test_feed_card_waits_for_a_check_started_after_its_scores(channel):
+    """Готова карточка, когда записаны баллы второго вызова: к этому времени у статьи есть русский заголовок, по
+    которому сверка узнаёт переписанную копию. Сверка после принятия, но до баллов, не в счёт."""
+    signal = ready(channel["a"]["hi"], reprints_checked=False)
+    _sql("UPDATE signals SET accepted_at = now() - interval '2 hours', scores_recipe = scores_recipe"
+         " || jsonb_build_object('filled_at', now() - interval '10 minutes') WHERE id = %s", (signal,))
+    reprint_check(minutes_ago=30)
+    assert tasks() == []
+
+    reprint_check()
+    assert [task["signal_id"] for task in tasks()] == [signal]
 
 
 def test_copy_glued_by_the_reprint_check_never_reaches_the_channel(channel):

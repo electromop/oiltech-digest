@@ -241,7 +241,7 @@ assets/                  картинки этого README
 | Баллы «Карточки» (`signal_scores.py`, `signal_scoring.py`) | баллы по критериям профиля, ступень, «Решение платформы» | `external-ai` | `SIGNAL_SCORES_MODEL` | 🟢 каждый цикл |
 | Поиск радара (`signal_discovery.py`, `signal_research.py`) | материалы по 13 темам, докачка страниц | `external-agents` | `SIGNAL_RESEARCH_MODEL` | 🟢 раз в N суток |
 | «Дедуп» радара (`signal_dedup.py`) | одно событие в одной карточке, сверка с лентой | `external-agents` | `SIGNAL_DEDUP_MODEL` | 🟢 в прогоне радара |
-| Перепечатки (`processing/reprints.py`) | одна новость в разных изданиях | `external-ai` | `OPENAI_REPRINT_MODEL` | 🟢 раз в 12 часов |
+| Перепечатки (`processing/reprints.py`) | одна новость в разных изданиях или в одном под новым адресом | `external-ai` | `OPENAI_REPRINT_MODEL` | 🟢 раз в 2 часа |
 | Разбор документов (`documents/`) | карточка документа, у каждого числа место в тексте | `external-ai` | `OPENAI_DOC_MODEL` | ✅ внешний контур |
 | Бот «Материалы коллег» (`tg_materials_bot.py`) | приём материалов из рабочей группы | свой контейнер | нет | ✅ `TG_MATERIALS_BOT_TOKEN` |
 | Код допуска (`admission.py`) | отправка кода в закрытый чат | `external-notify` | нет | ✅ `ADMISSION_NOTIFY_ENABLED=1` |
@@ -271,7 +271,7 @@ assets/                  картинки этого README
 | `SIGNAL_SCORE_BANDS` | `80,65,40` | нижние границы ступеней «сильный», «полезный», «наблюдать» |
 | `SIGNAL_CONFIRMED_PUBLICATIONS` | `3` | сколько публикаций нужно сильному сигналу для «подтверждено» |
 | `CYCLE_INTERVAL_SECONDS` | `21600` | цикл планировщика, 6 часов |
-| `REPRINTS_INTERVAL_HOURS` | `12` | период поиска перепечаток, `0` выключает шаг |
+| `REPRINTS_INTERVAL_HOURS` | `2` | период поиска перепечаток, `0` выключает шаг (тогда карточки ленты в канал сигналов не идут: канал ждёт сверку) |
 | `EXTERNAL_WORKERS_ENABLED`, `AI_EXECUTION_REGION` | `0`, `ru` | `1` и `external` отдают вызовы моделей воркерам NL |
 | `FETCH_EXTERNAL_ENABLED` | `0` | сбор закрытых для РФ сайтов через NL |
 | `LINKEDIN_APIFY_ENABLED`, `APIFY_TOKEN` | `0`, пусто | сбор страниц LinkedIn через сервис Apify и ключ сервиса, на ядре |

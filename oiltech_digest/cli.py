@@ -837,7 +837,7 @@ def cmd_find_reprints(args: argparse.Namespace) -> None:
     # циклов, который обнуляется при каждом перезапуске (19.09: 16,5 ч без прогона).
     min_interval = getattr(args, "min_interval_hours", 0) or 0
     if args.apply and min_interval > 0 and repository.has_recent_background_job(
-        kind="reprint_review",
+        kind=repository.REPRINT_REVIEW_KIND,
         payload_subset={"dry_run": False},
         lookback_hours=min_interval,
         statuses=("queued", "running", "finalizing", "ok", "failed"),
@@ -852,6 +852,13 @@ def cmd_find_reprints(args: argparse.Namespace) -> None:
     band = f"{args.min_overlap:.0%}" if args.max_overlap >= 1 else f"{args.min_overlap:.0%}–{args.max_overlap:.0%}"
     print(f"кандидатов по правилу: {len(candidates)} "
           f"(окно {args.days} дн., полоса {band}, разрыв ≤{args.max_days_apart} дн.)")
+    # Полная сверка: обычная полоса и все пары в лимите. Только по ней канал сигналов считает карточки ленты сверенными.
+    full_check = (args.max_overlap >= 1 and args.min_overlap <= reprints.DEFAULT_MIN_OVERLAP
+                  and len(candidates) < args.limit)
+    if args.apply and not candidates and not args.candidates_only and not args.local:
+        job_id = repository.record_empty_reprint_check(full_check=full_check)
+        print(f"find-reprints: пар нет, сверка {job_id} записана законченной")
+        return
     if not candidates or args.candidates_only:
         for c in candidates[:args.show]:
             print(f"  {c['overlap']:.0%}  {str(c['a_title'])[:52]} || {str(c['b_title'])[:52]}")
@@ -871,7 +878,7 @@ def cmd_find_reprints(args: argparse.Namespace) -> None:
         pairs = [{"a_id": int(c["a_id"]), "b_id": int(c["b_id"]), "overlap": c.get("overlap")}
                  for c in candidates]
         job = repository.create_background_job(
-            "reprint_review", {"pairs": pairs, "dry_run": not args.apply},
+            repository.REPRINT_REVIEW_KIND, {"pairs": pairs, "dry_run": not args.apply, "full_check": full_check},
             queue_name=decision.queue_name,
             execution_region=decision.execution_region,
             capability=decision.capability,

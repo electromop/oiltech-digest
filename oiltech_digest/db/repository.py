@@ -4650,6 +4650,39 @@ def get_articles_for_external_refetch(article_ids: list[int]) -> list[dict]:
         return cur.fetchall()
 
 
+REPRINT_REVIEW_KIND = "reprint_review"
+# Законченная сверка с записью, у которой судья ответил по каждой паре и которая полная: обычная полоса и все пары в
+# лимите (признак full_check ставит find-reprints; пустая сверка тоже полная). Частичный итог (остановка воркера) не
+# в счёт.
+_REPRINT_CHECK_DONE_SQL = (
+    f"j.kind = '{REPRINT_REVIEW_KIND}' AND j.status = 'ok' AND j.payload_json->>'dry_run' = 'false'"
+    " AND j.payload_json->>'full_check' = 'true' AND j.result_json->'stats'->>'errors' = '0'"
+    " AND COALESCE(j.result_json->>'partial', 'false') <> 'true'"
+)
+# До какого момента сверка видела статьи ленты: начало последней законченной сверки. Пары она выбирает перед записью
+# задачи, минута запаса покрывает выборку. Сверки ещё не было: NULL.
+REPRINT_CHECKED_UNTIL_SQL = (
+    f"(SELECT max(j.created_at) - interval '1 minute' FROM background_jobs j WHERE {_REPRINT_CHECK_DONE_SQL})"
+)
+
+
+def record_empty_reprint_check(*, full_check: bool) -> int:
+    """Сверка без пар: судье решать нечего, а канал сигналов ждёт законченную сверку. Записать её законченной, мимо
+    воркера (постановка пустой задачи отказывает)."""
+    from psycopg.types.json import Json
+
+    with get_connection() as conn:
+        job_id = conn.execute(
+            "INSERT INTO background_jobs (kind, status, payload_json, result_json, finished_at)"
+            " VALUES (%s, 'ok', %s, %s, now()) RETURNING id",
+            (REPRINT_REVIEW_KIND, Json({"pairs": [], "dry_run": False, "full_check": bool(full_check)}),
+             Json({"reprint_review": True, "kind": REPRINT_REVIEW_KIND, "dry_run": False, "verdicts": [],
+                   "stats": {"checked": 0, "reprints": 0, "errors": 0}})),
+        ).fetchone()[0]
+        conn.commit()
+    return int(job_id)
+
+
 def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
                        max_overlap: float = 1.0,
                        max_days_apart: int = 5, limit: int = 200,
@@ -4675,6 +4708,9 @@ def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
     Копии одного издания (новость выложена второй раз под новым адресом): только с same_source_min_overlap
     (None: никогда) и не серия: заголовки, которые отличаются только числами (сводка дня), правило не берёт. В июле
     схлопывание таких серий по заголовку, без судьи, уничтожило сотни статей.
+
+    Пару, которую судья уже рассудил в законченной сверке окна, правило не выдаёт снова: повторный суд стоит денег,
+    его случайное «одно событие» прячет новость, а пометку, снятую человеком, он поставил бы обратно.
     """
     with get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
@@ -4712,6 +4748,18 @@ def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
                 AND NOT a.pending_deletion
                 AND {feed_window.selected_sql('a', 'c')}
             ),
+            -- Пары, рассуженные судьёй в законченных сверках окна (номера проверены: ответ воркера в базе как есть).
+            judged AS (
+              SELECT DISTINCT LEAST((v->>'a_id')::bigint, (v->>'b_id')::bigint) AS a_id,
+                     GREATEST((v->>'a_id')::bigint, (v->>'b_id')::bigint) AS b_id
+              FROM background_jobs j
+              CROSS JOIN LATERAL jsonb_array_elements(
+                  CASE WHEN jsonb_typeof(j.result_json->'verdicts') = 'array'
+                       THEN j.result_json->'verdicts' ELSE '[]'::jsonb END) v
+              WHERE j.kind = '{REPRINT_REVIEW_KIND}' AND j.status = 'ok' AND j.payload_json->>'dry_run' = 'false'
+                AND j.created_at > now() - make_interval(days => %(days)s)
+                AND COALESCE(v->>'error', '') = '' AND v->>'a_id' ~ '^[0-9]{{1,18}}$' AND v->>'b_id' ~ '^[0-9]{{1,18}}$'
+            ),
             -- Оба сходства пары считаются один раз (MATERIALIZED): иначе условие ниже вычисляло бы пересечения
             -- массивов заново в каждом месте, где они упомянуты. Заголовки — только у пар, прошедших отбор.
             p AS MATERIALIZED (
@@ -4721,7 +4769,7 @@ def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
               FROM t x
               JOIN t y ON y.id > x.id
                       AND (y.source_id <> x.source_id
-                           OR (%(same_source)s AND (x.title = y.title
+                           OR (%(same_overlap)s <= 1 AND (x.title = y.title
                                OR regexp_replace(x.title, '[0-9]', '', 'g')
                                   <> regexp_replace(y.title, '[0-9]', '', 'g'))))
                       AND (x.published_at IS NULL OR y.published_at IS NULL
@@ -4736,6 +4784,7 @@ def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
             WHERE CASE WHEN p.same_source THEN GREATEST(p.title_overlap, p.ru_overlap) >= %(same_overlap)s
                        ELSE p.title_overlap >= %(overlap)s OR p.ru_overlap >= %(ru_overlap)s END
               AND GREATEST(p.title_overlap, p.ru_overlap) <= %(max_overlap)s
+              AND NOT EXISTS (SELECT 1 FROM judged WHERE judged.a_id = p.a_id AND judged.b_id = p.b_id)
             -- Порядок намеренно НЕ по overlap. Замер 17.09 на живом корпусе: из 318
             -- пар за 14 дней только 57 тривиальных (100%%), а полоса, ради которой
             -- судья и заведён (35-49%% — случай заказчика от 08.09), самая большая:
@@ -4750,7 +4799,7 @@ def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
              "max_overlap": max_overlap, "limit": limit,
              # Без второго сходства, порог выше любого сходства: пару даёт только исходный заголовок.
              "ru_overlap": ru_min_overlap if ru_min_overlap is not None else 2,
-             "same_source": same_source_min_overlap is not None,
+             # Без порога одного издания, порог выше любого сходства: пар одного издания нет.
              "same_overlap": same_source_min_overlap if same_source_min_overlap is not None else 2,
              "stem_len": word_forms.TITLE_STEM_LEN, "stop_words": sorted(word_forms.TITLE_STOP_WORDS)},
         )
