@@ -1986,6 +1986,9 @@ def unrated_overview(user_id: int, month: str, *, top: int = 3) -> tuple[int, li
     top из них с наибольшим баллом."""
     total, candidates = 0, []
     with get_connection() as conn:
+        # Как у витрин: с JIT четыре запроса шли 11 с, и Telegram не дожидался личного блока; без него 0,2 с
+        # (прод 14.12).
+        _without_jit(conn)
         for showcase in ("business", "technology"):
             clauses, params = _radar_filters(showcase=showcase, month=month, unrated_by=int(user_id))
             where = " AND ".join(clauses)
