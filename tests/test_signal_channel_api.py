@@ -1,7 +1,7 @@
 """Канал сигналов: точки ядра для бота. В канал уходят только сильные и полезные карточки витрин, каждая один раз и только
 с открытыми полями; правка карточки правит пост, снятие с платформы убирает пост."""
 
-from tests.bot_support import bot, channel, get, post, ready, issue  # noqa: F401: фикстуры
+from tests.bot_support import bot, channel, get, post, ready, reprint_check, issue  # noqa: F401: фикстуры
 from tests.test_admission import _sql
 
 
@@ -47,6 +47,56 @@ def test_watch_hidden_unready_and_earlier_cards_do_not_go_to_the_channel(channel
     ready(channel["a"]["nodate"], accepted_at="2025-12-31T12:00:00+03:00")
 
     assert tasks() == []
+
+
+def test_feed_card_waits_for_a_completed_reprint_check_started_after_it_became_ready(channel):
+    """Копию той же новости сверка перепечаток склеит раньше, чем дубль попадёт в канал. Не в счёт: сверка до
+    готовности карточки и в минуту перед ней, упавшая, сухая, неполная (узкая полоса или пары сверх лимита) и та, где
+    судья ошибся хоть на одной паре."""
+    reprint_check(minutes_ago=30)
+    signal = ready(channel["a"]["hi"], reprints_checked=False)
+    reprint_check(minutes_ago=9.5)  # через полминуты после готовности: пары могли выбрать до неё
+    assert tasks() == []
+
+    for unfinished in ({"status": "failed"}, {"dry_run": True}, {"full_check": False}, {"errors": 2}):
+        reprint_check(**unfinished)
+    assert tasks() == []
+
+    reprint_check()
+    [task] = tasks()
+    assert task["op"] == "post" and task["signal_id"] == signal
+
+
+def test_feed_card_waits_for_a_check_started_after_its_scores(channel):
+    """Готова карточка, когда записаны баллы второго вызова: к этому времени у статьи есть русский заголовок, по
+    которому сверка узнаёт переписанную копию. Сверка после принятия, но до баллов, не в счёт."""
+    signal = ready(channel["a"]["hi"], reprints_checked=False)
+    _sql("UPDATE signals SET accepted_at = now() - interval '2 hours', scores_recipe = scores_recipe"
+         " || jsonb_build_object('filled_at', now() - interval '10 minutes') WHERE id = %s", (signal,))
+    reprint_check(minutes_ago=30)
+    assert tasks() == []
+
+    reprint_check()
+    assert [task["signal_id"] for task in tasks()] == [signal]
+
+
+def test_copy_glued_by_the_reprint_check_never_reaches_the_channel(channel):
+    main = ready(channel["a"]["hi"], reprints_checked=False)
+    copy = ready(channel["a"]["mid"], reprints_checked=False)
+    assert tasks() == []
+
+    # Сверка склеила копию с главной: сигнал копии стал дублем.
+    _sql("UPDATE signals SET merged_into_signal_id = %s, merge_reason = 'перепечатка' WHERE id = %s", (main, copy))
+    reprint_check()
+    assert [task["signal_id"] for task in tasks()] == [main]
+
+
+def test_radar_finding_does_not_wait_for_the_reprint_check(channel):
+    """Сверка перепечаток смотрит только статьи ленты: находку радара ей ждать нечего."""
+    signal = ready(channel["a"]["hi"], reprints_checked=False)
+    _sql("UPDATE signals SET origin = 'radar' WHERE id = %s", (signal,))
+    [task] = tasks()
+    assert task["signal_id"] == signal
 
 
 def test_channel_is_off_without_a_start_date(bot):

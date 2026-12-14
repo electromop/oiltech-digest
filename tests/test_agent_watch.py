@@ -5,10 +5,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from oiltech_digest import agent_watch
-from oiltech_digest.db import connection
+from oiltech_digest.db import agent_watch_store, connection
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.expert_rules_support import agent_rules, approve, approved, checked, proposal
@@ -206,6 +206,19 @@ def test_scores_card_dedup_and_search_shifts_raise_their_alarms(issue):
     assert [(one["before"], one["after"]) for one in alarms["dedup"]["shifts"]] == [(10.0, 60.0)]
     assert [(one["label"], one["before"], one["after"]) for one in alarms["search"]["shifts"]] == [
         ("новых находок на тему за прогон", 10.0, 5.0)]
+
+
+def test_dedup_counts_a_reprint_pair_judged_many_times_once(issue):
+    """Сверка раз в 2 часа судит «разные» пары снова: доля «одно событие» не должна зависеть от частоты сверки."""
+    different = [{"a_id": n, "b_id": n + 100, "same_event": False} for n in range(4)]
+    for _ in range(6):
+        _run("reprint_review", {"verdicts": different}, stage="reprint_review", version=0, days_ago=1)
+    _run("reprint_review", {"verdicts": [{"a_id": 107, "b_id": 7, "same_event": True}]}, stage="reprint_review",
+         version=0, days_ago=1)
+
+    now = datetime.now(timezone.utc)
+    assert agent_watch_store.dedup(since=now - timedelta(days=3), until=now + timedelta(days=1)) == {
+        "same": 1, "different": 4}
 
 
 def test_card_fields_set_by_people_are_not_the_agent_decisions(issue):

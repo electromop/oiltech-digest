@@ -70,7 +70,10 @@ class Core(FakeCore):
         self.events_sent += events
 
     def block(self, tg_user_id, kind):
-        return self.blocks.get(kind)
+        found = self.blocks.get(kind)
+        if isinstance(found, Exception):
+            raise found
+        return found
 
     def outbox_claim(self, limit=10):
         items, self.outbox = self.outbox, []

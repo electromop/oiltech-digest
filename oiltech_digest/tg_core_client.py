@@ -88,9 +88,11 @@ class CoreClient:
     # --- кабинет: личный блок, очередь сообщений, канал, события интереса --------------------------------------------
 
     def block(self, tg_user_id: int, kind: str) -> dict[str, Any] | None:
-        """Личный блок по кнопке сводки недели; номер не связан: None."""
+        """Личный блок по кнопке сводки недели; номер не связан: None. Ответ на нажатие Telegram ждёт около 15 с: ядро
+        ждём до 3 с на соединение и до 8 с на ответ, медленное обрывается, и нажавший слышит «нажмите ещё раз», а не
+        тишину."""
         response = self.session.get(f"{self.url}/api/external-worker/cabinet/block",
-                                    params={"tg_user_id": tg_user_id, "kind": kind}, timeout=15)
+                                    params={"tg_user_id": tg_user_id, "kind": kind}, timeout=(3, 8))
         if response.status_code == 404:
             return None
         response.raise_for_status()

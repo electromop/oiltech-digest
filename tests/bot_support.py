@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.types.json import Json
 
 from oiltech_digest import api, cabinet_config, config
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
@@ -42,13 +43,28 @@ def post(path, body=None, **params):
     return TestClient(api.app).post(path, json=body, params=params, headers=WORKER)
 
 
-def ready(article_id: int, *, band: str = "strong", score: float = 82, theme: str = DRILLING, **fields) -> int:
+def reprint_check(*, status: str = "ok", dry_run: bool = False, full_check: bool = True, errors: int = 0,
+                  minutes_ago: float = 0) -> None:
+    """Сверка перепечаток, поставленная minutes_ago минут назад, закончилась с этим итогом."""
+    _sql("INSERT INTO background_jobs (kind, status, payload_json, result_json, created_at)"
+         " VALUES ('reprint_review', %s, %s, %s, now() - make_interval(secs => %s))",
+         (status, Json({"pairs": [], "dry_run": dry_run, "full_check": full_check}),
+          Json({"reprint_review": True, "verdicts": [], "stats": {"checked": 0, "reprints": 0, "errors": errors}}),
+          minutes_ago * 60))
+
+
+def ready(article_id: int, *, band: str = "strong", score: float = 82, theme: str = DRILLING,
+          reprints_checked: bool = True, **fields) -> int:
     """Карточка бизнес-ленты, готовая к каналу: принята «Отбором», «Карточка» и баллы второго вызова есть, суть и
-    русский заголовок написаны."""
+    русский заголовок написаны (принята 10 минут назад); reprints_checked: после готовности прошла сверка перепечаток
+    (её канал ждёт)."""
     values = {"score": score, "score_band": band, "theme": theme, "scores_recipe": {"agent": "signal_scores"},
               "title_ru": "Буровой подрядчик получил контракт на 40 скважин",
               "summary": ("Сервисная компания выиграла тендер на бурение 40 скважин. Работы начнутся весной. "
                           "Контракт рассчитан на два года."), **fields}
     signal_id = business(article_id, **{key: value for key, value in values.items() if key != "accepted_at"})
-    _sql("UPDATE signals SET accepted_at = COALESCE(%s, now()) WHERE id = %s", (fields.get("accepted_at"), signal_id))
+    _sql("UPDATE signals SET accepted_at = COALESCE(%s, now() - interval '10 minutes') WHERE id = %s",
+         (fields.get("accepted_at"), signal_id))
+    if reprints_checked:
+        reprint_check()
     return signal_id

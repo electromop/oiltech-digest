@@ -526,6 +526,23 @@ def process_reprint_review_payload(payload: dict[str, Any],
     return result
 
 
+def _issued_reprint_pairs(job_id: int | None) -> set[tuple[int, int]] | None:
+    """Пары, выданные задаче сверки; без номера задачи: None (проверять не с чем)."""
+    if job_id is None:
+        return None
+    from oiltech_digest.db import repository
+
+    job = repository.get_background_job(int(job_id)) or {}
+    issued = set()
+    for pair in (job.get("payload_json") or {}).get("pairs") or []:
+        try:
+            a_id, b_id = int(pair["a_id"]), int(pair["b_id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        issued.add((min(a_id, b_id), max(a_id, b_id)))
+    return issued
+
+
 def apply_reprint_review_result(result: dict[str, Any], *, job_id: int | None = None) -> dict[str, Any]:
     """Сторона ядра: записать пометки. Удаления нет намеренно: запись обратима."""
     from oiltech_digest.db import repository
@@ -541,6 +558,7 @@ def apply_reprint_review_result(result: dict[str, Any], *, job_id: int | None = 
 
     applied = 0
     skipped = 0
+    issued = _issued_reprint_pairs(job_id)
     for verdict in result.get("verdicts") or []:
         if verdict.get("error") or not verdict.get("same_event"):
             continue
@@ -549,6 +567,11 @@ def apply_reprint_review_result(result: dict[str, Any], *, job_id: int | None = 
         except (KeyError, TypeError, ValueError):
             # Ответ воркера, недоверенный вход: битую запись пропускаем, а не падаем
             # на всей пачке.
+            continue
+        if issued is not None and (min(a_id, b_id), max(a_id, b_id)) not in issued:
+            # Пару, которую ядро не выдавало, не помечаем: держатель токена воркера иначе спрятал бы любую статью.
+            logger.warning("reprint_verdict_not_issued job=%s a=%s b=%s", job_id, a_id, b_id)
+            skipped += 1
             continue
         # Правило выбора главной копии живёт в reprints.resolve_primary и только там.
         primary = reprints_resolve_primary(
