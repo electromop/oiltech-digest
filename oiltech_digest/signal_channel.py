@@ -6,12 +6,13 @@
 той же новости сверка склеит до поста, а не после. Каждая карточка уходит один раз (channel_posts): бот берёт
 публикацию на время и отвечает, что опубликовал. Пост несёт только открытые поля: заголовок, тему, балл со ступенью,
 начало сути (и кто её написал: модель или человек), публикацию и картинку; почты, текстов обратной связи и чужих оценок в нём нет. Правка
-карточки меняет отпечаток полей (version), и бот правит пост; пока карточка не готова (нет «Карточки» или баллов, баллы
-пересчитываются), пост ждёт. Карточка ушла с витрин или опустилась ниже «полезного»: бот убирает пост, убранная снова не
-уходит. Один пост на событие: если копию с вышедшим постом сверка склеила с главной копией группы, у которой своей
-строки в канале нет, пост переходит к главной и дальше живёт по её полям (правка, ожидание, снятие); у главной своя
-строка: пост копии снимается как дубль. Правку и снятие, которые Telegram раз за разом не принимает, ядро после
-EDIT_ATTEMPTS попыток больше не предлагает.
+карточки меняет отпечаток полей (version), и бот правит пост; пока карточка ждёт положенные ей «Карточку» и баллы или
+баллы пересчитываются, пост ждёт. Карточка ушла с витрин или опустилась ниже «полезного»: бот убирает пост, убранная
+снова не уходит. Один пост на событие: копию с вышедшим постом склеили с главной копией группы (сверка перепечаток,
+«Дубль», «Дедуп» радара), а у главной своей строки в канале нет: пост переходит к главной и дальше живёт по её полям
+(правка, ожидание, снятие), у копии остаётся след снятого поста, и после снятия склейки она новым постом не выходит. У
+главной своя строка: пост копии снимается как дубль. Правку и снятие, которые Telegram раз за разом не принимает, ядро
+после EDIT_ATTEMPTS попыток больше не предлагает.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from oiltech_digest import cabinet_config, signal_scoring, summary_text
 from oiltech_digest.db import connection, showcase_cards
 from oiltech_digest.db.material_readiness_store import present_sql
 from oiltech_digest.db.issue_edits_store import PICTURE_PLACEHOLDER
+from oiltech_digest.db.signal_scores_store import SCORES_DUE_SQL
 from oiltech_digest.db.repository import (
     _BUSINESS_VISIBLE_SQL, _RADAR_VISIBLE_SQL, REPRINT_CHECKED_UNTIL_SQL, SIGNAL_ORIGIN_FEED, SYSTEM_TAG_UNCLASSIFIED,
 )
@@ -68,26 +70,33 @@ _REPRINTS_CHECKED = f"(s.origin <> '{SIGNAL_ORIGIN_FEED}' OR {_READY_AT} < {REPR
 _READY = "s.card_recipe IS NOT NULL AND s.scores_recipe IS NOT NULL AND s.scores_stale_since IS NULL"
 # Новая карточка готова к посту: ещё и сверка перепечаток.
 _QUALIFIES = f"{_SHOWABLE} AND {_READY} AND {_REPRINTS_CHECKED}"
-# Пост ждёт, ни правки, ни снятия: карточка в витрине, но не готова. Так ждёт и пост, перешедший к главной копии
-# группы, которую конвейер ещё не досчитал.
-_WAITING = f"{VISIBLE_SQL} AND NOT ({_READY})"
-# Пост склеенной копии идёт за главной копией группы (корнем: дубли всегда смотрят на него), если у корня своей строки
-# в канале нет: правка подписи и кнопок под корень вместо снятия и второго поста того же события. К одному корню
-# переходит пост, опубликованный раньше других; остальные остаются у копий и снимаются как дубли.
+# Пост ждёт, ни правки, ни снятия: карточка в витрине, но не готова, а готовность ожидается (баллы ей положены или
+# пересчитываются). Так ждёт и пост, перешедший к главной копии группы, которую конвейер ещё не досчитал. Карточке,
+# решённой до «Отбора», баллов не будет: её пост решается сразу.
+_WAITING = f"{VISIBLE_SQL} AND NOT ({_READY}) AND (s.scores_stale_since IS NOT NULL OR {SCORES_DUE_SQL})"
+# Пост склеенной копии идёт за главной копией группы (корнем: дубли смотрят прямо на него, сам он не склеен), если у
+# корня своей строки в канале нет: правка подписи и кнопок под корень вместо снятия и второго поста того же события. К
+# одному корню переходит пост, опубликованный раньше других; остальные остаются у копий и снимаются как дубли. Пост, с
+# которым Telegram не справился EDIT_ATTEMPTS раз подряд, ядро больше не ведёт: он не переходит, и корень выйдет своим
+# постом. У перешедшего поста попытки правки считаются заново.
 _FOLLOW_MAIN = """
-UPDATE channel_posts p SET signal_id = moved.root_id
+UPDATE channel_posts p SET signal_id = moved.root_id, attempts = 0
 FROM (
   SELECT DISTINCT ON (s.merged_into_signal_id) c.signal_id AS copy_id, s.merged_into_signal_id AS root_id
   FROM channel_posts c
   JOIN signals s ON s.id = c.signal_id
   JOIN signals r ON r.id = s.merged_into_signal_id AND r.merged_into_signal_id IS NULL
-  WHERE c.status = 'posted'
+  WHERE c.status = 'posted' AND c.attempts < %s
     AND NOT EXISTS (SELECT 1 FROM channel_posts own WHERE own.signal_id = s.merged_into_signal_id)
   ORDER BY s.merged_into_signal_id, c.posted_at, c.signal_id
 ) moved
 WHERE p.signal_id = moved.copy_id
 RETURNING moved.copy_id, moved.root_id
 """
+# У копии остаётся след: строка снятого поста без сообщения. Бот помнит перешедший пост под номером копии, и копия после
+# снятия склейки ушла бы «новым» постом с номером чужого сообщения.
+_COPY_TRACE = ("INSERT INTO channel_posts (signal_id, status, removed_at) VALUES (%s, 'removed', now())"
+               " ON CONFLICT (signal_id) DO NOTHING")
 _TITLE_SHOWN, _PUBLISHER_SHOWN = 300, 100
 
 
@@ -168,7 +177,8 @@ def tasks(limit: int = 5) -> list[dict[str, Any]]:
         # Без JIT: выборка новых постов перебирает сигналы с условиями витрин, и компиляция JIT занимала почти всё время
         # вызова (8 с из 8,3; без неё запрос идёт 34 мс), а бот зовёт ядро каждую минуту.
         conn.execute("SET LOCAL jit = off")
-        for copy_id, root_id in conn.execute(_FOLLOW_MAIN).fetchall():
+        for copy_id, root_id in conn.execute(_FOLLOW_MAIN, (EDIT_ATTEMPTS,)).fetchall():
+            conn.execute(_COPY_TRACE, (copy_id,))
             logger.info("signal_channel: пост сигнала %s перешёл к главной копии %s", copy_id, root_id)
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(

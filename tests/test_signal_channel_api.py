@@ -4,6 +4,7 @@
 
 import pytest
 
+from oiltech_digest import signal_channel
 from tests.bot_support import bot, channel, get, post, ready, reprint_check, issue  # noqa: F401: фикстуры
 from tests.digest_user_path_support import set_card
 from tests.test_admission import _sql
@@ -22,11 +23,11 @@ def posted(signal_id, version, message_id=501):
     assert response.status_code == 200, response.text
 
 
-def published(channel, article, message_id=501, **fields):
-    """Карточка статьи ушла в канал: бот опубликовал её пост."""
-    signal = ready(channel["a"][article], **fields)
+def published(channel, article):
+    """Карточка статьи ушла в канал: бот опубликовал её пост (сообщение 501)."""
+    signal = ready(channel["a"][article])
     [task] = tasks()
-    posted(signal, task["version"], message_id)
+    posted(signal, task["version"])
     return signal
 
 
@@ -111,16 +112,17 @@ def test_copy_glued_by_the_reprint_check_never_reaches_the_channel(channel):
     copy = ready(channel["a"]["mid"], reprints_checked=False)
     assert tasks() == []
 
-    # Сверка склеила копию с главной: сигнал копии стал дублем.
-    _sql("UPDATE signals SET merged_into_signal_id = %s, merge_reason = 'перепечатка' WHERE id = %s", (main, copy))
+    glue(copy, main)
     reprint_check()
     assert [task["signal_id"] for task in tasks()] == [main]
 
 
 def test_post_of_a_copy_follows_the_new_main_instead_of_a_second_post(channel):
     """Позже пришла более полная копия той же новости и стала главной: пост копии остаётся на месте и правится под
-    главную (её номер, заголовок, ссылка и кнопки), а главная не выходит вторым постом."""
+    главную (её номер, заголовок, ссылка и кнопки), а главная не выходит вторым постом. Строка поста переходит к главной
+    с новым счётом попыток правки, у копии остаётся след снятого поста (по нему копия снова не уходит)."""
     copy = published(channel, "hi")
+    _sql("UPDATE channel_posts SET attempts = 2 WHERE signal_id = %s", (copy,))  # две правки Telegram не принял
     main = ready(channel["a"]["mid"], title_ru="Подрядчик пробурит 40 скважин на шельфе за два года")
     glue(copy, main)
 
@@ -130,10 +132,47 @@ def test_post_of_a_copy_follows_the_new_main_instead_of_a_second_post(channel):
     assert edit["post"]["id"] == main
     assert edit["post"]["title"] == "Подрядчик пробурит 40 скважин на шельфе за два года"
     assert edit["post"]["url"] == "https://news.example.org/mid"
-    assert _sql("SELECT signal_id, message_id, status FROM channel_posts") == [(main, 501, "posted")]
+    assert _sql("SELECT signal_id, message_id, status, attempts FROM channel_posts ORDER BY signal_id") == [
+        (copy, None, "removed", 0), (main, 501, "posted", 0)]
 
     answer(edit)
     assert tasks() == []
+
+
+def test_copy_unglued_after_its_post_moved_does_not_go_out_again(channel):
+    """Склейку сняли, когда пост уже перешёл к главной (отмена «Дубля», расклейка командой): копия новым постом не
+    выходит, пост остаётся у главной. Бот помнит этот пост под номером копии и ответил бы номером чужого сообщения."""
+    copy = published(channel, "hi")
+    main = ready(channel["a"]["mid"])
+    glue(copy, main)
+    [edit] = tasks()
+    answer(edit)
+
+    _sql("UPDATE signals SET merged_into_signal_id = NULL, merge_reason = NULL WHERE id = %s", (copy,))
+    assert tasks() == []
+
+
+def test_post_telegram_gave_up_on_stays_with_the_copy_and_the_main_goes_out_itself(channel):
+    """Пост копии, с которым Telegram не справился EDIT_ATTEMPTS раз подряд, ядро больше не ведёт: к главной он не
+    переходит, и главная выходит своим постом, как раньше."""
+    copy = published(channel, "hi")
+    _sql("UPDATE channel_posts SET attempts = %s WHERE signal_id = %s", (signal_channel.EDIT_ATTEMPTS, copy))
+    main = ready(channel["a"]["mid"])
+    glue(copy, main)
+
+    assert [(task["op"], task["signal_id"]) for task in tasks()] == [("post", main)]
+
+
+def test_post_does_not_wait_for_scores_the_new_main_will_never_get(channel):
+    """Главная решена до «Отбора» (история): баллов второго вызова ей не положено, ждать нечего. Пост сразу идёт за ней,
+    а не висит с текстом скрытой копии."""
+    copy = published(channel, "hi")
+    main = ready(channel["a"]["mid"])
+    _sql("UPDATE signals SET otbor_decision = NULL, card_recipe = NULL, scores_recipe = NULL WHERE id = %s", (main,))
+    glue(copy, main)
+
+    [edit] = tasks()
+    assert edit["op"] == "edit" and edit["signal_id"] == main
 
 
 @pytest.mark.parametrize("unready", [
