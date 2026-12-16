@@ -39,13 +39,15 @@ function roundedTop(x: number, y: number, w: number, h: number, r = 4): string {
   return `M${x},${y + h}L${x},${y + rr}Q${x},${y} ${x + rr},${y}L${x + w - rr},${y}Q${x + w},${y} ${x + w},${y + rr}L${x + w},${y + h}Z`;
 }
 
-export function Legend({ items }: { items: { label: string; color: string }[] }) {
+export function Legend({ items }: { items: { label: string; color: string; dashed?: boolean }[] }) {
   if (items.length < 2) return null;
   return (
     <div className={styles.legend}>
       {items.map((item) => (
         <span key={item.label} className={styles.legendItem}>
-          <span className={styles.legendBox} style={{ background: item.color }} aria-hidden="true" />
+          {item.dashed
+            ? <span className={styles.legendDash} style={{ borderColor: item.color }} aria-hidden="true" />
+            : <span className={styles.legendBox} style={{ background: item.color }} aria-hidden="true" />}
           {item.label}
         </span>
       ))}
@@ -119,7 +121,11 @@ export function ColumnChart({ title, categories, series, format, axisFormat, ref
       <figcaption className={styles.chartTitle}>{title}</figcaption>
       {nothing && empty ? <p className={styles.chartEmpty}>{empty}</p> : (
         <>
-          <Legend items={series.map((s) => ({ label: s.label, color: s.color }))} />
+          <Legend items={[
+            ...series.map((s) => ({ label: s.label, color: s.color })),
+            // Подпись опорной линии в легенде: внутри графика она ложилась бы на столбцы.
+            ...(reference && reference.value > 0 ? [{ label: reference.label, color: "var(--viz-ink-2)", dashed: true }] : []),
+          ]} />
           <div ref={plotRef} className={styles.plot} tabIndex={0} onKeyDown={onKey}
             onFocus={() => setActive((current) => current ?? last)} onBlur={() => setActive(null)}
             aria-label={`${title}. Стрелки влево и вправо показывают значения по интервалам.`}>
@@ -165,20 +171,10 @@ export function ColumnChart({ title, categories, series, format, axisFormat, ref
                   </g>
                 );
               })}
-              {reference && reference.value > 0 && (() => {
-                // У правого края стоит и подпись последнего столбца: если они рядом по высоте, подпись линии слева.
-                const crowded = totals[last] > 0 && Math.abs(y(totals[last]) - y(reference.value)) < 18;
-                return (
-                  <g>
-                    <line x1={M.left} x2={width - M.right} y1={y(reference.value)} y2={y(reference.value)}
-                      className={styles.reference} />
-                    <text x={crowded ? M.left + 4 : width - M.right - 2} y={y(reference.value) - 6}
-                      textAnchor={crowded ? "start" : "end"} className={styles.referenceLabel}>
-                      {reference.label}
-                    </text>
-                  </g>
-                );
-              })()}
+              {reference && reference.value > 0 && (
+                <line x1={M.left} x2={width - M.right} y1={y(reference.value)} y2={y(reference.value)}
+                  className={styles.reference} />
+              )}
               {categories.map((c, i) => (
                 <rect key={c.key} x={M.left + band * i} y={M.top} width={band} height={plotH} fill="transparent"
                   onMouseEnter={() => setActive(i)} onMouseLeave={() => setActive(null)} />
@@ -247,10 +243,10 @@ export function SegmentBar({ parts, format, label }: {
   return (
     <div className={styles.segmentWrap}>
       <div className={styles.segments} role="img"
-        aria-label={`${label}: ${shown.map((part) => `${part.label} ${format(part.value)}`).join(", ")}`}>
+        aria-label={`${label}, ${shown.map((part) => `${part.label} ${format(part.value)}`).join(", ")}`}>
         {shown.map((part) => (
           <span key={part.label} style={{ flexGrow: part.value / total, background: part.color }}
-            title={`${part.label}: ${format(part.value)}`} />
+            title={`${part.label} ${format(part.value)}`} />
         ))}
       </div>
       <div className={styles.legend}>

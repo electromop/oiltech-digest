@@ -109,7 +109,7 @@ export function PeopleCard({ data }: { data: PeriodStats }) {
       )}
       {idle.length > 0 && (
         <details className={tables.moreRows}>
-          <summary>{`Без действий: ${plural(idle.length, "человек", "человека", "человек")}`}</summary>
+          <summary>{`${plural(idle.length, "человек", "человека", "человек")} без действий`}</summary>
           {idle.map((row) => row.person).join(", ")}
         </details>
       )}
@@ -202,7 +202,7 @@ export function CostsCard({ data }: { data: PeriodStats }) {
         </div>
       )}
       <p className={styles.muted}>
-        {rate.source === "ЦБ РФ" ? `Курс ЦБ ${rate.usd_rub.toFixed(2).replace(".", ",")} ₽ за $ на ${rateDate}` : `Курс ${rate.usd_rub} ₽ за $: ЦБ не ответил, допущение`}
+        {rate.source === "ЦБ РФ" ? `Курс ЦБ ${rate.usd_rub.toFixed(2).replace(".", ",")} ₽ за $ на ${rateDate}` : `ЦБ не ответил, расчёт по запасному курсу ${rate.usd_rub} ₽ за $`}
         {` · бюджет ИИ на период ${formatRub(costs.budget_rub)}`}
       </p>
     </section>

@@ -60,6 +60,22 @@
   }
 }
 
+/* --- «Статистика»: боковая панель списка справа, смена вкладки и вида панели --- */
+@media (prefers-reduced-motion: no-preference) {
+  .statsDrawer {
+    animation: otPushIn var(--ot-duration-sheet-in) var(--ot-ease-push) both;
+  }
+
+  .statsDrawer::backdrop {
+    animation: otFadeIn var(--ot-duration-moderate-02) var(--ot-ease-entrance) both;
+  }
+
+  .statsPanel,
+  .statsDrawerView {
+    animation: otRevealIn var(--ot-duration-moderate-02) var(--ot-ease-entrance) both;
+  }
+}
+
 /* --- Скелет загрузки: светлая полоса проходит по заготовкам; при «уменьшить движение»: просто серые --- */
 @media (prefers-reduced-motion: no-preference) {
   .skeletonLine {

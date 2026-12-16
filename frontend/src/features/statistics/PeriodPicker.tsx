@@ -1,11 +1,10 @@
-import { useState } from "react";
-import type { FormEvent } from "react";
-import { daysBetween, moscowToday, PRESETS, presetRange } from "./period";
-import type { Preset, Range } from "./period";
+import { useEffect, useState } from "react";
+import { daysBetween } from "./period";
+import type { Range } from "./period";
 import styles from "./Statistics.module.css";
 
-// Период «Статистики»: «Сегодня», «Неделя» (7 дней), «Месяц» (30 дней) по сегодня или свои даты. Границы те же, что у
-// сервера: с 2020 года, не позже сегодня, не длиннее двух лет.
+// Период «Статистики»: две даты в строке фильтров, по умолчанию последние 30 дней. Границы те же, что у сервера: с 2020
+// года, не позже сегодня, не длиннее двух лет. Верный период применяется сразу, неверный показывает причину.
 const EARLIEST = "2020-01-01";
 const MAX_DAYS = 731;
 
@@ -18,59 +17,34 @@ export function rangeProblem(range: Range, today: string): string | null {
   return null;
 }
 
-type Props = { preset: Preset; range: Range; today: string; onChange: (preset: Preset, range: Range) => void };
+type Props = { range: Range; today: string; onChange: (range: Range) => void };
 
-export function PeriodPicker({ preset, range, today, onChange }: Props) {
-  const [open, setOpen] = useState(preset === "custom");
+export function PeriodPicker({ range, today, onChange }: Props) {
   const [draft, setDraft] = useState<Range>(range);
   const problem = rangeProblem(draft, today);
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!problem) onChange("custom", draft);
-  }
+  useEffect(() => setDraft(range), [range.since, range.until]);
+
+  const change = (next: Range) => {
+    setDraft(next);
+    if (!rangeProblem(next, today)) onChange(next);
+  };
 
   return (
-    <div className={styles.picker}>
-      <div className="periodSwitch" role="group" aria-label="Период">
-        {PRESETS.map((item) => {
-          const chosen = !open && preset === item.id;
-          return (
-            <button key={item.id} type="button" className={chosen ? "primaryButton" : "ghostButton"} aria-pressed={chosen}
-              onClick={() => {
-                setOpen(false);
-                // «Сегодня» на момент нажатия: экран, открытый через полночь, берёт уже новые сутки.
-                onChange(item.id, presetRange(item.id, moscowToday()));
-              }}>
-              {item.label}
-            </button>
-          );
-        })}
-        <button type="button" className={open ? "primaryButton" : "ghostButton"} aria-pressed={open}
-          aria-expanded={open} aria-controls="stats-range"
-          onClick={() => {
-            setDraft(range);
-            setOpen(true);
-          }}>
-          Период
-        </button>
+    <>
+      <div className="field">
+        <label htmlFor="stats-since" className={styles.periodLabel}><span>Период с</span></label>
+        <input id="stats-since" type="date" value={draft.since} min={EARLIEST} max={today} aria-invalid={problem != null}
+          onChange={(event) => change({ ...draft, since: event.target.value })} />
       </div>
-      {open && (
-        <form id="stats-range" className={styles.range} noValidate onSubmit={submit}>
-          <label className="field">
-            <span>С</span>
-            <input type="date" value={draft.since} min={EARLIEST} max={today}
-              onChange={(event) => setDraft((value) => ({ ...value, since: event.target.value }))} />
-          </label>
-          <label className="field">
-            <span>По</span>
-            <input type="date" value={draft.until} min={draft.since || EARLIEST} max={today}
-              onChange={(event) => setDraft((value) => ({ ...value, until: event.target.value }))} />
-          </label>
-          <button type="submit" className="primaryButton" disabled={problem != null}>Показать</button>
-          {problem && <span className={styles.rangeProblem} role="status">{problem}</span>}
-        </form>
-      )}
-    </div>
+      {/* Причина неверного периода под полем, но не в подписи: подпись остаётся именем поля. */}
+      <div className="field">
+        <label htmlFor="stats-until" className={styles.periodLabel}><span>по</span></label>
+        <input id="stats-until" type="date" value={draft.until} min={draft.since || EARLIEST} max={today}
+          aria-invalid={problem != null} aria-describedby={problem ? "stats-range-problem" : undefined}
+          onChange={(event) => change({ ...draft, until: event.target.value })} />
+        {problem && <span id="stats-range-problem" className={styles.rangeProblem} role="status">{problem}</span>}
+      </div>
+    </>
   );
 }

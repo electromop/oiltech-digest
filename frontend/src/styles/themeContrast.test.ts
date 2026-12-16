@@ -53,7 +53,7 @@ const PAIRS: Array<[string, string]> = [
 for (const [name, theme] of [["светлая тема", light], ["тёмная тема", dark]] as const) {
   describe(name, () => {
     it("у каждой проверяемой роли есть цвет", () => {
-      for (const role of [...SURFACES, ...TEXT, ...MARKS, ...PAIRS.flat(), "--viz-s1", "--viz-s2", "--viz-s3", "--viz-surface"]) {
+      for (const role of [...SURFACES, ...TEXT, ...MARKS, ...PAIRS.flat(), "--viz-s1", "--viz-s2", "--viz-s3", "--viz-s4", "--viz-surface"]) {
         expect(theme[role], role).toMatch(/^#[0-9a-fA-F]{6}$/);
       }
     });
@@ -73,7 +73,7 @@ for (const [name, theme] of [["светлая тема", light], ["тёмная 
           expect(ratio(theme[mark], theme[surface]), `${mark} на ${surface}`).toBeGreaterThanOrEqual(3);
         }
       }
-      for (const mark of ["--viz-s1", "--viz-s2", "--viz-s3"]) expect(ratio(theme[mark], theme["--viz-surface"]), mark).toBeGreaterThanOrEqual(3);
+      for (const mark of ["--viz-s1", "--viz-s2", "--viz-s3", "--viz-s4"]) expect(ratio(theme[mark], theme["--viz-surface"]), mark).toBeGreaterThanOrEqual(3);
     });
   });
 }

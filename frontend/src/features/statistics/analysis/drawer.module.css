@@ -1,0 +1,211 @@
+/* «Статистика»: боковая панель списка сигналов за элементом графика и карточка сигнала в ней. */
+
+/* Нативный <dialog> с showModal справа: фон неактивен, фокус не уходит за окно, Escape закрывает. */
+.drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(30rem, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  color: var(--ot-text-primary);
+  background: var(--ot-layer-01);
+  border: 0;
+  border-left: 1px solid var(--ot-border-subtle);
+  box-shadow: var(--ot-shadow-raised);
+}
+
+/* :backdrop видит не все переменные :root: затемнение значением, как у подокон (.dialog). */
+.drawer::backdrop {
+  background: rgba(4, 39, 70, 0.5);
+}
+
+:global(:root[data-theme="dark"]) .drawer::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.drawerInner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.drawerHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ot-space-04);
+  padding: var(--ot-space-05);
+  border-bottom: 1px solid var(--ot-border-subtle);
+}
+
+.drawerTitle {
+  margin: 0;
+  color: var(--ot-text-primary);
+  font-family: var(--ot-font-display);
+  font-size: 1.25rem;
+  font-weight: var(--ot-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.drawerNote {
+  margin: var(--ot-space-02) 0 0;
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-body);
+}
+
+.drawerClose {
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  color: var(--ot-text-secondary);
+  font-size: 1.5rem;
+  line-height: 1;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.drawerClose:hover {
+  color: var(--ot-text-primary);
+  background: var(--ot-layer-hover);
+}
+
+.drawerClose:focus-visible {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: -2px;
+}
+
+.drawerBody {
+  display: grid;
+  align-content: start;
+  gap: var(--ot-space-04);
+  padding: var(--ot-space-05);
+  overflow-y: auto;
+}
+
+.drawerTools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--ot-space-04);
+}
+
+.drawerError {
+  margin: 0;
+  color: var(--ot-text-error);
+}
+
+.drillList {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drillItem {
+  display: grid;
+  gap: var(--ot-space-02);
+  width: 100%;
+  padding: var(--ot-space-04) var(--ot-space-02);
+  color: var(--ot-text-primary);
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--ot-border-subtle);
+  cursor: pointer;
+}
+
+.drillItem:hover {
+  background: var(--ot-layer-hover);
+}
+
+.drillItem:focus-visible {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: -2px;
+}
+
+.drillMeta {
+  display: block;
+  color: var(--ot-text-helper);
+  font-size: var(--ot-size-caption);
+}
+
+.drillTitle {
+  font-weight: var(--ot-weight-bold);
+}
+
+.drillTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ot-space-02);
+}
+
+.drillTags > * {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--ot-space-03);
+}
+
+.signalTitle {
+  margin: 0;
+  color: var(--ot-text-primary);
+  font-family: var(--ot-font-display);
+  font-size: 1.375rem;
+  line-height: 1.2;
+}
+
+.signalText {
+  margin: 0;
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-body-lg);
+  line-height: 1.5;
+}
+
+.signalWhy {
+  margin: 0;
+  padding: var(--ot-space-03) var(--ot-space-04);
+  color: var(--ot-text-primary);
+  background: var(--ot-layer-02);
+  border-left: 3px solid var(--ot-border-inverse);
+}
+
+.quote {
+  display: block;
+  margin-top: var(--ot-space-01);
+  color: var(--ot-text-secondary);
+}
+
+.cardSection {
+  border-top: 1px solid var(--ot-border-subtle);
+}
+
+.cardSection summary {
+  padding: var(--ot-space-04) 0;
+  color: var(--ot-text-primary);
+  font-weight: var(--ot-weight-bold);
+  cursor: pointer;
+}
+
+.sectionCount {
+  margin-left: var(--ot-space-02);
+  color: var(--ot-text-helper);
+  font-size: var(--ot-size-caption);
+  font-weight: var(--ot-weight-regular);
+}
+
+.sectionList {
+  display: grid;
+  gap: var(--ot-space-04);
+  margin: 0 0 var(--ot-space-04);
+  padding-left: var(--ot-space-05);
+}

@@ -1,0 +1,354 @@
+/* «Статистика»: фильтры сверху, вывод конвейера, вкладки, графики и боковая панель списка. Цвета только ролями
+   tokens.css; движение в motion.css (классы statsDrawer, statsPanel, statsDrawerView). */
+
+/* --- Фильтры и вывод конвейера --- */
+/* Период, витрина, страна, тема и «Сбросить» одной строкой; на планшете в две. */
+.filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(8.5rem, 10rem)) repeat(3, minmax(8.5rem, 1fr)) auto;
+  gap: var(--ot-space-04);
+  align-items: end;
+}
+
+@media (max-width: 860px) {
+  .filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.conveyor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ot-space-03) var(--ot-space-04);
+  padding: var(--ot-space-05);
+  background: var(--ot-layer-01);
+  border: 1px solid var(--ot-border-subtle);
+  border-left: 4px solid var(--ot-border-inverse);
+}
+
+/* Подпись отделена чертой, а не двоеточием; на узком экране она стоит своей строкой. */
+.conveyorLead {
+  padding-right: var(--ot-space-04);
+  color: var(--ot-text-primary);
+  font-family: var(--ot-font-display);
+  font-size: 1.5rem;
+  font-weight: var(--ot-weight-bold);
+  border-right: 1px solid var(--ot-border-subtle);
+}
+
+@media (max-width: 720px) {
+  .conveyorLead {
+    width: 100%;
+    padding-right: 0;
+    border-right: 0;
+  }
+}
+
+.conveyorSteps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ot-space-02);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conveyorSteps li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ot-space-02);
+}
+
+.conveyorArrow {
+  color: var(--ot-text-helper);
+  font-size: 1.25rem;
+}
+
+.conveyorStep {
+  padding: var(--ot-space-01) var(--ot-space-03);
+  color: var(--ot-text-primary);
+  font: inherit;
+  font-family: var(--ot-font-display);
+  font-size: 1.5rem;
+  background: none;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.conveyorStep b {
+  font-weight: var(--ot-weight-bold);
+}
+
+.conveyorStep:hover {
+  background: var(--ot-layer-hover);
+}
+
+.conveyorStep:focus-visible {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: 1px;
+}
+
+.conveyorPart {
+  color: var(--ot-text-secondary);
+  font-size: 1rem;
+}
+
+.conveyorNote {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ot-text-helper);
+  font-size: var(--ot-size-caption);
+}
+
+@media (max-width: 720px) {
+  .conveyorLead,
+  .conveyorStep {
+    font-size: 1.125rem;
+  }
+}
+
+/* --- Вкладки --- */
+.tabs {
+  display: flex;
+  gap: var(--ot-space-01);
+  overflow-x: auto;
+  border-bottom: 1px solid var(--ot-border-subtle);
+  scrollbar-width: none;
+}
+
+.tab {
+  flex: none;
+  padding: var(--ot-space-04) var(--ot-space-05);
+  color: var(--ot-text-secondary);
+  font: inherit;
+  font-size: var(--ot-size-body-lg);
+  font-weight: var(--ot-weight-bold);
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--ot-text-primary);
+  background: var(--ot-layer-hover);
+}
+
+.tab[aria-selected="true"] {
+  color: var(--ot-text-primary);
+  border-bottom-color: var(--ot-marker-current);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: -2px;
+}
+
+.tabGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ot-space-04);
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1180px) {
+  .tabGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- Карточки графиков --- */
+/* Ширина явная, а не flex-basis: в карточке элементы идут столбиком, и flex-basis стал бы высотой. */
+.picker {
+  display: grid;
+  gap: var(--ot-space-02);
+  width: min(22rem, 100%);
+  min-width: 0;
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+}
+
+.picker select {
+  width: 100%;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0 var(--ot-space-03);
+  color: var(--ot-text-primary);
+  font: inherit;
+  font-size: var(--ot-size-body);
+  background: var(--ot-layer-01);
+  border: 1px solid var(--ot-border-strong);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ot-space-02) var(--ot-space-05);
+  margin: 0;
+  padding: 0;
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+  list-style: none;
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ot-space-02);
+}
+
+.legendDot,
+.legendRing,
+.legendBox {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+.legendDot {
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.legendRing {
+  border: 3px solid currentColor;
+  border-radius: 50%;
+}
+
+.legendBox {
+  border: 2px solid currentColor;
+  border-radius: 3px;
+}
+
+.legendLine {
+  display: inline-block;
+  width: 1.5rem;
+  border-top: 2px solid var(--viz-axis);
+}
+
+.legendDash {
+  border-top-style: dashed;
+}
+
+/* --- Взаимодействия --- */
+.graphTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--ot-space-04);
+}
+
+.graphWrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  gap: var(--ot-space-05);
+  align-items: start;
+}
+
+.graphChart {
+  min-width: 0;
+}
+
+.pairs {
+  display: grid;
+  gap: 0;
+  padding-left: var(--ot-space-05);
+  border-left: 1px solid var(--ot-border-subtle);
+}
+
+.pairsTitle {
+  margin: var(--ot-space-03) 0 var(--ot-space-02);
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-body);
+  font-weight: var(--ot-weight-bold);
+}
+
+.pair {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ot-space-04);
+  width: 100%;
+  padding: var(--ot-space-03) var(--ot-space-02);
+  color: var(--ot-text-primary);
+  font: inherit;
+  font-size: var(--ot-size-body);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--ot-border-subtle);
+  cursor: pointer;
+}
+
+.pair small {
+  display: block;
+  color: var(--ot-text-helper);
+  font-size: var(--ot-size-caption);
+}
+
+.pair:hover {
+  background: var(--ot-layer-hover);
+}
+
+.pair:focus-visible {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: -2px;
+}
+
+@media (max-width: 1100px) {
+  .graphWrap {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pairs {
+    padding: var(--ot-space-04) 0 0;
+    border-top: 1px solid var(--ot-border-subtle);
+    border-left: 0;
+  }
+}
+
+/* Список под графиком прижат к низу карточки: в ряду двух карточек списки стоят на одной линии. */
+.pickerBottom {
+  margin-top: auto;
+}
+
+.topPairs {
+  display: grid;
+  gap: var(--ot-space-02);
+  padding-top: var(--ot-space-03);
+  border-top: 1px solid var(--ot-border-subtle);
+}
+
+.topPairsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  column-gap: var(--ot-space-06);
+}
+
+.ringRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ot-space-05) var(--ot-space-07);
+}
+
+.ringChart {
+  flex: 0 1 20rem;
+  min-width: 0;
+}
+
+.ringLegend {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.ringLegend > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: var(--ot-space-03) var(--ot-space-05);
+}

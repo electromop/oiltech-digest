@@ -100,8 +100,8 @@ def workbook(data: dict[str, Any]) -> bytes:
            widths=[36, 12, 12, 14], total=["Итого", None, None, _money(costs["total_rub"])])
 
     series_columns = [
-        *[(f"Пришло: {label}", signals["series"][key]) for key, label in analytics.ORIGINS.items()],
-        *[(f"Отобрано: {label}", signals["series"][key]) for key, label in analytics.SHOWCASES.items()],
+        *[(f"Пришло · {label}", signals["series"][key]) for key, label in analytics.ORIGINS.items()],
+        *[(f"Отобрано · {label}", signals["series"][key]) for key, label in analytics.SHOWCASES.items()],
         ("В дайджесте", [a + b for a, b in zip(signals["series"]["digest_technology"],
                                                signals["series"]["digest_business"])]),
         *[(label, people["series"][kind]) for kind, label in analytics.ACTIONS.items()],
@@ -109,7 +109,7 @@ def workbook(data: dict[str, Any]) -> bytes:
         ("Расход ИИ, ₽", [_money(value) for value in costs["series"]["ai_rub"]]),
         ("Сбор LinkedIn, ₽", [_money(value) for value in costs["series"]["apify_rub"]]),
         ("Серверы, ₽", [_money(value) for value in costs["series"]["servers_rub"]]),
-        *[(f"Интерес: {label}", data["interest"]["series"][place]) for place, label in analytics.PLACES.items()],
+        *[(f"Интерес · {label}", data["interest"]["series"][place]) for place, label in analytics.PLACES.items()],
     ]
     unit = UNIT_LABELS.get(period["unit"], period["unit"])
     _sheet(book, "Динамика", [f"Начало ({unit})", *[name for name, _values in series_columns]],

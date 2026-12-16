@@ -36,7 +36,7 @@ from oiltech_digest import (contract, feedback_agent, feedback_changes, feedback
                             signal_summary)
 from oiltech_digest import cabinet_materials, material_readiness, material_signals, summary_text
 from oiltech_digest import exchange_api, exchange_reactions, feedback_journal_api
-from oiltech_digest import request_guard, security_headers, session_info, stats_export
+from oiltech_digest import request_guard, security_headers, session_info, stats_api, stats_export
 from oiltech_digest import (bot_api, cabinet_api, downloads_api, interest, interest_api, materials_api,
                             profile_api)
 from oiltech_digest.db import profile_store, telegram_links_store
@@ -90,6 +90,7 @@ app.include_router(materials_api.router)
 app.include_router(interest_api.router)
 app.include_router(downloads_api.router)
 app.include_router(bot_api.router)
+app.include_router(stats_api.router)
 if (FRONTEND_DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST_DIR / "assets"), name="frontend-assets")
 # Библиотека мини-приложений Telegram своей закреплённой копией (frontend/public/vendor): не с telegram.org.

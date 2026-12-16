@@ -2095,6 +2095,8 @@ _SIGNAL_SCORED_SQL = (
     "(s.score IS NOT NULL AND s.scores_stale_since IS NULL AND NOT (s.score_band IS NULL AND"
     " (s.otbor_decision IS NOT NULL OR s.otbor_failure IS NOT NULL OR s.filter_stage IS NOT DISTINCT FROM 'search')))"
 )
+# То же правило для «Статистики» (ступень балла карточки: «без балла» как на витрине).
+SIGNAL_SCORED_SQL = _SIGNAL_SCORED_SQL
 
 
 # Месяцы с карточками для выбора над витриной: запрос идёт по всем видимым карточкам и дорог (бизнес-лента на проде около

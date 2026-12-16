@@ -1,7 +1,7 @@
 /* Экран «Статистика»: раскладка страницы и карточек. Таблицы в tables.module.css, графики и плитки в
    charts.module.css. Цвета только ролями из tokens.css (у тёмной темы свои шаги в theme-dark.css). */
 
-/* --- Шапка: период и выгрузка --- */
+/* --- Шапка: выгрузки; период в строке фильтров --- */
 .controls {
   display: flex;
   flex-wrap: wrap;
@@ -10,35 +10,21 @@
   gap: var(--ot-space-04);
 }
 
-.picker {
-  display: grid;
-  justify-items: end;
-  gap: var(--ot-space-03);
-}
-
 .rangeProblem {
-  align-self: center;
   color: var(--ot-text-error);
   font-size: var(--ot-size-caption);
 }
 
+/* Подпись даты той же высоты строки, что подписи списков фильтров: поля встают ровно в одну линию. */
+.periodLabel {
+  font-size: var(--ot-size-caption);
+  line-height: var(--ot-leading-caption);
+}
+
 @media (max-width: 720px) {
-  .controls,
-  .picker {
+  .controls {
     justify-content: flex-start;
-    justify-items: start;
   }
-}
-
-.range {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--ot-space-03) var(--ot-space-04);
-}
-
-.range :global(.field) {
-  min-width: 9.5rem;
 }
 
 .caption {

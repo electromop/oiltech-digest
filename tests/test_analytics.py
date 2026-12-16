@@ -206,7 +206,7 @@ def test_costs_split_ai_apify_and_servers_in_rubles(isolated_db, monkeypatch):
     assert abs(costs["budget_rub"] - 9000 * week.month_share()) < 1e-9
     areas = {row["area"]: (row["label"], row["calls"], row["cost_usd"]) for row in costs["areas"]}
     assert areas == {"otbor": ("«Отбор»", 1, 1.5), "radar": ("Технологический радар", 1, 0.5),
-                     "feed": ("Лента: суть, перевод, перепечатки", 1, 0.25)}
+                     "feed": ("Суть, перевод и перепечатки ленты", 1, 0.25)}
     assert costs["series"]["ai_rub"][-2] == 2.0 * 80 and costs["series"]["apify_rub"][-2] == 0.1 * 80
 
 
