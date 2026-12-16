@@ -91,7 +91,7 @@ export function ScreenContent(props: Props) {
     case "statistics":
       return (
         // Кусок экрана после выката может смениться: старая вкладка получит понятный отказ, а не белый экран.
-        <ErrorBoundary title="Статистика не загрузилась: обновите страницу">
+        <ErrorBoundary title="Статистика не загрузилась. Обновите страницу">
           <Suspense fallback={<LoadingState label="Загружаем статистику" onRetry={() => window.location.reload()} />}>
             <StatisticsPage {...common} />
           </Suspense>

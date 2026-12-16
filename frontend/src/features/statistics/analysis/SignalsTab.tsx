@@ -21,9 +21,9 @@ export function SignalsTab({ data, theme, onDrill }: { data: StatsAnalysis; them
       <ChartCard title="Источники" meta="кто приносит много и что проходит «Отбор» · весь поток" spec={specs.sources}
         onDrill={onDrill} legend={<Legend items={(Object.keys(METHOD_GROUPS) as (keyof typeof METHOD_GROUPS)[]).map((key) => ({
           label: METHOD_GROUPS[key], color: colors[key] }))} />} />
-      <ChartCard wide title={`Темы ${BY[data.unit]}`} meta="где густо и где пусто; цвет: число сигналов" spec={specs.themes}
+      <ChartCard wide title={`Темы ${BY[data.unit]}`} meta="чем темнее клетка, тем больше сигналов" spec={specs.themes}
         onDrill={onDrill} />
-      <ChartCard title="Радар технологий" meta="классы технологий и их зрелость: от центра к краю" spec={specs.tech}
+      <ChartCard title="Радар технологий" meta="классы технологий, зрелость растёт от центра к краю" spec={specs.tech}
         onDrill={onDrill} legend={<Legend items={data.tech.maturities.map((name, index) => ({ label: name, ring: true,
           color: name === "не определено" ? theme.context
             : theme.seq[Math.min(3, 1 + Math.round((index / Math.max(1, data.tech.maturities.length - 1)) * 2))] }))} />} />

@@ -95,16 +95,17 @@ export default function MapTab({ data, theme, onDrill }: { data: StatsAnalysis; 
           </label>
         </div>
         {rows.length ? (
-          <EChart option={option} height={460} label="Карта мира: число сигналов по странам событий"
+          <EChart option={option} height={460} label="Карта мира, число сигналов по странам событий"
             onClick={(click) => {
               const name = click.name ?? "";
               if (counts.has(name)) onDrill(drillOf(name));
             }} />
         ) : <p className={pageStyles.chartEmpty}>У сигналов периода нет стран событий.</p>}
         <p className={pageStyles.muted}>
-          Цвет: число сигналов о событиях в стране. Сигнал о событии в двух странах окрашивает обе, а в общем счёте
-          один. Стран: {formatInt(rows.length)}; без страны события {plural(data.conveyor.no_country, "сигнал", "сигнала", "сигналов")}.
-          Колесо мыши и жест приближают карту.
+          Чем темнее страна, тем больше сигналов о событиях в ней. Сигнал о событии в двух странах окрашивает обе, а в общем
+          счёте идёт один раз. На карте {plural(rows.length, "страна", "страны", "стран")}, ещё
+          {" "}{plural(data.conveyor.no_country, "сигнал", "сигнала", "сигналов")} без страны события. Приближайте карту колесом
+          мыши или жестом.
         </p>
       </section>
     </div>

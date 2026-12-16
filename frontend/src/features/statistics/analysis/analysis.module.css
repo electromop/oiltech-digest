@@ -27,11 +27,22 @@
   border-left: 4px solid var(--ot-border-inverse);
 }
 
+/* Подпись отделена чертой, а не двоеточием; на узком экране она стоит своей строкой. */
 .conveyorLead {
+  padding-right: var(--ot-space-04);
   color: var(--ot-text-primary);
   font-family: var(--ot-font-display);
   font-size: 1.5rem;
   font-weight: var(--ot-weight-bold);
+  border-right: 1px solid var(--ot-border-subtle);
+}
+
+@media (max-width: 720px) {
+  .conveyorLead {
+    width: 100%;
+    padding-right: 0;
+    border-right: 0;
+  }
 }
 
 .conveyorSteps {
@@ -246,8 +257,6 @@
 .pairs {
   display: grid;
   gap: 0;
-  max-height: 34rem;
-  overflow-y: auto;
   padding-left: var(--ot-space-05);
   border-left: 1px solid var(--ot-border-subtle);
 }
@@ -297,9 +306,49 @@
   }
 
   .pairs {
-    max-height: none;
     padding: var(--ot-space-04) 0 0;
     border-top: 1px solid var(--ot-border-subtle);
     border-left: 0;
   }
+}
+
+/* Список под графиком прижат к низу карточки: в ряду двух карточек списки стоят на одной линии. */
+.pickerBottom {
+  margin-top: auto;
+}
+
+.topPairs {
+  display: grid;
+  gap: var(--ot-space-02);
+  padding-top: var(--ot-space-03);
+  border-top: 1px solid var(--ot-border-subtle);
+}
+
+.topPairsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  column-gap: var(--ot-space-06);
+}
+
+.ringRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ot-space-05) var(--ot-space-07);
+}
+
+.ringChart {
+  flex: 0 1 20rem;
+  min-width: 0;
+}
+
+.ringLegend {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.ringLegend > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: var(--ot-space-03) var(--ot-space-05);
 }

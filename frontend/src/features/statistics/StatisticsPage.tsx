@@ -81,12 +81,19 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
 
   const shown = period.data && period.data.period.since === range.since && period.data.period.until === range.until
     ? period.data.period : null;
-  const caption = shown
-    ? `${capitalize(rangeLabel(shown.since, shown.until))} · для сравнения ${rangeLabel(shown.previous.since, shown.previous.until)}`
-    : capitalize(rangeLabel(range.since, range.until));
+  // В шапке только период: строка сравнения стоит у плашек, иначе на узком экране шапка дорастала бы и сдвигала фильтры.
+  const caption = capitalize(rangeLabel(range.since, range.until));
+  const pdfCaption = shown ? `${caption} · для сравнения ${rangeLabel(shown.previous.since, shown.previous.until)}` : caption;
+  // Первая загрузка: конвейер, плашки и вкладки появляются вместе, иначе вкладки съезжали бы вниз по мере ответов сервера.
+  const settled = (block: { data: unknown; failed: LoadFailure; loading: boolean }) =>
+    Boolean(block.data || block.failed || !block.loading);
+  const firstLoad = !settled(analysis) || !settled(period);
   const filtered = Boolean(filters.showcase || filters.country || filters.theme);
-  const filtersLabel = `Витрина: ${filters.showcase === "technology" ? "технологический радар" : filters.showcase === "business"
-    ? "бизнес-лента" : "обе"} · страна события: ${filters.country ?? "все"} · тема: ${filters.theme ?? "все"}`;
+  const filtersLabel = [
+    filters.showcase === "technology" ? "Технологический радар" : filters.showcase === "business" ? "Бизнес-лента" : "Обе витрины",
+    filters.country ? `страна события ${filters.country}` : "все страны",
+    filters.theme ? `тема «${filters.theme}»` : "все темы",
+  ].join(" · ");
 
   // PDF собирается в браузере: модуль выгрузки и библиотека PDF грузятся только по нажатию.
   const exportPdf = async () => {
@@ -94,7 +101,7 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
     setExporting(true);
     try {
       const { exportStatisticsPdf } = await import("./analysis/pdfExport");
-      await exportStatisticsPdf({ since: range.since, until: range.until, caption, filters: filtersLabel,
+      await exportStatisticsPdf({ since: range.since, until: range.until, caption: pdfCaption, filters: filtersLabel,
         analysis: analysis.data, stats: period.data });
     } catch {
       showToast("PDF не собрался, попробуйте ещё раз", "error");
@@ -133,13 +140,15 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
       <StatsFiltersBar range={range} today={today} onRangeChange={setRange} filters={filters}
         options={analysis.data?.options ?? null} onChange={setFilters} />
 
+      {firstLoad ? <LoadingState label="Считаем статистику" onRetry={() => { analysis.retry(); period.retry(); }} /> : (<>
       {analysis.data && <ConveyorLine analysis={analysis.data} onDrill={setDrill} />}
 
       {!period.data && period.failed ? (
         <ErrorState what="статистику" offline={period.failed === "offline"} onRetry={period.retry} />
       ) : period.data ? (
         <div className={`${styles.body} ${period.loading ? styles.reloading : ""}`} aria-busy={period.loading}>
-          {filtered && <p className={styles.muted}>Плашки считают весь период, без фильтров витрины, страны и темы.</p>}
+          {shown && <p className={styles.muted}>Сравниваем с прошлым отрезком, {rangeLabel(shown.previous.since, shown.previous.until)}.</p>}
+          {filtered && <p className={styles.muted}>Плашки считают весь период без фильтров витрины, страны и темы.</p>}
           <KeyNumbers data={period.data} />
         </div>
       ) : null}
@@ -168,7 +177,7 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
           <div className={analysis.loading ? styles.reloading : ""} aria-busy={analysis.loading}>
             {tab === "signals" && <SignalsTab data={analysis.data} theme={theme} onDrill={setDrill} />}
             {tab === "map" && (
-              <ErrorBoundary title="Карта не загрузилась: обновите страницу">
+              <ErrorBoundary title="Карта не загрузилась. Обновите страницу">
                 <Suspense fallback={<LoadingState label="Загружаем карту мира" onRetry={() => window.location.reload()} />}>
                   <MapTab data={analysis.data} theme={theme} onDrill={setDrill} />
                 </Suspense>
@@ -178,6 +187,7 @@ export function StatisticsPage({ onUnauthorized, showToast }: Props) {
           </div>
         )}
       </div>
+      </>)}
 
       {drill && (
         <DrillDrawer drill={drill} since={range.since} until={range.until} filters={filters} onClose={() => setDrill(null)}

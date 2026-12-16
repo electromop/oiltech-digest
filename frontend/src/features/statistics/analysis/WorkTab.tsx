@@ -39,7 +39,7 @@ export function costsOption(parts: ReturnType<typeof costParts>, total: number, 
 
 // Подпись на вкладках, которые считают весь период: фильтры витрины, страны и темы на них не действуют.
 export function FiltersNote() {
-  return <p className={pageStyles.muted}>Фильтры витрины, страны и темы на этот раздел не действуют: здесь весь период.</p>;
+  return <p className={pageStyles.muted}>Фильтры витрины, страны и темы этот раздел не меняют, здесь весь период.</p>;
 }
 
 export function WorkTab({ data, theme, filtered }: { data: PeriodStats; theme: ChartTheme; filtered: boolean }) {
@@ -52,16 +52,18 @@ export function WorkTab({ data, theme, filtered }: { data: PeriodStats; theme: C
       <div className={styles.wide}><PeopleCard data={data} /></div>
       <VerdictsCard data={data} />
       <CostsCard data={data} />
-      <section className={pageStyles.card} aria-label="Куда ушли деньги">
+      <section className={`${pageStyles.card} ${styles.wide}`} aria-label="Куда ушли деньги">
         <div className={pageStyles.cardHead}>
           <h3 className={pageStyles.cardTitle}>Куда ушли деньги</h3>
           <span className={pageStyles.cardMeta}>статьи затрат за период</span>
         </div>
         {parts.length ? (
-          <>
-            <EChart option={option} height={260} label="Кольцо затрат по статьям" />
-            <Legend items={parts.map((part) => ({ label: `${part.label}: ${formatRub(part.value)}`, color: part.color }))} />
-          </>
+          <div className={styles.ringRow}>
+            <div className={styles.ringChart}><EChart option={option} height={260} label="Кольцо затрат по статьям" /></div>
+            <div className={styles.ringLegend}>
+              <Legend items={parts.map((part) => ({ label: `${part.label} ${formatRub(part.value)}`, color: part.color }))} />
+            </div>
+          </div>
         ) : <p className={pageStyles.chartEmpty}>Затрат за период нет.</p>}
       </section>
     </div>

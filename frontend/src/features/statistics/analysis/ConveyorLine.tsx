@@ -16,7 +16,7 @@ export function ConveyorLine({ analysis, onDrill }: { analysis: StatsAnalysis; o
   ];
   return (
     <section className={styles.conveyor} aria-label="Вывод за период">
-      <span className={styles.conveyorLead}>Вывод за период:</span>
+      <span className={styles.conveyorLead}>Вывод за период</span>
       <ol className={styles.conveyorSteps}>
         {stages.map((item, index) => (
           <li key={item.stage}>
@@ -29,7 +29,7 @@ export function ConveyorLine({ analysis, onDrill }: { analysis: StatsAnalysis; o
           </li>
         ))}
       </ol>
-      {analysis.filters.active && <p className={styles.conveyorNote}>«Пришло»: весь поток за период; дальше с фильтрами.</p>}
+      {analysis.filters.active && <p className={styles.conveyorNote}>«Пришло» считает весь поток за период, следующие этапы учитывают фильтры.</p>}
     </section>
   );
 }

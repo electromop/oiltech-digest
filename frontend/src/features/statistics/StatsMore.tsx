@@ -48,7 +48,7 @@ export function Trends({ data }: { data: PeriodStats }) {
           ]} />
       </div>
       <div className={styles.card}>
-        <ColumnChart title={`Сколько человек что-то сделали ${by}`} categories={categories} format={formatInt} integerAxis
+        <ColumnChart title={`Сколько человек работали ${by}`} categories={categories} format={formatInt} integerAxis
           empty="За период никто не работал." series={[
             { key: "people", label: "Человек", color: S1, values: people.series.people },
           ]} />
@@ -64,7 +64,7 @@ export function Trends({ data }: { data: PeriodStats }) {
       </div>
       <div className={styles.card}>
         <ColumnChart title={`Где открывали платформу ${by}`} categories={categories} format={formatInt} integerAxis
-          empty={launch ? `Событий нет. Кабинет запущен ${launch}.` : "Событий нет: кабинет ещё не запущен."} series={[
+          empty={launch ? `Событий нет. Кабинет запущен ${launch}.` : "Кабинет ещё не запущен, событий нет."} series={[
             { key: "cabinet", label: labels.places.cabinet, color: S1, values: interest.series.cabinet },
             { key: "site", label: labels.places.site, color: S2, values: interest.series.site },
             { key: "bot", label: labels.places.bot, color: S3, values: interest.series.bot },
@@ -88,7 +88,7 @@ export function FeedCard({ data }: { data: PeriodStats }) {
   return (
     <section className={styles.card} aria-labelledby="stats-feed">
       <div className={styles.cardHead}>
-        <h2 id="stats-feed" className={styles.cardTitle}>Лента: путь статьи</h2>
+        <h2 id="stats-feed" className={styles.cardTitle}>Путь статьи ленты</h2>
         <span className={styles.cardMeta}>{plural(feed.collected, "статья", "статьи", "статей")}</span>
       </div>
       <BarList color={S1} format={formatInt} max={feed.collected}

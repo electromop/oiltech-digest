@@ -145,7 +145,8 @@ export async function exportStatisticsPdf(input: PdfInput): Promise<void> {
     { text: "Статистика OilTech Digest", size: 7, bold: true },
     { text: input.caption, size: 3.6, color: theme.ink2 },
     { text: input.filters, size: 3.6, color: theme.ink2 },
-    { text: `Вывод за период: пришло ${formatInt(c.arrived)} → отобрано ${formatInt(c.selected)} (${formatShare(share(c.selected, c.arrived))}) → `
+    { text: "Вывод за период", size: 5.2, bold: true },
+    { text: `пришло ${formatInt(c.arrived)} → отобрано ${formatInt(c.selected)} (${formatShare(share(c.selected, c.arrived))}) → `
       + `оценено ${formatInt(c.rated)} (${formatShare(share(c.rated, c.selected))}) → в дайджесте ${formatInt(c.digest)}`, size: 5.2, bold: true },
     { text: `Пришло сигналов ${formatInt(t.arrived)} (лента ${formatInt(t.feed)}, поиск радара ${formatInt(t.radar)}, материалы коллег `
       + `${formatInt(t.material)}) · отобрано в ленты ${formatInt(t.technology + t.business)} · в дайджесте `
@@ -155,19 +156,19 @@ export async function exportStatisticsPdf(input: PdfInput): Promise<void> {
   place(header);
   y += header.height + 6;
   row([{ title: "Воронка", note: "сколько дошло до каждого этапа", option: funnelChart(a, theme).option, height: 95 },
-    { title: "Источники", note: "сколько принёс и какая доля прошла «Отбор»; размер: в витринах; весь поток",
+    { title: "Источники", note: "кто приносит много и что проходит «Отбор» · весь поток",
       option: sourcesChart(a, theme).option, height: 95 }]);
   const themes = themesChart(a, theme);
-  row([{ title: "Темы по интервалам", note: "цвет: число сигналов", option: themes.option,
+  row([{ title: "Темы по интервалам", note: "чем темнее клетка, тем больше сигналов", option: themes.option,
     height: Math.min(150, themes.height / PX_PER_MM + 10) }]);
   const agreement = agreementChart(a, theme);
-  row([{ title: "Радар технологий", note: "классы технологий и их зрелость: от центра к краю", option: techChart(a, theme).option,
+  row([{ title: "Радар технологий", note: "классы технологий, зрелость растёт от центра к краю", option: techChart(a, theme).option,
     height: 120 }, { title: "Согласие людей с платформой", note: "оценки людей по ступеням балла платформы",
     option: agreement.option, height: Math.min(120, agreement.height / PX_PER_MM + 12) }]);
   row([{ title: "Карта мира", note: `сигналы о событиях по странам; без страны события ${formatInt(c.no_country)}`,
     option: mapModule.worldMapOption(a, theme), height: 140 }]);
   const ego = egoOption(a, theme, width);
-  if (ego) row([{ title: `Связи компаний: ${ego.center}`, note: "компания с наибольшим числом партнёров; число: общих сигналов",
+  if (ego) row([{ title: `Связи компании ${ego.center}`, note: "у неё больше всего партнёров, число в рамке показывает общие сигналы",
     option: ego.option, height: Math.min(170, ego.height) }]);
   const parts = costParts(stats, theme);
   if (parts.length) row([{ title: "Куда ушли деньги", note: parts.map((part) => `${part.label} ${formatRub(part.value)}`).join(" · "),
@@ -175,7 +176,7 @@ export async function exportStatisticsPdf(input: PdfInput): Promise<void> {
   const rows = people.rows.filter((row) => row.total > 0).slice(0, 20);
   if (rows.length) {
     const table = textImage([{ text: "Кто и сколько сделал", size: 4.6, bold: true },
-      ...rows.map((row) => ({ text: `${row.person}: всего ${formatInt(row.total)} · обратная связь ${formatInt(row.feedback)} · `
+      ...rows.map((row) => ({ text: `${row.person} · всего ${formatInt(row.total)} · обратная связь ${formatInt(row.feedback)} · `
         + `«в дайджест» ${formatInt(row.digest)} · решения ${formatInt(row.decisions)} · материалы ${formatInt(row.materials)}`, size: 3.4 }))],
     width, theme);
     room(table.height);

@@ -46,8 +46,8 @@ export function funnelChart(data: StatsAnalysis, t: ChartTheme): ChartSpec {
       data: STAGES.map((stage) => ({ name: stage, value: values[stage], itemStyle: { color: colors[stage] } })),
     }],
   };
-  return { option, height: 240, empty: !c.arrived, drill: (click) => (click.name ? drillOf(click.name as Stage) : null),
-    choices: STAGES.map((stage) => ({ label: `${STAGE_LABELS[stage]}: ${formatInt(values[stage])}`, drill: drillOf(stage) })) };
+  return { option, height: 340, empty: !c.arrived, drill: (click) => (click.name ? drillOf(click.name as Stage) : null),
+    choices: STAGES.map((stage) => ({ label: `${STAGE_LABELS[stage]} · ${formatInt(values[stage])}`, drill: drillOf(stage) })) };
 }
 
 // Способ сбора источника пятью группами: сайты (RSS, листинг, браузер), Telegram, LinkedIn, поиск радара, материалы.
@@ -73,7 +73,8 @@ export function sourcesChart(data: StatsAnalysis, t: ChartTheme): ChartSpec {
   const labeled = new Set(rows.slice(0, 4).map((row) => row.label));
   const option = (width: number): ChartOption => ({
     ...base(t),
-    grid: { left: 48, right: 24, top: 32, bottom: 44 },
+    // Подписи крупных источников у правого края с выносками: на пузырях и друг на друге они не лежат.
+    grid: { left: 48, right: width > 440 ? 150 : 24, top: 32, bottom: 44 },
     tooltip: { ...tooltip(t), formatter: (p: { dataIndex: number }) => {
       const row = rows[p.dataIndex];
       return tipHtml(row.label, [["Принёс", formatInt(row.brought)], ["Прошло «Отбор»", formatInt(row.accepted)],
@@ -91,15 +92,15 @@ export function sourcesChart(data: StatsAnalysis, t: ChartTheme): ChartSpec {
         value: [row.brought, Math.round((row.accepted / row.brought) * 1000) / 10],
         symbolSize: 10 + 34 * Math.sqrt(row.shown / maxShown),
         itemStyle: { color: colors[methodGroup(row.method)], opacity: 0.85, borderColor: t.surface, borderWidth: 1.5 },
-        label: { show: width > 440 && labeled.has(row.label), formatter: cut(row.label, 22), position: "top", color: t.ink2,
-          fontSize: 12 },
+        label: { show: width > 440 && labeled.has(row.label), formatter: cut(row.label, 20), color: t.ink2, fontSize: 12 },
       })),
       emphasis: { scale: 1.15, itemStyle: { opacity: 1 } },
-      labelLayout: { hideOverlap: true },
+      labelLine: { show: true, length2: 4, lineStyle: { color: t.axis, width: 1 } },
+      labelLayout: () => ({ x: width - 8, align: "right", moveOverlap: "shiftY" }),
     }],
   });
   return { option, height: 340, empty: !rows.length, drill: (click) => (rows[click.dataIndex] ? drillOf(rows[click.dataIndex]) : null),
-    choices: rows.map((row) => ({ label: `${row.label}: ${formatInt(row.brought)}`, drill: drillOf(row) })) };
+    choices: rows.map((row) => ({ label: `${row.label} · ${formatInt(row.brought)}`, drill: drillOf(row) })) };
 }
 
 export function themesChart(data: StatsAnalysis, t: ChartTheme): ChartSpec {
@@ -129,7 +130,7 @@ export function themesChart(data: StatsAnalysis, t: ChartTheme): ChartSpec {
       const value = click.value as [number, number, number] | undefined;
       return value ? drillOf(value[1], value[0]) : null;
     },
-    choices: top.map(([theme, bucket, n]) => ({ label: `${names[theme]}, ${bucketTitle(data.buckets[bucket], data.unit)}: ${formatInt(n)}`,
+    choices: top.map(([theme, bucket, n]) => ({ label: `${names[theme]}, ${bucketTitle(data.buckets[bucket], data.unit)} · ${formatInt(n)}`,
       drill: drillOf(theme, bucket) })) };
 }
 
@@ -139,7 +140,7 @@ export function techChart(data: StatsAnalysis, t: ChartTheme): ChartSpec {
   const ringColors = maturities.map((name, index) => (name === "не определено" ? t.context
     : t.seq[Math.min(3, 1 + Math.round((index / Math.max(1, maturities.length - 1)) * 2))]));
   const drillOf = (cls: number, maturity: number): Drill => ({ element: { tech_class: classes[cls], maturity: maturities[maturity] },
-    title: `${classes[cls]}: ${maturities[maturity]}` });
+    title: `${classes[cls]}, ${maturities[maturity]}` });
   const option = (width: number): ChartOption => ({
     ...base(t),
     polar: { radius: ["18%", width < 560 ? "60%" : "66%"], center: ["50%", "52%"] },
@@ -162,7 +163,7 @@ export function techChart(data: StatsAnalysis, t: ChartTheme): ChartSpec {
       return value ? drillOf(value[1], value[0]) : null;
     },
     choices: cells.slice().sort((a, b) => b[2] - a[2]).map(([cls, maturity, n]) => ({
-      label: `${classes[cls]}, ${maturities[maturity]}: ${formatInt(n)}`, drill: drillOf(cls, maturity) })) };
+      label: `${classes[cls]}, ${maturities[maturity]} · ${formatInt(n)}`, drill: drillOf(cls, maturity) })) };
 }
 
 export function agreementChart(data: StatsAnalysis, t: ChartTheme): ChartSpec {
@@ -196,5 +197,5 @@ export function agreementChart(data: StatsAnalysis, t: ChartTheme): ChartSpec {
       return value ? drillOf(groups[value[1]], steps[value[0]]) : null;
     },
     choices: data.agreement.cells.map(([group, step, n]) => ({
-      label: `${GROUP_LABELS[group]}, ${STEP_LABELS[step]}: ${formatInt(n)}`, drill: drillOf(group, step) })) };
+      label: `${GROUP_LABELS[group]}, ${STEP_LABELS[step]} · ${formatInt(n)}`, drill: drillOf(group, step) })) };
 }

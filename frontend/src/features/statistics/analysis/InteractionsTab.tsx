@@ -89,7 +89,7 @@ export function InteractionsTab({ data, theme, onDrill }: { data: StatsAnalysis;
         if (item.kind === "center") return tipHtml(item.name, [["Сигналов", formatInt(net.signals.get(item.name) ?? 0)],
           ["Партнёров", formatInt(partners.length)]], "Нажмите, чтобы открыть сигналы компании");
         return tipHtml(`${current} и ${item.name}`, [["Общих сигналов", formatInt(item.n)],
-          ["Связь", item.deal ? "сделка или контракт" : "совместное упоминание"]], `Нажмите: ${item.name} перейдёт в центр`);
+          ["Связь", item.deal ? "сделка или контракт" : "совместное упоминание"]], `Нажмите, и ${item.name} встанет в центр`);
       } },
       series: [{ type: "custom", coordinateSystem: "none", data: items.current.map((_, index) => [index]),
         renderItem: (params: { dataIndex: number }) => drawItem(items.current[params.dataIndex], theme, fonts) }],
@@ -97,7 +97,7 @@ export function InteractionsTab({ data, theme, onDrill }: { data: StatsAnalysis;
   }, [current, partners, selected, theme, fonts, net, height]);
 
   const prev = trail[trail.length - 1];
-  const list = allPartners ? partners : partners.slice(0, 8);
+  const list = allPartners ? partners : partners.slice(0, 6);
   const topPairs = net.pairs.slice().sort((p, q) => q[2] - p[2] || p[0].localeCompare(q[0])).slice(0, 6);
   return (
     <div className={styles.tabGrid}>
@@ -112,7 +112,7 @@ export function InteractionsTab({ data, theme, onDrill }: { data: StatsAnalysis;
             </select>
           </label>
           {prev && <button type="button" className="ghostButton" onClick={() => { setCenter(prev); setTrail(trail.slice(0, -1)); setSelected(null); }}>
-            ← Назад: {prev}</button>}
+            ← Назад к {prev}</button>}
         </div>
         <ul className={styles.legend} aria-hidden="true">
           <li><i className={styles.legendBox} style={{ color: theme.technology }} />больше техрадара</li>
@@ -131,8 +131,9 @@ export function InteractionsTab({ data, theme, onDrill }: { data: StatsAnalysis;
               }} />
             ) : <p className={pageStyles.chartEmpty}>В выборке нет сигналов, где названы две компании.</p>}
           </div>
-          <aside className={styles.pairs} aria-label="Партнёры и частые пары">
-            {current && <h4 className={styles.pairsTitle}>Партнёры: {current}</h4>}
+          {/* Колонка без своей прокрутки: кнопка «Все партнёры» всегда на виду, полный список раскрывается по нажатию. */}
+          <aside className={styles.pairs} aria-label="Партнёры компании в центре">
+            {current && <h4 className={styles.pairsTitle}>Партнёры компании {current}</h4>}
             {list.map((partner) => (
               <button key={partner.name} type="button" className={styles.pair} onClick={() => move(partner.name)}>
                 <span>{partner.name}<small>{partner.deal ? "сделка или контракт" : "совместное упоминание"}</small></span>
@@ -143,23 +144,30 @@ export function InteractionsTab({ data, theme, onDrill }: { data: StatsAnalysis;
               <button type="button" className="ghostButton compactButton" onClick={() => setAllPartners(true)}>
                 Все партнёры ({formatInt(partners.length)})</button>
             )}
-            {topPairs.length > 0 && <h4 className={styles.pairsTitle}>Частые пары в выборке</h4>}
-            {topPairs.map(([a, b, n, deal]) => (
-              <button key={`${a}|${b}`} type="button" className={styles.pair} onClick={() => {
-                if (current && current !== a) setTrail((items) => [...items, current]);
-                setCenter(a);
-                setSelected(b);
-                onDrill(pairDrill(a, b));
-              }}>
-                <span>{a} и {b}<small>{deal ? "сделка или контракт" : "совместное упоминание"}</small></span>
-                <b>{formatInt(n)}</b>
-              </button>
-            ))}
           </aside>
         </div>
+        {topPairs.length > 0 && (
+          <div className={styles.topPairs}>
+            <h4 className={styles.pairsTitle}>Частые пары в выборке</h4>
+            <div className={styles.topPairsGrid}>
+              {topPairs.map(([a, b, n, deal]) => (
+                <button key={`${a}|${b}`} type="button" className={styles.pair} onClick={() => {
+                  if (current && current !== a) setTrail((items) => [...items, current]);
+                  setCenter(a);
+                  setSelected(b);
+                  onDrill(pairDrill(a, b));
+                }}>
+                  <span>{a} и {b}<small>{deal ? "сделка или контракт" : "совместное упоминание"}</small></span>
+                  <b>{formatInt(n)}</b>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <p className={pageStyles.muted}>
-          Связь: общий сигнал двух компаний; число в рамке и толщина линии показывают, сколько общих сигналов. В выборке
-          {" "}{plural(data.network.total_companies, "компания", "компании", "компаний")}, пар {formatInt(data.network.total_pairs)}.
+          Две компании связаны, если их называет один сигнал. Число в рамке и толщина линии показывают, сколько у пары
+          общих сигналов. В выборке {plural(data.network.total_companies, "компания", "компании", "компаний")} и
+          {" "}{plural(data.network.total_pairs, "пара", "пары", "пар")}.
         </p>
       </section>
     </div>

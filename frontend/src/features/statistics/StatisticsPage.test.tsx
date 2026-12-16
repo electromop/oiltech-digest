@@ -67,7 +67,7 @@ describe("«Статистика» за период", () => {
     await user.selectOptions(screen.getByLabelText("Страна события"), "Россия");
     expect(getStatsAnalysis).toHaveBeenLastCalledWith(addDays(today, -6), today,
       { showcase: "technology", country: "Россия", theme: null });
-    expect(screen.getByText("Плашки считают весь период, без фильтров витрины, страны и темы.")).toBeInTheDocument();
+    expect(screen.getByText("Плашки считают весь период без фильтров витрины, страны и темы.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Сбросить" }));
     expect(getStatsAnalysis).toHaveBeenLastCalledWith(addDays(today, -6), today, NO_FILTERS);
   });
@@ -106,7 +106,7 @@ describe("«Статистика» за период", () => {
     const user = userEvent.setup();
     renderPage();
     const card = (await screen.findByRole("heading", { name: "Темы по дням" })).closest("section") as HTMLElement;
-    await user.selectOptions(within(card).getByLabelText("Открыть список: Темы по дням"), "0");
+    await user.selectOptions(within(card).getByLabelText("Открыть список сигналов графика «Темы по дням»"), "0");
     await screen.findByRole("dialog");
     expect(getDrillSignals).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), NO_FILTERS,
       { cell_theme: "Бурение", bucket: "2026-12-13T00:00" }, expect.anything());
@@ -118,12 +118,12 @@ describe("«Статистика» за период", () => {
     await user.click(await screen.findByRole("tab", { name: "Взаимодействия" }));
     const center = await screen.findByLabelText("Компания в центре");
     expect(center).toHaveValue("Alpha");
-    const list = screen.getByRole("complementary", { name: "Партнёры и частые пары" });
+    const list = screen.getByRole("complementary", { name: "Партнёры компании в центре" });
     await user.click(within(list).getByRole("button", { name: /^Beta/ }));
     expect(getDrillSignals).toHaveBeenLastCalledWith(expect.any(String), expect.any(String), NO_FILTERS,
       { company: "Beta", partner: "Alpha" }, expect.anything());
     expect(screen.getByLabelText("Компания в центре")).toHaveValue("Beta");
-    expect(screen.getByRole("button", { name: "← Назад: Alpha" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "← Назад к Alpha" })).toBeInTheDocument();
   });
 
   it("«Подробно»: прежние блоки на месте; с фильтрами подпись, что они считают весь период", async () => {
@@ -132,7 +132,7 @@ describe("«Статистика» за период", () => {
     await screen.findByRole("region", { name: "Вывод за период" });
     await user.selectOptions(screen.getByLabelText("Витрина"), "business");
     await user.click(screen.getByRole("tab", { name: "Подробно" }));
-    expect(await screen.findByText("Фильтры витрины, страны и темы на этот раздел не действуют: здесь весь период."))
+    expect(await screen.findByText("Фильтры витрины, страны и темы этот раздел не меняют, здесь весь период."))
       .toBeInTheDocument();
     const captions = Array.from(document.querySelectorAll("figcaption")).map((node) => node.textContent);
     expect(captions).toContain("Пришло сигналов по дням");
@@ -161,7 +161,7 @@ describe("«Статистика» за период", () => {
     await user.click(screen.getByRole("button", { name: "Выгрузить в PDF" }));
     const today = moscowToday();
     expect(exportStatisticsPdf).toHaveBeenCalledWith(expect.objectContaining({ since: addDays(today, -29), until: today,
-      filters: "Витрина: обе · страна события: все · тема: все", analysis: analysisFixture, stats: statsFixture }));
+      filters: "Обе витрины · все страны · все темы", analysis: analysisFixture, stats: statsFixture }));
   });
 
   it("ошибка сервера: состояние ошибки, «Повторить» перечитывает", async () => {

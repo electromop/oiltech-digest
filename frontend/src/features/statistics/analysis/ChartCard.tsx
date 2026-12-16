@@ -46,9 +46,9 @@ export function ElementPicker({ title, choices, onPick }: {
 }) {
   if (!choices.length) return null;
   return (
-    <label className={styles.picker}>
+    <label className={`${styles.picker} ${styles.pickerBottom}`}>
       <span>Открыть список</span>
-      <select value="" aria-label={`Открыть список: ${title}`} onChange={(event) => {
+      <select value="" aria-label={`Открыть список сигналов графика «${title}»`} onChange={(event) => {
         const choice = choices[Number(event.target.value)];
         if (choice) onPick(choice.drill);
       }}>

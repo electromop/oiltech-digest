@@ -187,11 +187,11 @@
   grid-template-columns: minmax(8rem, 34%) minmax(3rem, 1fr) auto minmax(3rem, auto);
 }
 
+/* Длинное имя темы или этапа переносится на вторую строку: многоточие прятало бы его от клавиатуры и телефона. */
 .barLabel {
-  overflow: hidden;
   color: var(--ot-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .barTrack {

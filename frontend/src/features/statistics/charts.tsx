@@ -243,10 +243,10 @@ export function SegmentBar({ parts, format, label }: {
   return (
     <div className={styles.segmentWrap}>
       <div className={styles.segments} role="img"
-        aria-label={`${label}: ${shown.map((part) => `${part.label} ${format(part.value)}`).join(", ")}`}>
+        aria-label={`${label}, ${shown.map((part) => `${part.label} ${format(part.value)}`).join(", ")}`}>
         {shown.map((part) => (
           <span key={part.label} style={{ flexGrow: part.value / total, background: part.color }}
-            title={`${part.label}: ${format(part.value)}`} />
+            title={`${part.label} ${format(part.value)}`} />
         ))}
       </div>
       <div className={styles.legend}>
