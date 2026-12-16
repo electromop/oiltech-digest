@@ -95,23 +95,35 @@ def _jobs(kinds: tuple[str, ...], stages: tuple[str, ...], *, version: int | Non
         WHERE j.kind = ANY(%(kinds)s) AND j.status = 'ok' AND j.result_json IS NOT NULL
           AND COALESCE(j.payload_json->>'search_trial', '') = ''
           AND COALESCE(j.result_json->>'dry_run', 'false') <> 'true' AND {where}
+        ORDER BY j.finished_at, j.id
         """, {**params, "kinds": list(kinds)})
 
 
 def dedup(*, version: int | None = None, since: datetime | None = None, until: datetime | None = None) -> Counter:
-    """Решённые пары обоих судей «Дедупа»: «одно событие» (same) и «разные» (different)."""
+    """Решённые пары обоих судей «Дедупа»: «одно событие» (same) и «разные» (different). Пару судьи перепечаток,
+    рассуженную в окне не раз, считаем один раз, по последнему ответу: иначе доля зависела бы от частоты сверки."""
     values: Counter = Counter()
+    reprint_pairs: dict[tuple[int, int], bool] = {}
     for job in _jobs(("signal_discovery", "reprint_review"), ("radar_dedup", "reprint_review"), version=version,
                      since=since, until=until):
         result = job["result_json"] or {}
-        if job["kind"] == "reprint_review":
-            verdicts = [one for one in result.get("verdicts") or [] if isinstance(one, dict) and not one.get("error")]
-            judged, same = len(verdicts), sum(1 for one in verdicts if one.get("same_event") is True)
-        else:
+        if job["kind"] != "reprint_review":
             stats = result.get("dedup") if isinstance(result.get("dedup"), dict) else {}
             judged, same = _int(stats.get("judged")), _int(stats.get("same"))
-        values["same"] += same
-        values["different"] += max(0, judged - same)
+            values["same"] += same
+            values["different"] += max(0, judged - same)
+            continue
+        for one in result.get("verdicts") or []:
+            if not isinstance(one, dict) or one.get("error"):
+                continue
+            try:
+                pair = tuple(sorted((int(one["a_id"]), int(one["b_id"]))))
+            except (KeyError, TypeError, ValueError):
+                continue
+            reprint_pairs[pair] = one.get("same_event") is True
+    same = sum(1 for one in reprint_pairs.values() if one)
+    values["same"] += same
+    values["different"] += len(reprint_pairs) - same
     return values
 
 

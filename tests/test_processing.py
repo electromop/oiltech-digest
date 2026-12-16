@@ -1191,14 +1191,43 @@ def test_find_reprints_waits_for_interval_since_last_applied_run(isolated_db, mo
 
     repository.create_background_job("reprint_review", {"pairs": [], "dry_run": True}, queue_name="external-ai")
     cli.cmd_find_reprints(args)
-    assert len(looked) == 1  # сухой прогон не в счёт
+    assert len(looked) == 1  # сухой прогон не в счёт; пар нет: сверка записана законченной и держит срок
 
-    job = repository.create_background_job("reprint_review", {"pairs": [], "dry_run": False}, queue_name="external-ai")
     cli.cmd_find_reprints(args)
     assert len(looked) == 1 and "пропуск" in capsys.readouterr().out
 
     with repository.get_connection() as conn:
-        conn.execute("UPDATE background_jobs SET created_at = now() - interval '13 hours' WHERE id = %s", (job["id"],))
+        conn.execute("UPDATE background_jobs SET created_at = now() - interval '13 hours'"
+                     " WHERE kind = 'reprint_review'")
         conn.commit()
     cli.cmd_find_reprints(args)
     assert len(looked) == 2  # прошло больше 12 часов: снова ищем
+
+
+def test_find_reprints_marks_which_check_is_complete_for_the_channel(isolated_db, monkeypatch):
+    """Канал сигналов ждёт полную сверку: обычная полоса и все пары в лимите; пустая тоже полная и законченная."""
+    import argparse
+
+    from oiltech_digest import cli
+    from oiltech_digest.db import repository
+    from oiltech_digest.processing import reprints
+
+    def run(found, **changes):
+        monkeypatch.setattr(reprints, "find_candidates", lambda **kwargs: found)
+        cli.cmd_find_reprints(argparse.Namespace(**{
+            "min_overlap": 0.35, "max_overlap": 1.0, "days": 7, "limit": 2, "max_days_apart": 5, "show": 0,
+            "candidates_only": False, "offline": False, "apply": True, "local": False, "min_interval_hours": 0,
+            **changes}))
+        with repository.get_connection() as conn:
+            row = conn.execute("SELECT status, payload_json, result_json FROM background_jobs"
+                               " ORDER BY id DESC LIMIT 1").fetchone()
+            until = conn.execute(f"SELECT {repository.REPRINT_CHECKED_UNTIL_SQL}").fetchone()[0]
+        return row[0], row[1]["full_check"], until
+
+    status, full, until = run([])
+    assert (status, full) == ("ok", True) and until is not None
+
+    pair = {"a_id": 1, "b_id": 2, "overlap": 0.5, "a_title": "A", "b_title": "B"}
+    assert run([pair])[:2] == ("queued", True)
+    assert run([pair], max_overlap=0.6)[:2] == ("queued", False)  # узкая полоса
+    assert run([pair, {**pair, "b_id": 3}])[:2] == ("queued", False)  # пары упёрлись в лимит
