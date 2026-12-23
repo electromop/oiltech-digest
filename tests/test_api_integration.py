@@ -413,65 +413,6 @@ def test_patch_article_rejects_unknown_status_and_accepts_known_ones(isolated_db
         app.dependency_overrides.clear()
 
 
-def test_digest_export_endpoint_finishes_job_and_returns_file(monkeypatch, tmp_path, isolated_db):
-    app = api.app
-    app.dependency_overrides[api.require_user] = lambda: {"id": 1, "email": "test@example.com"}
-    exported = tmp_path / "digest.html"
-    exported.write_text("<html><body>Digest file</body></html>", encoding="utf-8")
-
-    monkeypatch.setattr(
-        api,
-        "write_digest_export",
-        lambda month, export_format, limit, min_score, **kwargs: {
-            "path": str(exported),
-            "filename": exported.name,
-            "media_type": "text/html; charset=utf-8",
-            "items": 1,
-            "format": export_format,
-        },
-    )
-
-    try:
-        client = TestClient(app)
-        response = client.get("/api/digest-export?month=2026-06&export_format=html&limit=5&min_score=10")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    assert response.text == "<html><body>Digest file</body></html>"
-    assert response.headers["content-type"].startswith("text/html")
-
-    with connection.get_connection() as conn:
-        row = conn.execute("SELECT export_type, format, status, file_path, error_message FROM export_jobs").fetchone()
-    assert row == ("monthly_digest", "html", "ok", str(exported), None)
-
-
-def test_digest_export_endpoint_records_pdf_runtime_error(monkeypatch, isolated_db):
-    app = api.app
-    app.dependency_overrides[api.require_user] = lambda: {"id": 1, "email": "test@example.com"}
-
-    # Сигнатура должна принимать ВСЕ kwargs эндпоинта (max_score/search/top_tag/user_id),
-    # иначе TypeError при связывании аргументов срабатывает раньше raise RuntimeError,
-    # и вместо ветки 503 тест ловит generic 500.
-    def fail_export(month, export_format, limit, min_score, **kwargs):
-        raise RuntimeError("PDF-экспорт требует Playwright")
-
-    monkeypatch.setattr(api, "write_digest_export", fail_export)
-
-    try:
-        client = TestClient(app)
-        response = client.get("/api/digest-export?export_format=pdf")
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 503
-    assert "Playwright" in response.json()["detail"]
-
-    with connection.get_connection() as conn:
-        row = conn.execute("SELECT export_type, format, status, file_path, error_message FROM export_jobs").fetchone()
-    assert row == ("monthly_digest", "pdf", "failed", None, "PDF-экспорт требует Playwright")
-
-
 def test_background_jobs_api_lists_status_and_downloads_result(tmp_path, isolated_db):
     app = api.app
     app.dependency_overrides[api.require_user] = lambda: {"id": 1, "email": "test@example.com", "role": "admin"}

@@ -29,19 +29,18 @@ from oiltech_digest.db.repository import CARD_SET_BY_HUMAN, refresh_platform_dec
 @dataclass(frozen=True)
 class Field:
     """Поле карточки контура ОС: подпись, агент, чьё это поле, вид значения, колонки сигнала (первая: ключ
-    card_set_by), колонки, которые пишутся вместе с ними (extra), справочник и предел длины."""
+    card_set_by), колонки, которые пишутся вместе с ними (extra), и справочник."""
     label: str
     agent: str
     kind: str  # text, theme, choice, date, countries, companies, relevance, category, duplicate, removal, scores
     columns: tuple[str, ...] = ()
     dictionary: str | None = None
-    limit: int = 0
     extra: tuple[str, ...] = ()
 
 
 FIELDS: dict[str, Field] = {
-    "title": Field("Заголовок", "summary", "text", limit=200),
-    "summary": Field("Суть", "summary", "text", limit=1500),
+    "title": Field("Заголовок", "summary", "text"),
+    "summary": Field("Суть", "summary", "text"),
     "theme": Field("Тема", "card", "theme", ("theme",)),
     "event_type": Field("Тип события", "card", "choice", ("event_type",), "event_type"),
     "technology_maturity": Field("Стадия (зрелость)", "card", "choice", ("technology_maturity",), "maturity"),
@@ -352,12 +351,6 @@ def _undo_merge(merged: int, change: dict[str, Any], *, author: str | None, acti
 
 
 # --- Значения ------------------------------------------------------------------------------------
-
-
-def _merged_into(signal_id: int) -> int | None:
-    with connection.get_connection() as conn:
-        row = conn.execute("SELECT merged_into_signal_id FROM signals WHERE id = %s", (int(signal_id),)).fetchone()
-    return int(row[0]) if row and row[0] is not None else None
 
 
 def _restore_set_by(set_by: dict[str, Any], key: str, previous: Any) -> None:

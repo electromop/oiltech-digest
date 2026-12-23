@@ -59,7 +59,11 @@ def cmd_set_role(args: argparse.Namespace) -> None:
     if target is None:
         print(f"Пользователь {args.email} не найден")
         return
-    repository.set_user_role(int(target["id"]), args.role)
+    try:
+        repository.set_user_role(int(target["id"]), args.role)
+    except ValueError as exc:
+        print(exc)
+        raise SystemExit(1) from None
     print(f"Роль пользователя {args.email} → {args.role}")
 
 
@@ -2185,7 +2189,7 @@ def cmd_enqueue_signal_summary(args: argparse.Namespace) -> None:
 def cmd_feedback_slice(args: argparse.Namespace) -> None:
     """Шаг планировщика «недельный срез» контура ОС (#189; ОС v2): в день и час из настроек контура срез этой недели
     (недельное сведение разметок в список правил), в первый такой день месяца задача выборки отклонённого; заодно
-    «устарело» у предложений по карточке без решения. Вне расписания срез не собирается."""
+    «устарело» у правок участников без решения. Вне расписания срез не собирается."""
     from oiltech_digest import feedback_slice
 
     result = feedback_slice.scheduler_step()

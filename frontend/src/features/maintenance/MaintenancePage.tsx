@@ -3,6 +3,9 @@ import { getMaintenanceStatus, getReadinessBenchmark, runMaintenanceCleanup } fr
 import type { MaintenanceCleanupResult, MaintenanceStatus, ReadinessBenchmarkReport } from "../../api/types";
 import { askConfirm } from "../shared/confirm";
 
+// Предел срока на сервере (MAX_RETENTION_DAYS в api.py).
+const MAX_RETENTION_DAYS = 3650;
+
 type ToastWriter = (text: string, tone?: "default" | "error") => void;
 
 type Props = {
@@ -46,24 +49,26 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
   }
 
   async function handleCleanup() {
-    const jobDays = backgroundJobDays.trim() || status?.retention.background_job_days || 30;
-    const exportDays = exportJobDays.trim() || status?.retention.export_job_days || 30;
+    // Один разбор и для вопроса, и для запроса: сервер понял бы «90 дней» как срок по умолчанию и удалил бы больше.
+    const jobDays = retentionDays(backgroundJobDays, status?.retention.background_job_days);
+    const exportDays = retentionDays(exportJobDays, status?.retention.export_job_days);
+    if (jobDays === null || exportDays === null) {
+      showToast(status ? `Срок хранения это целое число дней от 1 до ${MAX_RETENTION_DAYS}`
+        : "Сроки хранения ещё не загружены. Нажмите «Обновить»", "error");
+      return;
+    }
     if (!(await askConfirm(
-      `Удалятся истёкшие сессии, фоновые задачи старше ${jobDays} дн., задачи экспорта старше ${exportDays} дн. и старые `
-        + "служебные записи. Вернуть их нельзя.",
+      `Удалятся истёкшие сессии, завершённые фоновые задачи старше ${jobDays} дн., задачи экспорта старше ${exportDays} дн. и `
+        + "старые служебные записи. Вернуть их нельзя.",
       { title: "Запустить очистку?", confirm: "Удалить старые записи" }))) return;
     try {
       setRunning(true);
-      const payload = {
-        background_job_days: backgroundJobDays.trim() ? Number(backgroundJobDays) : undefined,
-        export_job_days: exportJobDays.trim() ? Number(exportJobDays) : undefined,
-      };
-      const response = await runMaintenanceCleanup(payload);
+      const response = await runMaintenanceCleanup({ background_job_days: jobDays, export_job_days: exportDays });
       setLastResult(response.result);
       showToast("Очистка сервиса завершена");
       await reload();
     } catch (error) {
-      handleError(error, "Не удалось выполнить service cleanup");
+      handleError(error, "Не удалось выполнить очистку");
     } finally {
       setRunning(false);
     }
@@ -83,6 +88,7 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
 
   // Число ещё не пришло: многоточие; загрузка не удалась: «нет данных».
   const shown = (value: number | undefined) => value ?? (loading ? "…" : "нет данных");
+  const shownDate = (value?: string | null) => (status ? formatDate(value) : shown(undefined));
 
   return (
     <section className="screenStack">
@@ -143,8 +149,8 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
           </div>
         </section>
         <div className="externalMeta">
-          <span>Самая старая в очереди: {formatDate(status?.external_queues.totals.oldest_queued_at)}</span>
-          <span>Последний сигнал: {formatDate(status?.external_queues.totals.last_heartbeat_at)}</span>
+          <span>Самая старая в очереди: {shownDate(status?.external_queues.totals.oldest_queued_at)}</span>
+          <span>Последний сигнал: {shownDate(status?.external_queues.totals.last_heartbeat_at)}</span>
         </div>
         {/* Сторож полос: без него 208 задач без воркера (20.09) было видно только по
             последствиям через 8,5 часа. */}
@@ -328,6 +334,12 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
       </section>
     </section>
   );
+}
+
+// Срок из поля в целых днях; пустое поле это срок, который прислал сервер. null: понять нельзя.
+function retentionDays(text: string, stored: number | undefined): number | null {
+  const days = text.trim() ? Number(text) : stored;
+  return days !== undefined && Number.isInteger(days) && days >= 1 && days <= MAX_RETENTION_DAYS ? days : null;
 }
 
 function formatDate(value?: string | null) {

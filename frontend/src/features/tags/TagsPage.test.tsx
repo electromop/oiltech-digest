@@ -138,8 +138,9 @@ describe("экран «Теги»", () => {
     await user.click(screen.getByRole("button", { name: "Удалить направление" }));
 
     const dialog = screen.getByRole("dialog", { name: "Удалить направление?" });
-    expect(dialog).toHaveTextContent("«Бурение» и его подтеги (1) удалятся сразу, без «Сохранить».");
-    expect(dialog).toHaveTextContent("Ключевые слова вернутся, если снова добавить направление с тем же именем.");
+    expect(dialog).toHaveTextContent("«Бурение» и 1 подтег удалятся сразу, без «Сохранить».");
+    expect(dialog).toHaveTextContent("Карточки этой темы во всех месяцах перейдут в «Без темы»");
+    expect(dialog).toHaveTextContent("вернутся, если снова добавить направление с тем же именем, подтеги добавляются отдельно.");
     await user.click(within(dialog).getByRole("button", { name: "Отмена" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

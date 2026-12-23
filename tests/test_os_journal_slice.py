@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from oiltech_digest import cli, feed_window, feedback_slice
-from oiltech_digest.db import connection, feedback_store, repository
+from oiltech_digest.db import feedback_store, repository
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk, set_card
@@ -26,8 +26,10 @@ def test_tab_closed_to_participants_takes_away_their_menu_item_but_not_the_admin
     admin, colleague = issue["admin"], issue["colleague"]
     signal_id = business(issue["a"]["hi"], technology_maturity="прототип")
     ids = [mark(colleague, signal_id, comment="Это уже пилот у оператора, не прототип")["event_id"]]
-    old_proposal(signal_id, "technology_maturity", {"technology_maturity": "пилот/ОПИ"}, ids, "уже пилот у оператора")
-    assert [row["status"] for row in journal(admin, kind="signal_proposal")] == ["applied"]
+    waiting = old_proposal(signal_id, "technology_maturity", {"technology_maturity": "пилот/ОПИ"}, ids,
+                           "уже пилот у оператора", status="pending")
+    assert [row["status"] for row in journal(admin, kind="signal_proposal")] == ["pending"]
+    assert "больше не решаются" in _refused(admin, waiting)
 
     def seen(person) -> tuple:
         response = person.get("/api/auth/me")

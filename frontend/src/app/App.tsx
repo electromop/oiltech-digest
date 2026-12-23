@@ -119,7 +119,8 @@ export function App() {
     <ScreenContent screen={activeScreen} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
       userId={Number(user?.id ?? 0)} onUnauthorized={resetSession} onLogout={() => void handleLogout()}
       showToast={showToast} botUsername={user?.bot_username ?? null} channelUrl={user?.signal_channel_url ?? null}
-      onProfile={(profile) => setUser((current) => withProfile(current, profile))} />
+      onProfile={(profile) => setUser((current) => withProfile(current, profile))}
+      onSessionChange={() => void loadSession()} />
   );
 
   function switchScreen(screenId: ScreenId) {

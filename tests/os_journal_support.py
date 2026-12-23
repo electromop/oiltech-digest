@@ -64,7 +64,8 @@ def old_proposal(signal_id: int, field: str, value: dict, event_ids: list[int], 
                  status: str = "applied", refused: str | None = None, author: str = "admin@example.test") -> int:
     """Прежнее предложение по карточке из «Истории», записанное так, как его оставили недельный разбор ОС и решение
     администратора; номер. status: applied (согласовано и легло на карточку), approved (согласовано, но не применено:
-    refused, причина) или stale (решения не было). value: колонки поля карточки."""
+    refused, причина), stale (решения не было, срок вышел) или pending (решения так и нет). value: колонки поля
+    карточки."""
     from oiltech_digest import feedback_changes, feedback_describe
     from oiltech_digest.db import connection, feedback_store
 
@@ -83,7 +84,7 @@ def old_proposal(signal_id: int, field: str, value: dict, event_ids: list[int], 
             feedback_store.PROPOSAL, status, signal_id=signal_id, slice_id=slice_id, event_ids=event_ids, quote=quote,
             agents=[spec.agent], author="Разбор ОС", conn=conn,
             details={"changes": changes, "model": "gpt-6-sol", **({"refused": refusals} if refusals else {}), **reason})
-        if status != "stale":
+        if status not in ("stale", "pending"):
             feedback_store.create_action(feedback_store.DECISION, feedback_store.APPROVED, signal_id=signal_id,
                                          parent_id=action_id, author=author, conn=conn)
             feedback_store.create_action(feedback_store.APPLIED, status, signal_id=signal_id, parent_id=action_id,

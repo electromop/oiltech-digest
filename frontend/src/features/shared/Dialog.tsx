@@ -5,13 +5,15 @@ type Props = {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  // Номер элемента с текстом, который диктор читает вместе с заголовком: последствие действия в окне подтверждения.
+  describedBy?: string;
   // Широкое подокно: для разбора документа; обычное: для форм.
   wide?: boolean;
 };
 
 // Подокно поверх экрана: нативный <dialog> с showModal: фон неактивен, Escape закрывает, фокус уходит внутрь
 // и возвращается на кнопку, которая подокно открыла. В jsdom showModal нет: там подокно просто открыто.
-export function Dialog({ open, title, onClose, children, wide = false }: Props) {
+export function Dialog({ open, title, onClose, children, describedBy, wide = false }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   // Где нажали кнопку мыши: выделение текста в поле, отпущенное за краем подокна, даёт click по затемнению: закрывать
@@ -36,6 +38,7 @@ export function Dialog({ open, title, onClose, children, wide = false }: Props) 
       ref={ref}
       className={wide ? "dialog dialogWide" : "dialog"}
       aria-labelledby={titleId}
+      aria-describedby={describedBy}
       onCancel={(event) => {
         // Отмена в окне выбора файла всплывает от поля тем же событием: подокно закрывает только его собственная.
         if (event.target !== event.currentTarget) return;

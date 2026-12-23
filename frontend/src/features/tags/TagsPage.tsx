@@ -32,11 +32,17 @@ function groupKey(tag: Tag, index: number) {
   return tag.id ? `id-${tag.id}` : tag.client_key ?? `new-${index}`;
 }
 
-// Что будет после удаления: сервер выключает тег, его слова остаются в базе и возвращаются с тем же именем.
+// Что будет после удаления. Темой карточки считается только включённое направление, поэтому разобранные карточки теряют
+// её сразу, за все месяцы. Слова остаются в базе и возвращаются с тем же именем, подтеги надо добавлять самим.
 function removalText(tag: Tag, subtags: number) {
-  const whole = subtags ? `«${tag.name}» и его подтеги (${subtags}) удалятся` : `«${tag.name}» удалится`;
-  return `${whole} сразу, без «Сохранить». Новые публикации будут размечаться без него. Ключевые слова вернутся, если `
-    + `снова добавить ${tag.parent_name ? "подтег" : "направление"} с тем же именем.`;
+  if (tag.parent_name) {
+    return `«${tag.name}» удалится сразу, без «Сохранить». Новые публикации его не получат. Ключевые слова вернутся, если `
+      + "снова добавить подтег с тем же именем.";
+  }
+  const whole = subtags ? `«${tag.name}» и ${pluralRu(subtags, "подтег", "подтега", "подтегов")} удалятся` : `«${tag.name}» удалится`;
+  return `${whole} сразу, без «Сохранить». Карточки этой темы во всех месяцах перейдут в «Без темы», новые публикации её `
+    + "не получат. Тема и ключевые слова вернутся, если снова добавить направление с тем же именем"
+    + (subtags ? ", подтеги добавляются отдельно." : ".");
 }
 
 export function TagsPage({ onUnauthorized, showToast }: Props) {
@@ -163,7 +169,7 @@ export function TagsPage({ onUnauthorized, showToast }: Props) {
         { title: item.parent_name ? "Удалить подтег?" : "Удалить направление?", confirm: "Удалить" }))) return;
       try {
         setBusy(true);
-        await deleteTag(item.id);
+        await deleteTag(item.id, item.updated_at);
       } catch (error) {
         handleError(error, "Не удалось удалить тег");
         return;

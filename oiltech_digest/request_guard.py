@@ -30,6 +30,7 @@ _EXCHANGE_PREFIX = "/api/exchange/"
 # Загрузки файлов: документ и материал из кабинета (файл до 20 МБ).
 _UPLOAD_PATHS = frozenset({"/api/documents", "/api/materials"})
 _BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
+_CHANGING_METHODS = _BODY_METHODS | {"DELETE"}
 
 Scope = dict[str, Any]
 Message = dict[str, Any]
@@ -74,6 +75,11 @@ class RequestGuard:
             await self.app(scope, receive, send)
             return
         path = scope.get("path") or ""
+        if scope.get("method") in _CHANGING_METHODS and HTTPConnection(scope).headers.get("sec-fetch-site") == "cross-site":
+            # Второй слой к SameSite у куки: изменить что-то от имени вошедшего чужая страница не может. Заголовок ставит
+            # сам браузер, подделать его страница не может; воркеры, бот и потребитель выпуска его не шлют.
+            await JSONResponse({"detail": "Запрос пришёл с чужого сайта"}, status_code=403)(scope, receive, send)
+            return
         if path.startswith(_EXCHANGE_PREFIX):
             # Тот же отказ, что у зависимости маршрутов точки (exchange_api), но до чтения тела и раньше предела: чужой
             # адрес получает 403, о пределах ему знать незачем.

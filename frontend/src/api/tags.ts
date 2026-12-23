@@ -12,8 +12,9 @@ export function saveTags(items: Tag[]) {
   });
 }
 
-export function deleteTag(tagId: number) {
-  return apiFetch<{ ok: boolean }>(`/api/tags/${tagId}`, {
+// seen: каким тег был на экране (updated_at). Изменили его, пока висело окно подтверждения: сервер откажет.
+export function deleteTag(tagId: number, seen?: string) {
+  return apiFetch<{ ok: boolean }>(`/api/tags/${tagId}${seen ? `?seen=${encodeURIComponent(seen)}` : ""}`, {
     method: "DELETE",
   });
 }

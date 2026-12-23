@@ -1,14 +1,20 @@
-"""Тексты интерфейса без длинных и средних тире: строки экранов и подписи, которые экран берёт с сервера. Комментарии и
-тесты не в счёт."""
+"""Тексты интерфейса без длинных и средних тире: строки экранов, ответы сервера и сообщения бота. Комментарии, описания
+функций и тесты не в счёт."""
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 import re
 
-from oiltech_digest import admission, colleague_materials
-
-SRC = Path(__file__).resolve().parents[1] / "frontend/src"
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "frontend/src"
+# Модули, чьи строки читает человек: экран, бот, журнал, отказы и выгрузки. Промпты агентов живут отдельно и сюда не входят.
+SPOKEN = ("api.py", "admission.py", "auth.py", "auth_limits.py", "bot_api.py", "cabinet_api.py", "cabinet_materials.py",
+          "colleague_materials.py", "company_parents.py", "documents/parsing.py", "downloads_api.py", "exchange_journal.py",
+          "feedback_changes.py", "feedback_describe.py", "feedback_journal.py", "feedback_journal_api.py", "feedback_marks.py",
+          "feedback_undo.py", "lanes.py", "materials_api.py", "signal_channel.py", "stats_export.py", "tg_channel.py",
+          "tg_group.py", "tg_materials_bot.py", "tg_render.py")
 _DASH = re.compile("[\u2013\u2014]")
 _BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 # «//» после двоеточия или кавычки это адрес в строке, а не комментарий.
@@ -36,7 +42,18 @@ def test_screens_have_no_long_dashes():
     assert found == []
 
 
-def test_labels_from_the_server_have_no_long_dashes():
-    texts = [*colleague_materials.KINDS.values(), *(full for _value, _short, full in colleague_materials.VERDICTS),
-             *(value for name, value in vars(admission).items() if name.isupper() and isinstance(value, str))]
-    assert [text for text in texts if _DASH.search(text)] == []
+def _texts(path: Path) -> list[tuple[int, str]]:
+    """Строки модуля, кроме описаний модулей, классов и функций."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    described = [node.body[0] for node in ast.walk(tree) if isinstance(
+        node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body]
+    descriptions = {id(first.value) for first in described if isinstance(first, ast.Expr)}
+    return [(node.lineno, node.value) for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in descriptions]
+
+
+def test_server_and_bot_messages_have_no_long_dashes():
+    # Одиночное тире это не текст, а ответ человека «нет», который бот разбирает.
+    found = [f"{name}:{line}: {text.strip()[:120]}" for name in SPOKEN for line, text in _texts(ROOT / "oiltech_digest" / name)
+             if _DASH.search(text) and len(text.strip()) > 1]
+    assert found == []

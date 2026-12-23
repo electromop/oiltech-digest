@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Dialog } from "./Dialog";
 
 // Подтверждение окном платформы, а не окном браузера: askConfirm(текст) ждёт ответа человека. Окно одно на приложение
@@ -19,6 +19,7 @@ export function askConfirm(message: string, wording: ConfirmWording): Promise<bo
 
 export function ConfirmHost() {
   const [request, setRequest] = useState<Request | null>(null);
+  const textId = useId();
   useEffect(() => {
     show = (next) => setRequest((current) => {
       current?.resolve(false);
@@ -35,9 +36,9 @@ export function ConfirmHost() {
   }
 
   return (
-    <Dialog open={request !== null} title={request?.title ?? ""} onClose={() => close(false)}>
+    <Dialog open={request !== null} title={request?.title ?? ""} describedBy={textId} onClose={() => close(false)}>
       <div className="dialogBody">
-        <p>{request?.message}</p>
+        <p id={textId}>{request?.message}</p>
         <div className="dialogActions">
           <button type="button" className="ghostButton" onClick={() => close(false)}>Отмена</button>
           <button type="button" className="primaryButton" onClick={() => close(true)}>{request?.confirm}</button>

@@ -72,7 +72,7 @@ def context() -> dict[str, Any]:
 
 
 def parse(field: str, raw: str, card: dict[str, Any], ctx: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
-    """Значение атрибута из строки (форма, ответ агента ОС, улучшение разбора ОС): (колонки, None), (None, SAME): уже
+    """Значение атрибута из строки (форма, ответ агента ОС): (колонки, None), (None, SAME): уже
     такое, или (None, почему нет)."""
     from oiltech_digest.signal_card_countries import EVENT_LIMIT
     from oiltech_digest.signal_card_pack import UNDEFINED

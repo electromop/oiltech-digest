@@ -12,7 +12,6 @@ feedback_journal_applied), «Изменение правил агентов» (�
 
 from __future__ import annotations
 
-import logging
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
@@ -30,8 +29,6 @@ from oiltech_digest.feed_window import MSK
 from oiltech_digest.feedback_journal_base import STATUS_RU, JournalNotFound, JournalRefused  # noqa: F401
 from oiltech_digest.feedback_journal_base import iso as _iso
 from oiltech_digest.feedback_journal_base import step as _step
-
-logger = logging.getLogger(__name__)
 
 # Автор прежних предложений по карточке: их писал недельный разбор ОС, которого больше нет.
 _REVIEW_AUTHOR = "Разбор ОС"

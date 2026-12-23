@@ -34,14 +34,41 @@ describe("экран «Обслуживание»", () => {
     await user.type(screen.getByLabelText("Хранение фоновых задач, дней"), "60");
     await user.click(screen.getByRole("button", { name: "Запустить очистку" }));
     const dialog = screen.getByRole("dialog", { name: "Запустить очистку?" });
-    expect(dialog).toHaveTextContent("фоновые задачи старше 60 дн., задачи экспорта старше 45 дн.");
+    expect(dialog).toHaveTextContent("завершённые фоновые задачи старше 60 дн., задачи экспорта старше 45 дн.");
     expect(dialog).toHaveTextContent("Вернуть их нельзя.");
     await user.click(within(dialog).getByRole("button", { name: "Отмена" }));
     expect(runMaintenanceCleanup).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: "Запустить очистку" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Удалить старые записи" }));
-    await waitFor(() => expect(runMaintenanceCleanup).toHaveBeenCalledWith({ background_job_days: 60, export_job_days: undefined }));
+    await waitFor(() => expect(runMaintenanceCleanup).toHaveBeenCalledWith({ background_job_days: 60, export_job_days: 45 }));
     expect(await screen.findByText("Фоновые задачи: 90")).toBeInTheDocument();
+  });
+
+  it.each(["90 дней", "1,5", "0", "-5", "1e9"])("срок «%s» не уходит на сервер и не попадает в вопрос", async (text) => {
+    vi.mocked(getMaintenanceStatus).mockResolvedValue(STATUS);
+    const showToast = vi.fn();
+    const user = userEvent.setup();
+    render(<><MaintenancePage onUnauthorized={() => {}} showToast={showToast} /><ConfirmHost /></>);
+    await waitFor(() => expect(screen.queryByText("Загружаем статус обслуживания…")).not.toBeInTheDocument());
+
+    await user.type(screen.getByLabelText("Хранение фоновых задач, дней"), text);
+    await user.click(screen.getByRole("button", { name: "Запустить очистку" }));
+
+    expect(screen.queryByRole("dialog", { name: "Запустить очистку?" })).not.toBeInTheDocument();
+    expect(showToast).toHaveBeenCalledWith("Срок хранения это целое число дней от 1 до 3650", "error");
+    expect(runMaintenanceCleanup).not.toHaveBeenCalled();
+  });
+
+  it("статус не загрузился: экран не утверждает, что сигналов нет, и очистку не запускает", async () => {
+    vi.mocked(getMaintenanceStatus).mockRejectedValue(new Error("Сервер недоступен"));
+    const showToast = vi.fn();
+    const user = userEvent.setup();
+    render(<><MaintenancePage onUnauthorized={() => {}} showToast={showToast} /><ConfirmHost /></>);
+
+    expect(await screen.findByText("Последний сигнал: нет данных")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Запустить очистку" }));
+    expect(showToast).toHaveBeenLastCalledWith("Сроки хранения ещё не загружены. Нажмите «Обновить»", "error");
+    expect(runMaintenanceCleanup).not.toHaveBeenCalled();
   });
 });
