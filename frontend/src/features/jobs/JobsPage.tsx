@@ -198,7 +198,7 @@ export function JobsPage({ onUnauthorized, showToast }: Props) {
                         {job.error}
                       </span>
                     ) : (
-                      <span className="metaText">{job.run_after ? `после ${formatDate(job.run_after)}` : "—"}</span>
+                      <span className="metaText">{job.run_after ? `после ${formatDate(job.run_after)}` : "нет"}</span>
                     )}
                   </td>
                 </tr>
@@ -213,7 +213,7 @@ export function JobsPage({ onUnauthorized, showToast }: Props) {
 }
 
 function formatDate(value: string | null) {
-  if (!value) return "—";
+  if (!value) return "нет";
   return new Date(value).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" });
 }
 

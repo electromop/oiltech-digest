@@ -75,7 +75,7 @@ def check_form(material: dict[str, Any], *, has_file: bool) -> dict[str, Any]:
         raise cm.InvalidMaterial("Файл прикладывается только к материалу «файл»")
     companies = material.get("companies") or []
     if not isinstance(companies, list):
-        raise cm.InvalidMaterial("Компании — списком")
+        raise cm.InvalidMaterial("Компании нужны списком")
     return {
         "kind": kind,
         "title": cm.check_title(str(material.get("title") or "")),

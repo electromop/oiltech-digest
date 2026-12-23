@@ -76,7 +76,7 @@ export function DigestFilters(props: FilterProps) {
 }
 
 function formatDate(value: string | null) {
-  return value ? new Date(`${value}T00:00:00`).toLocaleDateString("ru-RU") : "—";
+  return value ? new Date(`${value}T00:00:00`).toLocaleDateString("ru-RU") : "без даты";
 }
 
 // Балла ещё нет (приняла «Отбор», «Карточка» не оценила): «без баллов», как на витринах (#132), а не «0».

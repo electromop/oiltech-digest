@@ -70,33 +70,34 @@ export function draftAttributes(draft: FeedbackDraft): Record<string, string> {
 // Шкала заказчика (список эксперта заказчика от 13.09). Это оценка ЧЕЛОВЕКА и она намеренно
 // отличается от «Решения платформы»: та: оценка модели. «Наблюдать» встречается в обеих,
 // поэтому машинная подписана в карточке как «Решение платформы», а эта: как «Оценка сигнала».
+// Короткое имя и пояснение в скобках; те же подписи у «Материалов» и бота (colleague_materials.VERDICTS, сверяет тест).
 export const VERDICT_LABELS: Array<{ value: FeedbackDraft["verdict"]; label: string }> = [
   { value: "", label: "Не оценено" },
-  { value: "strong_signal", label: "Сильный сигнал — вынести в дайджест / обсуждать" },
-  { value: "approved", label: "Полезный сигнал — релевантно, сохранить в базе" },
-  { value: "watch_later", label: "Наблюдать — рано, нужен следующий этап" },
-  { value: "background_material", label: "Фоновый материал — ориентир или контекст" },
-  { value: "reject", label: "Низкая ценность / шум — по теме, но без новой ценности" },
-  { value: "wrong_domain", label: "Не релевантно — вне интересов Компании" },
+  { value: "strong_signal", label: "Сильный сигнал (вынести в дайджест или обсудить)" },
+  { value: "approved", label: "Полезный сигнал (релевантно, сохранить в базе)" },
+  { value: "watch_later", label: "Наблюдать (рано, нужен следующий этап)" },
+  { value: "background_material", label: "Фоновый материал (ориентир или контекст)" },
+  { value: "reject", label: "Низкая ценность / шум (по теме, но без новой ценности)" },
+  { value: "wrong_domain", label: "Не релевантно (вне интересов Компании)" },
   // Встреча с заказчиком 21.09, решение 5: находка годная, но это бизнес-сигнал.
-  { value: "wrong_block", label: "Не тот блок — бизнес-сигнал, а не технология" },
-  { value: "merge_duplicate", label: "Дубль — тот же сигнал или технологический кластер" },
+  { value: "wrong_block", label: "Не тот блок (бизнес-сигнал, а не технология)" },
+  { value: "merge_duplicate", label: "Дубль (тот же сигнал или технологический кластер)" },
   // 03.10: находка годная, но балл выше, чем она стоит.
-  { value: "overrated", label: "Оценка завышена — сигнал годный, балл слишком высокий" },
+  { value: "overrated", label: "Оценка завышена (сигнал годный, балл слишком высокий)" },
 ];
 
 // «Не тот блок» у бизнес-карточки, наоборот: технология, а не бизнес. Остальные пункты у всех карточек одни.
 function verdictOptions(signal: Signal): typeof VERDICT_LABELS {
   return signal.signal_category === "business"
     ? VERDICT_LABELS.map((item) =>
-      item.value === "wrong_block" ? { ...item, label: "Не тот блок — технологический сигнал, а не бизнес" } : item)
+      item.value === "wrong_block" ? { ...item, label: "Не тот блок (технологический сигнал, а не бизнес)" } : item)
     : VERDICT_LABELS;
 }
 
-// Оценка человека в списке блоков, коротко: первая часть подписи шкалы («Сильный сигнал»).
+// Оценка человека в списке блоков, коротко: подпись шкалы без пояснения («Сильный сигнал»).
 export function verdictName(verdict: string | null): string {
   const found = VERDICT_LABELS.find((item) => item.value === verdict);
-  return found ? found.label.split(" — ")[0] : verdict || "";
+  return found ? found.label.split(" (")[0] : verdict || "";
 }
 
 // Номер главной карточки, вписанный рукой: «9002», «#9002», «№ 9002». Слова заголовка номером не считаются.

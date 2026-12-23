@@ -69,7 +69,7 @@ describe("экран для коллег заказчика: группы, по�
     fireEvent.click(screen.getByRole("button", { name: "Оценить" }));
 
     expect(
-      screen.getByRole("option", { name: "Не тот блок — бизнес-сигнал, а не технология" }),
+      screen.getByRole("option", { name: "Не тот блок (бизнес-сигнал, а не технология)" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Сохранить" })).toBeInTheDocument();
   });

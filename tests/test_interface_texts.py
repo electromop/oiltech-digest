@@ -1,0 +1,42 @@
+"""Тексты интерфейса без длинных и средних тире: строки экранов и подписи, которые экран берёт с сервера. Комментарии и
+тесты не в счёт."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+
+from oiltech_digest import admission, colleague_materials
+
+SRC = Path(__file__).resolve().parents[1] / "frontend/src"
+_DASH = re.compile("[\u2013\u2014]")
+_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+# «//» после двоеточия или кавычки это адрес в строке, а не комментарий.
+_LINE_COMMENT = re.compile(r"(^|[^:\"'`])//.*$", re.M)
+
+
+def _without_comments(source: str) -> str:
+    """Исходник экрана без комментариев, с прежними номерами строк."""
+    kept_lines = _BLOCK_COMMENT.sub(lambda found: "\n" * found.group().count("\n"), source)
+    return _LINE_COMMENT.sub(r"\1", kept_lines)
+
+
+def _screens() -> list[Path]:
+    support = ("Fixtures", "TestSupport", "TestServer")
+    return [path for path in sorted(SRC.rglob("*.ts*"))
+            if ".test." not in path.name and not any(word in path.name for word in support)]
+
+
+def test_screens_have_no_long_dashes():
+    screens = _screens()
+    assert len(screens) > 100
+    found = [f"{path.relative_to(SRC)}:{number}: {line.strip()[:120]}" for path in screens
+             for number, line in enumerate(_without_comments(path.read_text(encoding="utf-8")).splitlines(), start=1)
+             if _DASH.search(line)]
+    assert found == []
+
+
+def test_labels_from_the_server_have_no_long_dashes():
+    texts = [*colleague_materials.KINDS.values(), *(full for _value, _short, full in colleague_materials.VERDICTS),
+             *(value for name, value in vars(admission).items() if name.isupper() and isinstance(value, str))]
+    assert [text for text in texts if _DASH.search(text)] == []

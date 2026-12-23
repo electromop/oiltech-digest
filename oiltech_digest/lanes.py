@@ -135,14 +135,14 @@ def lane_alerts(status: dict[str, Any], *, now: datetime | None = None) -> list[
         name = consumer.get("consumer")
         told = "не сообщил номер (сборка до контракта)" if number is None else f"контракт {number}"
         # Порядок выката: ядро, потом NL; воркер новее ядра значит, что ядро не выкачено.
-        advice = "ядро отстаёт — выкатить ядро" if number is not None and number > expected else "NL надо пересобрать"
+        advice = "ядро отстаёт, его надо выкатить" if number is not None and number > expected else "NL надо пересобрать"
         alerts.append({
             "queue": ", ".join(consumer.get("queues") or []) or None,
             "kind": "contract_mismatch",
             "consumer": name,
             "count": 1,
             "message": f"Воркер {name}: {told}, у ядра контракт {expected} (сборка воркера "
-                       f"{consumer.get('build') or '—'}) — {advice}",
+                       f"{consumer.get('build') or 'не названа'}): {advice}",
         })
     expired = int((status.get("totals") or {}).get("expired_leases") or 0)
     if expired:
@@ -155,7 +155,7 @@ def lane_alerts(status: dict[str, Any], *, now: datetime | None = None) -> list[
             continue
         if queue not in EXTERNAL_LANES:
             alerts.append({"queue": queue, "kind": "unknown_queue", "count": queued,
-                           "message": f"Очередь {queue}: {queued} задач, но такой полосы нет — их никто не возьмёт"})
+                           "message": f"Очередь {queue}: {queued} задач, но такой полосы нет, их никто не возьмёт"})
             continue
         waited = _minutes_since(row.get("oldest_ready_at"), now)
         if waited is not None and waited > STALE_AFTER_MINUTES[queue]:
@@ -168,5 +168,5 @@ def lane_alerts(status: dict[str, Any], *, now: datetime | None = None) -> list[
                 and waited > IDLE_AFTER_MINUTES:
             since = "ни разу" if idle is None else f"{round(idle)} мин"
             alerts.append({"queue": queue, "kind": "no_consumer", "count": queued,
-                           "message": f"Очередь {queue}: {queued} задач ждут, а воркер не появлялся {since} — нет живого потребителя"})
+                           "message": f"Очередь {queue}: {queued} задач ждут, а воркер не появлялся {since}, живого потребителя нет"})
     return alerts

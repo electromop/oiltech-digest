@@ -28,20 +28,21 @@ from oiltech_digest.db import connection, profile_store
 KINDS = {
     "link": "Ссылка + описание",
     "file": "Файл + описание",
-    "event": "Событие — описание своими словами",
+    "event": "Событие, описание своими словами",
 }
 
-# (значение, коротко: для кнопки, полностью: как на экране радара). Порядок: как на экране.
+# (значение, коротко: для кнопки, полностью: как на экране радара, короткое имя и пояснение в скобках). Порядок: как
+# на экране.
 VERDICTS: list[tuple[str, str, str]] = [
-    ("strong_signal", "Сильный сигнал", "Сильный сигнал — вынести в дайджест / обсуждать"),
-    ("approved", "Полезный сигнал", "Полезный сигнал — релевантно, сохранить в базе"),
-    ("watch_later", "Наблюдать", "Наблюдать — рано, нужен следующий этап"),
-    ("background_material", "Фоновый материал", "Фоновый материал — ориентир или контекст"),
-    ("reject", "Низкая ценность / шум", "Низкая ценность / шум — по теме, но без новой ценности"),
-    ("wrong_domain", "Не релевантно", "Не релевантно — вне интересов Компании"),
-    ("wrong_block", "Не тот блок", "Не тот блок — бизнес-сигнал, а не технология"),
-    ("merge_duplicate", "Дубль", "Дубль — тот же сигнал или технологический кластер"),
-    ("overrated", "Оценка завышена", "Оценка завышена — сигнал годный, балл слишком высокий"),
+    ("strong_signal", "Сильный сигнал", "Сильный сигнал (вынести в дайджест или обсудить)"),
+    ("approved", "Полезный сигнал", "Полезный сигнал (релевантно, сохранить в базе)"),
+    ("watch_later", "Наблюдать", "Наблюдать (рано, нужен следующий этап)"),
+    ("background_material", "Фоновый материал", "Фоновый материал (ориентир или контекст)"),
+    ("reject", "Низкая ценность / шум", "Низкая ценность / шум (по теме, но без новой ценности)"),
+    ("wrong_domain", "Не релевантно", "Не релевантно (вне интересов Компании)"),
+    ("wrong_block", "Не тот блок", "Не тот блок (бизнес-сигнал, а не технология)"),
+    ("merge_duplicate", "Дубль", "Дубль (тот же сигнал или технологический кластер)"),
+    ("overrated", "Оценка завышена", "Оценка завышена (сигнал годный, балл слишком высокий)"),
 ]
 VERDICT_LABELS = {value: full for value, _short, full in VERDICTS}
 
@@ -79,18 +80,18 @@ def check_url(value: str) -> str:
 def check_title(value: str) -> str:
     title = " ".join((value or "").split())
     if len(title) < 5:
-        raise InvalidMaterial("Заголовок короче 5 символов — напишите, о чём материал")
+        raise InvalidMaterial("Заголовок короче 5 символов, напишите, о чём материал")
     if len(title) > TITLE_MAX:
-        raise InvalidMaterial(f"Заголовок длиннее {TITLE_MAX} символов — сократите до одной строки")
+        raise InvalidMaterial(f"Заголовок длиннее {TITLE_MAX} символов, сократите до одной строки")
     return title
 
 
 def check_description(value: str) -> str:
     description = (value or "").strip()
     if len(description) < DESCRIPTION_MIN:
-        raise InvalidMaterial(f"Описание короче {DESCRIPTION_MIN} символов — добавьте, что произошло и чем это важно")
+        raise InvalidMaterial(f"Описание короче {DESCRIPTION_MIN} символов, добавьте, что произошло и чем это важно")
     if len(description) > DESCRIPTION_MAX:
-        raise InvalidMaterial(f"Описание длиннее {DESCRIPTION_MAX} символов — сократите")
+        raise InvalidMaterial(f"Описание длиннее {DESCRIPTION_MAX} символов, сократите")
     return description
 
 
@@ -111,7 +112,7 @@ def parse_companies(value: str) -> list[str]:
 
 def check_verdict(value: str) -> str:
     if value not in VERDICT_LABELS:
-        raise InvalidMaterial("Оценка — один из пунктов шкалы")
+        raise InvalidMaterial("Выберите оценку из пунктов шкалы")
     return value
 
 
@@ -134,7 +135,7 @@ def validate(material: dict[str, Any], *, has_file: bool) -> dict[str, Any]:
         raise InvalidMaterial("Файл прикладывается только к материалу «файл»")
     companies = material.get("companies") or []
     if not isinstance(companies, list):
-        raise InvalidMaterial("Компании — списком")
+        raise InvalidMaterial("Компании нужны списком")
     companies = parse_companies(", ".join(str(item) for item in companies))
     try:
         tg = {name: int(material[name]) for name in ("tg_chat_id", "tg_message_id", "tg_user_id")}
@@ -329,7 +330,7 @@ def check_edit(row: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
     if "companies" in patch:
         companies = patch["companies"] or []
         if not isinstance(companies, list):
-            raise InvalidMaterial("Компании — списком")
+            raise InvalidMaterial("Компании нужны списком")
         fields["companies_json"] = Jsonb(parse_companies(", ".join(str(item) for item in companies)))
     if "verdict" in patch:
         fields["verdict"] = check_verdict(str(patch["verdict"] or ""))

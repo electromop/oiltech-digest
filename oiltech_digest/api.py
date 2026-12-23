@@ -1339,7 +1339,7 @@ def feedback_reasons(target: str = Query("article", pattern="^(article|source)$"
         "bad_source": "Низкое качество источника",
         "good": "Ценный сигнал",
         # Встреча с заказчиком 21.09, решение 5: зеркало «Не тот блок» в радаре.
-        "wrong_block": "Не тот блок — это технологический сигнал",
+        "wrong_block": "Не тот блок (это технологический сигнал)",
         "other": "Другое",
     }
     return [{"value": value, "label": labels[value]} for value in repository.FEEDBACK_REASONS
@@ -2061,7 +2061,7 @@ def _guard_issue_edit(month: str, article_ids: list[int]) -> None:
             status_code=409,
             detail=(
                 f"В выпуск за {feed_window.month_label(issue_month)} нельзя добавить статьи другого "
-                f"месяца ({labels}): у каждого месяца свой выпуск — выберите месяц выпуска."
+                f"месяца ({labels}). У каждого месяца свой выпуск, выберите месяц выпуска."
             ),
         )
 
@@ -2276,7 +2276,7 @@ def external_worker_claim(
     if given < needed:
         # Сборка постарше исполнила бы новую форму задачи по-старому, молча (#131): отказ с причиной, видно сразу.
         repository.fail_background_job(
-            int(job["id"]), f"сборке NL с контрактом {given} задача не по силам: {contract.REFUSAL} {needed} — "
+            int(job["id"]), f"сборке NL с контрактом {given} задача не по силам: {contract.REFUSAL} {needed}, "
                             "пересоберите NL (deploy-nl.sh)")
         return {"job": None}
     return {"job": {**_job_payload(job), "payload": worker_payload, "lease_token": lease_token}}
@@ -2300,7 +2300,7 @@ def external_worker_page(
     if not repository.external_background_job_lease_is_active(job_id, lease_token_hash=lease):
         raise HTTPException(status_code=409, detail="Job lease is not active")
     if (repository.get_background_job(job_id) or {}).get("kind") != "signal_discovery":
-        raise HTTPException(status_code=403, detail="Сбор страниц — только для прогона радара")
+        raise HTTPException(status_code=403, detail="Сбор страниц только для прогона радара")
     page = core_page.download(payload.url)
     content = page.pop("content", None) or b""
     logger.info("external_worker_page job_id=%s url=%s ok=%s status=%s bytes=%s error=%s", job_id, payload.url[:200],
@@ -2968,7 +2968,7 @@ async def upload_document(request: Request, user: dict[str, Any] = Depends(requi
     # Внешний контур выключен → отклоняем НА ВХОДЕ. Поставленная задача без внешнего
     # исполнителя не откладывается, а гибнет: её заберёт локальный воркер и завалит.
     if network_policy.route_ai_processing().execution_region != "external":
-        raise HTTPException(status_code=503, detail="Внешний контур обработки недоступен — загрузка отключена")
+        raise HTTPException(status_code=503, detail="Внешний контур обработки недоступен, загрузка отключена")
     try:
         form = await request.form(max_files=1, max_fields=10)
     except StarletteHTTPException:

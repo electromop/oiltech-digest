@@ -125,8 +125,8 @@ describe("одна форма ОС в обеих витринах (#188)", () =>
       const { fields, verdicts } = openForm(await cardOf(title));
       expect(fields).toEqual(FORM_FIELDS);
       expect(verdicts).toHaveLength(10);
-      expect(verdicts).toContain("Дубль — тот же сигнал или технологический кластер");
-      expect(verdicts).toContain("Не тот блок — технологический сигнал, а не бизнес");
+      expect(verdicts).toContain("Дубль (тот же сигнал или технологический кластер)");
+      expect(verdicts).toContain("Не тот блок (технологический сигнал, а не бизнес)");
     }
   });
 
@@ -137,8 +137,8 @@ describe("одна форма ОС в обеих витринах (#188)", () =>
     for (const title of [finding.title_ru, techArticle.title_ru] as string[]) {
       const { fields, verdicts } = openForm(await cardOf(title));
       expect(fields).toEqual(FORM_FIELDS);
-      expect(verdicts).toContain("Не тот блок — бизнес-сигнал, а не технология");
-      expect(verdicts).toContain("Дубль — тот же сигнал или технологический кластер");
+      expect(verdicts).toContain("Не тот блок (бизнес-сигнал, а не технология)");
+      expect(verdicts).toContain("Дубль (тот же сигнал или технологический кластер)");
     }
   });
 

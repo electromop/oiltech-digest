@@ -81,6 +81,9 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
     }
   }
 
+  // Число ещё не пришло: многоточие; загрузка не удалась: «нет данных».
+  const shown = (value: number | undefined) => value ?? (loading ? "…" : "нет данных");
+
   return (
     <section className="screenStack">
       <header className="screenHeader">
@@ -97,19 +100,19 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
 
       <section className="statsGridReact jobsStats maintenanceStats">
         <div className="statCardReact">
-          <strong>{status?.expired_sessions ?? "—"}</strong>
+          <strong>{shown(status?.expired_sessions)}</strong>
           <span>Истекшие сессии</span>
         </div>
         <div className="statCardReact">
-          <strong>{status?.stale_running_jobs ?? "—"}</strong>
+          <strong>{shown(status?.stale_running_jobs)}</strong>
           <span>Зависшие задачи</span>
         </div>
         <div className="statCardReact">
-          <strong>{status?.cleanup_candidates.background_jobs ?? "—"}</strong>
+          <strong>{shown(status?.cleanup_candidates.background_jobs)}</strong>
           <span>Фоновые задачи к очистке</span>
         </div>
         <div className="statCardReact">
-          <strong>{status?.cleanup_candidates.export_jobs ?? "—"}</strong>
+          <strong>{shown(status?.cleanup_candidates.export_jobs)}</strong>
           <span>Задачи экспорта к очистке</span>
         </div>
       </section>
@@ -123,19 +126,19 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
         </div>
         <section className="statsGridReact jobsStats externalStats">
           <div className="statCardReact">
-            <strong>{status?.external_queues.totals.queued ?? "—"}</strong>
+            <strong>{shown(status?.external_queues.totals.queued)}</strong>
             <span>Внешние в очереди</span>
           </div>
           <div className="statCardReact">
-            <strong>{status?.external_queues.totals.running ?? "—"}</strong>
+            <strong>{shown(status?.external_queues.totals.running)}</strong>
             <span>Внешние выполняются</span>
           </div>
           <div className="statCardReact">
-            <strong>{status?.external_queues.totals.failed ?? "—"}</strong>
+            <strong>{shown(status?.external_queues.totals.failed)}</strong>
             <span>Внешние с ошибкой</span>
           </div>
           <div className="statCardReact">
-            <strong>{status?.external_queues.totals.expired_leases ?? "—"}</strong>
+            <strong>{shown(status?.external_queues.totals.expired_leases)}</strong>
             <span>Истёкшие блокировки</span>
           </div>
         </section>
@@ -155,7 +158,7 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
         {/* Контракт версий: 18.09 и 21.09 «пересобран ли NL» выясняли по косвенным полям. */}
         {status?.external_queues.consumers?.length ? (
           <div className="externalQueueList" aria-label="Воркеры NL">
-            <div className="metaLabel">Воркеры NL — у ядра контракт {status.external_queues.contract ?? "—"}</div>
+            <div className="metaLabel">Воркеры NL, у ядра контракт {status.external_queues.contract ?? "не назван"}</div>
             {status.external_queues.consumers.map((consumer) => {
               // Правило одно: на ядре (lanes.consumer_mismatch): давно пропавший воркер не красим.
               const mismatch = Boolean(consumer.mismatch);
@@ -166,9 +169,9 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
                   data-testid={`consumer-${consumer.consumer}`}
                 >
                   <strong>{consumer.consumer}</strong>
-                  <span>{consumer.queues.join(", ") || "—"}</span>
-                  <span>сборка {consumer.build ?? "—"}</span>
-                  <span>контракт {consumer.contract ?? "—"}</span>
+                  <span>{consumer.queues.join(", ") || "без очередей"}</span>
+                  <span>сборка {consumer.build ?? "не названа"}</span>
+                  <span>контракт {consumer.contract ?? "не назван"}</span>
                   <span>запрос {formatDate(consumer.last_seen_at)}</span>
                 </div>
               );
@@ -183,7 +186,7 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
                 <span>в очереди {queue.queued}</span>
                 <span>выполняется {queue.running}</span>
                 <span>с ошибкой {queue.failed}</span>
-                <span>сигнал {formatDate(queue.last_heartbeat_at)}</span>
+                <span>{queue.last_heartbeat_at ? `сигнал ${formatDate(queue.last_heartbeat_at)}` : "сигналов не было"}</span>
               </div>
             ))}
           </div>
@@ -224,7 +227,7 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
           </label>
           <label className="field maintenanceReadonly">
             <span>Порог зависания, мин</span>
-            <input value={String(status?.retention.stale_minutes ?? "—")} readOnly />
+            <input value={String(status?.retention.stale_minutes ?? "")} readOnly />
           </label>
           <div className="maintenanceActions">
             {/* Очистка необратима: опасная кнопка, красный контур, а не синяя заливка «главного действия». */}
@@ -328,7 +331,7 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
 }
 
 function formatDate(value?: string | null) {
-  if (!value) return "—";
+  if (!value) return "нет";
   return new Date(value).toLocaleString("ru-RU", {
     day: "2-digit",
     month: "2-digit",

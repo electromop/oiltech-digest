@@ -1,13 +1,13 @@
 // Чистые расчёты экрана «Статистика»: дельты, форматы, деления оси, склонения. Без React: правило проверяет тест.
 
-export type Delta = { text: string; tone: "good" | "bad" | "flat" | "neutral"; arrow: "▲" | "▼" | "—" };
+export type Delta = { text: string; tone: "good" | "bad" | "flat" | "neutral"; arrow: "▲" | "▼" | "=" };
 
 /** upIsGood: null: рост ни хорош, ни плох (объём сбора), только направление. */
 export function delta(current: number | null, base: number | null, upIsGood: boolean | null): Delta | null {
   if (current == null || base == null) return null;
-  if (base === 0) return current === 0 ? { text: "без изменений", tone: "flat", arrow: "—" } : null;
+  if (base === 0) return current === 0 ? { text: "без изменений", tone: "flat", arrow: "=" } : null;
   const change = (current - base) / base;
-  if (Math.abs(change) < 0.005) return { text: "без изменений", tone: "flat", arrow: "—" };
+  if (Math.abs(change) < 0.005) return { text: "без изменений", tone: "flat", arrow: "=" };
   const up = change > 0;
   const ratio = current / base;
   const text = ratio >= 2 ? `×${formatDecimal(ratio, 1)}` : `${up ? "+" : "−"}${Math.round(Math.abs(change) * 100)}%`;
@@ -16,9 +16,11 @@ export function delta(current: number | null, base: number | null, upIsGood: boo
 }
 
 const INT = new Intl.NumberFormat("ru-RU");
+// Значения нет: за период не из чего считать.
+const NO_VALUE = "нет";
 
 export function formatInt(value: number | null | undefined): string {
-  return value == null ? "—" : INT.format(Math.round(value));
+  return value == null ? NO_VALUE : INT.format(Math.round(value));
 }
 
 export function formatDecimal(value: number, digits = 1): string {
@@ -30,20 +32,20 @@ export function share(part: number, total: number): number | null {
 }
 
 export function formatShare(value: number | null): string {
-  if (value == null) return "—";
+  if (value == null) return NO_VALUE;
   const pct = value * 100;
   return `${pct > 0 && pct < 1 ? "<1" : Math.round(pct)}%`;
 }
 
 export function formatHours(hours: number | null): string {
-  if (hours == null) return "—";
+  if (hours == null) return NO_VALUE;
   if (hours < 1) return `${Math.max(1, Math.round(hours * 60))} мин`;
   if (hours < 48) return `${formatDecimal(hours, hours < 10 ? 1 : 0)} ч`;
   return `${formatDecimal(hours / 24, 1)} дн`;
 }
 
 export function formatRub(value: number | null): string {
-  return value == null ? "—" : `${INT.format(Math.round(value))} ₽`;
+  return value == null ? NO_VALUE : `${INT.format(Math.round(value))} ₽`;
 }
 
 /** Склонение по числу: 1 действие, 2 действия, 5 действий. */

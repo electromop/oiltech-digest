@@ -149,7 +149,7 @@ describe("source states on the sources screen", () => {
     // stale ставит сервер: нет нового материала дольше SOURCE_STALE_DAYS (с 28.09: 7 суток).
     const stale = health(1, "stale", { last_article_at: "2026-09-17T06:00:00Z" });
     expect(sourceProblem(baseSource, stale, undefined, now)).toBe("Нет новых материалов 8 дн.");
-    expect(sourceProblem(baseSource, health(1, "ok"), undefined, now)).toBe("—");
+    expect(sourceProblem(baseSource, health(1, "ok"), undefined, now)).toBe("нет");
     expect(sourceProblem(baseSource, health(1, "no_articles"), undefined, now)).toBe("Ни одного материала");
     expect(sourceProblem({ ...baseSource, enabled: false }, health(1, "disabled"), undefined, now)).toBe("Сбор выключен");
     expect(sourceProblem(baseSource, stale, { verdict: "listing_fetch_failed" }, now)).toBe(
@@ -248,7 +248,7 @@ describe("layout watchdog verdict on the sources screen", () => {
   it("does not flag a source the watchdog found working or could not check", () => {
     expect(getSourceTriage(baseSource, { ...healthy, watch_verdict: "ok", watch_reason: "" }).key).toBe("ok");
     expect(getSourceTriage(baseSource, { ...healthy, watch_verdict: "unknown", watch_reason: "проверка упала" }).key).toBe("ok");
-    expect(sourceProblem(baseSource, { ...healthy, watch_verdict: "ok" })).toBe("—");
+    expect(sourceProblem(baseSource, { ...healthy, watch_verdict: "ok" })).toBe("нет");
   });
 
   it("names a frozen feed and a long silence as warnings", () => {

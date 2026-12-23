@@ -51,7 +51,7 @@ def test_event_saved_with_scale_label_and_bot_checked_in(core):
     body = response.json()
     assert body["created"] is True
     saved = body["material"]
-    assert saved["verdict_label"] == "Сильный сигнал — вынести в дайджест / обсуждать"
+    assert saved["verdict_label"] == "Сильный сигнал (вынести в дайджест или обсудить)"
     assert saved["companies"] == ["Татнефть", "ТаграС"]
     assert saved["author_username"] == "ivanov"
     bot = next(row for row in repository.list_external_consumers() if row["consumer"] == "nl-tg-bot-1")

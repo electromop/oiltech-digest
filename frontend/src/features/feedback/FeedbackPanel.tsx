@@ -28,9 +28,9 @@ type Props = {
 
 // Формулировки заказчика (13.09): официальный тон для корпоративного портала.
 const SCALES: Array<{ key: "usefulness" | "translation" | "source_quality"; label: string; hint: string }> = [
-  { key: "usefulness", label: "Практическая ценность сигнала", hint: "1 — не применимо, 5 — берём в дайджест" },
-  { key: "translation", label: "Качество заголовка и перевода", hint: "1 — смысл искажён, 5 — править нечего" },
-  { key: "source_quality", label: "Надёжность источника", hint: "1 — исключить, 5 — держать в фокусе" },
+  { key: "usefulness", label: "Практическая ценность сигнала", hint: "От 1 (не применимо) до 5 (берём в дайджест)" },
+  { key: "translation", label: "Качество заголовка и перевода", hint: "От 1 (смысл искажён) до 5 (править нечего)" },
+  { key: "source_quality", label: "Надёжность источника", hint: "От 1 (исключить) до 5 (держать в фокусе)" },
 ];
 
 export function FeedbackPanel(props: Props) {

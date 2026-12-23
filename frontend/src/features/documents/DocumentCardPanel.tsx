@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import type { DocumentDetails } from "../../api/types";
-import { anchorText, asList, formatSize, statusLabel, toText } from "./documentUtils";
+import { NO_VALUE, anchorText, asList, formatSize, statusLabel, toText } from "./documentUtils";
 
 type Props = {
   details: DocumentDetails;
@@ -40,7 +40,7 @@ export function DocumentCardPanel({ details }: Props) {
               ? card.date_source === "имя файла"
                 ? `${card.doc_date} (из названия файла)`
                 : toText(card.doc_date)
-              : "—"
+              : NO_VALUE
           }
           warn={card?.date_source === "имя файла"}
         />
@@ -49,9 +49,9 @@ export function DocumentCardPanel({ details }: Props) {
         <PassportItem label="Размер" value={formatSize(document.size_bytes)} />
         <PassportItem
           label="Якорей"
-          value={document.anchor_count ? `${document.anchor_count} (${document.anchor_unit || "блок"})` : "—"}
+          value={document.anchor_count ? `${document.anchor_count} (${document.anchor_unit || "блок"})` : "нет"}
         />
-        <PassportItem label="Знаков текста" value={document.text_chars ? String(document.text_chars) : "—"} />
+        <PassportItem label="Знаков текста" value={document.text_chars ? String(document.text_chars) : NO_VALUE} />
         {document.empty_anchors ? (
           <PassportItem
             label="Без текста"

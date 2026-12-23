@@ -1973,7 +1973,7 @@ def test_feedback_reasons_wrong_block_only_for_signal_feedback():
         app.dependency_overrides.clear()
 
     labels = {row["value"]: row["label"] for row in for_signal}
-    assert labels["wrong_block"] == "Не тот блок — это технологический сигнал"
+    assert labels["wrong_block"] == "Не тот блок (это технологический сигнал)"
     assert for_signal_explicit == for_signal
     source_values = [row["value"] for row in for_source]
     assert "wrong_block" not in source_values, "в ОС по источнику метки «Не тот блок» быть не должно"

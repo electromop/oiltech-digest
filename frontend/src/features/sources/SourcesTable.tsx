@@ -63,10 +63,10 @@ export function SourcesTable({ sources, healthById, diagnostics, loadedAt, expan
                         <span>{last.date}</span> <span className={styles.muted}>{last.ago}</span>
                       </>
                     ) : (
-                      <span className={styles.muted}>—</span>
+                      <span className={styles.muted}>нет</span>
                     )}
                   </td>
-                  <td className={styles.num}>{health?.articles_30d ?? "—"}</td>
+                  <td className={styles.num}>{health?.articles_30d ?? "нет данных"}</td>
                   <td className={styles.problem}>{sourceProblem(source, health, diagnostics[source.id], loadedAt)}</td>
                   <td className={styles.actionCell}>
                     <button

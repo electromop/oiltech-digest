@@ -5789,7 +5789,7 @@ def save_tags(items: list[dict]) -> dict:
             ).fetchone()[0]
             if enabled_before >= 4 and would_disable * 2 > enabled_before:
                 raise ValueError(
-                    f"Сохранение выключило бы {would_disable} тегов из {enabled_before} — "
+                    f"Сохранение выключило бы {would_disable} тегов из {enabled_before}, "
                     "больше половины справочника. Похоже, список пришёл неполным. "
                     "Изменения отменены; смена таксономии целиком делается командой retire-tags."
                 )
@@ -5811,7 +5811,7 @@ def disable_tags_except(names: list[str]) -> int:
     (list_enabled_tags фильтрует по enabled) и не участвует в новой разметке.
     """
     if not names:
-        raise ValueError("Пустой список тегов к сохранению — это выключило бы все теги разом")
+        raise ValueError("Пустой список тегов к сохранению выключил бы все теги разом")
     with get_connection() as conn:
         cur = conn.execute(
             "UPDATE tags SET enabled = FALSE, updated_at = now() "
@@ -5828,7 +5828,7 @@ def delete_tag(tag_id: int) -> None:
         row = conn.execute("SELECT name FROM tags WHERE id = %s", (tag_id,)).fetchone()
         if row and row[0] == SYSTEM_TAG_UNCLASSIFIED:
             raise ValueError(
-                f"«{SYSTEM_TAG_UNCLASSIFIED}» — служебный приёмник, а не тематика. "
+                f"«{SYSTEM_TAG_UNCLASSIFIED}» это служебный приёмник, а не тематика. "
                 "Без него статьи, не подошедшие ни к одной теме, уедут в первый тег списка."
             )
         conn.execute(
@@ -5949,7 +5949,7 @@ def apply_scoring_preset(profile: str, records: list[dict], *, apply: bool = Fal
         raise ValueError("в наборе повторяются имена критериев")
     total = round(sum(float(rec["weight"]) for rec in records), 2)
     if total != 100:
-        raise ValueError(f"сумма весов набора — {total}, а нужна 100")
+        raise ValueError(f"сумма весов набора {total}, а нужна 100")
     try:
         with get_connection() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (_SEED_SCORING_LOCK,))
@@ -6085,7 +6085,7 @@ def delete_scoring_criterion(criterion_id: int) -> None:
         if remaining != 100:
             raise ValueError(
                 f"После удаления сумма весов активных критериев станет {remaining}, а нужна 100. "
-                "Сначала перераспределите веса и нажмите «Сохранить» — тогда скоринг не упадёт."
+                "Сначала перераспределите веса и нажмите «Сохранить», тогда скоринг не упадёт."
             )
         conn.execute(
             "UPDATE scoring_criteria SET enabled = FALSE, updated_at = now() WHERE id = %s",
@@ -6140,7 +6140,7 @@ def save_scoring_criteria(items: list[dict], profile: str = ARTICLE_SCORING_PROF
                     if cur.rowcount != 1:
                         raise ValueError(
                             f"Критерий id={int(it['id'])} не найден среди активных в профиле «{profile}»: "
-                            "список на экране устарел (набор меняли после его открытия) — обновите страницу."
+                            "список на экране устарел (набор меняли после его открытия), обновите страницу."
                         )
                     keep_ids.append(int(it["id"]))
                 else:

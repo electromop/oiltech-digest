@@ -8,6 +8,7 @@ import { DocumentCardPanel } from "../documents/DocumentCardPanel";
 import { detailText, formatSize, isDocumentPending, statusLabel, statusTone } from "../documents/documentUtils";
 import { Dialog } from "../shared/Dialog";
 import { SkeletonList } from "../shared/Skeleton";
+import { verdictName } from "../signals/SignalFeedbackForm";
 import { MaterialEditForm } from "./MaterialEditForm";
 import { MaterialUploadForm } from "./MaterialUploadForm";
 
@@ -358,7 +359,7 @@ function TelegramEntry({ material }: { material: ColleagueMaterial }) {
         <span className="miniPill muted">{material.kind_label}</span>
         {/* На карточке: коротко («Сильный сигнал»), полностью: в подсказке и в подокне правки. */}
         <span className={`miniPill ${VERDICT_TONE[material.verdict] ?? "muted"}`} title={material.verdict_label}>
-          {material.verdict_label.split(" — ")[0]}
+          {verdictName(material.verdict)}
         </span>
         <span className="metaText">№{material.id} · {formatMoment(material.created_at)}</span>
       </div>
