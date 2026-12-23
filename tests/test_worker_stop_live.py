@@ -145,7 +145,9 @@ def _called(log: Path) -> list[str]:
 
 def test_sigterm_mid_batch_requeues_in_seconds_and_nothing_is_paid_twice(live):
     sql = live["sql"]
-    ids, job = _batch(sql, 6)
+    # Работы после сигнала (18 статей по 0,25 с) намного больше отсрочки остановки (1 с). Шесть статей кончались вместе с
+    # отсрочкой: сигнал позже на десятки миллисекунд, и пакет честно доделывался, а не возвращался в очередь.
+    ids, job = _batch(sql, 20)
 
     def state():
         return sql("SELECT status, attempts, claimed_by, lease_token_hash IS NULL, payload_json "
