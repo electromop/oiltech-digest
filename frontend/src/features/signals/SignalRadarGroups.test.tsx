@@ -276,7 +276,10 @@ describe("экран для коллег заказчика: группы, по�
     await waitFor(() => expect(lastListQuery()).toMatchObject({ maturity: "watch" }));
 
     fireEvent.click(screen.getByRole("button", { name: "В дайджест" }));
-    expect(await screen.findByRole("button", { name: "Убрать из дайджеста" })).toBeInTheDocument();
+    const undo = await screen.findByRole("button", { name: "Убрать из дайджеста" });
+    // Действие обратимое: кнопка обычная контурная, а не красная, как у удаления.
+    expect(undo).toHaveClass("ghostButton");
+    expect(undo).not.toHaveClass("dangerButton");
     // Ответ выборки, собранный до отметки, приходит последним.
     await act(async () => {
       stale.resolve([{ ...drilling }]);

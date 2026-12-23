@@ -32,6 +32,16 @@ function formatDay(value: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" });
 }
 
+// Роль меняется сразу при выборе в списке, поэтому последствие названо до смены.
+function roleChangeText(target: User, nextRole: "admin" | "user", self: boolean) {
+  if (nextRole === "admin") {
+    return `${target.email} сможет менять настройки платформы, роли и пароли других учёток.`;
+  }
+  return self
+    ? `Это ваша учётка ${target.email}. Настройки закроются сразу, вернуть права сможет только другой администратор.`
+    : `${target.email} потеряет доступ к настройкам платформы и учёткам.`;
+}
+
 export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
@@ -85,6 +95,9 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
   }
 
   async function handleRoleChange(target: User, nextRole: "admin" | "user") {
+    if (!(await askConfirm(roleChangeText(target, nextRole, target.id === currentUserId),
+      nextRole === "admin" ? { title: "Дать права администратора?", confirm: "Дать права" }
+        : { title: "Снять права администратора?", confirm: "Снять права" }))) return;
     try {
       setBusy(true);
       await updateUser(target.id, { role: nextRole });

@@ -80,7 +80,8 @@ function DigestControl({ signal, saving, flash, onDigest, bottom = false }: {
   if (!offered) return null;
   if (signal.digest_locked) return <span className="signalDigestClosed">{digestClosedText(signal)}</span>;
   const selected = Boolean(signal.selected_for_digest);
-  const tone = selected ? (bottom ? "ghostButton" : "dangerButton") : "primaryButton";
+  // Снять выбор можно и вернуть одной кнопкой: это не удаление, красной кнопка не бывает.
+  const tone = selected ? "ghostButton" : "primaryButton";
   return (
     <button
       type="button"

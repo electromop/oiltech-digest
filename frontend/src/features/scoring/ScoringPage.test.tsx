@@ -114,6 +114,29 @@ describe("экран «Скоринг»: вкладки наборов крит�
     expect(first.keywords_en_json).toEqual(["hydraulic fracturing", "proppant"]);
   });
 
+  it("сохранённый критерий удаляется только после подтверждения, несохранённый без вопроса", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderPage();
+    await screen.findByDisplayValue("Потенциальный бизнес-эффект");
+
+    await user.click(screen.getAllByRole("button", { name: "Удалить" })[1]);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("«Потенциальный бизнес-эффект» уйдёт из набора «Бизнес-сигналы» сразу"));
+    expect(requested("DELETE")).toEqual([]);
+    expect(screen.getByDisplayValue("Потенциальный бизнес-эффект")).toBeInTheDocument();
+
+    confirm.mockReturnValue(true);
+    await user.click(screen.getAllByRole("button", { name: "Удалить" })[1]);
+    await waitFor(() => expect(screen.queryByDisplayValue("Потенциальный бизнес-эффект")).not.toBeInTheDocument());
+    expect(requested("DELETE")).toEqual(["/api/scoring-criteria/2"]);
+
+    confirm.mockClear();
+    await user.click(screen.getByRole("button", { name: "+ Добавить параметр" }));
+    await user.click(screen.getAllByRole("button", { name: "Удалить" })[1]);
+    await waitFor(() => expect(screen.queryByDisplayValue("Новый критерий")).not.toBeInTheDocument());
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
   it("уход с вкладки с несохранёнными правками — только после подтверждения", async () => {
     const user = userEvent.setup();
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);

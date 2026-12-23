@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ConfirmHost } from "../shared/confirm";
 import { UsersPage } from "./UsersPage";
 
 describe("UsersPage", () => {
@@ -67,5 +68,37 @@ describe("UsersPage", () => {
 
     expect(prompt).toHaveBeenCalledTimes(1);
     expect(String(prompt.mock.calls[0][0])).toContain("Сессии на других устройствах закроются. Связанный Telegram отвяжется.");
+  });
+
+  it("роль меняется только после подтверждения с последствием; отмена оставляет прежнюю", async () => {
+    const users = [
+      { id: 1, email: "chief@example.com", role: "admin", created_at: "2026-10-01T09:00:00Z",
+        admitted_at: "2026-10-19T08:52:00Z", self_registered: false },
+      { id: 26, email: "colleague@example.com", role: "user", created_at: "2026-10-01T09:00:00Z",
+        admitted_at: "2026-10-19T08:52:00Z", self_registered: false },
+    ];
+    const patched: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PATCH") patched.push(`${String(input)} ${String(init.body)}`);
+      return Promise.resolve(new Response(JSON.stringify({ ok: true, users }), { status: 200 }));
+    }));
+    const user = userEvent.setup();
+    render(<><UsersPage onUnauthorized={() => undefined} showToast={() => undefined} currentUserId={1} /><ConfirmHost /></>);
+    await screen.findByDisplayValue("colleague@example.com");
+    // Первый выбор роли в форме «Добавить пользователя», дальше по учёткам списка.
+    const [, own, colleague] = screen.getAllByRole("combobox", { name: "Роль" });
+
+    await user.selectOptions(own, "user");
+    const demote = screen.getByRole("dialog", { name: "Снять права администратора?" });
+    expect(demote).toHaveTextContent("Это ваша учётка chief@example.com. Настройки закроются сразу");
+    await user.click(within(demote).getByRole("button", { name: "Отмена" }));
+    expect(own).toHaveValue("admin");
+    expect(patched).toEqual([]);
+
+    await user.selectOptions(colleague, "admin");
+    const promote = screen.getByRole("dialog", { name: "Дать права администратора?" });
+    expect(promote).toHaveTextContent("colleague@example.com сможет менять настройки платформы, роли и пароли других учёток.");
+    await user.click(within(promote).getByRole("button", { name: "Дать права" }));
+    await waitFor(() => expect(patched).toEqual(['/api/users/26 {"role":"admin"}']));
   });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { deleteScoringCriterion, listScoringCriteria, saveScoringCriteria } from "../../api/scoring";
 import type { ScoringCriterion, ScoringProfile } from "../../api/types";
+import { askConfirm } from "../shared/confirm";
 import { mergeKeywords } from "../tags/KeywordChips";
 
 type ToastWriter = (text: string, tone?: "default" | "error") => void;
@@ -114,6 +115,10 @@ export function ScoringPage({ onUnauthorized, showToast }: Props) {
   async function removeCriterion(index: number) {
     const item = criteria[index];
     if (item.id) {
+      // Сохранённый критерий сервер убирает сразу, не дожидаясь «Сохранить».
+      if (!(await askConfirm(
+        `«${item.name}» уйдёт из набора «${activeLabel}» сразу, без «Сохранить». Новые оценки пойдут без него.`,
+        { title: "Удалить критерий?", confirm: "Удалить" }))) return;
       try {
         setBusy(true);
         await deleteScoringCriterion(item.id);

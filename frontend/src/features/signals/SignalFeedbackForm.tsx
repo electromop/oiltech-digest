@@ -8,7 +8,8 @@ import type { Signal, SignalFeedbackPayload } from "../../api/types";
 // полям формы сразу применяет только отметка администратора; это решает сервер. Раскрывающееся поле «Атрибуты
 // сигнала» правит атрибут карточки значением из справочников витрин.
 
-// Атрибуты карточки в поле «Атрибуты сигнала»: поле отметки, подпись, справочник (choice) или строка (text).
+// Атрибуты карточки в поле «Атрибуты сигнала»: поле отметки, подпись, справочник (choice) или строка (text); hint: как
+// вписать строку, видимой подсказкой под полем.
 export type AttributeField = "theme" | "event_type" | "region" | "event_countries" | "technology_class"
   | "technology_maturity" | "participants" | "event_date" | "oilfield_relevance";
 
@@ -16,11 +17,11 @@ export const ATTRIBUTE_FIELDS: Array<{ field: AttributeField; label: string; hin
   { field: "theme", label: "Тема" },
   { field: "event_type", label: "Тип события" },
   { field: "region", label: "Регион" },
-  { field: "event_countries", label: "Страны события", hint: "до трёх через «;»" },
+  { field: "event_countries", label: "Страны события", hint: "До трёх стран через «;»." },
   { field: "technology_class", label: "Класс технологии" },
   { field: "technology_maturity", label: "Стадия (зрелость)" },
-  { field: "participants", label: "Компании-участники", hint: "через «;»" },
-  { field: "event_date", label: "Дата события", hint: "ГГГГ-ММ-ДД, ГГГГ-ММ или ГГГГ" },
+  { field: "participants", label: "Компании-участники", hint: "Названия через «;»." },
+  { field: "event_date", label: "Дата события", hint: "Формат ГГГГ-ММ-ДД, ГГГГ-ММ или ГГГГ." },
   { field: "oilfield_relevance", label: "Связь с нефтесервисом" },
 ];
 const TEXT_ATTRIBUTES = new Set<AttributeField>(["event_countries", "participants", "event_date"]);
@@ -125,6 +126,7 @@ function DuplicateField({ signal, draft, onChange }: {
   onChange: (patch: Partial<FeedbackDraft>) => void;
 }) {
   const labelId = useId();
+  const hintId = useId();
   const pickedId = useId();
   const hintsId = useId();
   const [hints, setHints] = useState<Hint[]>([]);
@@ -171,11 +173,11 @@ function DuplicateField({ signal, draft, onChange }: {
       <input
         aria-labelledby={labelId}
         value={draft.duplicateText}
-        aria-describedby={draft.duplicatePick ? pickedId : undefined}
+        aria-describedby={draft.duplicatePick ? `${hintId} ${pickedId}` : hintId}
         aria-controls={hints.length ? hintsId : undefined}
         onChange={(event) => onChange({ duplicateText: event.target.value, duplicatePick: null })}
-        placeholder="номер главной карточки или слова её заголовка"
       />
+      <small className="metaText" id={hintId}>Номер главной карточки или слова её заголовка.</small>
       {draft.duplicatePick ? (
         <small className="metaText" id={pickedId}>
           {`Главная карточка: №${draft.duplicatePick.id} «${draft.duplicatePick.title}»`}
@@ -253,11 +255,12 @@ function AttributesField({ signal, draft, dictionaries, onChange }: {
               <div className="field signalAttributeRow" key={field}>
                 <label htmlFor={id}>{label}</label>
                 {TEXT_ATTRIBUTES.has(field) ? (
-                  <input id={id} value={values[field] ?? ""} placeholder={hint}
+                  <input id={id} value={values[field] ?? ""} aria-describedby={`${id}-hint ${id}-now`}
                     list={field === "event_date" ? undefined : `${id}-hints`}
                     onChange={(event) => set(field, event.target.value)} />
                 ) : (
-                  <select id={id} value={values[field] ?? ""} onChange={(event) => set(field, event.target.value)}>
+                  <select id={id} value={values[field] ?? ""} aria-describedby={`${id}-now`}
+                    onChange={(event) => set(field, event.target.value)}>
                     <option value="">не менять</option>
                     {choices(field, dictionaries).map((one) => <option key={one.value} value={one.value}>{one.label}</option>)}
                   </select>
@@ -268,7 +271,8 @@ function AttributesField({ signal, draft, dictionaries, onChange }: {
                       (name) => <option key={name} value={name} />)}
                   </datalist>
                 ) : null}
-                <small className="metaText">сейчас: {currentValue(signal, field, dictionaries)}</small>
+                {hint ? <small className="metaText" id={`${id}-hint`}>{hint}</small> : null}
+                <small className="metaText" id={`${id}-now`}>Сейчас: {currentValue(signal, field, dictionaries)}</small>
               </div>
             );
           })}

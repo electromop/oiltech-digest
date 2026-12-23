@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getMaintenanceStatus, getReadinessBenchmark, runMaintenanceCleanup } from "../../api/maintenance";
 import type { MaintenanceCleanupResult, MaintenanceStatus, ReadinessBenchmarkReport } from "../../api/types";
+import { askConfirm } from "../shared/confirm";
 
 type ToastWriter = (text: string, tone?: "default" | "error") => void;
 
@@ -45,6 +46,12 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
   }
 
   async function handleCleanup() {
+    const jobDays = backgroundJobDays.trim() || status?.retention.background_job_days || 30;
+    const exportDays = exportJobDays.trim() || status?.retention.export_job_days || 30;
+    if (!(await askConfirm(
+      `Удалятся истёкшие сессии, фоновые задачи старше ${jobDays} дн., задачи экспорта старше ${exportDays} дн. и старые `
+        + "служебные записи. Вернуть их нельзя.",
+      { title: "Запустить очистку?", confirm: "Удалить старые записи" }))) return;
     try {
       setRunning(true);
       const payload = {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { deleteTag, listTags, saveTags } from "../../api/tags";
 import type { Tag } from "../../api/types";
+import { askConfirm } from "../shared/confirm";
 import { KeywordChips } from "./KeywordChips";
 import styles from "./Tags.module.css";
 
@@ -29,6 +30,13 @@ function pluralRu(count: number, one: string, few: string, many: string) {
 // У несохранённой группы: клиентский ключ, выданный при создании.
 function groupKey(tag: Tag, index: number) {
   return tag.id ? `id-${tag.id}` : tag.client_key ?? `new-${index}`;
+}
+
+// Что будет после удаления: сервер выключает тег, его слова остаются в базе и возвращаются с тем же именем.
+function removalText(tag: Tag, subtags: number) {
+  const whole = subtags ? `«${tag.name}» и его подтеги (${subtags}) удалятся` : `«${tag.name}» удалится`;
+  return `${whole} сразу, без «Сохранить». Новые публикации будут размечаться без него. Ключевые слова вернутся, если `
+    + `снова добавить ${tag.parent_name ? "подтег" : "направление"} с тем же именем.`;
 }
 
 export function TagsPage({ onUnauthorized, showToast }: Props) {
@@ -143,9 +151,16 @@ export function TagsPage({ onUnauthorized, showToast }: Props) {
     ]);
   }
 
+  // Сохранённый тег сервер убирает сразу, не дожидаясь «Сохранить», и вместе с направлением его подтеги: спрашиваем.
+  // Только что добавленный есть лишь на экране.
   async function removeTag(index: number) {
     const item = tags[index];
+    // Подтеги связаны с направлением именем: при тёзке, добавленной рядом, они остаются у неё.
+    const twin = tags.some((tag) => tag !== item && !tag.parent_name && tag.name === item.name);
+    const follows = (tag: Tag) => !item.parent_name && !twin && tag.parent_name === item.name;
     if (item.id) {
+      if (!(await askConfirm(removalText(item, tags.filter(follows).length),
+        { title: item.parent_name ? "Удалить подтег?" : "Удалить направление?", confirm: "Удалить" }))) return;
       try {
         setBusy(true);
         await deleteTag(item.id);
@@ -156,7 +171,8 @@ export function TagsPage({ onUnauthorized, showToast }: Props) {
         setBusy(false);
       }
     }
-    setTags((prev) => prev.filter((_, currentIndex) => currentIndex !== index));
+    const removed = (tag: Tag) => (item.id ? tag.id === item.id : tag === item) || follows(tag);
+    setTags((prev) => prev.filter((tag) => !removed(tag)));
   }
 
   async function handleSave() {

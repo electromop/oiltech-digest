@@ -5654,10 +5654,43 @@ def list_enabled_tags() -> list[dict]:
         return cur.fetchall()
 
 
+# Слова тега: ключевые на двух языках и стоп-слова.
+_TAG_WORDS = ("keywords_json", "keywords_en_json", "negative_keywords_json")
+
+
+def _refuse_twin_tags(items: list[dict]) -> None:
+    """Два тега с одним именем в одном месте дерева: отказ до записи. Новая строка с именем действующего направления
+    легла бы поверх него и стёрла бы его ключевые слова своими пустыми полями."""
+    seen: set[tuple[str, str]] = set()
+    for item in items:
+        name, parent = " ".join(str(item["name"] or "").split()), str(item.get("parent_name") or "")
+        if (parent, name.casefold()) in seen:
+            twin = f"Подтег «{name}» в направлении «{parent}»" if parent else f"Направление «{name}»"
+            raise ValueError(f"{twin} есть в списке дважды. Сохранение отменено, переименуйте или удалите лишнее.")
+        seen.add((parent, name.casefold()))
+
+
+def _with_stored_words(conn, item: dict, parent_id: int | None) -> dict:
+    """Новая строка с именем тега, который в базе уже есть (удаление его только выключает), возвращает его, а не
+    стирает: его слова остаются, к ним добавляются вписанные; пустые описание и английское имя прежних не затирают."""
+    stored = conn.cursor(row_factory=dict_row).execute(
+        "SELECT name_en, description, keywords_json, keywords_en_json, negative_keywords_json FROM tags"
+        " WHERE name = %s AND COALESCE(parent_id, 0) = COALESCE(%s::bigint, 0) FOR UPDATE",
+        (item["name"], parent_id),
+    ).fetchone()
+    if stored is None:
+        return item
+    words = {key: list(dict.fromkeys([*(stored[key] or []), *(item.get(key) or [])])) for key in _TAG_WORDS}
+    texts = {key: item.get(key) or stored[key] for key in ("name_en", "description")}
+    return {**item, **words, **texts}
+
+
 def save_tags(items: list[dict]) -> dict:
     """Bulk-сохранение дерева тегов из UI. Родители обрабатываются раньше детей
     (parent резолвится по имени). Отсутствующие в списке: отключаются (soft delete,
-    чтобы не рвать FK на article_tags)."""
+    чтобы не рвать FK на article_tags). Повтор имени ключевых слов не стирает (_refuse_twin_tags,
+    _with_stored_words)."""
+    _refuse_twin_tags(items)
     name_to_id: dict[str, int] = {}
     keep: list[int] = []
     # сначала корневые, затем дочерние: чтобы parent_id уже был известен
@@ -5678,14 +5711,14 @@ def save_tags(items: list[dict]) -> dict:
                         "которого нет в сохраняемом списке. Сохранение отменено, "
                         "чтобы подтеги не стали корневыми молча."
                     )
+            if not it.get("id"):
+                it = _with_stored_words(conn, it, parent_id)
             payload = {
                 "parent_id": parent_id,
                 "name": it["name"],
                 "name_en": it.get("name_en"),
                 "description": it.get("description"),
-                "keywords_json": Json(it.get("keywords_json") or []),
-                "keywords_en_json": Json(it.get("keywords_en_json") or []),
-                "negative_keywords_json": Json(it.get("negative_keywords_json") or []),
+                **{key: Json(it.get(key) or []) for key in _TAG_WORDS},
                 "enabled": bool(it.get("enabled", True)),
                 "sort_order": it.get("sort_order") or 0,
             }
