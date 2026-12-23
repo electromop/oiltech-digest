@@ -22,7 +22,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
 from oiltech_digest import feedback_describe
-from oiltech_digest.db import connection, feedback_store, repository
+from oiltech_digest.db import connection, feedback_store, repository, signal_scores_store
 from oiltech_digest.db.repository import CARD_SET_BY_HUMAN, refresh_platform_decisions
 
 
@@ -189,9 +189,7 @@ def undo_problem(signal_id: int, change: dict[str, Any]) -> str | None:
     if field == "removed":
         return None if row["human_removal"] is not None else "карточку уже вернули из «Убрано людьми»"
     if field == "scores":
-        after = change.get("after") or {}
-        same = (_jsonable(row["score"]), row["score_band"]) == (after.get("score"), after.get("score_band"))
-        return None if same else "баллы с тех пор пересчитали"
+        return None if _same_score(row, change) else "баллы с тех пор пересчитали"
     if field == "returned":
         from oiltech_digest.db import human_return
 
@@ -199,6 +197,11 @@ def undo_problem(signal_id: int, change: dict[str, Any]) -> str | None:
     if spec is None or spec.kind not in CARD_KINDS:
         return "неизвестное изменение"
     return _field_changed(row, change)
+
+
+def _same_score(row: dict[str, Any], change: dict[str, Any]) -> bool:
+    """Балл тот же, что записало изменение. Ступень не сверяем: у того же балла её меняет и сдвиг границ."""
+    return _jsonable(row["score"]) == (change.get("after") or {}).get("score")
 
 
 def _recorded_columns(change: dict[str, Any]) -> list[str]:
@@ -296,12 +299,11 @@ def _undo_scores(signal_id: int, change: dict[str, Any], *, author: str | None) 
     category = change["field"] == "signal_category"
     with connection.get_connection() as conn:
         row = conn.cursor(row_factory=dict_row).execute(
-            "SELECT signal_category, card_set_by, score, score_band FROM signals WHERE id = %s FOR UPDATE",
+            "SELECT signal_category, card_set_by, score FROM signals WHERE id = %s FOR UPDATE",
             (int(signal_id),)).fetchone()
-        after = change.get("after") or {}
-        if row is None or (category and row["signal_category"] != after):
+        if row is None or (category and row["signal_category"] != change.get("after")):
             raise ChangeRefused("категорию с тех пор сменили")
-        if not category and (_jsonable(row["score"]), row["score_band"]) != (after.get("score"), after.get("score_band")):
+        if not category and not _same_score(row, change):
             raise ChangeRefused("баллы с тех пор пересчитали")
         set_by = dict(row["card_set_by"] or {})
         values = {column: before.get(column) for column in SCORE_COLUMNS}
@@ -321,6 +323,8 @@ def _undo_scores(signal_id: int, change: dict[str, Any], *, author: str | None) 
             f"UPDATE signals SET {sql}, decision_log = COALESCE(decision_log, '[]'::jsonb) || %s::jsonb,"
             " updated_at = now() WHERE id = %s",
             (*params, *(_db_value(column, values[column]) for column in SCORE_COLUMNS), Json([step]), int(signal_id)))
+        # Прежняя ступень могла быть по прежним границам.
+        signal_scores_store.refresh_bands([int(signal_id)], conn=conn, apply=True)
         refresh_platform_decisions([int(signal_id)], conn=conn)
         conn.commit()
 

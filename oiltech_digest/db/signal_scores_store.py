@@ -4,7 +4,8 @@
 нет), когда основной вызов «Карточки» уже заполнил карточку: вход второго вызова: её дата события и стадия зрелости.
 Пишутся балл, профиль, разбивка по критериям, снимок критериев (как у статей и радара, ADR 0002), ступень, рецепт с
 итогами в двух вариантах подмешивания ключевых слов; «Решение платформы» пересчитывает код
-(repository.platform_decision_sql). «Не тот блок» меняет категорию сразу и помечает баллы «пересчитываются».
+(repository.platform_decision_sql). «Не тот блок» меняет категорию сразу и помечает баллы «пересчитываются». Ступень
+хранится рядом с баллом: после смены границ (SIGNAL_SCORE_BANDS) записанные ступени пересчитывает refresh_bands.
 
 ВНИМАНИЕ про тесты: соединение: `connection.get_connection()` атрибутом модуля (как в signal_card_store):
 изоляция тестов держится на подмене этого атрибута.
@@ -12,6 +13,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Sequence
 from typing import Any
 
@@ -124,6 +126,34 @@ def write_scores(signal_id: int, values: dict[str, Any], *, category: str, recip
             refresh_platform_decisions([int(signal_id)], conn=conn)
         conn.commit()
     return row is not None
+
+
+def refresh_bands(signal_ids: Sequence[int] | None, *, conn, apply: bool) -> dict[tuple[str, str], int]:
+    """Ступень записанных баллов по нынешним границам, без вызова моделей: у всех карточек (None) после смены границ или
+    у названных, которым журнал ОС вернул прежние баллы. Балл не меняется; за ступенью идут «Решение платформы» и строка
+    в «Ходе решения». Сколько карточек с какой ступени на какую переходят; без apply: только счёт. Внутри транзакции
+    того, кто зовёт (conn)."""
+    from oiltech_digest import signal_scores, signal_scoring
+
+    # Под замком: балл, который второй вызов пишет в эту минуту, не получит ступень прежнего.
+    rows = conn.execute(
+        "SELECT id, score, score_band FROM signals WHERE score_band IS NOT NULL"
+        " AND (%(ids)s::bigint[] IS NULL OR id = ANY(%(ids)s)) ORDER BY id" + (" FOR UPDATE" if apply else ""),
+        {"ids": None if signal_ids is None else [int(one) for one in signal_ids]}).fetchall()
+    moved: dict[tuple[str, str], list[int]] = defaultdict(list)
+    for signal_id, score, old in rows:
+        new = signal_scoring.band(score)
+        if new != old:
+            moved[old, new].append(int(signal_id))
+    if apply:
+        labels = signal_scoring.BAND_LABELS
+        for (old, new), ids in moved.items():
+            step = {"stage": signal_scores.STAGE,
+                    "text": f"Границы ступеней сменились: было «{labels.get(old, old)}», стало «{labels[new]}»."}
+            conn.execute("UPDATE signals SET score_band = %s, decision_log = COALESCE(decision_log, '[]'::jsonb) ||"
+                         " %s::jsonb, updated_at = now() WHERE id = ANY(%s)", (new, Json([step]), ids))
+        refresh_platform_decisions([one for ids in moved.values() for one in ids], conn=conn)
+    return {pair: len(ids) for pair, ids in moved.items()}
 
 
 def wrong_block(signal_id: int, *, log: list[dict[str, str]]) -> tuple[str, bool] | None:

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from oiltech_digest import agent_watch
+from oiltech_digest import agent_watch, cli, config
 from oiltech_digest.db import agent_watch_store, connection
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
@@ -109,6 +109,24 @@ def test_the_window_before_a_version_is_measured_once_and_does_not_melt_with_the
 
     assert _alarms(issue["admin"]) == []
     assert (seen["agents"]["otbor"]["before"], seen["agents"]["otbor"]["shifts"]) == (60, [])
+
+
+def test_moved_score_bounds_are_not_a_shift_of_the_agent(issue, monkeypatch):
+    """Границы ступеней сменили, когда сторож уже смотрел на версию набора: обе доли считаются по новым границам."""
+    version = approved("scores", "criteria", "Контракт на сотни скважин: сильный сигнал.")
+    _scored(30, "useful", version=0, days_ago=2)
+    _scored(30, "useful", version=version, days_ago=0)
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE signals SET score = 66 WHERE score_band = 'useful'")
+        conn.commit()
+    agent_watch.scheduler_step(_morning())
+
+    monkeypatch.setattr(config, "SIGNAL_SCORE_BANDS", (80, 70, 50))
+    cli.main(["refresh-score-bands", "--apply"])
+    seen = agent_watch.scheduler_step(_morning(1))
+
+    assert (seen["agents"]["scores"]["before"], seen["agents"]["scores"]["shifts"]) == (30, [])
+    assert _alarms(issue["admin"]) == []
 
 
 def test_rollback_from_an_alarm_takes_back_everything_approved_in_a_row_from_the_same_weekly_list(issue):

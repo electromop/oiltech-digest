@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from oiltech_digest import cli, contract, feed_window
+from oiltech_digest import cli, config, contract, feed_window
 from oiltech_digest.db import connection, repository
 from tests.card_pipeline_support import even, profile_names, scores
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
@@ -206,6 +206,25 @@ def test_overrated_rescores_with_the_human_rating_in_the_input_and_never_writes_
         "агент не согласился: новая ступень «сильный» выше прежней «полезный», баллы прежние")
     enum = rescores[0]["schema"]["schema"]["properties"]["scores"]["items"]["properties"]["criterion"]["enum"]
     assert set(enum) == set(profile_names("business")) - {"Свежесть"}
+
+
+def test_undo_of_a_rescore_after_the_score_bounds_moved_brings_the_score_with_the_band_of_the_new_bounds(
+        issue, marks_contour, monkeypatch):
+    admin, analyst = issue["admin"], issue["analyst"]
+    signal_id = _scored(issue["a"]["hi"], score=72, band="useful")
+    mark(admin, signal_id, verdict="overrated", reason="Рядовой контракт, масштаб скромный")
+    run_marks(monkeypatch, Models(scores={"Материал hi": scores(even("business", 45))}))
+    assert cards(analyst)[signal_id]["score_band"] == "watch"
+    monkeypatch.setattr(config, "SIGNAL_SCORE_BANDS", (70, 65, 50))
+    cli.main(["refresh-score-bands", "--apply"])
+    assert cards(analyst)[signal_id]["score_band"] == "weak"
+
+    row = applied_entry(admin, signal_id)
+    undo = admin.post(f"/api/feedback-journal/actions/{row['id']}/undo", json={"change": 0})
+
+    assert undo.status_code == 200, undo.text
+    back = cards(analyst)[signal_id]
+    assert (back["score"], back["score_band"], back["maturity"]) == (72, "strong", "shortlist")
 
 
 def test_os_agent_moves_attributes_named_in_the_recommendations_and_the_form_field_of_the_same_mark_wins(
