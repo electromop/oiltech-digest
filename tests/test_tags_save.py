@@ -140,14 +140,11 @@ def test_direction_changed_while_the_question_was_open_is_not_deleted(admin):
 
 
 @pytest.mark.parametrize("twin", ["Бурение", "  бурение "])
-def test_second_direction_with_the_same_name_is_refused_and_nothing_changes(isolated_db, twin):
+def test_second_direction_with_the_same_name_is_refused_and_nothing_changes(admin, twin):
     repository.save_tags([DRILLING, WATER])
     before = _tag("Бурение")
-    api.app.dependency_overrides[api.require_admin] = lambda: {"id": 1, "email": "a@example.com", "role": "admin"}
-    try:
-        response = TestClient(api.app).put("/api/tags", json=[*_screen(), _blank(twin)])
-    finally:
-        api.app.dependency_overrides.clear()
+
+    response = admin.put("/api/tags", json=[*admin.get("/api/tags").json(), _blank(twin)])
 
     assert response.status_code == 400
     assert "есть в списке дважды" in response.json()["detail"]

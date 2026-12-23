@@ -102,18 +102,8 @@ def test_account_with_documents_is_not_deleted_and_the_reason_is_named(isolated_
     admin = _login("chief@example.test", "admin")
     owner = int(repository.create_user("owner@example.test", PASSWORD, "user")["id"])
     with connection.get_connection() as conn:
-        columns = {row[0] for row in conn.execute(
-            "SELECT column_name FROM information_schema.columns WHERE table_name = 'documents'"
-            " AND table_schema = current_schema() AND is_nullable = 'NO' AND column_default IS NULL"
-            " AND is_identity = 'NO'").fetchall()}
-        values = {column: "x" for column in columns} | {"owner_user_id": owner}
-        for column, data_type in conn.execute(
-                "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = 'documents'"
-                " AND table_schema = current_schema()").fetchall():
-            if column in values and column != "owner_user_id" and data_type in ("bigint", "integer"):
-                values[column] = 1
-        conn.execute(f"INSERT INTO documents ({', '.join(values)}) VALUES ({', '.join(['%s'] * len(values))})",
-                     tuple(values.values()))
+        conn.execute("INSERT INTO documents (owner_user_id, filename, storage_path, kind, size_bytes, content_sha256,"
+                     " attested_at, attestation_text) VALUES (%s, 'отчёт.pdf', 'x.pdf', 'pdf', 1, 'sha', now(), 'мой')", (owner,))
         conn.commit()
 
     response = admin.delete(f"/api/users/{owner}")

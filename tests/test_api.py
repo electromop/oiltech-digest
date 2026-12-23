@@ -1651,7 +1651,7 @@ def test_maintenance_cleanup_endpoint_rejects_invalid_retention():
         app.dependency_overrides.clear()
 
     assert response.status_code == 400
-    assert "background_job_days" in response.json()["detail"]
+    assert "от 1 до 3650" in response.json()["detail"]
 
 
 def test_maintenance_benchmark_endpoint(monkeypatch):
