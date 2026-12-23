@@ -40,7 +40,8 @@ from oiltech_digest.processing import digest_materials
 logger = logging.getLogger(__name__)
 
 # Вышедший пост снимается, когда балл карточки падает ниже этого. Балл, а не ступень: границы ступеней задаёт настройка
-# (SIGNAL_SCORE_BANDS), и её сдвиг снял бы посты, с карточками которых ничего не случилось.
+# (SIGNAL_SCORE_BANDS), и её сдвиг снял бы посты, с карточками которых ничего не случилось. Балл без ступени поставлен
+# до «Отбора» по другой шкале, поста у такой карточки нет.
 KEEP_SCORE = 61
 # Публикация берётся на столько секунд; не ответившему боту она предлагается снова, но не больше POST_ATTEMPTS раз.
 CLAIM_SECONDS = 300
@@ -56,7 +57,7 @@ HASHTAGS = {"market": "рынок", "geology": "геологоразведка",
 # Карточка в одной из витрин (условия видимости те же, что у витрин).
 VISIBLE_SQL = f"(({_BUSINESS_VISIBLE_SQL}) OR ({_RADAR_VISIBLE_SQL}))"
 # Пост остаётся: карточка в витрине, балл не ниже KEEP_SCORE, заголовок и суть написаны (правка людей тоже).
-_SHOWABLE = (f"{VISIBLE_SQL} AND s.score >= {KEEP_SCORE}"
+_SHOWABLE = (f"{VISIBLE_SQL} AND s.score_band IS NOT NULL AND s.score >= {KEEP_SCORE}"
              f" AND ({present_sql('corr.corrected_title')} OR {present_sql('s.title_ru')})"
              f" AND ({present_sql('corr.corrected_thesis')} OR {present_sql('s.summary')})")
 # Когда принята: время, по которому идут дата запуска канала и порядок постов.

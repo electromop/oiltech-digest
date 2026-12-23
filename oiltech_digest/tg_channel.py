@@ -83,8 +83,10 @@ class Channel:
             except self.error as exc:
                 logger.warning("tg_channel_task_failed signal=%s op=%s error=%s", task.get("signal_id"), task["op"], exc)
                 if not telegram_answers(self.tg, self.error):
-                    break  # обрыв связи: ядру не отвечаем, задачи ждут следующего круга
-                self.core.channel_done(task["signal_id"], task["op"], ok=False)
+                    break  # связи нет: ядру не отвечаем, задачи ждут следующего круга
+                # Разовый обрыв тоже не попытка. Публикацию ядро засчитало, когда отдавало: ответ её только освобождает.
+                if task["op"] == "post" or not getattr(exc, "offline", False):
+                    self.core.channel_done(task["signal_id"], task["op"], ok=False)
         return len(tasks)
 
     def _cover(self, code: str | None) -> tuple[str, Path | None]:
@@ -160,8 +162,8 @@ class Channel:
             self.tg.call("deleteMessage", chat_id=task["chat_id"], message_id=task["message_id"])
         except self.error as exc:
             if "message to delete not found" not in str(exc):
-                if not telegram_answers(self.tg, self.error):
-                    raise
+                if "Bad Request" not in str(exc):
+                    raise  # обрыв или сбой, а не отказ удалить: повтор в следующий круг
                 # Старше 48 часов Telegram удалить не даёт: подпись «снята» и без кнопок.
                 self.tg.call("editMessageCaption", chat_id=task["chat_id"], message_id=task["message_id"],
                              caption=tg_render.REMOVED_CAPTION, reply_markup={"inline_keyboard": []})

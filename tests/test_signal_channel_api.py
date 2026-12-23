@@ -4,9 +4,9 @@
 
 import pytest
 
-from oiltech_digest import signal_channel
+from oiltech_digest import cabinet_config, cli, config, signal_channel
 from oiltech_digest.tg_channel import Channel
-from oiltech_digest.tg_materials_bot import TelegramError
+from oiltech_digest.tg_materials_bot import TelegramError, TelegramOffline
 from tests.bot_support import bot, channel, get, post, ready, reprint_check, issue  # noqa: F401: фикстуры
 from tests.digest_user_path_support import set_card
 from tests.test_admission import _sql
@@ -79,18 +79,26 @@ def test_watch_hidden_unready_and_earlier_cards_do_not_go_to_the_channel(channel
     assert tasks() == []
 
 
-def test_card_goes_to_the_channel_from_the_minimum_score_and_its_post_does_not_depend_on_the_step(channel):
-    """Новая карточка идёт в канал с 65 баллов. Вышедший пост остаётся и ниже порога, даже если сдвиг границ ступеней
-    сделал карточку «наблюдать»: снимает его балл ниже 61, а не название ступени."""
-    signal = ready(channel["a"]["hi"], band="useful", score=64.9)
+def test_card_goes_to_the_channel_from_the_minimum_score_of_the_setting(channel, monkeypatch):
+    monkeypatch.setattr(cabinet_config, "SIGNAL_CHANNEL_MIN_SCORE", 68)
+    signal = ready(channel["a"]["hi"], band="useful", score=67.9)
     assert tasks() == []
 
-    _sql("UPDATE signals SET score = 65 WHERE id = %s", (signal,))
+    _sql("UPDATE signals SET score = 68 WHERE id = %s", (signal,))
     [task] = tasks()
     assert task["op"] == "post" and task["signal_id"] == signal
-    posted(signal, task["version"])
 
-    _sql("UPDATE signals SET score = 63, score_band = 'watch' WHERE id = %s", (signal,))
+
+def test_moved_score_bounds_edit_the_posts_and_do_not_remove_them(channel, monkeypatch):
+    """Сдвиг границ ступеней сделал карточку вышедшего поста «наблюдать»: бот правит подпись. Снимает пост балл ниже 61,
+    а не название ступени."""
+    signal = published(channel, "hi")
+    _sql("UPDATE signals SET score = 63, score_band = 'useful' WHERE id = %s", (signal,))
+    [task] = tasks()
+    answer(task)
+    monkeypatch.setattr(config, "SIGNAL_SCORE_BANDS", (70, 65, 50))
+    cli.main(["refresh-score-bands", "--apply"])
+
     [edit] = tasks()
     assert edit["op"] == "edit" and (edit["post"]["score"], edit["post"]["band"]) == (63, "watch")
 
@@ -192,6 +200,11 @@ def test_post_does_not_wait_for_scores_the_new_main_will_never_get(channel):
 
     [edit] = tasks()
     assert edit["op"] == "edit" and edit["signal_id"] == main
+
+    # Балл без ступени поставлен по прежней шкале: подписать пост нечем, он уходит из канала.
+    _sql("UPDATE signals SET score_band = NULL WHERE id = %s", (main,))
+    [removal] = tasks()
+    assert removal["op"] == "remove" and removal["signal_id"] == main
 
 
 @pytest.mark.parametrize("unready", [
@@ -393,7 +406,7 @@ def test_waiting_edit_survives_an_outage_of_telegram(channel):
     line = Channel(telegram, _Core(), chat_id=CHANNEL, bot_username=BOT, telegram_error=TelegramError)
 
     for method in ("editMessageCaption", "getMe"):
-        telegram.refuse[method] = TelegramError("Telegram недоступен: ConnectionError")
+        telegram.refuse[method] = TelegramOffline("Telegram недоступен: ConnectionError")
     for _round in range(signal_channel.EDIT_ATTEMPTS + 1):
         line.sync()
     assert _sql("SELECT attempts, edited_at FROM channel_posts") == [(0, None)]

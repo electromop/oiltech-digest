@@ -5,7 +5,7 @@
 import pytest
 
 from oiltech_digest import tg_channel, tg_render
-from oiltech_digest.tg_materials_bot import TelegramError
+from oiltech_digest.tg_materials_bot import TelegramError, TelegramOffline
 from tests.tg_bot_support import BOT, CARD, CHANNEL, bot, press  # noqa: F401: фикстура bot
 
 # --- посты -----------------------------------------------------------------------------------------------------------
@@ -124,7 +124,7 @@ def test_edit_refused_by_telegram_is_reported_as_a_failed_attempt(bot):
 def _gone_silent(bot, method):
     """Telegram пропал посреди круга: запрос method падает, и на getMe тоже ответа нет."""
     for one in (method, "getMe"):
-        bot.tg.refuse[one] = TelegramError("Telegram недоступен: ConnectionError")
+        bot.tg.refuse[one] = TelegramOffline("Telegram недоступен: ConnectionError")
 
 
 @pytest.mark.parametrize("task, method", [
@@ -145,6 +145,27 @@ def test_lost_connection_is_not_reported_as_a_refusal_and_stops_the_round(bot, t
     assert [edit for edit in bot.tg.made("editMessageCaption") if edit["caption"] == tg_render.REMOVED_CAPTION] == []
 
 
+_EDIT = {"op": "edit", "chat_id": CHANNEL, "message_id": 501, "version": "v2", "post": CARD}
+_REMOVE = {"op": "remove", "chat_id": CHANNEL, "message_id": 502}
+
+
+@pytest.mark.parametrize("lost, method, rest, done", [
+    (_EDIT, "editMessageCaption", _REMOVE, [(42, "remove", True)]),
+    (_REMOVE, "deleteMessage", _EDIT, [(42, "edit", True)]),
+    ({"op": "post", "version": "v1", "post": CARD}, "upload:sendPhoto", _REMOVE,
+     [(41, "post", False), (42, "remove", True)]),
+], ids=["edit", "remove", "post"])
+def test_a_single_lost_request_is_not_an_attempt_and_does_not_hold_the_rest(bot, lost, method, rest, done):
+    """Запрос оборвался, а Telegram отвечает: правка и снятие придут в следующий круг, ядру бот о них не говорит, и
+    свежий пост не остаётся в канале с подписью «снята». Публикация освобождается сразу. Остальные задачи идут."""
+    bot.tg.refuse[method] = TelegramOffline("Telegram недоступен: ReadTimeout")
+    bot.core.tasks = [{**lost, "signal_id": 41}, {**rest, "signal_id": 42}]
+    bot.round()
+
+    assert [one[:3] for one in bot.core.done] == done
+    assert [edit for edit in bot.tg.made("editMessageCaption") if edit["caption"] == tg_render.REMOVED_CAPTION] == []
+
+
 def test_failure_while_telegram_answers_counts_as_an_attempt_and_does_not_hold_the_rest(bot):
     """Telegram жив, а на эту правку раз за разом отвечает ошибкой: попытка засчитана (иначе правка повторялась бы
     вечно и держала канал), и следующая задача круга идёт."""
@@ -159,7 +180,7 @@ def test_failure_while_telegram_answers_counts_as_an_attempt_and_does_not_hold_t
 def test_without_telegram_the_bot_takes_nothing_from_the_core(bot):
     """Взятая у ядра публикация или сообщение очереди уже тратит попытку: пока Telegram не отвечает, бот ничего не
     берёт, а связь вернулась, и берёт всё."""
-    bot.tg.refuse["getMe"] = TelegramError("Telegram недоступен: ConnectionError")
+    bot.tg.refuse["getMe"] = TelegramOffline("Telegram недоступен: ConnectionError")
     bot.core.tasks = [{"op": "post", "signal_id": 41, "version": "v1", "post": CARD}]
     bot.core.outbox = [{"id": 7, "audience": "channel", "payload": {"tg_user_id": 4242}}]
     bot.round()
@@ -176,7 +197,8 @@ def test_removal_deletes_the_post_and_an_old_one_is_marked_removed_without_butto
     bot.round()
     assert bot.tg.made("deleteMessage") == [{"chat_id": CHANNEL, "message_id": 501}]
 
-    bot.tg.refuse["deleteMessage"] = TelegramError("Telegram deleteMessage: 400 message can't be deleted")
+    bot.tg.refuse["deleteMessage"] = TelegramError(
+        "Telegram deleteMessage: 400 Bad Request: message can't be deleted for everyone")
     bot.core.tasks = [{"op": "remove", "signal_id": 42, "chat_id": CHANNEL, "message_id": 502}]
     bot.round()
     [marked] = bot.tg.made("editMessageCaption")

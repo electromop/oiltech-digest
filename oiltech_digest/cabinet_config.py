@@ -69,8 +69,9 @@ CABINET_URL = os.environ.get("CABINET_URL", "").strip()
 # SIGNAL_CHANNEL_MIN_SCORE бот публикует в закрытый канал платформы. Пусто: канал выключен, ядро боту постов не даёт.
 SIGNAL_CHANNEL_SINCE = os.environ.get("SIGNAL_CHANNEL_SINCE", "").strip()
 # С какого балла новая карточка идёт в канал (вышедшие посты порог не трогает). Понижая его, сдвиньте и
-# SIGNAL_CHANNEL_SINCE: иначе в канал разом уйдут все карточки с прежней даты, которые до нового порога дотягивают.
-SIGNAL_CHANNEL_MIN_SCORE = _int("SIGNAL_CHANNEL_MIN_SCORE", 65, 0)
+# SIGNAL_CHANNEL_SINCE: иначе в канал разом уйдут все карточки с прежней даты, которые до нового порога дотягивают. Не
+# ниже 61: с меньшим баллом пост снимается (signal_channel.KEEP_SCORE).
+SIGNAL_CHANNEL_MIN_SCORE = _int("SIGNAL_CHANNEL_MIN_SCORE", 65, 61)
 # Ссылка-приглашение в канал сигналов с заявкой на вступление (её создаёт владелец канала в Telegram). «Профиль»
 # показывает её связанной учётке; бот одобряет заявку только связанному номеру. Пусто: ссылки в «Профиле» нет.
 SIGNAL_CHANNEL_URL = os.environ.get("SIGNAL_CHANNEL_URL", "").strip()

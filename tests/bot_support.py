@@ -30,8 +30,9 @@ def bot(issue, monkeypatch):
 
 @pytest.fixture()
 def channel(bot, monkeypatch):
-    """Канал сигналов включён: в него идут карточки, принятые с 1 января 2026."""
+    """Канал сигналов включён: в него идут карточки с 65 баллов, принятые с 1 января 2026."""
     monkeypatch.setattr(cabinet_config, "SIGNAL_CHANNEL_SINCE", "2026-01-01T00:00:00+03:00")
+    monkeypatch.setattr(cabinet_config, "SIGNAL_CHANNEL_MIN_SCORE", 65)
     return bot
 
 
