@@ -37,7 +37,8 @@ from oiltech_digest.card_scores_exam_score import EXPERT_BANDS as VERDICT_BAND
 from oiltech_digest.db import connection
 from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DONE, IMMEDIATE, PARTICIPANT_EDIT,
                                               PROPOSAL)
-from oiltech_digest.db.repository import CARD_SET_BY_AGENT, CARD_SET_BY_HUMAN, signal_digest_sql
+from oiltech_digest.db.repository import (CARD_SET_BY_AGENT, CARD_SET_BY_HUMAN, SYSTEM_TAG_UNCLASSIFIED,
+                                          signal_digest_sql)
 from oiltech_digest.feed_window import OTBOR_ACCEPT as ACCEPT, OTBOR_REJECT as REJECT
 from oiltech_digest.signal_scoring import BAND_ORDER as BANDS
 
@@ -457,7 +458,11 @@ def search_rows(topic: str, days: int) -> list[dict[str, Any]]:
 
 
 def card_field_value(field: str, values: dict[str, Any]) -> Any:
-    """Значение поля «Карточки» для сравнения с эталоном: как его видят люди (подписи), а не как хранится."""
+    """Значение поля «Карточки» для сравнения с эталоном: как его видят люди (подписи), а не как хранится. Карточка без
+    темы хранит служебный тег «Не классифицировано», а в ответе агента темы просто нет: это один ответ."""
     spec = feedback_changes.FIELDS[field]
-    return feedback_describe.display_value(field, {column: values.get(column) for column in spec.columns}
+    columns = {column: values.get(column) for column in spec.columns}
+    if columns.get("theme") == SYSTEM_TAG_UNCLASSIFIED:
+        columns["theme"] = None
+    return feedback_describe.display_value(field, columns
                                           | {"event_date_precision": values.get("event_date_precision")})
