@@ -37,9 +37,9 @@ PARTICIPANT_EDIT = "participant_edit"
 # администратора без отметки («Вернуть» в «Отклонённых»); «сразу» по отметке идёт в её строке.
 TOP_KINDS = (PROPOSAL, SAMPLE_TASK, IMMEDIATE, RULE_PROPOSAL, SET_CHECK, LIST_CHECK, WATCH_ALARM)
 # Статусы.
-DONE, PENDING, APPROVED, MODIFIED, DISMISSED, APPLIED_STATUS, UNDONE, STALE = (
-    "done", "pending", "approved", "modified", "dismissed", "applied", "undone", "stale")
-STATUSES = (DONE, PENDING, APPROVED, MODIFIED, DISMISSED, APPLIED_STATUS, UNDONE, STALE)
+DONE, PENDING, APPROVED, DISMISSED, APPLIED_STATUS, UNDONE, STALE = (
+    "done", "pending", "approved", "dismissed", "applied", "undone", "stale")
+STATUSES = (DONE, PENDING, APPROVED, DISMISSED, APPLIED_STATUS, UNDONE, STALE)
 # Агенты, к которым относится отметка или действие (фильтр журнала); поиск радара: правила эксперта (#190).
 AGENTS = ("otbor", "summary", "card", "scores", "dedup", "search")
 # Оценки шкалы, которые говорят о балле карточки: их расхождение с баллом платформы идёт в срез (решение 6 гриля).

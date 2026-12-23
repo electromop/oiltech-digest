@@ -120,15 +120,8 @@ def feedback_journal_return_meaning(meaning_id: int, user: dict[str, Any] = Depe
         return feedback_rules.return_meaning(meaning_id, author=user.get("email"), user_id=int(user["id"]))
 
 
-class ProposalChange(BaseModel):
-    field: str = Field(max_length=40)
-    value: str = Field(max_length=4000)
-
-
 class ProposalDecision(BaseModel):
-    decision: str = Field(pattern="^(approve|modify|dismiss)$")
-    # «Изменить» прежнего предложения по карточке: новая формулировка полей.
-    changes: list[ProposalChange] = Field(default_factory=list, max_length=20)
+    decision: str = Field(pattern="^(approve|dismiss)$")
     # Предложение правила: только «Согласовать» и «Отклонить»; text не принимается (поле для понятного отказа старому
     # экрану). reason: причина согласования словами, когда проверка набора агента «эффект не виден».
     text: str | None = Field(None, max_length=1000)
@@ -138,13 +131,11 @@ class ProposalDecision(BaseModel):
 @router.post("/api/feedback-journal/proposals/{proposal_id}/decision")
 def feedback_journal_decide(proposal_id: int, payload: ProposalDecision,
                             user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    """Решение по предложению: согласованное система сразу применяет к карточке, а правило эксперта: новой версией
-    набора правил агента; отклонённое правило запоминается отклонённым смыслом."""
+    """Решение по предложению правила или правке участника: согласованное правило система сразу выпускает новой версией
+    набора правил агента, принятую правку применяет к карточке; отклонённое правило запоминается отклонённым смыслом."""
     with _refusals():
         return feedback_journal.decide(proposal_id, payload.decision, author=user.get("email"),
-                                       user_id=int(user["id"]),
-                                       changes=[change.model_dump() for change in payload.changes],
-                                       text=payload.text, reason=payload.reason)
+                                       user_id=int(user["id"]), text=payload.text, reason=payload.reason)
 
 
 class RollbackConfirm(BaseModel):

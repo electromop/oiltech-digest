@@ -38,7 +38,7 @@ const rule: JournalEntry = {
   quote: "PoC это не внедрение", event_ids: [21, 22],
   rule: { agent: "card", agent_label: "«Карточка»", step: "maturity", step_label: "стадия", category: null,
     category_label: null, topic: null, text: "«PoC» не промышленное внедрение." },
-  proposed_rule: null, rule_kind: "new", replaced: [], version: null, can_rollback: false, can_decide: true, cards: 3,
+  rule_kind: "new", replaced: [], version: null, can_rollback: false, can_decide: true, cards: 3,
   marks: 4, quotes: ["PoC это не внедрение"],
   approval: { verdict: "better", allowed: true, needs_reason: false, labels_needed: 0, hint: null },
   basis: [{ id: 21, author: "expert@example.test", role: "admin", at: null, verdict: "watch_later", reason: null,
@@ -239,7 +239,7 @@ describe("правила эксперта на вкладке «Обратная
     expect(within(row).getByRole("note")).toHaveTextContent(WORSE);
     fireEvent.click(within(row).getByRole("button", { name: "Отклонить" }));
     await waitFor(() => expect(posted("/api/feedback-journal/proposals/121/decision")).toEqual([
-      { decision: "dismiss", changes: [] }]));
+      { decision: "dismiss" }]));
   });
 
   it("при «эффект не виден» согласование просит причину словами", async () => {
@@ -256,7 +256,7 @@ describe("правила эксперта на вкладке «Обратная
       { target: { value: "Правило из выпуска эксперта" } });
     fireEvent.click(send);
     await waitFor(() => expect(posted("/api/feedback-journal/proposals/126/decision")).toEqual([
-      { decision: "approve", changes: [], reason: "Правило из выпуска эксперта" }]));
+      { decision: "approve", reason: "Правило из выпуска эксперта" }]));
   });
 
   it("большой сдвиг потока: администратор сначала размечает расхождения в три ответа, ответы уходят в тест", async () => {
@@ -315,7 +315,7 @@ describe("правила эксперта на вкладке «Обратная
     expect(within(pending).queryByRole("button", { name: "Проверить снова" })).toBeNull();
     fireEvent.click(within(pending).getByRole("button", { name: "Согласовать" }));
     await waitFor(() => expect(posted("/api/feedback-journal/proposals/120/decision")).toEqual([
-      { decision: "approve", changes: [] }]));
+      { decision: "approve" }]));
 
     const done = screen.getByRole("article", { name: "Предложение правила №122" });
     fireEvent.click(within(done).getByRole("button", { name: "Откатить к версии 2" }));

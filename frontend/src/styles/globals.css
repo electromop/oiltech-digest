@@ -2436,11 +2436,6 @@
   display: none;
 }
 
-.journalWording {
-  display: grid;
-  gap: var(--ot-space-02);
-}
-
 .journalOverview p {
   margin: 0 0 var(--ot-space-02);
 }

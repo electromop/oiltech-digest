@@ -7,7 +7,7 @@ import { apiFetch } from "./client";
 
 // refused: у строки «Применено автоматически» ничего не легло, только отказы с причиной; info: отклики потребителя «к
 // сведению».
-export type JournalStatus = "done" | "pending" | "approved" | "modified" | "dismissed" | "applied" | "undone" | "stale"
+export type JournalStatus = "done" | "pending" | "approved" | "dismissed" | "applied" | "undone" | "stale"
   | "refused" | "info";
 export type JournalTab = "applied" | "proposed" | "consumer" | "rules" | "history";
 // immediate: явное действие администратора без отметки (кнопка «Вернуть» в «Отклонённых»). rule_proposal: предложение
@@ -236,8 +236,6 @@ export type JournalEntry = {
   quote?: string | null;
   event_ids?: number[];
   changes?: JournalChange[];
-  // «Изменить»: что предлагал разбор ОС, когда на карточку легла формулировка администратора (changes).
-  proposed_changes?: JournalChange[] | null;
   basis?: JournalBasis[];
   reactions?: JournalReaction[];
   can_decide?: boolean;
@@ -247,7 +245,6 @@ export type JournalEntry = {
   can_close?: boolean;
   // Предложение правила эксперта (#190) и проверка набора правил.
   rule?: JournalRule | null;
-  proposed_rule?: JournalRule | null;
   rule_kind?: RuleKind;
   // Недельный список правил (ОС v2): на скольких карточках и отметках стоит, цитаты, у «снять» противоречащие отметки,
   // какое предложение прошлого списка продолжает, сколько номеров отметок не из разметок этой ошибки отброшено.
@@ -411,7 +408,7 @@ export function returnMeaning(meaningId: number) {
   return apiFetch<{ proposal_id: number }>(`/api/feedback-journal/meanings/${meaningId}/return`, { method: "POST" });
 }
 
-export type ProposalDecision = "approve" | "modify" | "dismiss";
+export type ProposalDecision = "approve" | "dismiss";
 
 // Решение по предложению. У предложения правила только «Согласовать» и «Отклонить»; reason: причина согласования
 // словами, когда проверка набора агента «эффект не виден».
@@ -430,11 +427,10 @@ export type DecisionResult = {
   attributes?: number;
 };
 
-export function decideProposal(proposalId: number, decision: ProposalDecision,
-                               changes: Array<{ field: string; value: string }> = [], extra: RuleDecisionExtra = {}) {
+export function decideProposal(proposalId: number, decision: ProposalDecision, extra: RuleDecisionExtra = {}) {
   return apiFetch<DecisionResult>(
     `/api/feedback-journal/proposals/${proposalId}/decision`,
-    { method: "POST", body: JSON.stringify({ decision, changes, ...extra }) },
+    { method: "POST", body: JSON.stringify({ decision, ...extra }) },
   );
 }
 

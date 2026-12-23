@@ -6,12 +6,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from oiltech_digest.db.feedback_store import (APPLIED_STATUS, APPROVED, DISMISSED, DONE, MODIFIED, PENDING, STALE,
-                                              UNDONE)
+from oiltech_digest.db.feedback_store import (APPLIED_STATUS, APPROVED, DISMISSED, DONE, PENDING, STALE, UNDONE)
 
-STATUS_RU = {DONE: "сделано", PENDING: "ждёт решения", APPROVED: "согласовано", MODIFIED: "изменено",
-             DISMISSED: "отклонено", APPLIED_STATUS: "применено", UNDONE: "отменено", STALE: "устарело",
-             "refused": "не применено"}
+STATUS_RU = {DONE: "сделано", PENDING: "ждёт решения", APPROVED: "согласовано", DISMISSED: "отклонено",
+             APPLIED_STATUS: "применено", UNDONE: "отменено", STALE: "устарело", "refused": "не применено"}
 
 
 class JournalRefused(Exception):

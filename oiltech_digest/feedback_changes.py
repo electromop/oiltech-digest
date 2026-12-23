@@ -1,5 +1,5 @@
-"""Изменения карточки контура ОС (#189, спека #187; ОС v2): как система применяет действие по отметке
-администратора и согласованное улучшение карточки и как отменяет их из журнала ОС.
+"""Изменения карточки контура ОС (#189, спека #187; ОС v2): как система записывает действие по отметке
+администратора и как отменяет его и прежние применённые предложения из журнала ОС.
 
 Каждое применённое изменение оставляет запись (change) в действии журнала: что поменяно и каким было до него. По ней
 отмена возвращает прежнее состояние: правку заголовка и сути (запись журнала отметок больше не ложится на карточку:
@@ -60,9 +60,6 @@ FIELDS: dict[str, Field] = {
 }
 CARD_KINDS = frozenset({"theme", "choice", "date", "countries", "companies", "relevance"})
 CATEGORY_RU = feedback_describe.CATEGORY_RU
-# Правка заголовка и сути, применённая системой по согласованному улучшению: запись журнала отметок своего вида, чтобы
-# журнал ОС не показывал её отдельной отметкой.
-PROPOSAL_EVENT = "proposal_applied"
 SCORE_COLUMNS = ("score", "score_profile", "score_items_json", "criteria_snapshot", "score_band", "scores_recipe",
                  "scores_stale_since")
 _JSON_COLUMNS = frozenset({"participants_json", "score_items_json", "criteria_snapshot", "scores_recipe"})
@@ -120,52 +117,14 @@ def merge_children(signal_id: int) -> list[int]:
     return [int(row[0]) for row in rows]
 
 
-def merge_change(signal_id: int, children: list[int]) -> dict[str, Any] | None:
-    """Склейка карточки signal_id (она стала дублем) с корнем группы: кто склеен, с кем, чьи дубли ушли вместе с ней."""
-    root = _merged_into(signal_id)
-    return ({"field": "duplicate_of", "merged": int(signal_id), "root": root, "children": children}
-            if root is not None else None)
-
-
 def removal_change(cause: str | None = None) -> dict[str, Any]:
     return {"field": "removed", **({"cause": cause} if cause else {})}
 
 
-# --- Применение согласованного улучшения ---------------------------------------------------------
+# --- Поле карточки ------------------------------------------------------------------------------
 
 
-def apply_change(signal_id: int, field: str, value: Any, *, author: str | None, user_id: int | None) -> dict[str, Any]:
-    """Применить одно проверенное изменение улучшения карточки. Запись для отмены; ChangeRefused: не применено."""
-    spec = FIELDS[field]
-    if spec.kind == "text":
-        return _apply_text(signal_id, field, value, user_id=user_id)
-    if spec.kind in CARD_KINDS or spec.kind == "category":
-        # Рубрику, подпись, раздел и «давнее событие» выпуск берёт из живых полей карточки: закрытый выпуск только на
-        # просмотр (решение владельца 30.09). Текст защищён иначе: закрытый выпуск берёт правки до закрытия.
-        problem = closed_issue_problem(signal_id)
-        if problem:
-            raise ChangeRefused(problem)
-    if spec.kind in CARD_KINDS:
-        return apply_card_field(signal_id, field, value, author=author)
-    if spec.kind == "category":
-        return _apply_category(signal_id, value, author=author)
-    if spec.kind == "duplicate":
-        return _apply_merge(signal_id, int(value), author=author)
-    return _apply_removal(signal_id, author=author)
-
-
-def _apply_text(signal_id: int, field: str, value: str, *, user_id: int | None) -> dict[str, Any]:
-    """Заголовок и суть: запись журнала отметок поверх текста модели, как правка администратора (#162, ADR 0006)."""
-    if not _exists(signal_id):
-        raise ChangeRefused(f"карточки №{int(signal_id)} нет")
-    text = {"corrected_title": value} if field == "title" else {"corrected_thesis": value}
-    event_id = repository.record_signal_feedback_event(None, PROPOSAL_EVENT, signal_id=int(signal_id), user_id=user_id,
-                                                       applied=True, **text)
-    return {"field": field, "event_id": int(event_id), "after": value}
-
-
-def apply_card_field(signal_id: int, field: str, value: dict[str, Any], *, author: str | None,
-                     step: str | None = None) -> dict[str, Any]:
+def apply_card_field(signal_id: int, field: str, value: dict[str, Any], *, step: str) -> dict[str, Any]:
     """Значение поля карточки с отметкой «поставил человек»: агент его больше не перезапишет. value: колонки поля (и
     те, что пишутся вместе с ними); step: строка «Хода решения»."""
     spec = FIELDS[field]
@@ -182,8 +141,7 @@ def apply_card_field(signal_id: int, field: str, value: dict[str, Any], *, autho
         set_by = dict(row["card_set_by"] or {})
         before = {"columns": _jsonable({column: row[column] for column in columns}), "set_by": set_by.get(field)}
         set_by[field] = CARD_SET_BY_HUMAN
-        log = {"stage": "Человек", "text": step or (f"Улучшение карточки из журнала ОС ({author or 'без имени'}): "
-                                                   f"{spec.label.lower()}")}
+        log = {"stage": "Человек", "text": step}
         conn.execute(
             f"UPDATE signals SET {', '.join(f'{column} = %s' for column in columns)}, card_set_by = %s,"
             " decision_log = COALESCE(decision_log, '[]'::jsonb) || %s::jsonb, updated_at = now() WHERE id = %s",
@@ -191,44 +149,6 @@ def apply_card_field(signal_id: int, field: str, value: dict[str, Any], *, autho
         conn.commit()
     return {"field": field, "before": before, "after": {"columns": _jsonable({column: value[column]
                                                                               for column in columns})}}
-
-
-def _apply_category(signal_id: int, category: str, *, author: str | None) -> dict[str, Any]:
-    from oiltech_digest import signal_scores
-    from oiltech_digest.signal_feedback import NOT_RECATEGORIZED
-
-    before = category_snapshot(signal_id)
-    if before is None:
-        raise ChangeRefused(f"карточки №{int(signal_id)} нет")
-    if before["signal_category"] == category:
-        raise ChangeRefused(f"категория уже {CATEGORY_RU.get(category, category)}")
-    changed = signal_scores.wrong_block(signal_id, author)
-    if changed is None:
-        raise ChangeRefused(NOT_RECATEGORIZED)
-    return category_change(before, changed)
-
-
-def _apply_merge(signal_id: int, into: int, *, author: str | None) -> dict[str, Any]:
-    refusal = repository.merge_refusal(signal_id, into)
-    if refusal:
-        raise ChangeRefused(refusal)
-    children = merge_children(signal_id)
-    reason = f"журнал ОС: дубль #{int(into)}" + (f", согласовал {author}" if author else "")
-    if not repository.mark_signal_merged(signal_id, into, reason=reason, respect_review=False):
-        raise ChangeRefused("карточка изменилась, пока применялось улучшение: обновите журнал")
-    change = merge_change(signal_id, children)
-    if change is None:
-        raise ChangeRefused("склейка не записалась")
-    return change
-
-
-def _apply_removal(signal_id: int, *, author: str | None) -> dict[str, Any]:
-    from oiltech_digest.db import removed_by_people
-
-    refusal = removed_by_people.remove(signal_id, author=author, reason="согласовано в журнале ОС")
-    if refusal:
-        raise ChangeRefused(refusal)
-    return removal_change()
 
 
 # --- Отмена --------------------------------------------------------------------------------------
@@ -432,11 +352,6 @@ def _undo_merge(merged: int, change: dict[str, Any], *, author: str | None, acti
 
 
 # --- Значения ------------------------------------------------------------------------------------
-
-
-def _exists(signal_id: int) -> bool:
-    with connection.get_connection() as conn:
-        return conn.execute("SELECT 1 FROM signals WHERE id = %s", (int(signal_id),)).fetchone() is not None
 
 
 def _merged_into(signal_id: int) -> int | None:

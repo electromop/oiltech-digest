@@ -10,7 +10,7 @@ from typing import Any
 from oiltech_digest import expert_rules, feedback_rules, rule_check_verdict
 from oiltech_digest.db import expert_rules_store, feedback_store, rule_check_store
 from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DECISION, DISMISSED, DONE, LIST_CHECK,
-                                              MODIFIED, PENDING, RULE_PROPOSAL, SET_CHECK, STALE, UNDO, WATCH_ALARM)
+                                              PENDING, RULE_PROPOSAL, SET_CHECK, STALE, UNDO, WATCH_ALARM)
 from oiltech_digest.feedback_journal_base import iso as _iso
 from oiltech_digest.feedback_journal_base import step as _step
 from oiltech_digest.rule_check_verdict import percent
@@ -60,7 +60,7 @@ def proposal_entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: 
     for step in own_steps:
         step_details = step["details"] or {}
         if step["kind"] == DECISION:
-            label = {APPROVED: "Согласовано", MODIFIED: "Изменено",
+            label = {APPROVED: "Согласовано",
                      DISMISSED: "Отклонено: смысл запомнен, недельное сведение его больше не предложит"}.get(
                 step["status"], step["status"])
             if step_details.get("confirmed"):
@@ -82,10 +82,8 @@ def proposal_entry(row: dict[str, Any], own_steps: list[dict[str, Any]], basis: 
     if row["status"] == STALE:
         path.append(_step(f"Устарело: {details.get('stale_reason') or 'без решения'}", row["updated_at"], None))
     applied_set = expert_rules_store.set_of_action(row["id"]) if row["status"] == APPLIED_STATUS else None
-    modified = next(((step["details"] or {}).get("rule") for step in own_steps
-                     if step["kind"] == DECISION and step["status"] == MODIFIED), None)
     return {
-        **base, "rule": feedback_rules.describe(modified or rule), "proposed_rule": feedback_rules.describe(rule) if modified else None,
+        **base, "rule": feedback_rules.describe(rule),
         "rule_kind": details.get("rule_kind") or "new", "replaced": details.get("replaced") or [],
         "approval": feedback_rules.approval(check) if row["status"] == PENDING else None,
         "version": int(applied_set["version"]) if applied_set else None, "basis": basis, "path": path,

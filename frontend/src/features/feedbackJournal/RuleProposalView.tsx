@@ -76,11 +76,10 @@ export function ruleWhere(rule: JournalRule): string {
     rule.topic ? `тема «${rule.topic}»` : null].filter(Boolean).join(" · ");
 }
 
-export function RuleSummary({ rule, ruleKind, replaced, proposed, basis }: {
+export function RuleSummary({ rule, ruleKind, replaced, basis }: {
   rule: JournalRule;
   ruleKind?: string;
   replaced?: Array<JournalRule & { id: number }>;
-  proposed?: JournalRule | null;
   basis?: Pick<JournalEntry, "cards" | "marks" | "quotes" | "against" | "dropped_marks">;
 }) {
   const where = ruleWhere(rule);
@@ -94,9 +93,6 @@ export function RuleSummary({ rule, ruleKind, replaced, proposed, basis }: {
       </p>
       {removing ? <p className="metaText">Перестанет действовать:</p> : null}
       <p className="ruleText">{rule.text}</p>
-      {proposed && proposed.text !== rule.text ? (
-        <p className="metaText">Разбор ОС предлагал: {proposed.text}</p>
-      ) : null}
       {replaced?.length && !removing ? (
         <ul className="journalLines" aria-label="Прежний текст">
           {replaced.map((one) => <li key={one.id}>Было, правило №{one.id}: {one.text}</li>)}

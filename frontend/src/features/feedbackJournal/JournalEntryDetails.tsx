@@ -122,23 +122,3 @@ export function Details({ entry }: { entry: JournalEntry }) {
     </div>
   );
 }
-
-export function Wording({ changes, wording, onChange }: { changes: JournalChange[]; wording: Record<string, string>;
-  onChange: (next: Record<string, string>) => void }) {
-  return (
-    <div className="journalWording">
-      {changes.map((change) => (
-        <label className="field" key={change.field}>
-          <span>{change.label ?? change.field}</span>
-          {change.field === "summary" ? (
-            <textarea value={wording[change.field] ?? ""} rows={4}
-              onChange={(event) => onChange({ ...wording, [change.field]: event.target.value })} />
-          ) : (
-            <input value={wording[change.field] ?? ""}
-              onChange={(event) => onChange({ ...wording, [change.field]: event.target.value })} />
-          )}
-        </label>
-      ))}
-    </div>
-  );
-}

@@ -263,21 +263,16 @@ export function FeedbackJournalPage({ onUnauthorized, showToast, isAdmin = false
     }
   }
 
-  function decide(entry: JournalEntry, decision: ProposalDecision, changes: Array<{ field: string; value: string }> = [],
-                  extra: RuleDecisionExtra = {}) {
+  function decide(entry: JournalEntry, decision: ProposalDecision, extra: RuleDecisionExtra = {}) {
     if (entry.kind === "participant_edit") {
       void act(() => decideProposal(entry.id, decision), (result) => editToast(decision, result));
       return;
     }
-    const rule = entry.kind === "rule_proposal";
     const done = {
-      approve: rule ? "Согласовано: система выпустила новую версию набора правил агента"
-        : "Согласовано: система применила улучшение",
-      modify: "Новая формулировка применена",
-      dismiss: rule ? "Отклонено: смысл запомнен, агент ОС его больше не предложит"
-        : "Предложение отклонено, остаётся в журнале",
+      approve: "Согласовано: система выпустила новую версию набора правил агента",
+      dismiss: "Отклонено: смысл запомнен, агент ОС его больше не предложит",
     }[decision];
-    void act(() => decideProposal(entry.id, decision, changes, extra), done);
+    void act(() => decideProposal(entry.id, decision, extra), done);
   }
 
   function rollback(proposalId: number) {
