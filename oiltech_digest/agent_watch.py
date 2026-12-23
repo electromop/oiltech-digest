@@ -133,10 +133,11 @@ def watch(agent: str, found: dict[str, Any], settings: dict[str, Any]) -> dict[s
     # сравнивали бы разные шкалы.
     kept = None if agent == "scores" else agent_watch_store.before_version(agent, version)
     if kept is not None:
-        before_total, before = kept[0], {key: Share(*one) for key, one in kept[1].items()}
+        days, before_total, shares = kept
+        before = {key: Share(*one) for key, one in shares.items()}
     else:
         before_total, before = METRICS[agent](since=start - timedelta(days=days), until=start)
-        seen["before_shares"] = before
+        seen.update(days=days, before_shares=before)
     seen["before"] = before_total
     if before_total < minimum:
         return {**seen, "quiet": f"решений за {days} дней до версии {version}: {before_total}, нужно не меньше "

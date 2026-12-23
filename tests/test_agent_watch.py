@@ -12,7 +12,7 @@ from oiltech_digest.db import agent_watch_store, connection
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.expert_rules_support import agent_rules, approve, approved, checked, proposal
-from tests.os_journal_support import entry, journal
+from tests.os_journal_support import entry, journal, settings
 
 RULE = "Рядовой контракт на сервис без новизны: не брать."
 
@@ -294,3 +294,15 @@ def test_the_watch_is_silent_with_fewer_than_twenty_decisions_in_a_window(issue)
 
     assert _alarms(admin) == []
     assert seen["agents"]["otbor"]["quiet"] == f"решений на версии {version}: 15, нужно не меньше 20"
+
+
+def test_a_new_number_of_days_works_from_the_next_version(issue):
+    """Окно до версии посчитано один раз, и число решений в нём сторож подписывает теми днями, за которые считал."""
+    approved("otbor", "decision", RULE)
+    _decisions(15, decision="reject", category=None, version=0, days_ago=3)
+    agent_watch.scheduler_step(_morning())
+    settings(issue["admin"], watch_days=30)
+
+    seen = agent_watch.scheduler_step(_morning(1))
+
+    assert seen["agents"]["otbor"]["quiet"].startswith("решений за 14 дней до версии")
