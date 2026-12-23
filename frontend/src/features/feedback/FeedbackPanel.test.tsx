@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FeedbackEntry } from "../../api/types";
 import { FeedbackPanel } from "./FeedbackPanel";
 
-const WRONG_BLOCK = "Не тот блок — это технологический сигнал";
+const WRONG_BLOCK = "Не тот блок (это технологический сигнал)";
 
 // Словарь как у сервера: для источника он сам убирает причины про сигнал.
 const REASONS = [

@@ -1383,7 +1383,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_feedback_slices_week ON feedback_slices(we
 CREATE INDEX IF NOT EXISTS idx_feedback_slices_created ON feedback_slices(created_at DESC);
 -- Действие ОС: вид (immediate: явное действие администратора сразу; signal_proposal: предложение по сигналу; decision:
 -- решение администратора; applied: применение системой; undo: отмена; sample_task: задача выборки), статус (done,
--- pending, approved, modified, dismissed, applied, undone, stale), основание (номера отметок), цитата, агенты, что
+-- pending, approved, dismissed, applied, undone, stale), основание (номера отметок), цитата, агенты, что
 -- сделано или предложено и прежнее состояние для отмены (details), автор и время. parent_id: путь действия.
 CREATE TABLE IF NOT EXISTS feedback_actions (
   id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

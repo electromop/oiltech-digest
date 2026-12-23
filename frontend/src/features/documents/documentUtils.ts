@@ -27,9 +27,12 @@ export function statusTone(status: string): "ok" | "warn" | "bad" | "muted" {
   return "muted";
 }
 
+// Поле документа не заполнено.
+export const NO_VALUE = "нет данных";
+
 export function formatSize(bytes: number | null | undefined): string {
   const value = Number(bytes ?? 0);
-  if (!Number.isFinite(value) || value <= 0) return "—";
+  if (!Number.isFinite(value) || value <= 0) return NO_VALUE;
   if (value < 1024) return `${value} Б`;
   if (value < 1024 * 1024) return `${Math.round(value / 1024)} КБ`;
   return `${(value / 1024 / 1024).toFixed(1)} МБ`;
@@ -64,8 +67,12 @@ export function detailText(error: unknown, fallback: string): string {
   return raw;
 }
 
+function isEmpty(value: unknown): boolean {
+  return value === null || value === undefined || value === "";
+}
+
 export function toText(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "—";
+  if (isEmpty(value)) return NO_VALUE;
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   try {
@@ -79,7 +86,7 @@ export function toText(value: unknown): string {
 // от этого обещания: строка станет списком из одного пункта, мусор: пустым списком.
 export function asList(value: unknown): string[] {
   if (Array.isArray(value)) {
-    return value.map((item) => toText(item)).filter((item) => item !== "—");
+    return value.filter((item) => !isEmpty(item)).map((item) => toText(item));
   }
   if (typeof value === "string" && value.trim()) return [value.trim()];
   return [];
@@ -87,7 +94,7 @@ export function asList(value: unknown): string[] {
 
 // Якорь: «страница 14». Единица приходит с документом, номер: с фактом.
 export function anchorText(anchor: number | string | null, unit: string | null): string {
-  if (anchor === null || anchor === undefined || anchor === "") return "—";
+  if (anchor === null || anchor === undefined || anchor === "") return "нет якоря";
   if (typeof anchor === "number" || /^\d+$/.test(String(anchor))) {
     return `${unit || "блок"} ${anchor}`;
   }

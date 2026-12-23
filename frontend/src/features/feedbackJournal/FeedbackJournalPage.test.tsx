@@ -68,12 +68,12 @@ const ruleApplied: JournalEntry = {
 
 const oldProposal: JournalEntry = {
   key: "action:78", kind: "signal_proposal", id: 78, at: "2026-11-24T06:10:00+00:00", author: "Разбор ОС", role: null,
-  signal_id: 602, signal_title: "Пилот на месторождении", showcase: "technology", agents: ["card"], status: "pending",
-  status_label: "ждёт решения", result: "Стадия (зрелость): прототип → пилот/ОПИ", quote: "уже пилот у оператора",
+  signal_id: 602, signal_title: "Пилот на месторождении", showcase: "technology", agents: ["card"], status: "applied",
+  status_label: "применено", result: "Стадия (зрелость): прототип → пилот/ОПИ", quote: "уже пилот у оператора",
   event_ids: [12],
   changes: [{ field: "technology_maturity", label: "Стадия (зрелость)", value: { technology_maturity: "пилот/ОПИ" },
     shown: "пилот/ОПИ", previous: "прототип", quote: "уже пилот у оператора", event_ids: [12] }],
-  basis: [], can_decide: true, can_undo: false, path: [],
+  basis: [], can_undo: true, path: [],
 };
 
 const participantEdit: JournalEntry = {
@@ -281,14 +281,19 @@ describe("журнал ОС из вкладок (ОС v2)", () => {
       expect(journalCalls()[0]).toMatchObject({ tab: "proposed", q: "501", week: "all" });
     });
 
-  it("прежнее предложение разбора ОС решается в «Истории», как раньше", async () => {
+  it("прежнее предложение разбора ОС в «Истории» видно и отменяется, но больше не решается", async () => {
     serveJournal({ history: [oldProposal] });
     renderJournal(true);
     fireEvent.click(screen.getByRole("tab", { name: "История" }));
 
     const row = await screen.findByRole("article", { name: "Пилот на месторождении" });
-    fireEvent.click(within(row).getByRole("button", { name: "Согласовать" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/feedback-journal/proposals/78/decision",
+    expect(within(row).getByText("применено")).toBeInTheDocument();
+    expect(within(row).getByLabelText("Итог")).toHaveTextContent("Стадия (зрелость): прототип → пилот/ОПИ");
+    for (const name of ["Согласовать", "Изменить", "Отклонить"]) {
+      expect(within(row).queryByRole("button", { name })).toBeNull();
+    }
+    fireEvent.click(within(row).getByRole("button", { name: "Отменить" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/feedback-journal/actions/78/undo",
       expect.objectContaining({ method: "POST" })));
   });
 
@@ -323,7 +328,7 @@ describe("правки участников и отклики потребите
     fireEvent.click(within(row).getByRole("button", { name: "Принять" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/feedback-journal/proposals/41/decision",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ decision: "approve", changes: [] }) })));
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ decision: "approve" }) })));
     await waitFor(() => expect(toast).toHaveBeenCalledWith(
       "Принято: правка применена, изменения в «Применено автоматически»", "default"));
     expect(journalCalls().slice(-1)[0]).toMatchObject({ tab: "proposed" });

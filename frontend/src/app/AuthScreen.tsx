@@ -116,7 +116,7 @@ export function AuthScreen({ onEnter, showToast, toastRegion }: Props) {
           <div className="eyebrow">OilTech Digest</div>
           <h1>Код допуска</h1>
           <p>{admissionNotice}</p>
-          <p>Учётка ещё не допущена к платформе. Введите код, который передали подтверждающие: он действует сутки, попыток ввода — пять.</p>
+          <p>Учётка ещё не допущена к платформе. Введите код, который передали подтверждающие. Он действует сутки, на ввод пять попыток.</p>
           <form noValidate onSubmit={(event) => void submitAdmission(event)}>
             <label className="field">
               <span>Код допуска</span>

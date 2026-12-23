@@ -80,12 +80,12 @@ DESCRIPTION = (
 
 STEP_PROMPTS = {
     "url": ("Пришлите <b>ссылку</b> на материал.", "https://…"),
-    "file": ("Пришлите <b>файл</b> ответом на это сообщение (PDF, DOCX, XLSX, PPTX, изображение — до {max_mb} МБ).", "Файл"),
-    "title": ("<b>Заголовок</b> — одной строкой, о чём материал.", "Например: «Татнефть заключила контракт на ГРП…»"),
+    "file": ("Пришлите <b>файл</b> ответом на это сообщение (PDF, DOCX, XLSX, PPTX или изображение до {max_mb} МБ).", "Файл"),
+    "title": ("<b>Заголовок</b> одной строкой, о чём материал.", "Например: «Татнефть заключила контракт на ГРП…»"),
     "description": ("<b>Описание</b>: что произошло, кто участники, когда и чем это важно для нефтесервиса.", "Описание"),
     "description_event": ("<b>Опишите событие</b>: что произошло, кто участники, когда, откуда известно и чем это важно для нефтесервиса.", "Описание события"),
-    "companies": ("<b>Компании</b> — через запятую. Нет компаний — отправьте «-».", "Газпром нефть, Halliburton"),
-    "comment": ("<b>Комментарий к оценке</b> — почему так. Без комментария — отправьте «-».", "Комментарий"),
+    "companies": ("<b>Компании</b> через запятую. Если компаний нет, отправьте «-».", "Газпром нефть, Halliburton"),
+    "comment": ("<b>Комментарий к оценке</b>, почему так. Если комментария нет, отправьте «-».", "Комментарий"),
 }
 
 class TelegramError(RuntimeError):
@@ -336,7 +336,7 @@ class MaterialsBot:
         dialog = self._dialog(key)
         if dialog is None:
             if chat.get("type") == "private":
-                self._send(chat["id"], "Чтобы внести материал, отправьте /add. Формат и шкала — /help.")
+                self._send(chat["id"], "Чтобы внести материал, отправьте /add. Формат и шкала есть в /help.")
             return
         self._answer(dialog, message, text)
 
@@ -442,7 +442,7 @@ class MaterialsBot:
             photo = max(message["photo"], key=lambda item: item.get("file_size") or 0)
             file_id, name, size = photo.get("file_id"), "фото.jpg", photo.get("file_size")
         else:
-            self._ask(dialog, "file", note="⚠️ Здесь нужен файл — приложите его ответом на сообщение.")
+            self._ask(dialog, "file", note="⚠️ Здесь нужен файл, приложите его ответом на сообщение.")
             return
         if size and size > config.TG_MATERIALS_MAX_FILE_BYTES:
             self._ask(dialog, "file", note=f"⚠️ Файл {tg_render.file_size(size)}: бот принимает до "
@@ -483,7 +483,7 @@ class MaterialsBot:
             return
         _, owner, action, value = parts
         if str(user.get("id")) != owner:
-            self._ack(query, "Это меню другого участника. Чтобы внести свой материал — /add.", alert=True)
+            self._ack(query, "Это меню другого участника. Чтобы внести свой материал, отправьте /add.", alert=True)
             return
         if not self._is_linked(int(user["id"])):
             self._ack(query, tg_cabinet.REFUSAL_SHORT, alert=True)
@@ -496,7 +496,7 @@ class MaterialsBot:
         key = (int(chat["id"]), int(user["id"]))
         dialog = self._dialog(key)
         if dialog is None:
-            self._ack(query, "Ввод устарел или уже отправлен. Начните заново — /add.", alert=True)
+            self._ack(query, "Ввод устарел или уже отправлен. Начните заново командой /add.", alert=True)
             return
         dialog.touched = self.clock()
         if action == "cancel":
@@ -577,7 +577,7 @@ class MaterialsBot:
     def _cancel(self, key: tuple[int, int], message: dict[str, Any]) -> None:
         dialog = self.dialogs.pop(key, None)
         if dialog is None:
-            self._send(key[0], "Отменять нечего: ввода нет. Внести материал — /add.", reply_to=message.get("message_id"))
+            self._send(key[0], "Отменять нечего, ввода нет. Внести материал можно командой /add.", reply_to=message.get("message_id"))
             return
         self._cleanup(dialog)
         self._send(key[0], "Ввод отменён.", reply_to=message.get("message_id"))

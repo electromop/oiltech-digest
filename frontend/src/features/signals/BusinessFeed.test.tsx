@@ -121,7 +121,7 @@ describe("бизнес-лента", () => {
     expect(within(card).getByLabelText("ID дубля")).toBeInTheDocument();
     expect(within(card).getByLabelText("Рекомендуемый заголовок")).toBeInTheDocument();
     const verdicts = within(within(card).getByLabelText("Оценка сигнала")).getAllByRole("option").map((item) => item.textContent);
-    expect(verdicts).toContain("Не тот блок — технологический сигнал, а не бизнес");
+    expect(verdicts).toContain("Не тот блок (технологический сигнал, а не бизнес)");
     expect(verdicts.some((label) => label?.startsWith("Дубль"))).toBe(true);
     fireEvent.change(within(card).getByLabelText("Оценка сигнала"), { target: { value: "approved" } });
     fireEvent.change(within(card).getByLabelText("Обоснование оценки"), { target: { value: "Меняет спрос на бурение" } });
@@ -150,7 +150,7 @@ describe("бизнес-лента", () => {
     expect(within(card).getByLabelText("ID дубля")).toBeInTheDocument();
     expect(within(card).getByLabelText("Рекомендуемая формулировка сути")).toBeInTheDocument();
     const verdicts = within(within(card).getByLabelText("Оценка сигнала")).getAllByRole("option").map((item) => item.textContent);
-    expect(verdicts).toContain("Не тот блок — технологический сигнал, а не бизнес");
+    expect(verdicts).toContain("Не тот блок (технологический сигнал, а не бизнес)");
   });
 
   it("«В дайджест» в ленте — та же кнопка, что на радаре (#130)", async () => {

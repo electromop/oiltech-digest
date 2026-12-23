@@ -33,6 +33,7 @@ type Props = {
   onUnauthorized: () => void;
   onLogout: () => void;
   onProfile: (profile: Profile) => void;
+  onSessionChange: () => void;
   botUsername: string | null;
   channelUrl: string | null;
   showToast: (text: string, tone?: "default" | "error") => void;
@@ -87,7 +88,7 @@ export function ScreenContent(props: Props) {
     case "maintenance":
       return <MaintenancePage {...common} />;
     case "users":
-      return <UsersPage {...common} currentUserId={props.userId} />;
+      return <UsersPage {...common} currentUserId={props.userId} onOwnRoleChange={props.onSessionChange} />;
     case "statistics":
       return (
         // Кусок экрана после выката может смениться: старая вкладка получит понятный отказ, а не белый экран.

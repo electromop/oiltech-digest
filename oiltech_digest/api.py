@@ -62,7 +62,6 @@ from oiltech_digest.processing.digest import (
     render_digest_preview_pdf,
     save_digest_branding,
     save_digest_draft,
-    write_digest_export,
 )
 from oiltech_digest.processing import digest_materials, external_ai, summary_recalc
 from oiltech_digest import company_parents
@@ -218,6 +217,8 @@ class TagIn(BaseModel):
     # Надёжная связь с родителем: имя переживает переименование плохо (см. save_tags).
     parent_id: int | None = None
     original_name: str | None = None
+    # Каким тег был на экране: время его последней записи (save_tags сверяет его с базой).
+    updated_at: datetime | None = None
     name: str
     name_en: str | None = None
     description: str | None = None
@@ -279,6 +280,10 @@ class DigestExportJobRequest(BaseModel):
     max_score: float | None = None
     search: str = ""
     top_tag: str = ""
+
+
+# Предел срока хранения в очистке: дальше база не считает дату и отказывает посреди удаления.
+MAX_RETENTION_DAYS = 3650
 
 
 class MaintenanceCleanupRequest(BaseModel):
@@ -608,10 +613,10 @@ def update_user_endpoint(
     if problem:
         raise HTTPException(status_code=400, detail=problem)
     if payload.role is not None:
-        new_role = payload.role if payload.role in ("admin", "user") else "user"
-        if target["role"] == "admin" and new_role != "admin" and repository.count_admins() <= 1:
-            raise HTTPException(status_code=400, detail="Нельзя снять роль у последнего администратора")
-        repository.set_user_role(user_id, new_role)
+        try:
+            repository.set_user_role(user_id, payload.role if payload.role in ("admin", "user") else "user")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
     if payload.password is not None:
         repository.set_user_password(user_id, payload.password)
         if int(user["id"]) != user_id:
@@ -629,9 +634,10 @@ def delete_user_endpoint(user_id: int, user: dict[str, Any] = Depends(require_ad
         raise HTTPException(status_code=404, detail="Пользователь не найден")
     if int(user["id"]) == user_id:
         raise HTTPException(status_code=400, detail="Нельзя удалить собственную учётную запись")
-    if target["role"] == "admin" and repository.count_admins() <= 1:
-        raise HTTPException(status_code=400, detail="Нельзя удалить последнего администратора")
-    repository.delete_user(user_id)
+    try:
+        repository.delete_user(user_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     return {"ok": True}
 
 
@@ -1165,11 +1171,12 @@ def save_tags(items: list[TagIn], user: dict[str, Any] = Depends(require_admin))
 
 
 @app.delete("/api/tags/{tag_id}")
-def delete_tag(tag_id: int, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+def delete_tag(tag_id: int, seen: datetime | None = None,
+               user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
     try:
-        repository.delete_tag(tag_id)
+        repository.delete_tag(tag_id, seen)
     except ValueError as exc:
-        # Служебный тег-приёмник удалить нельзя: объясняем, а не 500.
+        # Служебный тег-приёмник или тег, который изменили, пока висело окно подтверждения: объясняем, а не 500.
         raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True}
 
@@ -1339,7 +1346,7 @@ def feedback_reasons(target: str = Query("article", pattern="^(article|source)$"
         "bad_source": "Низкое качество источника",
         "good": "Ценный сигнал",
         # Встреча с заказчиком 21.09, решение 5: зеркало «Не тот блок» в радаре.
-        "wrong_block": "Не тот блок — это технологический сигнал",
+        "wrong_block": "Не тот блок (это технологический сигнал)",
         "other": "Другое",
     }
     return [{"value": value, "label": labels[value]} for value in repository.FEEDBACK_REASONS
@@ -2061,7 +2068,7 @@ def _guard_issue_edit(month: str, article_ids: list[int]) -> None:
             status_code=409,
             detail=(
                 f"В выпуск за {feed_window.month_label(issue_month)} нельзя добавить статьи другого "
-                f"месяца ({labels}): у каждого месяца свой выпуск — выберите месяц выпуска."
+                f"месяца ({labels}). У каждого месяца свой выпуск, выберите месяц выпуска."
             ),
         )
 
@@ -2276,7 +2283,7 @@ def external_worker_claim(
     if given < needed:
         # Сборка постарше исполнила бы новую форму задачи по-старому, молча (#131): отказ с причиной, видно сразу.
         repository.fail_background_job(
-            int(job["id"]), f"сборке NL с контрактом {given} задача не по силам: {contract.REFUSAL} {needed} — "
+            int(job["id"]), f"сборке NL с контрактом {given} задача не по силам: {contract.REFUSAL} {needed}, "
                             "пересоберите NL (deploy-nl.sh)")
         return {"job": None}
     return {"job": {**_job_payload(job), "payload": worker_payload, "lease_token": lease_token}}
@@ -2300,7 +2307,7 @@ def external_worker_page(
     if not repository.external_background_job_lease_is_active(job_id, lease_token_hash=lease):
         raise HTTPException(status_code=409, detail="Job lease is not active")
     if (repository.get_background_job(job_id) or {}).get("kind") != "signal_discovery":
-        raise HTTPException(status_code=403, detail="Сбор страниц — только для прогона радара")
+        raise HTTPException(status_code=403, detail="Сбор страниц только для прогона радара")
     page = core_page.download(payload.url)
     content = page.pop("content", None) or b""
     logger.info("external_worker_page job_id=%s url=%s ok=%s status=%s bytes=%s error=%s", job_id, payload.url[:200],
@@ -2605,10 +2612,9 @@ def run_maintenance_cleanup(
     payload: MaintenanceCleanupRequest,
     user: dict[str, Any] = Depends(require_admin),
 ) -> dict[str, Any]:
-    if payload.background_job_days is not None and payload.background_job_days < 1:
-        raise HTTPException(status_code=400, detail="background_job_days must be >= 1")
-    if payload.export_job_days is not None and payload.export_job_days < 1:
-        raise HTTPException(status_code=400, detail="export_job_days must be >= 1")
+    if any(days is not None and not 1 <= days <= MAX_RETENTION_DAYS
+           for days in (payload.background_job_days, payload.export_job_days)):
+        raise HTTPException(status_code=400, detail=f"Срок хранения это целое число дней от 1 до {MAX_RETENTION_DAYS}")
     return {"ok": True, "result": _clean(maintenance_cleanup(**payload.model_dump()))}
 
 
@@ -2633,42 +2639,6 @@ def get_maintenance_benchmark(
             min_score=min_score,
             warn_ms=warn_ms,
         )
-    )
-
-
-@app.get("/api/digest-export")
-def digest_export(
-    month: str = "",
-    export_format: str = Query("pdf", pattern="^(pdf|docx?|html|json)$"),
-    limit: int = Query(100, ge=1, le=500),
-    min_score: float = 0,
-    max_score: float | None = None,
-    search: str = "",
-    top_tag: str = "",
-    user: dict[str, Any] = Depends(require_user),
-) -> FileResponse:
-    job_id = repository.create_export_job("monthly_digest", export_format)
-    try:
-        result = write_digest_export(
-            month=month,
-            export_format=export_format,
-            limit=limit,
-            min_score=min_score,
-            max_score=max_score,
-            search=search.strip() or None,
-            top_tag=top_tag.strip() or None,
-        )
-        repository.finish_export_job(job_id, "ok", result["path"])
-    except RuntimeError as exc:  # PDF без Chromium и т.п.: понятное сообщение, не 500
-        repository.finish_export_job(job_id, "failed", error_message=str(exc))
-        raise HTTPException(status_code=503, detail=str(exc))
-    except Exception as exc:  # noqa: BLE001
-        repository.finish_export_job(job_id, "failed", error_message=str(exc))
-        raise HTTPException(status_code=500, detail=str(exc))
-    return FileResponse(
-        result["path"],
-        media_type=result["media_type"],
-        filename=result["filename"],
     )
 
 
@@ -2968,7 +2938,7 @@ async def upload_document(request: Request, user: dict[str, Any] = Depends(requi
     # Внешний контур выключен → отклоняем НА ВХОДЕ. Поставленная задача без внешнего
     # исполнителя не откладывается, а гибнет: её заберёт локальный воркер и завалит.
     if network_policy.route_ai_processing().execution_region != "external":
-        raise HTTPException(status_code=503, detail="Внешний контур обработки недоступен — загрузка отключена")
+        raise HTTPException(status_code=503, detail="Внешний контур обработки недоступен, загрузка отключена")
     try:
         form = await request.form(max_files=1, max_fields=10)
     except StarletteHTTPException:

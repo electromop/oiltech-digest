@@ -12,30 +12,27 @@ feedback_journal_applied), «Изменение правил агентов» (�
 
 from __future__ import annotations
 
-import logging
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from oiltech_digest import (consumer_reactions_journal, feedback_card_proposals, feedback_changes, feedback_describe,
-                            feedback_journal_applied, feedback_review_reactions, feedback_rules, feedback_rules_view,
-                            feedback_settings, feedback_undo, participant_edits_journal)
+from oiltech_digest import (consumer_reactions_journal, feedback_changes, feedback_describe, feedback_journal_applied,
+                            feedback_review_reactions, feedback_rules, feedback_rules_view, feedback_settings,
+                            feedback_undo, participant_edits_journal)
 from oiltech_digest.db import (connection, feedback_journal_store, feedback_store, participant_edits_store,
                                rule_check_store)
 from oiltech_digest.db.feedback_marks_store import PART_LABELS
 from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DECISION, DISMISSED, DONE, IMMEDIATE,
-                                              LIST_CHECK, MODIFIED, PARTICIPANT_EDIT, PENDING, PROPOSAL, RULE_PROPOSAL,
+                                              LIST_CHECK, PARTICIPANT_EDIT, PENDING, PROPOSAL, RULE_PROPOSAL,
                                               SAMPLE_TASK, SET_CHECK, STALE, WATCH_ALARM)
 from oiltech_digest.feed_window import MSK
-from oiltech_digest.feedback_card_proposals import AUTHOR as REVIEW_AUTHOR
 # Отказ, «нет такого», статусы словами и шаг пути живут в базовом модуле: их берут и модули действий журнала.
 from oiltech_digest.feedback_journal_base import STATUS_RU, JournalNotFound, JournalRefused  # noqa: F401
 from oiltech_digest.feedback_journal_base import iso as _iso
 from oiltech_digest.feedback_journal_base import step as _step
 
-logger = logging.getLogger(__name__)
-
-DECISIONS = {"approve": APPROVED, "modify": MODIFIED, "dismiss": DISMISSED}
-_DECISION_RU = {APPROVED: "Согласовано", MODIFIED: "Изменено", DISMISSED: "Отклонено, остаётся в журнале"}
+# Автор прежних предложений по карточке: их писал недельный разбор ОС, которого больше нет.
+_REVIEW_AUTHOR = "Разбор ОС"
+_DECISION_RU = {APPROVED: "Согласовано", DISMISSED: "Отклонено, остаётся в журнале"}
 # Оценки, у которых у администратора есть явное действие (#188): «Не тот блок», «Дубль», «Не релевантно».
 _EXPLICIT_VERDICTS = ("wrong_block", "merge_duplicate", "wrong_domain")
 _AWAITS = "Ждёт недельного среза"
@@ -287,7 +284,7 @@ def _action_entry(row: dict[str, Any], steps: dict[int, list[dict[str, Any]]], b
     details = row["details"] or {}
     entry = {
         "key": f"action:{row['id']}", "kind": row["kind"], "id": int(row["id"]), "at": _iso(row["created_at"]),
-        "author": row["author"] or REVIEW_AUTHOR, "role": None, "signal_id": row["signal_id"],
+        "author": row["author"] or _REVIEW_AUTHOR, "role": None, "signal_id": row["signal_id"],
         "signal_title": row["signal_title"], "showcase": row["showcase"], "agents": list(row["agents"] or []),
         "status": row["status"], "quote": row["quote"], "event_ids": [int(one) for one in row["event_ids"] or []],
     }
@@ -319,17 +316,12 @@ def _action_entry(row: dict[str, Any], steps: dict[int, list[dict[str, Any]]], b
         # Причина и в строке итога: путь из двух шагов строка не показывает.
         stale = f"Устарело: {reason}"
         path.append(_step(stale, row["updated_at"], None))
-    proposed = details.get("changes") or []
-    # «Изменить»: на карточку легла формулировка администратора, её и показываем; предложение разбора рядом.
-    modified = next(((step["details"] or {}).get("changes") for step in own_steps
-                     if step["kind"] == DECISION and step["status"] == MODIFIED), None)
     return {
-        **entry, "changes": modified or proposed, "proposed_changes": proposed if modified else None, "path": path,
+        **entry, "changes": details.get("changes") or [], "path": path,
         "basis": [_basis(basis[one]) for one in entry["event_ids"] if one in basis],
         # Отклики потребителя выпуска (#200): отдельным списком рядом с отметками, без автора.
         "reactions": [(reaction_basis or {})[one] for one in details.get("reaction_ids") or []
                       if one in (reaction_basis or {})],
-        "can_decide": is_admin and _decidable(row, own_steps),
         "can_undo": is_admin and row["status"] == APPLIED_STATUS,
         **({"result": stale} if stale else {}),
     }
@@ -371,75 +363,22 @@ def _basis(mark: dict[str, Any]) -> dict[str, Any]:
 # --- Решения администратора ----------------------------------------------------------------------
 
 
-def _decidable(proposal: dict[str, Any], steps: list[dict[str, Any]]) -> bool:
-    """Ждёт решения; или согласовано, а применить не вышло ничего (отказ по всем полям, сбой): решить можно снова."""
-    if proposal["status"] == PENDING:
-        return True
-    applied = any(step["kind"] == APPLIED and (step["details"] or {}).get("changes") for step in steps)
-    return proposal["status"] in (APPROVED, MODIFIED) and not applied
-
-
-def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int | None,
-           changes: list[dict[str, Any]] | None = None, text: str | None = None,
+def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int | None, text: str | None = None,
            reason: str | None = None) -> dict[str, Any]:
-    """«Согласовать», «изменить» (новая формулировка тех же полей) или «убрать». Согласованное и изменённое система
-    применяет к карточке сразу записью журнала с именем администратора; убранное остаётся в журнале. Предложение
-    правила: text: новая формулировка правила (отказ), reason: причина при «эффект не виден» (feedback_rules.decide).
-    Правка участника: только «Принять» или «Отклонить» (participant_edits.decide)."""
-    status = DECISIONS.get(decision)
-    if status is None:
-        raise JournalRefused("решение: согласовать, изменить или убрать")
+    """Решение администратора. Предложение правила: «Согласовать» или «Отклонить» (feedback_rules.decide; text: новая
+    формулировка правила, отказ, reason: причина при «эффект не виден»). Правка участника: «Принять» или «Отклонить»
+    (participant_edits.decide). Прежние предложения по карточке остались в «Истории» и больше не решаются."""
     found = feedback_store.get_action(proposal_id)
-    if found is not None and found["kind"] == RULE_PROPOSAL:
-        return feedback_rules.decide(proposal_id, decision, author=author, user_id=user_id, text=text,
-                                     reason=reason)
-    if found is not None and found["kind"] == PARTICIPANT_EDIT:
+    kind = found["kind"] if found is not None else None
+    if kind == RULE_PROPOSAL:
+        return feedback_rules.decide(proposal_id, decision, author=author, user_id=user_id, text=text, reason=reason)
+    if kind == PARTICIPANT_EDIT:
         from oiltech_digest import participant_edits
 
         return participant_edits.decide(proposal_id, decision, author=author, user_id=user_id)
-    with connection.get_connection() as conn:
-        proposal = feedback_store.get_action(proposal_id, for_update=True, conn=conn)
-        if proposal is None or proposal["kind"] != PROPOSAL:
-            raise JournalNotFound(f"предложения №{int(proposal_id)} нет")
-        if not _decidable(proposal, feedback_store.children([proposal["id"]])[proposal["id"]]):
-            raise JournalRefused(f"предложение уже не ждёт решения: {STATUS_RU.get(proposal['status'])}")
-        proposed = (proposal["details"] or {}).get("changes") or []
-        final = proposed
-        if status == MODIFIED:
-            final = feedback_card_proposals.admin_changes(proposal["signal_id"], proposed, changes or [])
-        feedback_store.set_status(proposal["id"], status, conn=conn)
-        feedback_store.create_action(DECISION, status, signal_id=proposal["signal_id"], parent_id=proposal["id"],
-                                     details={"changes": final} if status == MODIFIED else {}, author=author,
-                                     user_id=user_id, conn=conn)
-        conn.commit()
-    if status == DISMISSED:
-        return {"status": DISMISSED}
-    return _apply_proposal(proposal, final, status=status, author=author, user_id=user_id)
-
-
-def _apply_proposal(proposal: dict[str, Any], changes: list[dict[str, Any]], *, status: str, author: str | None,
-                    user_id: int | None) -> dict[str, Any]:
-    """Применить изменения по одному; что применено и что нет, ложится строкой «применение» в любом случае: и при
-    отказе поля, и при сбое (иначе применённое осталось бы без записи и без отмены)."""
-    applied, refused = [], []
-    for change in sorted(changes, key=lambda one: one["field"] == "removed"):
-        label = feedback_changes.FIELDS[change["field"]].label
-        try:
-            applied.append(feedback_changes.apply_change(proposal["signal_id"], change["field"], change["value"],
-                                                         author=author, user_id=user_id))
-        except feedback_changes.ChangeRefused as exc:
-            refused.append({"field": change["field"], "label": label, "reason": str(exc)})
-        except Exception as exc:  # noqa: BLE001 - сбой одного поля не теряет записи о применённых
-            logger.exception("feedback_apply_failed proposal=%s field=%s", proposal["id"], change["field"])
-            refused.append({"field": change["field"], "label": label, "reason": f"сбой: {str(exc)[:200]}"})
-    final = APPLIED_STATUS if applied else status
-    with connection.get_connection() as conn:
-        feedback_store.create_action(APPLIED, final, signal_id=proposal["signal_id"], parent_id=proposal["id"],
-                                     details={"changes": applied, "refused": refused}, author=author,
-                                     user_id=user_id, conn=conn)
-        feedback_store.set_status(proposal["id"], final, details={"refused": refused} if refused else None, conn=conn)
-        conn.commit()
-    return {"status": final, "applied": len(applied), "refused": refused}
+    if kind == PROPOSAL:
+        raise JournalRefused("прежние предложения по карточке больше не решаются: карточку меняет отметка администратора")
+    raise JournalNotFound(f"предложения №{int(proposal_id)} нет")
 
 
 def undo(action_id: int, *, author: str | None, user_id: int | None, change: int | None = None) -> dict[str, Any]:
@@ -464,10 +403,7 @@ def close_task(action_id: int, *, author: str | None, user_id: int | None) -> di
 
 
 def expire_stale() -> int:
-    """Предложения и правки участников без решения дольше своего срока из настроек: «устарело», остаются в журнале и
-    карточку не меняют."""
-    settings = feedback_settings.current()
-    # Предложение правила без решения не устаревает по сроку: его заменяет следующий недельный список («перенесено»).
-    expired = feedback_store.expire_pending(kinds=(PROPOSAL,), older_than_days=int(settings["proposal_lifetime_days"]))
-    return expired + feedback_store.expire_pending(kinds=(PARTICIPANT_EDIT,),
-                                                   older_than_days=int(settings["participant_edit_days"]))
+    """Правки участников без решения дольше срока из настроек: «устарело», остаются в журнале и карточку не меняют.
+    Предложение правила по сроку не устаревает: его заменяет следующий недельный список («перенесено»)."""
+    return feedback_store.expire_pending(kinds=(PARTICIPANT_EDIT,),
+                                         older_than_days=int(feedback_settings.current()["participant_edit_days"]))

@@ -8,7 +8,8 @@ import type { Signal, SignalFeedbackPayload } from "../../api/types";
 // полям формы сразу применяет только отметка администратора; это решает сервер. Раскрывающееся поле «Атрибуты
 // сигнала» правит атрибут карточки значением из справочников витрин.
 
-// Атрибуты карточки в поле «Атрибуты сигнала»: поле отметки, подпись, справочник (choice) или строка (text).
+// Атрибуты карточки в поле «Атрибуты сигнала»: поле отметки, подпись, справочник (choice) или строка (text); hint: как
+// вписать строку, видимой подсказкой под полем.
 export type AttributeField = "theme" | "event_type" | "region" | "event_countries" | "technology_class"
   | "technology_maturity" | "participants" | "event_date" | "oilfield_relevance";
 
@@ -16,11 +17,11 @@ export const ATTRIBUTE_FIELDS: Array<{ field: AttributeField; label: string; hin
   { field: "theme", label: "Тема" },
   { field: "event_type", label: "Тип события" },
   { field: "region", label: "Регион" },
-  { field: "event_countries", label: "Страны события", hint: "до трёх через «;»" },
+  { field: "event_countries", label: "Страны события", hint: "До трёх стран через «;»." },
   { field: "technology_class", label: "Класс технологии" },
   { field: "technology_maturity", label: "Стадия (зрелость)" },
-  { field: "participants", label: "Компании-участники", hint: "через «;»" },
-  { field: "event_date", label: "Дата события", hint: "ГГГГ-ММ-ДД, ГГГГ-ММ или ГГГГ" },
+  { field: "participants", label: "Компании-участники", hint: "Названия через «;»." },
+  { field: "event_date", label: "Дата события", hint: "Формат ГГГГ-ММ-ДД, ГГГГ-ММ или ГГГГ." },
   { field: "oilfield_relevance", label: "Связь с нефтесервисом" },
 ];
 const TEXT_ATTRIBUTES = new Set<AttributeField>(["event_countries", "participants", "event_date"]);
@@ -69,33 +70,34 @@ export function draftAttributes(draft: FeedbackDraft): Record<string, string> {
 // Шкала заказчика (список эксперта заказчика от 13.09). Это оценка ЧЕЛОВЕКА и она намеренно
 // отличается от «Решения платформы»: та: оценка модели. «Наблюдать» встречается в обеих,
 // поэтому машинная подписана в карточке как «Решение платформы», а эта: как «Оценка сигнала».
+// Короткое имя и пояснение в скобках; те же подписи у «Материалов» и бота (colleague_materials.VERDICTS, сверяет тест).
 export const VERDICT_LABELS: Array<{ value: FeedbackDraft["verdict"]; label: string }> = [
   { value: "", label: "Не оценено" },
-  { value: "strong_signal", label: "Сильный сигнал — вынести в дайджест / обсуждать" },
-  { value: "approved", label: "Полезный сигнал — релевантно, сохранить в базе" },
-  { value: "watch_later", label: "Наблюдать — рано, нужен следующий этап" },
-  { value: "background_material", label: "Фоновый материал — ориентир или контекст" },
-  { value: "reject", label: "Низкая ценность / шум — по теме, но без новой ценности" },
-  { value: "wrong_domain", label: "Не релевантно — вне интересов Компании" },
+  { value: "strong_signal", label: "Сильный сигнал (вынести в дайджест или обсудить)" },
+  { value: "approved", label: "Полезный сигнал (релевантно, сохранить в базе)" },
+  { value: "watch_later", label: "Наблюдать (рано, нужен следующий этап)" },
+  { value: "background_material", label: "Фоновый материал (ориентир или контекст)" },
+  { value: "reject", label: "Низкая ценность / шум (по теме, но без новой ценности)" },
+  { value: "wrong_domain", label: "Не релевантно (вне интересов Компании)" },
   // Встреча с заказчиком 21.09, решение 5: находка годная, но это бизнес-сигнал.
-  { value: "wrong_block", label: "Не тот блок — бизнес-сигнал, а не технология" },
-  { value: "merge_duplicate", label: "Дубль — тот же сигнал или технологический кластер" },
+  { value: "wrong_block", label: "Не тот блок (бизнес-сигнал, а не технология)" },
+  { value: "merge_duplicate", label: "Дубль (тот же сигнал или технологический кластер)" },
   // 03.10: находка годная, но балл выше, чем она стоит.
-  { value: "overrated", label: "Оценка завышена — сигнал годный, балл слишком высокий" },
+  { value: "overrated", label: "Оценка завышена (сигнал годный, балл слишком высокий)" },
 ];
 
 // «Не тот блок» у бизнес-карточки, наоборот: технология, а не бизнес. Остальные пункты у всех карточек одни.
 function verdictOptions(signal: Signal): typeof VERDICT_LABELS {
   return signal.signal_category === "business"
     ? VERDICT_LABELS.map((item) =>
-      item.value === "wrong_block" ? { ...item, label: "Не тот блок — технологический сигнал, а не бизнес" } : item)
+      item.value === "wrong_block" ? { ...item, label: "Не тот блок (технологический сигнал, а не бизнес)" } : item)
     : VERDICT_LABELS;
 }
 
-// Оценка человека в списке блоков, коротко: первая часть подписи шкалы («Сильный сигнал»).
+// Оценка человека в списке блоков, коротко: подпись шкалы без пояснения («Сильный сигнал»).
 export function verdictName(verdict: string | null): string {
   const found = VERDICT_LABELS.find((item) => item.value === verdict);
-  return found ? found.label.split(" — ")[0] : verdict || "";
+  return found ? found.label.split(" (")[0] : verdict || "";
 }
 
 // Номер главной карточки, вписанный рукой: «9002», «#9002», «№ 9002». Слова заголовка номером не считаются.
@@ -125,6 +127,7 @@ function DuplicateField({ signal, draft, onChange }: {
   onChange: (patch: Partial<FeedbackDraft>) => void;
 }) {
   const labelId = useId();
+  const hintId = useId();
   const pickedId = useId();
   const hintsId = useId();
   const [hints, setHints] = useState<Hint[]>([]);
@@ -171,11 +174,11 @@ function DuplicateField({ signal, draft, onChange }: {
       <input
         aria-labelledby={labelId}
         value={draft.duplicateText}
-        aria-describedby={draft.duplicatePick ? pickedId : undefined}
+        aria-describedby={draft.duplicatePick ? `${hintId} ${pickedId}` : hintId}
         aria-controls={hints.length ? hintsId : undefined}
         onChange={(event) => onChange({ duplicateText: event.target.value, duplicatePick: null })}
-        placeholder="номер главной карточки или слова её заголовка"
       />
+      <small className="metaText" id={hintId}>Номер главной карточки или слова её заголовка.</small>
       {draft.duplicatePick ? (
         <small className="metaText" id={pickedId}>
           {`Главная карточка: №${draft.duplicatePick.id} «${draft.duplicatePick.title}»`}
@@ -253,11 +256,12 @@ function AttributesField({ signal, draft, dictionaries, onChange }: {
               <div className="field signalAttributeRow" key={field}>
                 <label htmlFor={id}>{label}</label>
                 {TEXT_ATTRIBUTES.has(field) ? (
-                  <input id={id} value={values[field] ?? ""} placeholder={hint}
+                  <input id={id} value={values[field] ?? ""} aria-describedby={`${id}-hint ${id}-now`}
                     list={field === "event_date" ? undefined : `${id}-hints`}
                     onChange={(event) => set(field, event.target.value)} />
                 ) : (
-                  <select id={id} value={values[field] ?? ""} onChange={(event) => set(field, event.target.value)}>
+                  <select id={id} value={values[field] ?? ""} aria-describedby={`${id}-now`}
+                    onChange={(event) => set(field, event.target.value)}>
                     <option value="">не менять</option>
                     {choices(field, dictionaries).map((one) => <option key={one.value} value={one.value}>{one.label}</option>)}
                   </select>
@@ -268,7 +272,8 @@ function AttributesField({ signal, draft, dictionaries, onChange }: {
                       (name) => <option key={name} value={name} />)}
                   </datalist>
                 ) : null}
-                <small className="metaText">сейчас: {currentValue(signal, field, dictionaries)}</small>
+                {hint ? <small className="metaText" id={`${id}-hint`}>{hint}</small> : null}
+                <small className="metaText" id={`${id}-now`}>Сейчас: {currentValue(signal, field, dictionaries)}</small>
               </div>
             );
           })}

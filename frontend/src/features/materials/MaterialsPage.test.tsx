@@ -22,9 +22,9 @@ vi.mock("../../api/documents", () => ({
 
 function material(changes: Partial<ColleagueMaterial>): ColleagueMaterial {
   return {
-    id: 1, kind: "event", kind_label: "Событие — описание своими словами", title: "Татнефть выбрала подрядчика",
+    id: 1, kind: "event", kind_label: "Событие, описание своими словами", title: "Татнефть выбрала подрядчика",
     description: "Итог тендера на ГРП", url: null, companies: ["Татнефть"], verdict: "strong_signal",
-    verdict_label: "Сильный сигнал — вынести в дайджест / обсуждать", verdict_comment: null, file_name: null,
+    verdict_label: "Сильный сигнал (вынести в дайджест или обсудить)", verdict_comment: null, file_name: null,
     file_size: null, has_file: false, author: "Иван Иванов", author_username: "ivanov", signal_id: null,
     status: "accepted", status_label: "Принят на платформу",
     created_at: "2026-10-19T10:00:00+03:00", ...changes,
@@ -38,8 +38,8 @@ const uploaded: UploadedDocument = {
 };
 
 const verdicts = [
-  { value: "strong_signal", label: "Сильный сигнал — вынести в дайджест / обсуждать" },
-  { value: "reject", label: "Низкая ценность / шум — по теме, но без новой ценности" },
+  { value: "strong_signal", label: "Сильный сигнал (вынести в дайджест или обсудить)" },
+  { value: "reject", label: "Низкая ценность / шум (по теме, но без новой ценности)" },
 ];
 
 describe("MaterialsPage", () => {
@@ -50,7 +50,7 @@ describe("MaterialsPage", () => {
       materials: [
         material({}),
         material({ id: 2, kind: "file", kind_label: "Файл + описание", title: "Обзор рынка", verdict: "reject",
-          verdict_label: "Низкая ценность / шум — по теме, но без новой ценности", has_file: true,
+          verdict_label: "Низкая ценность / шум (по теме, но без новой ценности)", has_file: true,
           file_name: "обзор.pdf", file_size: 2048 }),
       ],
       verdicts,

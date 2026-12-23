@@ -19,6 +19,7 @@ from oiltech_digest import feedback_slice, network_policy, otbor, rule_check, si
 from oiltech_digest.db import connection, repository, rule_check_store
 from oiltech_digest.feed_window import MSK
 from tests.expert_rules_support import approved, checked, proposal
+from tests.os_journal_support import old_proposal
 from tests.otbor_radar_support import SearchModel, event
 from tests.otbor_support import answer, api_request, api_send, article, decide, reject
 from tests.rule_check_support import (RULE, SEED, CheckModel, DedupJudge, decided_long_ago, list_check, mark,
@@ -358,7 +359,6 @@ def test_search_run_that_failed_is_not_counted_as_not_found(user, admin, contour
 
 def test_card_and_scores_checks_measure_the_field_and_the_band_against_accepted_answers(
         user, admin, pipeline, monkeypatch):
-    from oiltech_digest.db import feedback_store
     from tests.card_pipeline_support import accepted, card_answer, even, fill_cards, run_scores, scores
 
     title = "Контракт Нордвелл в Омане"
@@ -370,14 +370,7 @@ def test_card_and_scores_checks_measure_the_field_and_the_band_against_accepted_
     decided_long_ago()
 
     # Согласованное улучшение карточки: стадия «пилот/ОПИ» вместо «прототип» агента (эталон «Карточки»).
-    from oiltech_digest import feedback_card_proposals
-
-    card = feedback_store.review_cards([signal_id])[signal_id]
-    change = feedback_card_proposals.change("technology_maturity", {"technology_maturity": "пилот/ОПИ"}, card,
-                                            quote="уже пилот", event_ids=[])
-    improvement = feedback_store.create_action("signal_proposal", "pending", signal_id=signal_id,
-                                               details={"changes": [change]})
-    api_send("POST", f"/api/feedback-journal/proposals/{improvement}/decision", admin, {"decision": "approve"})
+    old_proposal(signal_id, "technology_maturity", {"technology_maturity": "пилот/ОПИ"}, [], "уже пилот")
     stage_rule = proposal("card", "maturity", "Испытание у оператора: пилот/ОПИ.")
     card_model = CheckModel({title: (card_answer(maturity="прототип"), card_answer(maturity="пилот/ОПИ"))},
                             rule="Испытание у оператора")

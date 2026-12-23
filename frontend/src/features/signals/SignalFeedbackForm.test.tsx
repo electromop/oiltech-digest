@@ -125,8 +125,8 @@ describe("одна форма ОС в обеих витринах (#188)", () =>
       const { fields, verdicts } = openForm(await cardOf(title));
       expect(fields).toEqual(FORM_FIELDS);
       expect(verdicts).toHaveLength(10);
-      expect(verdicts).toContain("Дубль — тот же сигнал или технологический кластер");
-      expect(verdicts).toContain("Не тот блок — технологический сигнал, а не бизнес");
+      expect(verdicts).toContain("Дубль (тот же сигнал или технологический кластер)");
+      expect(verdicts).toContain("Не тот блок (технологический сигнал, а не бизнес)");
     }
   });
 
@@ -137,8 +137,8 @@ describe("одна форма ОС в обеих витринах (#188)", () =>
     for (const title of [finding.title_ru, techArticle.title_ru] as string[]) {
       const { fields, verdicts } = openForm(await cardOf(title));
       expect(fields).toEqual(FORM_FIELDS);
-      expect(verdicts).toContain("Не тот блок — бизнес-сигнал, а не технология");
-      expect(verdicts).toContain("Дубль — тот же сигнал или технологический кластер");
+      expect(verdicts).toContain("Не тот блок (бизнес-сигнал, а не технология)");
+      expect(verdicts).toContain("Дубль (тот же сигнал или технологический кластер)");
     }
   });
 
@@ -200,7 +200,10 @@ describe("«Дубль»: главная номером или выбором п
     renderShowcase("business", true);
     const { box } = openForm(await cardOf(contract.title_ru as string));
 
-    fireEvent.change(within(box).getByLabelText("ID дубля"), { target: { value: "контракт Aramco" } });
+    const main = within(box).getByLabelText("ID дубля");
+    expect(main).toHaveAccessibleDescription("Номер главной карточки или слова её заголовка.");
+    expect(within(box).getByText("Номер главной карточки или слова её заголовка.")).toBeVisible();
+    fireEvent.change(main, { target: { value: "контракт Aramco" } });
     fireEvent.click(within(box).getByRole("button", { name: "Сохранить" }));
 
     expect(toast).toHaveBeenCalledWith("Выберите главную карточку из подсказок или впишите её номер", "error");
@@ -286,12 +289,18 @@ describe("кто меняет карточку (#188)", () => {
 
       fireEvent.click(toggle);
       const region = within(box).getByLabelText("Регион");
-      expect(within(region.closest(".signalAttributeRow") as HTMLElement).getByText("сейчас: Россия")).toBeInTheDocument();
+      expect(within(region.closest(".signalAttributeRow") as HTMLElement).getByText("Сейчас: Россия")).toBeInTheDocument();
       expect(within(region).getAllByRole("option").map((one) => one.textContent)).toEqual([
         "не менять", "Россия", "Европа", "Ближний Восток", "не определено"]);
       const date = within(box).getByLabelText("Дата события");
-      expect(within(date.closest(".signalAttributeRow") as HTMLElement).getByText("сейчас: 2026-09-10"))
+      expect(within(date.closest(".signalAttributeRow") as HTMLElement).getByText("Сейчас: 2026-09-10"))
         .toBeInTheDocument();
+      // Формат виден строкой под полем и читается вместе с ним, а не прячется в плейсхолдере.
+      expect(date).toHaveAccessibleDescription("Формат ГГГГ-ММ-ДД, ГГГГ-ММ или ГГГГ. Сейчас: 2026-09-10");
+      expect(date).not.toHaveAttribute("placeholder");
+      expect(within(box).getByLabelText("Страны события")).toHaveAccessibleDescription(/^До трёх стран через «;»\. Сейчас: /);
+      expect(within(box).getByLabelText("Компании-участники")).toHaveAccessibleDescription(/^Названия через «;»\. Сейчас: /);
+      expect(region).toHaveAccessibleDescription("Сейчас: Россия");
       fireEvent.change(region, { target: { value: "Ближний Восток" } });
       fireEvent.change(date, { target: { value: "2025-03" } });
       fireEvent.click(within(box).getByRole("button", { name: "Сохранить" }));

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { deleteScoringCriterion, listScoringCriteria, saveScoringCriteria } from "../../api/scoring";
 import type { ScoringCriterion, ScoringProfile } from "../../api/types";
+import { askConfirm } from "../shared/confirm";
 import { mergeKeywords } from "../tags/KeywordChips";
 
 type ToastWriter = (text: string, tone?: "default" | "error") => void;
@@ -114,6 +115,17 @@ export function ScoringPage({ onUnauthorized, showToast }: Props) {
   async function removeCriterion(index: number) {
     const item = criteria[index];
     if (item.id) {
+      // Сохранённый критерий сервер убирает сразу, но только если сохранённые веса остальных дают 100. Иначе вопрос
+      // обещал бы удаление, которого не будет: порядок действий назван до него.
+      const rest = stored.filter((row) => row.id !== item.id).reduce((sum, row) => sum + Number(row.weight || 0), 0);
+      if (Math.round(rest * 100) !== 10_000) {
+        showToast(`Сначала поставьте «${item.name}» вес 0, доведите сумму остальных до 100% и нажмите «Сохранить». `
+          + "После этого критерий можно удалить", "error");
+        return;
+      }
+      if (!(await askConfirm(
+        `«${item.name}» уйдёт из набора «${activeLabel}» сразу, без «Сохранить». Новые оценки пойдут без него.`,
+        { title: "Удалить критерий?", confirm: "Удалить" }))) return;
       try {
         setBusy(true);
         await deleteScoringCriterion(item.id);

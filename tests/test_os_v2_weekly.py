@@ -215,7 +215,7 @@ def test_new_list_replaces_the_previous_dismissed_meaning_is_never_proposed_agai
     first = _pending(admin)
     dismissed = decide(admin, first["Подборки новостей не брать."]["id"], "dismiss")
     assert dismissed.status_code == 200, dismissed.text
-    assert decide(admin, first[RULE]["id"], "modify", text="Иначе").status_code == 409
+    assert decide(admin, first[RULE]["id"], "approve", text="Иначе").status_code == 409
 
     # Неделя без новых разметок: модель не зовём, прошлый список стоит.
     quiet = _week(monkeypatch, Models(), weeks_later=1)

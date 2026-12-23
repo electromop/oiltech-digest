@@ -65,7 +65,7 @@ export function SourceAddPanel({ onCreateSource, onImportArticle, showToast }: P
           <h2>Добавить источник</h2>
         </div>
         <p className="metaText" style={{ margin: "0 0 4px" }}>
-          Вставьте ссылку на сайт источника — система сама найдёт RSS-ленту. Если ленты нет, источник будет читаться со страницы новостей.
+          Вставьте ссылку на сайт источника, система сама найдёт RSS-ленту. Если ленты нет, источник будет читаться со страницы новостей.
         </p>
         <div className="sourceCreateGrid">
           <label className="field">

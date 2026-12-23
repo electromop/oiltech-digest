@@ -32,9 +32,6 @@ def _agreed_region(admin, signal_id: int) -> int:
                      ("Регион: Ближний Восток, а не Россия", event_id))
         conn.commit()
     old_proposal(signal_id, "region", {"region": "Ближний Восток"}, [event_id], "Регион: Ближний Восток")
-    [proposal] = [row for row in admin.get("/api/feedback-journal", params={"kind": "signal_proposal"}).json()["entries"]]
-    response = admin.post(f"/api/feedback-journal/proposals/{proposal['id']}/decision", json={"decision": "approve"})
-    assert response.status_code == 200, response.text
     return event_id
 
 

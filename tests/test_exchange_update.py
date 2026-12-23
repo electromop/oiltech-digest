@@ -32,7 +32,7 @@ class Follower:
     def take(self, *, receipts: bool = True) -> list[dict]:
         fresh = [one for one in self.exchange.take() if one["number"] not in self.seen]
         for package in fresh:
-            self.state.apply(package)
+            self.state.apply(package, now=_base_clock())
             self.seen.add(package["number"])
             if receipts:
                 self.receipt(package["number"])
@@ -41,6 +41,13 @@ class Follower:
     def receipt(self, number: int) -> None:
         answer = self.exchange.consumer.receipt(point(), HEADERS, number, "accepted", f"Принято: пакет №{number}.")
         assert answer.status_code == 200, answer.text
+
+
+def _base_clock() -> datetime:
+    """Время потребителя в тестах по часам базы: дату возврата ставит она, а часы контейнера с базой расходятся с часами
+    машины до 100 мс, и снятие, помеченное часами машины, оказывалось новее возврата."""
+    with connection.get_connection() as conn:
+        return conn.execute("SELECT clock_timestamp()").fetchone()[0]
 
 
 def _update(**kwargs) -> exchange_updates.Update:

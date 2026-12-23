@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { JournalEntry, ProposalDecision, RuleDecisionExtra } from "../../api/feedbackJournal";
 import { verdictName } from "../signals/SignalFeedbackForm";
-import { DETAIL_LABELS, Details, Wording } from "./JournalEntryDetails";
+import { DETAIL_LABELS, Details } from "./JournalEntryDetails";
 import { CheckSummary, type DiscrepancyLabel, DiscrepancyLabels, FlowSummary, percent, RuleSummary } from "./RuleProposalView";
 
 // Строка журнала ОС: первым заголовок карточки ссылкой в витрину, под ним
@@ -10,13 +10,12 @@ import { CheckSummary, type DiscrepancyLabel, DiscrepancyLabels, FlowSummary, pe
 // администратору: экран показывает их по флагам строки (can_decide, undo, can_close, can_rollback, can_label). У правки
 // участника только «Принять» и «Отклонить» и словами поля, которые администратор уже менял после отметки участника. У
 // предложения правила «Согласовать» по итогу проверки набора агента (approval): при «хуже» недоступно, при «эффект не
-// виден» с причиной словами; подсказка словами под строкой.
+// виден» с причиной словами; подсказка словами под строкой. Прежние предложения по карточке только показываются.
 
 export const STATUS_LABELS: Record<string, string> = {
   done: "сделано",
   pending: "ждёт решения",
   approved: "согласовано",
-  modified: "изменено",
   dismissed: "отклонено",
   applied: "применено",
   undone: "отменено",
@@ -57,7 +56,6 @@ const STATUS_TONE: Record<string, string> = {
   applied: "ok",
   pending: "warn",
   approved: "info",
-  modified: "info",
   dismissed: "muted",
   undone: "muted",
   stale: "muted",
@@ -69,8 +67,7 @@ type Props = {
   entry: JournalEntry;
   highlighted: boolean;
   busy: boolean;
-  onDecide: (entry: JournalEntry, decision: ProposalDecision, changes?: Array<{ field: string; value: string }>,
-    extra?: RuleDecisionExtra) => void;
+  onDecide: (entry: JournalEntry, decision: ProposalDecision, extra?: RuleDecisionExtra) => void;
   onUndo: (entry: JournalEntry, change?: number) => void;
   onClose: (entry: JournalEntry) => void;
   onRollback?: (entry: JournalEntry) => void;
@@ -102,8 +99,6 @@ function statusLabel(entry: JournalEntry): string {
 
 export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, onClose, onRollback, onLabel }: Props) {
   const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [wording, setWording] = useState<Record<string, string>>({});
   // Предложение правила при «эффект не виден»: согласование с причиной словами. Формулировку правила администратор
   // не меняет: только «Согласовать» и «Отклонить».
   const [askReason, setAskReason] = useState(false);
@@ -124,16 +119,6 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
   const hasDetails = Boolean(preview || entry.details?.attributes_json || entry.refused?.length
     || entry.basis?.length || entry.reactions?.length || entry.changes?.length);
 
-  function startEdit() {
-    setWording(Object.fromEntries((entry.changes ?? []).map((change) => [change.field, change.shown ?? ""])));
-    setEditing(true);
-  }
-
-  function saveWording() {
-    onDecide(entry, "modify", Object.entries(wording).map(([field, value]) => ({ field, value })));
-    setEditing(false);
-  }
-
   // Согласование правила по итогу проверки набора: при «эффект не виден» сначала причина словами (сервер без неё
   // отказывает), при «хуже» кнопка недоступна.
   function approveRule() {
@@ -145,7 +130,7 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
   }
 
   function approveWithReason() {
-    onDecide(entry, "approve", [], { reason: reason.trim() });
+    onDecide(entry, "approve", { reason: reason.trim() });
     setAskReason(false);
   }
 
@@ -173,7 +158,7 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
       {isEdit && touched.length ? (
         <p className="journalTouched" role="note">Поле уже менял администратор: {touched.join(", ")}</p>
       ) : null}
-      <Body entry={entry} editing={editing} wording={wording} onWording={setWording} busy={busy} onLabel={onLabel} />
+      <Body entry={entry} busy={busy} onLabel={onLabel} />
       {approval?.hint && entry.status === "pending" ? <p className="journalHint" role="note">{approval.hint}</p> : null}
       {hasDetails ? (
         <div className="journalDetails">
@@ -227,24 +212,12 @@ export function JournalEntryCard({ entry, highlighted, busy, onDecide, onUndo, o
               onClick={() => onDecide(entry, "dismiss")}>Отклонить</button>
           </>
         ) : null}
-        {entry.can_decide && !isEdit && !editing && !askReason ? (
+        {entry.can_decide && isRule && !askReason ? (
           <>
-            <button type="button" className="primaryButton compactButton"
-              disabled={busy || (isRule && !approval?.allowed)}
-              onClick={() => (isRule ? approveRule() : onDecide(entry, "approve"))}>Согласовать</button>
-            {isRule ? null : (
-              <button type="button" className="ghostButton compactButton" disabled={busy} onClick={startEdit}>Изменить</button>
-            )}
+            <button type="button" className="primaryButton compactButton" disabled={busy || !approval?.allowed}
+              onClick={approveRule}>Согласовать</button>
             <button type="button" className="ghostButton compactButton" disabled={busy}
               onClick={() => onDecide(entry, "dismiss")}>Отклонить</button>
-          </>
-        ) : null}
-        {editing ? (
-          <>
-            <button type="button" className="primaryButton compactButton" disabled={busy} onClick={saveWording}>
-              Применить новую формулировку
-            </button>
-            <button type="button" className="ghostButton compactButton" onClick={() => setEditing(false)}>Отмена</button>
           </>
         ) : null}
         {(entry.undo ?? []).map((one) => (
@@ -318,21 +291,16 @@ export function RollbackConfirm({ preview, busy, onConfirm, onCancel }: {
   );
 }
 
-function Body({ entry, editing, wording, onWording, busy, onLabel }: {
+function Body({ entry, busy, onLabel }: {
   entry: JournalEntry;
-  editing: boolean;
-  wording: Record<string, string>;
-  onWording: (next: Record<string, string>) => void;
   busy: boolean;
   onLabel?: (checkId: number, labels: DiscrepancyLabel[]) => void;
 }) {
-  if (editing) return <Wording changes={entry.changes ?? []} wording={wording} onChange={onWording} />;
   if (entry.kind === "rule_proposal" && entry.rule) {
     return (
       <>
         {entry.seed ? <p className="metaText">{entry.seed}</p> : null}
-        <RuleSummary rule={entry.rule} ruleKind={entry.rule_kind} replaced={entry.replaced} proposed={entry.proposed_rule}
-          basis={entry} />
+        <RuleSummary rule={entry.rule} ruleKind={entry.rule_kind} replaced={entry.replaced} basis={entry} />
       </>
     );
   }

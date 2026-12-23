@@ -204,11 +204,10 @@ def test_rule_proposal_has_only_approve_and_dismiss_and_dismiss_remembers_the_me
     card_rule = proposal("card", "maturity", "PoC не промышленное внедрение.", event_ids=(), quote="PoC")
     checked(card_rule)
 
-    for body in ({"decision": "modify", "text": "PoC и пилот: не промышленное внедрение."},
-                 {"decision": "approve", "text": "Другой текст"}):
-        refused = admin.post(f"/api/feedback-journal/proposals/{card_rule}/decision", json=body)
-        assert (refused.status_code, refused.json()["detail"]) == (
-            409, "у предложения правила только «Согласовать» и «Отклонить»")
+    refused = decide(admin, card_rule, text="Другой текст")
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409, "у предложения правила только «Согласовать» и «Отклонить»")
+    assert decide(admin, card_rule, "modify").status_code == 422
     assert agent_rules(admin, "card")["rules"] == []
 
     dismissed = decide(admin, card_rule, "dismiss")

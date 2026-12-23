@@ -266,7 +266,7 @@ SIGNAL_FEEDBACK_EVENTS = (
     "score_changed",
     "status_changed",
     "comment_added",
-    # Правка заголовка и сути по согласованному улучшению карточки из журнала ОС (#189, feedback_changes).
+    # Правка заголовка и сути по прежнему предложению разбора ОС: новых таких записей нет, прежние лежат на карточках.
     "proposal_applied",
     # Итог подгонки текста администратора агентом «Суть и перевод» (ОС v2, text_fit): правка с автором отметки.
     "text_fit",
@@ -874,31 +874,6 @@ def resolve_signal_merge_root(signal_id: int) -> int | None:
             if row[0] is None:
                 return current
             current = int(row[0])
-    return None
-
-
-def merge_refusal(signal_id: int, into_signal_id: int) -> str | None:
-    """Почему «Дубль» администратора не склеит карточку с главной (#188), словами для ответа; None: склеит. Склейка
-    идёт к корню группы главной (mark_signal_merged); выбранную «в дайджест» не склеивает ничто: она исчезла бы из
-    витрины и осталась бы в выпуске без способа её оттуда убрать."""
-    root = resolve_signal_merge_root(into_signal_id)
-    if root is None:
-        return f"главной карточки №{int(into_signal_id)} нет"
-    with get_connection() as conn:
-        row = conn.execute(
-            f"SELECT s.merged_into_signal_id, {signal_digest_sql('s')} FROM signals s WHERE s.id = %s",
-            (int(signal_id),),
-        ).fetchone()
-    if row is None:
-        return f"карточки №{int(signal_id)} нет"
-    merged_into, chosen = row
-    if root == int(signal_id):
-        return f"№{int(into_signal_id)} уже склеена с этой карточкой: главная в группе она сама"
-    if merged_into is not None:
-        return f"карточка уже склеена с №{int(merged_into)}"
-    if chosen:
-        return ("карточка выбрана «в дайджест»: склейка убрала бы её из витрины, а в выпуске она осталась бы; "
-                "сначала уберите её из дайджеста")
     return None
 
 
@@ -2870,9 +2845,19 @@ def get_user_by_id(user_id: int) -> dict | None:
         return cur.fetchone()
 
 
+def _keep_one_admin(conn, user_id: int, refusal: str) -> None:
+    """Последнего администратора не снять и не удалить, в том числе двумя запросами разом: строки администраторов под
+    замком до конца записи, второй запрос пересчитает их после первого."""
+    admins = conn.execute("SELECT id FROM users WHERE role = 'admin' ORDER BY id FOR UPDATE").fetchall()
+    if [int(row[0]) for row in admins] == [int(user_id)]:
+        raise ValueError(refusal)
+
+
 def set_user_role(user_id: int, role: str) -> None:
     role = role if role in ("admin", "user") else "user"
     with get_connection() as conn:
+        if role != "admin":
+            _keep_one_admin(conn, user_id, "Нельзя снять роль у последнего администратора")
         conn.execute("UPDATE users SET role = %s, updated_at = now() WHERE id = %s", (role, user_id))
         conn.commit()
 
@@ -2891,15 +2876,15 @@ def delete_user(user_id: int) -> None:
     from oiltech_digest.db import telegram_links_store
 
     with get_connection() as conn:
+        _keep_one_admin(conn, user_id, "Нельзя удалить последнего администратора")
         telegram_links_store.drop(conn, user_id)  # номер учётки уходит и из канала сигналов
         conn.execute("DELETE FROM user_sessions WHERE user_id = %s", (user_id,))
-        conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
+        try:
+            conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
+        except pg_errors.ForeignKeyViolation as exc:
+            raise ValueError("Учётку нельзя удалить: за ней числятся загруженные документы. Чтобы закрыть ей вход, "
+                             "смените пароль.") from exc
         conn.commit()
-
-
-def count_admins() -> int:
-    with get_connection() as conn:
-        return int(conn.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0])
 
 
 def ensure_admin_bootstrap() -> int | None:
@@ -3128,7 +3113,7 @@ def _requeue_or_exhaust(conn, *, lost_where: str, lost_params: tuple, reason: st
         WHERE ({lost_where})
           AND attempts >= max_attempts
         """,
-        (f"{reason}; исчерпаны попытки — автоматически не перезапускаем",) + lost_params,
+        (f"{reason}; исчерпаны попытки, автоматически не перезапускаем",) + lost_params,
     )
     requeued = conn.execute(
         f"""
@@ -3841,7 +3826,7 @@ def requeue_stale_background_jobs(
             UPDATE background_jobs
             SET status = 'failed',
                 error_message = 'Зависла после начала AI-обработки. Не перезапускаем '
-                                'автоматически, чтобы не оплатить OpenAI дважды — '
+                                'автоматически, чтобы не оплатить OpenAI дважды: '
                                 'проверьте результат и при необходимости запустите заново.'
             WHERE status = 'running'
               AND started_at < now() - (%s::text || ' minutes')::interval
@@ -5654,16 +5639,66 @@ def list_enabled_tags() -> list[dict]:
         return cur.fetchall()
 
 
+# Слова тега: ключевые на двух языках и стоп-слова.
+_TAG_WORDS = ("keywords_json", "keywords_en_json", "negative_keywords_json")
+_STALE_TAGS = "Список тегов изменили после того, как вы открыли страницу. Обновите её и повторите правку."
+
+
+def _tag_name(value: object) -> str:
+    """Имя тега, каким его видит человек: без лишних пробелов."""
+    return " ".join(str(value or "").split())
+
+
+def _lock_tags(conn) -> None:
+    """Сохранения и удаления тегов идут по одному: проверка «список не изменился» и запись в одной транзакции."""
+    conn.execute("LOCK TABLE tags IN SHARE ROW EXCLUSIVE MODE")
+
+
+def _refuse_twin_tags(items: list[dict]) -> None:
+    """Два тега с одним именем в одном месте дерева: отказ до записи. Новая строка с именем действующего направления
+    легла бы поверх него и стёрла бы его ключевые слова своими пустыми полями."""
+    seen: set[tuple[str, str]] = set()
+    for item in items:
+        name, parent = _tag_name(item["name"]), str(item.get("parent_name") or "")
+        if (parent, name.casefold()) in seen:
+            twin = f"Подтег «{name}» в направлении «{parent}»" if parent else f"Направление «{name}»"
+            raise ValueError(f"{twin} есть в списке дважды. Сохранение отменено, переименуйте или удалите лишнее.")
+        seen.add((parent, name.casefold()))
+
+
+def _with_stored_words(conn, item: dict, parent_id: int | None) -> dict:
+    """Новая строка с именем тега, который в базе уже есть (удаление его только выключает), возвращает его, а не
+    стирает: его слова остаются, к ним добавляются вписанные; пустые описание и английское имя прежних не затирают.
+    Имя сверяется без регистра и лишних пробелов и остаётся прежним: им подписаны карточки."""
+    name = _tag_name(item["name"])
+    rows = conn.cursor(row_factory=dict_row).execute(
+        "SELECT name, name_en, description, keywords_json, keywords_en_json, negative_keywords_json FROM tags"
+        " WHERE COALESCE(parent_id, 0) = COALESCE(%s::bigint, 0) ORDER BY (name = %s) DESC, enabled DESC, id",
+        (parent_id, name),
+    ).fetchall()
+    stored = next((row for row in rows if _tag_name(row["name"]).casefold() == name.casefold()), None)
+    if stored is None:
+        return {**item, "name": name}
+    words = {key: list(dict.fromkeys([*(stored[key] or []), *(item.get(key) or [])])) for key in _TAG_WORDS}
+    texts = {key: item.get(key) or stored[key] for key in ("name_en", "description")}
+    return {**item, **words, **texts, "name": stored["name"]}
+
+
 def save_tags(items: list[dict]) -> dict:
     """Bulk-сохранение дерева тегов из UI. Родители обрабатываются раньше детей
     (parent резолвится по имени). Отсутствующие в списке: отключаются (soft delete,
-    чтобы не рвать FK на article_tags)."""
+    чтобы не рвать FK на article_tags). Повтор имени ключевых слов не стирает (_refuse_twin_tags,
+    _with_stored_words). Экран присылает время последней записи каждого тега: в базе оно другое или тег уже выключен,
+    значит, список изменили в другой вкладке, и сохранение вернуло бы удалённое и стёрло бы чужие слова. Отказ."""
+    _refuse_twin_tags(items)
     name_to_id: dict[str, int] = {}
     keep: list[int] = []
     # сначала корневые, затем дочерние: чтобы parent_id уже был известен
     ordered = [i for i in items if not i.get("parent_name")] + [i for i in items if i.get("parent_name")]
     with get_connection() as conn:
+        _lock_tags(conn)
         for it in ordered:
+            typed_name = it["name"]
             parent_id = None
             parent_name = it.get("parent_name")
             if parent_name:
@@ -5678,31 +5713,42 @@ def save_tags(items: list[dict]) -> dict:
                         "которого нет в сохраняемом списке. Сохранение отменено, "
                         "чтобы подтеги не стали корневыми молча."
                     )
+            if not it.get("id"):
+                it = _with_stored_words(conn, it, parent_id)
             payload = {
                 "parent_id": parent_id,
                 "name": it["name"],
                 "name_en": it.get("name_en"),
                 "description": it.get("description"),
-                "keywords_json": Json(it.get("keywords_json") or []),
-                "keywords_en_json": Json(it.get("keywords_en_json") or []),
-                "negative_keywords_json": Json(it.get("negative_keywords_json") or []),
+                **{key: Json(it.get(key) or []) for key in _TAG_WORDS},
                 "enabled": bool(it.get("enabled", True)),
                 "sort_order": it.get("sort_order") or 0,
             }
             previous_name: str | None = None
             if it.get("id"):
-                row = conn.execute("SELECT name FROM tags WHERE id = %s", (int(it["id"]),)).fetchone()
-                previous_name = row[0] if row else None
-                conn.execute(
-                    """
-                    UPDATE tags SET parent_id=%(parent_id)s, name=%(name)s, name_en=%(name_en)s,
-                        description=%(description)s, keywords_json=%(keywords_json)s,
-                        keywords_en_json=%(keywords_en_json)s, negative_keywords_json=%(negative_keywords_json)s,
-                        enabled=%(enabled)s, sort_order=%(sort_order)s, updated_at=now()
-                    WHERE id=%(id)s
-                    """,
-                    {**payload, "id": int(it["id"])},
-                )
+                row = conn.execute("SELECT name, enabled, updated_at FROM tags WHERE id = %s", (int(it["id"]),)).fetchone()
+                if row is None or not row[1] or (it.get("updated_at") and it["updated_at"] != row[2]):
+                    raise ValueError(_STALE_TAGS)
+                previous_name = row[0]
+                if payload["name"] != previous_name:
+                    payload["name"] = _tag_name(payload["name"])
+                try:
+                    conn.execute(
+                        """
+                        UPDATE tags SET parent_id=%(parent_id)s, name=%(name)s, name_en=%(name_en)s,
+                            description=%(description)s, keywords_json=%(keywords_json)s,
+                            keywords_en_json=%(keywords_en_json)s, negative_keywords_json=%(negative_keywords_json)s,
+                            enabled=%(enabled)s, sort_order=%(sort_order)s, updated_at=now()
+                        WHERE id=%(id)s
+                        """,
+                        {**payload, "id": int(it["id"])},
+                    )
+                except pg_errors.UniqueViolation as exc:
+                    # Имя держит и удалённый тег: удаление его только выключает.
+                    raise ValueError(
+                        f"Имя «{payload['name']}» уже занято: такой тег здесь есть или был удалён. Удалённый вернётся со "
+                        "своими словами, если добавить его новой строкой. Изменения отменены."
+                    ) from exc
                 tag_id = int(it["id"])
             else:
                 # UPSERT, а не голый INSERT: тег с таким именем под тем же родителем мог
@@ -5731,7 +5777,7 @@ def save_tags(items: list[dict]) -> dict:
                     payload,
                 )
                 tag_id = int(cur.fetchone()[0])
-            name_to_id[it["name"]] = tag_id
+            name_to_id[it["name"]] = name_to_id[typed_name] = tag_id
             # СТАРОЕ имя тоже обязано вести к этому id: подтеги в запросе всё ещё несут
             # прежний parent_name, если родителя только что переименовали. Берём его из
             # БД по id: это не зависит от того, прислал ли фронт original_name.
@@ -5756,7 +5802,7 @@ def save_tags(items: list[dict]) -> dict:
             ).fetchone()[0]
             if enabled_before >= 4 and would_disable * 2 > enabled_before:
                 raise ValueError(
-                    f"Сохранение выключило бы {would_disable} тегов из {enabled_before} — "
+                    f"Сохранение выключило бы {would_disable} тегов из {enabled_before}, "
                     "больше половины справочника. Похоже, список пришёл неполным. "
                     "Изменения отменены; смена таксономии целиком делается командой retire-tags."
                 )
@@ -5778,7 +5824,7 @@ def disable_tags_except(names: list[str]) -> int:
     (list_enabled_tags фильтрует по enabled) и не участвует в новой разметке.
     """
     if not names:
-        raise ValueError("Пустой список тегов к сохранению — это выключило бы все теги разом")
+        raise ValueError("Пустой список тегов к сохранению выключил бы все теги разом")
     with get_connection() as conn:
         cur = conn.execute(
             "UPDATE tags SET enabled = FALSE, updated_at = now() "
@@ -5789,13 +5835,18 @@ def disable_tags_except(names: list[str]) -> int:
         return cur.rowcount or 0
 
 
-def delete_tag(tag_id: int) -> None:
-    """Мягкое удаление тега и его подтегов (enabled=FALSE): FK на article_tags не рвём."""
+def delete_tag(tag_id: int, seen: datetime | None = None) -> None:
+    """Мягкое удаление тега и его подтегов (enabled=FALSE): FK на article_tags не рвём. seen: время последней записи
+    тега, которое видел экран. С тех пор его переименовали или дали ему подтеги: отказ, удалилось бы не то, о чём
+    спросило окно."""
     with get_connection() as conn:
-        row = conn.execute("SELECT name FROM tags WHERE id = %s", (tag_id,)).fetchone()
+        _lock_tags(conn)
+        row = conn.execute("SELECT name, enabled, updated_at FROM tags WHERE id = %s", (tag_id,)).fetchone()
+        if row and row[1] and seen is not None and seen != row[2]:
+            raise ValueError(_STALE_TAGS)
         if row and row[0] == SYSTEM_TAG_UNCLASSIFIED:
             raise ValueError(
-                f"«{SYSTEM_TAG_UNCLASSIFIED}» — служебный приёмник, а не тематика. "
+                f"«{SYSTEM_TAG_UNCLASSIFIED}» это служебный приёмник, а не тематика. "
                 "Без него статьи, не подошедшие ни к одной теме, уедут в первый тег списка."
             )
         conn.execute(
@@ -5916,7 +5967,7 @@ def apply_scoring_preset(profile: str, records: list[dict], *, apply: bool = Fal
         raise ValueError("в наборе повторяются имена критериев")
     total = round(sum(float(rec["weight"]) for rec in records), 2)
     if total != 100:
-        raise ValueError(f"сумма весов набора — {total}, а нужна 100")
+        raise ValueError(f"сумма весов набора {total}, а нужна 100")
     try:
         with get_connection() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(%s)", (_SEED_SCORING_LOCK,))
@@ -6052,7 +6103,7 @@ def delete_scoring_criterion(criterion_id: int) -> None:
         if remaining != 100:
             raise ValueError(
                 f"После удаления сумма весов активных критериев станет {remaining}, а нужна 100. "
-                "Сначала перераспределите веса и нажмите «Сохранить» — тогда скоринг не упадёт."
+                "Сначала перераспределите веса и нажмите «Сохранить», тогда скоринг не упадёт."
             )
         conn.execute(
             "UPDATE scoring_criteria SET enabled = FALSE, updated_at = now() WHERE id = %s",
@@ -6072,6 +6123,10 @@ def save_scoring_criteria(items: list[dict], profile: str = ARTICLE_SCORING_PROF
     профиля по id не правится и в этот не переезжает: отказ, ничего не записано.
     """
     profile = check_profile(profile)
+    names = [_tag_name(item["name"]).casefold() for item in items]
+    twin = next((item["name"] for item, name in zip(items, names) if names.count(name) > 1), None)
+    if twin is not None:
+        raise ValueError(f"Критерий «{twin}» есть в списке дважды. Сохранение отменено, переименуйте или удалите лишнее.")
     total = round(sum(float(i.get("weight") or 0) for i in items), 2)
     if total != 100:
         raise ValueError(f"Сумма весов критериев должна быть 100, сейчас {total}")
@@ -6107,7 +6162,7 @@ def save_scoring_criteria(items: list[dict], profile: str = ARTICLE_SCORING_PROF
                     if cur.rowcount != 1:
                         raise ValueError(
                             f"Критерий id={int(it['id'])} не найден среди активных в профиле «{profile}»: "
-                            "список на экране устарел (набор меняли после его открытия) — обновите страницу."
+                            "список на экране устарел (набор меняли после его открытия), обновите страницу."
                         )
                     keep_ids.append(int(it["id"]))
                 else:
@@ -6117,9 +6172,14 @@ def save_scoring_criteria(items: list[dict], profile: str = ARTICLE_SCORING_PROF
                                                       keywords_en_json, enabled, sort_order)
                         VALUES (%(profile)s, %(name)s, %(description)s, %(weight)s, %(keywords_json)s,
                                 %(keywords_en_json)s, TRUE, %(sort_order)s)
-                        ON CONFLICT (profile, name) DO UPDATE SET description=EXCLUDED.description,
-                            weight=EXCLUDED.weight, keywords_json=EXCLUDED.keywords_json,
-                            keywords_en_json=EXCLUDED.keywords_en_json, enabled=TRUE, updated_at=now()
+                        -- Удалённый критерий, который добавили снова, возвращается со своими описанием и словами:
+                        -- пустые поля новой строки их не стирают.
+                        ON CONFLICT (profile, name) DO UPDATE SET weight=EXCLUDED.weight, enabled=TRUE, updated_at=now(),
+                            description=COALESCE(NULLIF(EXCLUDED.description, ''), scoring_criteria.description),
+                            keywords_json=CASE WHEN EXCLUDED.keywords_json = '[]'::jsonb
+                                THEN scoring_criteria.keywords_json ELSE EXCLUDED.keywords_json END,
+                            keywords_en_json=CASE WHEN EXCLUDED.keywords_en_json = '[]'::jsonb
+                                THEN scoring_criteria.keywords_en_json ELSE EXCLUDED.keywords_en_json END
                         RETURNING id
                         """,
                         payload,

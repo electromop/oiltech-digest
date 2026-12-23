@@ -152,7 +152,7 @@ def test_event_walkthrough_submits_and_leaves_only_final_card(env):
     first_bot_message = tg.next_id + 1
     user_messages = walk_event(bot, tg)
     card = tg.last()
-    assert "Проверьте карточку" in card["text"] and "Наблюдать — рано, нужен следующий этап" in card["text"]
+    assert "Проверьте карточку" in card["text"] and "Наблюдать (рано, нужен следующий этап)" in card["text"]
 
     press(bot, tg, 1, "m:1:send:", chat=1, message_id=tg.next_id)
 

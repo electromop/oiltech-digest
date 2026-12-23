@@ -114,6 +114,52 @@ describe("экран «Скоринг»: вкладки наборов крит�
     expect(first.keywords_en_json).toEqual(["hydraulic fracturing", "proppant"]);
   });
 
+  it("сохранённый критерий удаляется только после подтверждения, несохранённый без вопроса", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    // Сервер удаляет критерий, только когда сохранённые веса остальных дают 100.
+    fetchMock.mockImplementationOnce(() => Promise.resolve(json([
+      criterion(1, "Стратегическая значимость для нефтесервиса", 100, "business"),
+      criterion(2, "Потенциальный бизнес-эффект", 0, "business"),
+    ])));
+    renderPage();
+    await screen.findByDisplayValue("Потенциальный бизнес-эффект");
+
+    await user.click(screen.getAllByRole("button", { name: "Удалить" })[1]);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("«Потенциальный бизнес-эффект» уйдёт из набора «Бизнес-сигналы» сразу"));
+    expect(requested("DELETE")).toEqual([]);
+    expect(screen.getByDisplayValue("Потенциальный бизнес-эффект")).toBeInTheDocument();
+
+    confirm.mockReturnValue(true);
+    await user.click(screen.getAllByRole("button", { name: "Удалить" })[1]);
+    await waitFor(() => expect(screen.queryByDisplayValue("Потенциальный бизнес-эффект")).not.toBeInTheDocument());
+    expect(requested("DELETE")).toEqual(["/api/scoring-criteria/2"]);
+
+    confirm.mockClear();
+    await user.click(screen.getByRole("button", { name: "+ Добавить параметр" }));
+    await user.click(screen.getAllByRole("button", { name: "Удалить" })[1]);
+    await waitFor(() => expect(screen.queryByDisplayValue("Новый критерий")).not.toBeInTheDocument());
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("критерий с весом не удаляется: экран до вопроса говорит, что сделать сначала", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm");
+    const showToast = vi.fn();
+    render(<ScoringPage onUnauthorized={() => {}} showToast={showToast} />);
+    await screen.findByDisplayValue("Потенциальный бизнес-эффект");
+
+    // Вес 0 на экране не считается, пока не сохранён: сервер смотрит на свои веса.
+    fireEvent.change(screen.getAllByLabelText("Вес")[0], { target: { value: "100" } });
+    fireEvent.change(screen.getAllByLabelText("Вес")[1], { target: { value: "0" } });
+    await user.click(screen.getAllByRole("button", { name: "Удалить" })[1]);
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(requested("DELETE")).toEqual([]);
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining("нажмите «Сохранить»"), "error");
+    expect(screen.getByDisplayValue("Потенциальный бизнес-эффект")).toBeInTheDocument();
+  });
+
   it("уход с вкладки с несохранёнными правками — только после подтверждения", async () => {
     const user = userEvent.setup();
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);

@@ -533,7 +533,7 @@ def test_requeue_stale_does_not_rerun_local_ai_job_that_already_spent_money(isol
     # Уже потратила деньги (ai_started_at выставлен) → failed, без авто-возврата в очередь.
     burned_stored = repository.get_background_job(int(burned["id"]))
     assert burned_stored["status"] == "failed"
-    assert "дважды" in (burned_stored["error_message"] or "")
+    assert "дважды: проверьте результат" in (burned_stored["error_message"] or "")
 
     # Упала ДО первого вызова модели (ai_started_at IS NULL) → безопасно перезапустить.
     assert repository.get_background_job(int(not_started["id"]))["status"] == "queued"
@@ -666,7 +666,7 @@ def test_lost_external_job_dies_after_max_attempts_instead_of_looping(isolated_d
     assert (outcome.requeued, outcome.exhausted) == (0, 1)
     stored = repository.get_background_job(job_id)
     assert stored["status"] == "failed"
-    assert "исчерпаны попытки" in (stored["error_message"] or "")
+    assert "исчерпаны попытки, автоматически не перезапускаем" in (stored["error_message"] or "")
     assert stored["lease_token_hash"] is None
 
 

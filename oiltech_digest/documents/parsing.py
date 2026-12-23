@@ -84,7 +84,7 @@ def detect_kind(data: bytes) -> str:
     data = bytes(data)
 
     if not data:
-        raise UnsupportedFormatError("Файл пустой — загрузите PDF, PPTX или DOCX.")
+        raise UnsupportedFormatError("Файл пустой. Загрузите PDF, PPTX или DOCX.")
 
     if _PDF_SIGNATURE in data[:_PDF_HEADER_WINDOW]:
         return "pdf"
@@ -155,10 +155,10 @@ def parse_document(data: bytes, kind: str | None = None) -> ParsedDocument:
     if looks_scanned(anchors, kind):
         unit = ANCHOR_UNITS[kind]
         raise ScannedDocumentError(
-            f"В документе нет текстового слоя — похоже, это скан. "
+            f"В документе нет текстового слоя, похоже, это скан. "
             f"Проверено единиц («{unit}»): {len(anchors)}, извлечено знаков: "
             f"{document.total_chars}. Распознавание изображений пока не "
-            f"поддерживается — загрузите файл с текстом."
+            f"поддерживается, загрузите файл с текстом."
         )
     return document
 

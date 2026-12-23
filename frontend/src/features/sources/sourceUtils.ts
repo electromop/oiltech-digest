@@ -26,7 +26,7 @@ export function sourceState(source: Source, health?: SourceHealth): SourceState 
 }
 
 export function sourceStateLabel(state: SourceState | null) {
-  return state ? STATE_BY_KEY.get(state)?.label ?? "—" : "—";
+  return (state && STATE_BY_KEY.get(state)?.label) || "нет данных";
 }
 
 export function sourceStateTone(state: SourceState | null): StateTone {
@@ -100,7 +100,7 @@ export function sourceProblem(
   switch (triage.key) {
     case "ok":
     case "archived":
-      return "—";
+      return "нет";
     case "disabled":
       return "Сбор выключен";
     case "no_articles":
@@ -172,7 +172,7 @@ const diagnosticVerdictLabels: Record<string, string> = {
 };
 
 export function diagnosticVerdictLabel(verdict?: string) {
-  if (!verdict) return "—";
+  if (!verdict) return "не проверялся";
   return diagnosticVerdictLabels[verdict] || verdict;
 }
 
@@ -462,7 +462,7 @@ export function diagnosticText(diagnostic: SourceDiagnostics) {
 
   const checks = (diagnostic.article_checks || [])
     .slice(0, 3)
-    .map((item, index) => `${index + 1}. ${item.verdict || "—"} · ${item.text_chars || 0} симв. · ${item.candidate_url || ""}`)
+    .map((item, index) => `${index + 1}. ${item.verdict || "без вердикта"} · ${item.text_chars || 0} симв. · ${item.candidate_url || ""}`)
     .join("\n");
 
   const items = (diagnostic.candidates || diagnostic.posts || diagnostic.entries || [])
@@ -471,7 +471,7 @@ export function diagnosticText(diagnostic: SourceDiagnostics) {
     .join("\n");
 
   return [
-    `verdict: ${diagnostic.verdict || "—"}`,
+    `verdict: ${diagnostic.verdict || "нет"}`,
     probe.status ? `HTTP: ${probe.status} · ${probe.bytes || 0} bytes${probe.proxy ? ` · proxy ${probe.proxy}` : ""}` : "",
     counts,
     checks || items,

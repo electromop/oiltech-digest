@@ -270,7 +270,7 @@ export function SourcesPage({ onUnauthorized, showToast }: Props) {
     try {
       setBusy(true);
       await archiveSource(source.id);
-      showToast(`«${source.name}» — в архиве`);
+      showToast(`«${source.name}» в архиве`);
       await reload();
     } catch (error) {
       handleError(error, "Не удалось убрать источник в архив");

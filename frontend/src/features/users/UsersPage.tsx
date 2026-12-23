@@ -12,6 +12,8 @@ type Props = {
   onUnauthorized: () => void;
   showToast: ToastWriter;
   currentUserId: number;
+  // Человек снял права с себя: приложение перечитывает сессию.
+  onOwnRoleChange: () => void;
 };
 
 const ROLE_LABEL: Record<string, string> = { admin: "Администратор", user: "Пользователь" };
@@ -32,7 +34,20 @@ function formatDay(value: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("ru-RU", { timeZone: "Europe/Moscow" });
 }
 
-export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
+// Роль меняется сразу при выборе в списке, поэтому последствие названо до смены.
+function roleChangeText(target: User, nextRole: "admin" | "user", self: boolean) {
+  if (nextRole === "admin") {
+    // Чужую учётку с похожей почтой легко принять за коллегу: откуда она и допущена ли, видно в самом вопросе.
+    const origin = target.self_registered ? ` ${originNote(target)}` : "";
+    const waiting = target.admitted_at ? "" : " Код допуска ещё не введён.";
+    return `${target.email} сможет менять настройки платформы, роли и пароли других учёток.${origin}${waiting}`;
+  }
+  return self
+    ? `Это ваша учётка ${target.email}. Настройки закроются сразу, вернуть права сможет только другой администратор.`
+    : `${target.email} потеряет доступ к настройкам платформы и учёткам.`;
+}
+
+export function UsersPage({ onUnauthorized, showToast, currentUserId, onOwnRoleChange }: Props) {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -85,9 +100,19 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
   }
 
   async function handleRoleChange(target: User, nextRole: "admin" | "user") {
+    if (!(await askConfirm(roleChangeText(target, nextRole, target.id === currentUserId),
+      nextRole === "admin" ? { title: "Дать права администратора?", confirm: "Дать права" }
+        : { title: "Снять права администратора?", confirm: "Снять права" }))) return;
     try {
       setBusy(true);
       await updateUser(target.id, { role: nextRole });
+      if (target.id === currentUserId) {
+        // Список учёток этому человеку больше не отдадут: приложение перечитывает сессию и само закрывает разделы
+        // администратора.
+        showToast("Права администратора сняты");
+        onOwnRoleChange();
+        return;
+      }
       showToast(`Роль ${target.email} → ${ROLE_LABEL[nextRole]}`);
       await reload();
     } catch (error) {
@@ -142,7 +167,10 @@ export function UsersPage({ onUnauthorized, showToast, currentUserId }: Props) {
   }
 
   async function handleDelete(target: User) {
-    if (!window.confirm(`Удалить пользователя ${target.email}?`)) return;
+    if (!(await askConfirm(
+      `Учётка ${target.email} удалится без возврата вместе со своими оценками статей и источников и записями о работе в `
+        + "«Статистике». Оценки карточек, отметки и материалы останутся.",
+      { title: "Удалить пользователя?", confirm: "Удалить" }))) return;
     try {
       setBusy(true);
       await deleteUser(target.id);

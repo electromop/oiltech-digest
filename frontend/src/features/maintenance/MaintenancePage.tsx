@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { getMaintenanceStatus, getReadinessBenchmark, runMaintenanceCleanup } from "../../api/maintenance";
 import type { MaintenanceCleanupResult, MaintenanceStatus, ReadinessBenchmarkReport } from "../../api/types";
+import { askConfirm } from "../shared/confirm";
+
+// Предел срока на сервере (MAX_RETENTION_DAYS в api.py).
+const MAX_RETENTION_DAYS = 3650;
 
 type ToastWriter = (text: string, tone?: "default" | "error") => void;
 
@@ -45,18 +49,26 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
   }
 
   async function handleCleanup() {
+    // Один разбор и для вопроса, и для запроса: сервер понял бы «90 дней» как срок по умолчанию и удалил бы больше.
+    const jobDays = retentionDays(backgroundJobDays, status?.retention.background_job_days);
+    const exportDays = retentionDays(exportJobDays, status?.retention.export_job_days);
+    if (jobDays === null || exportDays === null) {
+      showToast(status ? `Срок хранения это целое число дней от 1 до ${MAX_RETENTION_DAYS}`
+        : "Сроки хранения ещё не загружены. Нажмите «Обновить»", "error");
+      return;
+    }
+    if (!(await askConfirm(
+      `Удалятся истёкшие сессии, завершённые фоновые задачи старше ${jobDays} дн., задачи экспорта старше ${exportDays} дн. и `
+        + "старые служебные записи. Вернуть их нельзя.",
+      { title: "Запустить очистку?", confirm: "Удалить старые записи" }))) return;
     try {
       setRunning(true);
-      const payload = {
-        background_job_days: backgroundJobDays.trim() ? Number(backgroundJobDays) : undefined,
-        export_job_days: exportJobDays.trim() ? Number(exportJobDays) : undefined,
-      };
-      const response = await runMaintenanceCleanup(payload);
+      const response = await runMaintenanceCleanup({ background_job_days: jobDays, export_job_days: exportDays });
       setLastResult(response.result);
       showToast("Очистка сервиса завершена");
       await reload();
     } catch (error) {
-      handleError(error, "Не удалось выполнить service cleanup");
+      handleError(error, "Не удалось выполнить очистку");
     } finally {
       setRunning(false);
     }
@@ -74,6 +86,10 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
     }
   }
 
+  // Число ещё не пришло: многоточие; загрузка не удалась: «нет данных».
+  const shown = (value: number | undefined) => value ?? (loading ? "…" : "нет данных");
+  const shownDate = (value?: string | null) => (status ? formatDate(value) : shown(undefined));
+
   return (
     <section className="screenStack">
       <header className="screenHeader">
@@ -90,19 +106,19 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
 
       <section className="statsGridReact jobsStats maintenanceStats">
         <div className="statCardReact">
-          <strong>{status?.expired_sessions ?? "—"}</strong>
+          <strong>{shown(status?.expired_sessions)}</strong>
           <span>Истекшие сессии</span>
         </div>
         <div className="statCardReact">
-          <strong>{status?.stale_running_jobs ?? "—"}</strong>
+          <strong>{shown(status?.stale_running_jobs)}</strong>
           <span>Зависшие задачи</span>
         </div>
         <div className="statCardReact">
-          <strong>{status?.cleanup_candidates.background_jobs ?? "—"}</strong>
+          <strong>{shown(status?.cleanup_candidates.background_jobs)}</strong>
           <span>Фоновые задачи к очистке</span>
         </div>
         <div className="statCardReact">
-          <strong>{status?.cleanup_candidates.export_jobs ?? "—"}</strong>
+          <strong>{shown(status?.cleanup_candidates.export_jobs)}</strong>
           <span>Задачи экспорта к очистке</span>
         </div>
       </section>
@@ -116,25 +132,25 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
         </div>
         <section className="statsGridReact jobsStats externalStats">
           <div className="statCardReact">
-            <strong>{status?.external_queues.totals.queued ?? "—"}</strong>
+            <strong>{shown(status?.external_queues.totals.queued)}</strong>
             <span>Внешние в очереди</span>
           </div>
           <div className="statCardReact">
-            <strong>{status?.external_queues.totals.running ?? "—"}</strong>
+            <strong>{shown(status?.external_queues.totals.running)}</strong>
             <span>Внешние выполняются</span>
           </div>
           <div className="statCardReact">
-            <strong>{status?.external_queues.totals.failed ?? "—"}</strong>
+            <strong>{shown(status?.external_queues.totals.failed)}</strong>
             <span>Внешние с ошибкой</span>
           </div>
           <div className="statCardReact">
-            <strong>{status?.external_queues.totals.expired_leases ?? "—"}</strong>
+            <strong>{shown(status?.external_queues.totals.expired_leases)}</strong>
             <span>Истёкшие блокировки</span>
           </div>
         </section>
         <div className="externalMeta">
-          <span>Самая старая в очереди: {formatDate(status?.external_queues.totals.oldest_queued_at)}</span>
-          <span>Последний сигнал: {formatDate(status?.external_queues.totals.last_heartbeat_at)}</span>
+          <span>Самая старая в очереди: {shownDate(status?.external_queues.totals.oldest_queued_at)}</span>
+          <span>Последний сигнал: {shownDate(status?.external_queues.totals.last_heartbeat_at)}</span>
         </div>
         {/* Сторож полос: без него 208 задач без воркера (20.09) было видно только по
             последствиям через 8,5 часа. */}
@@ -148,7 +164,7 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
         {/* Контракт версий: 18.09 и 21.09 «пересобран ли NL» выясняли по косвенным полям. */}
         {status?.external_queues.consumers?.length ? (
           <div className="externalQueueList" aria-label="Воркеры NL">
-            <div className="metaLabel">Воркеры NL — у ядра контракт {status.external_queues.contract ?? "—"}</div>
+            <div className="metaLabel">Воркеры NL, у ядра контракт {status.external_queues.contract ?? "не назван"}</div>
             {status.external_queues.consumers.map((consumer) => {
               // Правило одно: на ядре (lanes.consumer_mismatch): давно пропавший воркер не красим.
               const mismatch = Boolean(consumer.mismatch);
@@ -159,9 +175,9 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
                   data-testid={`consumer-${consumer.consumer}`}
                 >
                   <strong>{consumer.consumer}</strong>
-                  <span>{consumer.queues.join(", ") || "—"}</span>
-                  <span>сборка {consumer.build ?? "—"}</span>
-                  <span>контракт {consumer.contract ?? "—"}</span>
+                  <span>{consumer.queues.join(", ") || "без очередей"}</span>
+                  <span>сборка {consumer.build ?? "не названа"}</span>
+                  <span>контракт {consumer.contract ?? "не назван"}</span>
                   <span>запрос {formatDate(consumer.last_seen_at)}</span>
                 </div>
               );
@@ -176,7 +192,7 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
                 <span>в очереди {queue.queued}</span>
                 <span>выполняется {queue.running}</span>
                 <span>с ошибкой {queue.failed}</span>
-                <span>сигнал {formatDate(queue.last_heartbeat_at)}</span>
+                <span>{queue.last_heartbeat_at ? `сигнал ${formatDate(queue.last_heartbeat_at)}` : "сигналов не было"}</span>
               </div>
             ))}
           </div>
@@ -217,7 +233,7 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
           </label>
           <label className="field maintenanceReadonly">
             <span>Порог зависания, мин</span>
-            <input value={String(status?.retention.stale_minutes ?? "—")} readOnly />
+            <input value={String(status?.retention.stale_minutes ?? "")} readOnly />
           </label>
           <div className="maintenanceActions">
             {/* Очистка необратима: опасная кнопка, красный контур, а не синяя заливка «главного действия». */}
@@ -320,8 +336,14 @@ export function MaintenancePage({ onUnauthorized, showToast }: Props) {
   );
 }
 
+// Срок из поля в целых днях; пустое поле это срок, который прислал сервер. null: понять нельзя.
+function retentionDays(text: string, stored: number | undefined): number | null {
+  const days = text.trim() ? Number(text) : stored;
+  return days !== undefined && Number.isInteger(days) && days >= 1 && days <= MAX_RETENTION_DAYS ? days : null;
+}
+
 function formatDate(value?: string | null) {
-  if (!value) return "—";
+  if (!value) return "нет";
   return new Date(value).toLocaleString("ru-RU", {
     day: "2-digit",
     month: "2-digit",

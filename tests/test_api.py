@@ -1651,7 +1651,7 @@ def test_maintenance_cleanup_endpoint_rejects_invalid_retention():
         app.dependency_overrides.clear()
 
     assert response.status_code == 400
-    assert "background_job_days" in response.json()["detail"]
+    assert "от 1 до 3650" in response.json()["detail"]
 
 
 def test_maintenance_benchmark_endpoint(monkeypatch):
@@ -1973,7 +1973,7 @@ def test_feedback_reasons_wrong_block_only_for_signal_feedback():
         app.dependency_overrides.clear()
 
     labels = {row["value"]: row["label"] for row in for_signal}
-    assert labels["wrong_block"] == "Не тот блок — это технологический сигнал"
+    assert labels["wrong_block"] == "Не тот блок (это технологический сигнал)"
     assert for_signal_explicit == for_signal
     source_values = [row["value"] for row in for_source]
     assert "wrong_block" not in source_values, "в ОС по источнику метки «Не тот блок» быть не должно"
