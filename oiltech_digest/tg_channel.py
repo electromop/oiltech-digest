@@ -1,11 +1,12 @@
 """Канал сигналов на стороне бота: посты, кнопки оценки, заявки на вступление, исключение и реакции.
 
 Что публиковать, править и убирать, решает ядро (signal_channel): бот забирает задачи раз в минуту и отвечает, что
-сделал (и что Telegram не принял: ядро считает попытки). Пост: картинка статьи (её скачивает сам Telegram по адресу) или
-обложка темы; картинку уже 400 px или вытянутую сильнее 3:1 бот тут же меняет на обложку, как печать выпуска. С 22:00 до
-08:00 по Москве посты идут без звука. Если ответ ядру о посте не дошёл, ядро предложит пост снова: бот помнит
-опубликованные и отвечает прежним номером, а не публикует второй раз. Убрать пост старше 48 часов Telegram не даёт:
-тогда бот оставляет вместо подписи «Карточка снята с платформы» и снимает кнопки.
+сделал и что Telegram не принял: ядро считает попытки. Обрыв связи не попытка: ядру бот о нём не отвечает, и задачи ждут
+следующего круга. Пост: картинка статьи (её скачивает сам Telegram по адресу) или обложка темы; картинку уже 400 px или
+вытянутую сильнее 3:1 бот тут же меняет на обложку, как печать выпуска. С 22:00 до 08:00 по Москве посты идут без звука.
+Если ответ ядру о посте не дошёл, ядро предложит пост снова: бот помнит опубликованные и отвечает прежним номером, а не
+публикует второй раз. Убрать пост старше 48 часов Telegram не даёт: тогда бот оставляет вместо подписи «Карточка снята с
+платформы» и снимает кнопки.
 
 Кнопка оценки пишет отметку от учётки нажавшего через ядро; ответ: всплывающая строка и личное сообщение нажавшему.
 Заявку на вступление бот одобряет только связанной учётке, остальным отказывает и пишет, как связать; ядро не ответило:
@@ -21,7 +22,7 @@ import time
 from typing import Any, Callable
 
 from oiltech_digest import cabinet_config, tg_cabinet, tg_render
-from oiltech_digest.tg_shared import ack, report, send_personal
+from oiltech_digest.tg_shared import ack, report, send_personal, telegram_answers
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,8 @@ class Channel:
                 op(task)
             except self.error as exc:
                 logger.warning("tg_channel_task_failed signal=%s op=%s error=%s", task.get("signal_id"), task["op"], exc)
+                if not telegram_answers(self.tg, self.error):
+                    break  # обрыв связи: ядру не отвечаем, задачи ждут следующего круга
                 self.core.channel_done(task["signal_id"], task["op"], ok=False)
         return len(tasks)
 
@@ -157,6 +160,8 @@ class Channel:
             self.tg.call("deleteMessage", chat_id=task["chat_id"], message_id=task["message_id"])
         except self.error as exc:
             if "message to delete not found" not in str(exc):
+                if not telegram_answers(self.tg, self.error):
+                    raise
                 # Старше 48 часов Telegram удалить не даёт: подпись «снята» и без кнопок.
                 self.tg.call("editMessageCaption", chat_id=task["chat_id"], message_id=task["message_id"],
                              caption=tg_render.REMOVED_CAPTION, reply_markup={"inline_keyboard": []})

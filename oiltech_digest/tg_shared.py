@@ -1,5 +1,5 @@
 """Общее у частей бота кабинета (ввод материала, группа, канал, очередь сообщений): ответ на кнопку, события интереса,
-личное сообщение и членство в группе."""
+личное сообщение, членство в группе и проверка связи с Telegram."""
 
 from __future__ import annotations
 
@@ -15,6 +15,16 @@ MEMBER_STATUSES = frozenset({"creator", "administrator", "member", "restricted"}
 def is_member(info: dict[str, Any] | None) -> bool:
     info = info or {}
     return info.get("status") in MEMBER_STATUSES or bool(info.get("is_member"))
+
+
+def telegram_answers(tg: Any, error: type[Exception]) -> bool:
+    """Отвечает ли Telegram сейчас. Запрос упал, а Telegram молчит: это обрыв связи, а не отказ."""
+    try:
+        tg.call("getMe")
+    except error as exc:
+        logger.warning("tg_no_connection error=%s", exc)
+        return False
+    return True
 
 
 def ack(tg: Any, error: type[Exception], query: dict[str, Any], text: str | None = None, alert: bool = False) -> None:

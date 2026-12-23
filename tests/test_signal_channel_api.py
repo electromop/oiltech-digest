@@ -5,9 +5,12 @@
 import pytest
 
 from oiltech_digest import signal_channel
+from oiltech_digest.tg_channel import Channel
+from oiltech_digest.tg_materials_bot import TelegramError
 from tests.bot_support import bot, channel, get, post, ready, reprint_check, issue  # noqa: F401: фикстуры
 from tests.digest_user_path_support import set_card
 from tests.test_admission import _sql
+from tests.tg_bot_support import BOT, CHANNEL, Telegram
 
 
 def tasks():
@@ -353,6 +356,36 @@ def test_edit_that_telegram_keeps_refusing_stops_and_does_not_hold_new_posts(cha
 
     fresh = ready(channel["a"]["mid"], band="useful", score=60)
     assert [(one["op"], one["signal_id"]) for one in tasks()] == [("post", fresh)]
+
+
+class _Core:
+    """Ядро глазами бота, без сети: те же точки, что у CoreClient."""
+
+    def channel_tasks(self, limit=5):
+        return get("/api/external-worker/channel/tasks", limit=limit).json()["tasks"]
+
+    def channel_done(self, signal_id, op, **answer):
+        assert post("/api/external-worker/channel/posts", {"signal_id": signal_id, "op": op, **answer}).status_code == 200
+
+
+def test_waiting_edit_survives_an_outage_of_telegram(channel):
+    """Telegram не отвечает дольше, чем EDIT_ATTEMPTS кругов бота: пост, который ждал правки, не заморожен, и бот
+    правит его, как только связь вернулась."""
+    signal = published(channel, "hi")
+    _sql("UPDATE signals SET title_ru = 'Буровой подрядчик получил контракт на 60 скважин' WHERE id = %s", (signal,))
+    telegram = Telegram()
+    line = Channel(telegram, _Core(), chat_id=CHANNEL, bot_username=BOT, telegram_error=TelegramError)
+
+    for method in ("editMessageCaption", "getMe"):
+        telegram.refuse[method] = TelegramError("Telegram недоступен: ConnectionError")
+    for _round in range(signal_channel.EDIT_ATTEMPTS + 1):
+        line.sync()
+    assert _sql("SELECT attempts, edited_at FROM channel_posts") == [(0, None)]
+    telegram.refuse.clear()
+    line.sync()
+
+    assert _sql("SELECT attempts, edited_at IS NOT NULL FROM channel_posts") == [(0, True)]
+    assert "60 скважин" in telegram.made("editMessageCaption")[-1]["caption"]
 
 
 def test_summary_written_by_a_person_is_marked_in_the_post(channel):

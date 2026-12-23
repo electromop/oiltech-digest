@@ -36,7 +36,7 @@ from oiltech_digest.tg_group import Group
 from oiltech_digest.tg_outbox import Outbox
 from oiltech_digest.tg_core_client import CoreClient, CoreError  # noqa: F401: прежние имена модуля
 from oiltech_digest.tg_render import KIND_ICONS, card_text, history_text
-from oiltech_digest.tg_shared import is_member
+from oiltech_digest.tg_shared import is_member, telegram_answers
 
 logger = logging.getLogger(__name__)
 
@@ -609,7 +609,11 @@ class MaterialsBot:
 
     def round(self) -> None:
         """Раз в минуту: очередь сообщений (сводка недели, личные уведомления, исключение из канала) и посты канала с
-        отложенными заявками. Сбой одной части не держит другую и не роняет бота (иначе restart-петля)."""
+        отложенными заявками. Сбой одной части не держит другую и не роняет бота (иначе restart-петля). Telegram не
+        отвечает: у ядра ничего не берём. Попытку оно считает, когда отдаёт сообщение или публикацию, и за несколько
+        минут без связи они кончились бы."""
+        if not telegram_answers(self.tg, TelegramError):
+            return
         for part, name in ((self.outbox.deliver, "outbox"), (lambda: self.channel.sync(self._link_state), "channel")):
             try:
                 part()
