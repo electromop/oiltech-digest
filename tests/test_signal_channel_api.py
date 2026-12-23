@@ -79,6 +79,22 @@ def test_watch_hidden_unready_and_earlier_cards_do_not_go_to_the_channel(channel
     assert tasks() == []
 
 
+def test_card_goes_to_the_channel_from_the_minimum_score_and_its_post_does_not_depend_on_the_step(channel):
+    """Новая карточка идёт в канал с 65 баллов. Вышедший пост остаётся и ниже порога, даже если сдвиг границ ступеней
+    сделал карточку «наблюдать»: снимает его балл ниже 61, а не название ступени."""
+    signal = ready(channel["a"]["hi"], band="useful", score=64.9)
+    assert tasks() == []
+
+    _sql("UPDATE signals SET score = 65 WHERE id = %s", (signal,))
+    [task] = tasks()
+    assert task["op"] == "post" and task["signal_id"] == signal
+    posted(signal, task["version"])
+
+    _sql("UPDATE signals SET score = 63, score_band = 'watch' WHERE id = %s", (signal,))
+    [edit] = tasks()
+    assert edit["op"] == "edit" and (edit["post"]["score"], edit["post"]["band"]) == (63, "watch")
+
+
 def test_feed_card_waits_for_a_completed_reprint_check_started_after_it_became_ready(channel):
     """Копию той же новости сверка перепечаток склеит раньше, чем дубль попадёт в канал. Не в счёт: сверка до
     готовности карточки и в минуту перед ней, упавшая, сухая, неполная (узкая полоса или пары сверх лимита) и та, где
@@ -303,12 +319,12 @@ def test_card_taken_off_the_platform_removes_the_post_and_never_returns(channel)
     assert tasks() == []
 
 
-def test_card_that_falls_below_useful_is_removed(channel):
+def test_post_is_removed_when_the_score_falls_below_61(channel):
     signal = ready(channel["a"]["hi"])
     [task] = tasks()
     posted(signal, task["version"])
 
-    _sql("UPDATE signals SET score_band = 'watch', score = 50 WHERE id = %s", (signal,))
+    _sql("UPDATE signals SET score = 60.9 WHERE id = %s", (signal,))
     assert [one["op"] for one in tasks()] == ["remove"]
 
 
@@ -354,7 +370,7 @@ def test_edit_that_telegram_keeps_refusing_stops_and_does_not_hold_new_posts(cha
         assert post("/api/external-worker/channel/posts", {"signal_id": signal, "op": "edit", "ok": False}).status_code == 200
     assert tasks() == []
 
-    fresh = ready(channel["a"]["mid"], band="useful", score=60)
+    fresh = ready(channel["a"]["mid"], band="useful", score=72)
     assert [(one["op"], one["signal_id"]) for one in tasks()] == [("post", fresh)]
 
 
