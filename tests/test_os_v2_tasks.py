@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from oiltech_digest import cli, config, contract, feed_window
 from oiltech_digest.db import connection, repository
 from tests.card_pipeline_support import even, profile_names, scores
@@ -208,8 +210,23 @@ def test_overrated_rescores_with_the_human_rating_in_the_input_and_never_writes_
     assert set(enum) == set(profile_names("business")) - {"Свежесть"}
 
 
+def test_a_mark_waiting_while_the_score_bounds_moved_is_judged_by_the_new_bounds(issue, marks_contour, monkeypatch):
+    """Балл стал ниже, но по новым границам обе ступени «сильный»: это не «ступень выше прежней»."""
+    admin, analyst = issue["admin"], issue["analyst"]
+    signal_id = _scored(issue["a"]["hi"], score=79, band="useful")
+    mark(admin, signal_id, verdict="overrated", reason="Рядовой контракт, масштаб скромный")
+    monkeypatch.setattr(config, "SIGNAL_SCORE_BANDS", (70, 65, 50))
+
+    run_marks(monkeypatch, Models(scores={"Материал hi": scores(even("business", 72))}))
+
+    shown = cards(analyst)[signal_id]
+    assert 70 <= shown["score"] < 79 and shown["score_band"] == "strong"
+
+
+@pytest.mark.parametrize("bounds, band", [((70, 65, 50), "strong"), ((70, 65), "useful")], ids=["moved", "wrong"])
 def test_undo_of_a_rescore_after_the_score_bounds_moved_brings_the_score_with_the_band_of_the_new_bounds(
-        issue, marks_contour, monkeypatch):
+        issue, marks_contour, monkeypatch, bounds, band):
+    """Негодные границы отмену не держат: прежний балл возвращается с прежней ступенью."""
     admin, analyst = issue["admin"], issue["analyst"]
     signal_id = _scored(issue["a"]["hi"], score=72, band="useful")
     mark(admin, signal_id, verdict="overrated", reason="Рядовой контракт, масштаб скромный")
@@ -218,13 +235,15 @@ def test_undo_of_a_rescore_after_the_score_bounds_moved_brings_the_score_with_th
     monkeypatch.setattr(config, "SIGNAL_SCORE_BANDS", (70, 65, 50))
     cli.main(["refresh-score-bands", "--apply"])
     assert cards(analyst)[signal_id]["score_band"] == "weak"
+    monkeypatch.setattr(config, "SIGNAL_SCORE_BANDS", bounds)
 
     row = applied_entry(admin, signal_id)
     undo = admin.post(f"/api/feedback-journal/actions/{row['id']}/undo", json={"change": 0})
 
     assert undo.status_code == 200, undo.text
     back = cards(analyst)[signal_id]
-    assert (back["score"], back["score_band"], back["maturity"]) == (72, "strong", "shortlist")
+    assert (back["score"], back["score_band"]) == (72, band)
+    assert back["maturity"] == ("shortlist" if band == "strong" else "watch")
 
 
 def test_os_agent_moves_attributes_named_in_the_recommendations_and_the_form_field_of_the_same_mark_wins(

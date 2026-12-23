@@ -15,8 +15,9 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from oiltech_digest import colleague_materials, config, signal_card_filters
+from oiltech_digest import colleague_materials, signal_card_filters
 from oiltech_digest.db import analytics, connection, repository, showcase_cards
+from oiltech_digest.processing.pipeline import SCORE_LABEL_BOUNDS
 
 SHOWCASES = ("technology", "business")
 STEPS = {"strong": "Сильный сигнал", "useful": "Полезный сигнал", "watch": "Наблюдать", "weak": "Слабый",
@@ -36,8 +37,8 @@ _STREAM = f"{analytics._in_period('s.first_seen_at')} AND COALESCE(s.selector, '
 _SHOWCASE_SQL = {"technology": f"({analytics._TECH})", "business": f"({analytics._BUSINESS})"}
 _VISIBLE = f"(({analytics._TECH}) OR ({analytics._BUSINESS}))"
 _THEME = f"(CASE WHEN {repository.radar_topic_sql('%(unclassified)s')} THEN s.theme ELSE %(no_theme)s END)"
-# Ступень балла карточки: записанная вторым вызовом «Карточки», у прежних карточек по границам SIGNAL_SCORE_BANDS;
-# без балла по правилу витрин.
+# Ступень балла карточки: записанная вторым вызовом «Карточки», у прежних карточек по прежней шкале, как на самой
+# карточке (signal_scoring.step_word); без балла по правилу витрин.
 _STEP = (f"(CASE WHEN NOT {repository.SIGNAL_SCORED_SQL} THEN 'none'"
          " WHEN s.score_band IN ('strong', 'useful', 'watch', 'weak') THEN s.score_band"
          " WHEN s.score >= %(band_strong)s THEN 'strong' WHEN s.score >= %(band_useful)s THEN 'useful'"
@@ -100,7 +101,7 @@ def filters(showcase: str | None, country: str | None, theme: str | None) -> Fil
 
 
 def _params(p: analytics.Period, f: Filters) -> dict[str, Any]:
-    strong, useful, watch = (float(value) for value in config.SIGNAL_SCORE_BANDS[:3])
+    strong, useful, watch = SCORE_LABEL_BOUNDS
     return {"start": p.start, "end": p.end, "unit": p.unit, "unclassified": repository.SYSTEM_TAG_UNCLASSIFIED,
             "no_theme": repository.NO_THEME, "band_strong": strong, "band_useful": useful, "band_watch": watch,
             "showcase": f.showcase, "country": f.country, "theme": f.theme, "top_sources": TOP_SOURCES}

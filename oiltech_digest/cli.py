@@ -2465,9 +2465,10 @@ def cmd_refresh_score_bands(args: argparse.Namespace) -> None:
         conn.commit()
     mode = "записано" if args.apply else "сухой прогон, ничего не изменено"
     print(f"refresh-score-bands ({mode}): границы {'/'.join(map(str, config.SIGNAL_SCORE_BANDS))}, карточек с другой "
-          f"ступенью {sum(moved.values())}")
-    for (old, new), count in sorted(moved.items()):
-        print(f"  {signal_scoring.BAND_LABELS.get(old, old)} → {signal_scoring.BAND_LABELS[new]}: {count}")
+          f"ступенью {sum(map(len, moved.values()))}")
+    for (old, new), ids in sorted(moved.items()):
+        print(f"  {signal_scoring.BAND_LABELS.get(old, old)} → {signal_scoring.BAND_LABELS[new]}, {len(ids)}: "
+              f"{', '.join(map(str, ids))}")
 
 
 def cmd_enqueue_signal_card_history(args: argparse.Namespace) -> None:

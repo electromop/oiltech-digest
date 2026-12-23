@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from oiltech_digest import cli
+from oiltech_digest import cli, config
 from oiltech_digest.db import connection
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.os_journal_support import business, cards, entry, journal, mark, settings
@@ -242,6 +242,24 @@ def test_admin_returns_a_card_from_any_rejected_section_and_undoes_it_from_the_j
     assert dropped not in cards(analyst, "technology")
     assert _rejected(admin)[dropped] == sections[dropped]
     assert entry(admin, row["key"])["status"] == "undone"
+
+
+def test_undo_of_a_return_brings_the_band_by_the_bounds_of_today(issue, monkeypatch):
+    """Карточку с баллом вернули из «Отклонённых», и границы ступеней сменили: отмена ставит баллу нынешнюю ступень."""
+    from tests.digest_user_path_support import set_card
+
+    admin = issue["admin"]
+    signal_id = business(issue["a"]["hi"], score=72, score_band="useful")
+    set_card(signal_id, otbor_decision="reject", maturity="reject")
+    assert admin.post(f"/api/signals/{signal_id}/return", json=_return_body("business")).status_code == 200
+    monkeypatch.setattr(config, "SIGNAL_SCORE_BANDS", (70, 65, 50))
+
+    [row] = [one for one in journal(admin, kind="immediate") if one["signal_id"] == signal_id]
+    _undo(admin, row["id"])
+
+    with connection.get_connection() as conn:
+        assert conn.execute("SELECT score_band, maturity FROM signals WHERE id = %s", (signal_id,)).fetchone() == (
+            "strong", "reject")
 
 
 def _return_body(category: str) -> dict:

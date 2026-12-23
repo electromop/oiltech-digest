@@ -247,7 +247,9 @@ def test_moved_bounds_rewrite_the_bands_by_a_command_without_the_model(user, pip
 
     # Сухой прогон только считает.
     cli.main(["refresh-score-bands"])
-    assert "карточек с другой ступенью 2" in capsys.readouterr().out
+    planned = capsys.readouterr().out
+    assert "карточек с другой ступенью 2" in planned
+    assert f"полезный → сильный, 1: {before['Станет сильным']['id']}" in planned
     assert showcase(user) == before
 
     cli.main(["refresh-score-bands", "--apply"])

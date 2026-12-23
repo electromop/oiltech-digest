@@ -128,13 +128,16 @@ def write_scores(signal_id: int, values: dict[str, Any], *, category: str, recip
     return row is not None
 
 
-def refresh_bands(signal_ids: Sequence[int] | None, *, conn, apply: bool) -> dict[tuple[str, str], int]:
+def refresh_bands(signal_ids: Sequence[int] | None, *, conn, apply: bool) -> dict[tuple[str, str], list[int]]:
     """Ступень записанных баллов по нынешним границам, без вызова моделей: у всех карточек (None) после смены границ или
     у названных, которым журнал ОС вернул прежние баллы. Балл не меняется; за ступенью идут «Решение платформы» и строка
-    в «Ходе решения». Сколько карточек с какой ступени на какую переходят; без apply: только счёт. Внутри транзакции
-    того, кто зовёт (conn)."""
-    from oiltech_digest import signal_scores, signal_scoring
+    в «Ходе решения». Номера карточек по переходам «со ступени, на ступень»; без apply ничего не пишет. Внутри
+    транзакции того, кто зовёт (conn)."""
+    from oiltech_digest import config, signal_scores, signal_scoring
 
+    # Негодные границы команда отвергает сама, а отмену в журнале ОС они не держат: ступень остаётся какой была.
+    if signal_scoring.bands_problem(config.SIGNAL_SCORE_BANDS):
+        return {}
     # Под замком: балл, который второй вызов пишет в эту минуту, не получит ступень прежнего.
     rows = conn.execute(
         "SELECT id, score, score_band FROM signals WHERE score_band IS NOT NULL"
@@ -153,7 +156,7 @@ def refresh_bands(signal_ids: Sequence[int] | None, *, conn, apply: bool) -> dic
             conn.execute("UPDATE signals SET score_band = %s, decision_log = COALESCE(decision_log, '[]'::jsonb) ||"
                          " %s::jsonb, updated_at = now() WHERE id = ANY(%s)", (new, Json([step]), ids))
         refresh_platform_decisions([one for ids in moved.values() for one in ids], conn=conn)
-    return {pair: len(ids) for pair, ids in moved.items()}
+    return dict(moved)
 
 
 def wrong_block(signal_id: int, *, log: list[dict[str, str]]) -> tuple[str, bool] | None:
