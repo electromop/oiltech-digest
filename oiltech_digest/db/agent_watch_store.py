@@ -154,6 +154,18 @@ def ran_on(day: date) -> bool:
         return conn.execute("SELECT 1 FROM agent_watch_runs WHERE day = %s", (day,)).fetchone() is not None
 
 
+def before_version(agent: str, version: int) -> tuple[int, dict[str, Any]] | None:
+    """Окно до версии набора, каким сторож посчитал его в первый день на ней: решений и доли по ключам; ещё не считал:
+    None."""
+    with connection.get_connection() as conn:
+        row = conn.execute(
+            "SELECT seen->'before', seen->'before_shares' FROM agent_watch_runs,"
+            " LATERAL (SELECT details->'agents'->%s AS seen) agent"
+            " WHERE seen ? 'before_shares' AND (seen->>'version')::int = %s ORDER BY day LIMIT 1",
+            (agent, int(version))).fetchone()
+    return (int(row[0]), row[1]) if row else None
+
+
 def record(day: date, details: dict[str, Any]) -> None:
     """День, когда сторож смотрел, и что увидел; второй проход того же дня не пишется."""
     with connection.get_connection() as conn:

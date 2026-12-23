@@ -88,6 +88,29 @@ def test_a_shift_of_the_otbor_share_after_a_new_rule_version_raises_one_alarm_wi
     assert _waiting(admin) == 0
 
 
+def test_the_window_before_a_version_is_measured_once_and_does_not_melt_with_the_job_log(issue):
+    """Время решений «Отбора» лежит в задачах, а задачи старше срока хранения удаляются. Доли до версии сторож считает
+    в первый день на ней: иначе окно тает с каждым днём, и его остаток однажды даёт ложную тревогу."""
+    version = approved("otbor", "decision", RULE)
+    # До версии технологий принято 10 из 60 (16,7%), на версии 8 из 50 (16%): сдвига нет.
+    _decisions(40, decision="reject", category=None, version=0, days_ago=5)
+    _decisions(10, decision="accept", category="technology", version=0, days_ago=2)
+    _decisions(10, decision="reject", category=None, version=0, days_ago=2)
+    _decisions(8, decision="accept", category="technology", version=version, days_ago=0)
+    _decisions(42, decision="reject", category=None, version=version, days_ago=0)
+    agent_watch.scheduler_step(_morning())
+    assert _alarms(issue["admin"]) == []
+
+    # Чистка удалила раннюю задачу окна: от него осталось 20 решений, технологий среди них половина.
+    with connection.get_connection() as conn:
+        conn.execute("DELETE FROM background_jobs WHERE finished_at < now() - interval '4 days'")
+        conn.commit()
+    seen = agent_watch.scheduler_step(_morning(1))
+
+    assert _alarms(issue["admin"]) == []
+    assert (seen["agents"]["otbor"]["before"], seen["agents"]["otbor"]["shifts"]) == (60, [])
+
+
 def test_rollback_from_an_alarm_takes_back_everything_approved_in_a_row_from_the_same_weekly_list(issue):
     """Сдвиг дал набор целиком: «Откатить» снимает все версии, которые подряд выпустили согласования предложений того
     же недельного списка; в подтверждении все правила, которые перестанут действовать, и те, что вернутся."""
