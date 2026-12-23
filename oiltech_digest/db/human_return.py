@@ -25,7 +25,7 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
-from oiltech_digest.db import connection, feedback_store, otbor_store
+from oiltech_digest.db import connection, feedback_store, otbor_store, signal_scores_store
 from oiltech_digest.db.repository import (_BUSINESS_VISIBLE_SQL, _RADAR_VISIBLE_SQL, CARD_SET_BY_HUMAN,
                                           SIGNAL_ORIGIN_RADAR, SIGNAL_SELECTOR_OTBOR, refresh_platform_decisions,
                                           signal_digest_sql)
@@ -167,6 +167,8 @@ def undo_return(signal_id: int, change: dict[str, Any], *, author: str | None) -
             f"UPDATE signals SET {', '.join(f'{column} = %s' for column in COLUMNS)}, card_set_by = %s,"
             " decision_log = COALESCE(decision_log, '[]'::jsonb) || %s::jsonb, updated_at = now() WHERE id = %s",
             (*values, Json(set_by), Json([step]), int(signal_id)))
+        # Прежняя ступень могла быть по прежним границам.
+        signal_scores_store.refresh_bands([int(signal_id)], conn=conn, apply=True)
         refresh_platform_decisions([int(signal_id)], conn=conn)
         conn.commit()
     otbor_store.sync_feed_article(row)

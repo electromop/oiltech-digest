@@ -36,7 +36,7 @@ from oiltech_digest.tg_group import Group
 from oiltech_digest.tg_outbox import Outbox
 from oiltech_digest.tg_core_client import CoreClient, CoreError  # noqa: F401: прежние имена модуля
 from oiltech_digest.tg_render import KIND_ICONS, card_text, history_text
-from oiltech_digest.tg_shared import is_member
+from oiltech_digest.tg_shared import is_member, telegram_answers
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +91,14 @@ STEP_PROMPTS = {
 class TelegramError(RuntimeError):
     """Bot API не принял запрос. Текст без токена бота."""
 
+    offline = False
+
+
+class TelegramOffline(TelegramError):
+    """Запрос не дошёл до Telegram или ответ не вернулся: обрыв связи, а не отказ."""
+
+    offline = True
+
 
 class TelegramApi:
     def __init__(self, token: str) -> None:
@@ -107,7 +115,7 @@ class TelegramApi:
                                          timeout=http_timeout)
         except requests.RequestException as exc:
             # В тексте исключения requests: адрес запроса, а в нём токен.
-            raise TelegramError(f"Telegram недоступен: {type(exc).__name__}") from None
+            raise TelegramOffline(f"Telegram недоступен: {type(exc).__name__}") from None
         return self._result(method, response)
 
     def upload(self, method: str, field: str, path: Any, **params: Any) -> Any:
@@ -120,7 +128,7 @@ class TelegramApi:
                                              files={field: (getattr(path, "name", "cover.jpg"), handle, "image/jpeg")},
                                              timeout=120)
         except requests.RequestException as exc:
-            raise TelegramError(f"Telegram недоступен: {type(exc).__name__}") from None
+            raise TelegramOffline(f"Telegram недоступен: {type(exc).__name__}") from None
         return self._result(method, response)
 
     def _result(self, method: str, response: Any) -> Any:
@@ -141,7 +149,7 @@ class TelegramApi:
         try:
             response = self.session.get(f"{_TELEGRAM_API}/file/bot{self.token}/{path}", timeout=120)
         except requests.RequestException as exc:
-            raise TelegramError(f"Telegram недоступен: {type(exc).__name__}") from None
+            raise TelegramOffline(f"Telegram недоступен: {type(exc).__name__}") from None
         if response.status_code != 200:
             raise TelegramError(f"Telegram file: {response.status_code}")
         return response.content
@@ -609,7 +617,11 @@ class MaterialsBot:
 
     def round(self) -> None:
         """Раз в минуту: очередь сообщений (сводка недели, личные уведомления, исключение из канала) и посты канала с
-        отложенными заявками. Сбой одной части не держит другую и не роняет бота (иначе restart-петля)."""
+        отложенными заявками. Сбой одной части не держит другую и не роняет бота (иначе restart-петля). Telegram не
+        отвечает: у ядра ничего не берём. Попытку оно считает, когда отдаёт сообщение или публикацию, и за несколько
+        минут без связи они кончились бы."""
+        if not telegram_answers(self.tg, TelegramError):
+            return
         for part, name in ((self.outbox.deliver, "outbox"), (lambda: self.channel.sync(self._link_state), "channel")):
             try:
                 part()

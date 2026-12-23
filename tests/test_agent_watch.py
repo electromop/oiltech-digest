@@ -7,12 +7,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from oiltech_digest import agent_watch
+from oiltech_digest import agent_watch, cli, config
 from oiltech_digest.db import agent_watch_store, connection
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.expert_rules_support import agent_rules, approve, approved, checked, proposal
-from tests.os_journal_support import entry, journal
+from tests.os_journal_support import entry, journal, settings
 
 RULE = "Рядовой контракт на сервис без новизны: не брать."
 
@@ -86,6 +86,47 @@ def test_a_shift_of_the_otbor_share_after_a_new_rule_version_raises_one_alarm_wi
     rolled = entry(admin, f"action:{alarm['id']}")
     assert (rolled["status"], rolled["status_label"], rolled["can_rollback"]) == ("done", "откачено к версии 0", False)
     assert _waiting(admin) == 0
+
+
+def test_the_window_before_a_version_is_measured_once_and_does_not_melt_with_the_job_log(issue):
+    """Время решений «Отбора» лежит в задачах, а задачи старше срока хранения удаляются. Доли до версии сторож считает
+    в первый день на ней: иначе окно тает с каждым днём, и его остаток однажды даёт ложную тревогу."""
+    version = approved("otbor", "decision", RULE)
+    # До версии технологий принято 10 из 60 (16,7%), на версии 8 из 50 (16%): сдвига нет.
+    _decisions(40, decision="reject", category=None, version=0, days_ago=5)
+    _decisions(10, decision="accept", category="technology", version=0, days_ago=2)
+    _decisions(10, decision="reject", category=None, version=0, days_ago=2)
+    _decisions(8, decision="accept", category="technology", version=version, days_ago=0)
+    _decisions(42, decision="reject", category=None, version=version, days_ago=0)
+    agent_watch.scheduler_step(_morning())
+    assert _alarms(issue["admin"]) == []
+
+    # Чистка удалила раннюю задачу окна: от него осталось 20 решений, технологий среди них половина.
+    with connection.get_connection() as conn:
+        conn.execute("DELETE FROM background_jobs WHERE finished_at < now() - interval '4 days'")
+        conn.commit()
+    seen = agent_watch.scheduler_step(_morning(1))
+
+    assert _alarms(issue["admin"]) == []
+    assert (seen["agents"]["otbor"]["before"], seen["agents"]["otbor"]["shifts"]) == (60, [])
+
+
+def test_moved_score_bounds_are_not_a_shift_of_the_agent(issue, monkeypatch):
+    """Границы ступеней сменили, когда сторож уже смотрел на версию набора: обе доли считаются по новым границам."""
+    version = approved("scores", "criteria", "Контракт на сотни скважин: сильный сигнал.")
+    _scored(30, "useful", version=0, days_ago=2)
+    _scored(30, "useful", version=version, days_ago=0)
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE signals SET score = 66 WHERE score_band = 'useful'")
+        conn.commit()
+    agent_watch.scheduler_step(_morning())
+
+    monkeypatch.setattr(config, "SIGNAL_SCORE_BANDS", (80, 70, 50))
+    cli.main(["refresh-score-bands", "--apply"])
+    seen = agent_watch.scheduler_step(_morning(1))
+
+    assert (seen["agents"]["scores"]["before"], seen["agents"]["scores"]["shifts"]) == (30, [])
+    assert _alarms(issue["admin"]) == []
 
 
 def test_rollback_from_an_alarm_takes_back_everything_approved_in_a_row_from_the_same_weekly_list(issue):
@@ -253,3 +294,15 @@ def test_the_watch_is_silent_with_fewer_than_twenty_decisions_in_a_window(issue)
 
     assert _alarms(admin) == []
     assert seen["agents"]["otbor"]["quiet"] == f"решений на версии {version}: 15, нужно не меньше 20"
+
+
+def test_a_new_number_of_days_works_from_the_next_version(issue):
+    """Окно до версии посчитано один раз, и число решений в нём сторож подписывает теми днями, за которые считал."""
+    approved("otbor", "decision", RULE)
+    _decisions(15, decision="reject", category=None, version=0, days_ago=3)
+    agent_watch.scheduler_step(_morning())
+    settings(issue["admin"], watch_days=30)
+
+    seen = agent_watch.scheduler_step(_morning(1))
+
+    assert seen["agents"]["otbor"]["quiet"].startswith("решений за 14 дней до версии")

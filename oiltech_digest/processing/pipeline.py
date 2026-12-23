@@ -360,12 +360,17 @@ def keyword_score_for_criterion(article: dict, criterion: dict) -> float:
     return round(_clamp(matches / max(3, math.sqrt(len(keywords))) * 100, 0, 100), 2)
 
 
+# Нижние границы прежней шкалы балла: «Высокая», «Выше средней», «Средняя».
+SCORE_LABEL_BOUNDS = (80, 65, 40)
+
+
 def score_label(score: float) -> str:
-    if score >= 80:
+    high, above_middle, middle = SCORE_LABEL_BOUNDS
+    if score >= high:
         return "Высокая"
-    if score >= 65:
+    if score >= above_middle:
         return "Выше средней"
-    if score >= 40:
+    if score >= middle:
         return "Средняя"
     return "Низкая"
 

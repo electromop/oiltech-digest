@@ -4,10 +4,13 @@
 
 import pytest
 
-from oiltech_digest import signal_channel
+from oiltech_digest import cabinet_config, cli, config, signal_channel
+from oiltech_digest.tg_channel import Channel
+from oiltech_digest.tg_materials_bot import TelegramError, TelegramOffline
 from tests.bot_support import bot, channel, get, post, ready, reprint_check, issue  # noqa: F401: фикстуры
 from tests.digest_user_path_support import set_card
 from tests.test_admission import _sql
+from tests.tg_bot_support import BOT, CHANNEL, Telegram
 
 
 def tasks():
@@ -74,6 +77,30 @@ def test_watch_hidden_unready_and_earlier_cards_do_not_go_to_the_channel(channel
     ready(channel["a"]["nodate"], accepted_at="2025-12-31T12:00:00+03:00")
 
     assert tasks() == []
+
+
+def test_card_goes_to_the_channel_from_the_minimum_score_of_the_setting(channel, monkeypatch):
+    monkeypatch.setattr(cabinet_config, "SIGNAL_CHANNEL_MIN_SCORE", 68)
+    signal = ready(channel["a"]["hi"], band="useful", score=67.9)
+    assert tasks() == []
+
+    _sql("UPDATE signals SET score = 68 WHERE id = %s", (signal,))
+    [task] = tasks()
+    assert task["op"] == "post" and task["signal_id"] == signal
+
+
+def test_moved_score_bounds_edit_the_posts_and_do_not_remove_them(channel, monkeypatch):
+    """Сдвиг границ ступеней сделал карточку вышедшего поста «наблюдать»: бот правит подпись. Снимает пост балл ниже 61,
+    а не название ступени."""
+    signal = published(channel, "hi")
+    _sql("UPDATE signals SET score = 63, score_band = 'useful' WHERE id = %s", (signal,))
+    [task] = tasks()
+    answer(task)
+    monkeypatch.setattr(config, "SIGNAL_SCORE_BANDS", (70, 65, 50))
+    cli.main(["refresh-score-bands", "--apply"])
+
+    [edit] = tasks()
+    assert edit["op"] == "edit" and (edit["post"]["score"], edit["post"]["band"]) == (63, "watch")
 
 
 def test_feed_card_waits_for_a_completed_reprint_check_started_after_it_became_ready(channel):
@@ -173,6 +200,11 @@ def test_post_does_not_wait_for_scores_the_new_main_will_never_get(channel):
 
     [edit] = tasks()
     assert edit["op"] == "edit" and edit["signal_id"] == main
+
+    # Балл без ступени поставлен по прежней шкале: подписать пост нечем, он уходит из канала.
+    _sql("UPDATE signals SET score_band = NULL WHERE id = %s", (main,))
+    [removal] = tasks()
+    assert removal["op"] == "remove" and removal["signal_id"] == main
 
 
 @pytest.mark.parametrize("unready", [
@@ -300,12 +332,12 @@ def test_card_taken_off_the_platform_removes_the_post_and_never_returns(channel)
     assert tasks() == []
 
 
-def test_card_that_falls_below_useful_is_removed(channel):
+def test_post_is_removed_when_the_score_falls_below_61(channel):
     signal = ready(channel["a"]["hi"])
     [task] = tasks()
     posted(signal, task["version"])
 
-    _sql("UPDATE signals SET score_band = 'watch', score = 50 WHERE id = %s", (signal,))
+    _sql("UPDATE signals SET score = 60.9 WHERE id = %s", (signal,))
     assert [one["op"] for one in tasks()] == ["remove"]
 
 
@@ -351,8 +383,38 @@ def test_edit_that_telegram_keeps_refusing_stops_and_does_not_hold_new_posts(cha
         assert post("/api/external-worker/channel/posts", {"signal_id": signal, "op": "edit", "ok": False}).status_code == 200
     assert tasks() == []
 
-    fresh = ready(channel["a"]["mid"], band="useful", score=60)
+    fresh = ready(channel["a"]["mid"], band="useful", score=72)
     assert [(one["op"], one["signal_id"]) for one in tasks()] == [("post", fresh)]
+
+
+class _Core:
+    """Ядро глазами бота, без сети: те же точки, что у CoreClient."""
+
+    def channel_tasks(self, limit=5):
+        return get("/api/external-worker/channel/tasks", limit=limit).json()["tasks"]
+
+    def channel_done(self, signal_id, op, **answer):
+        assert post("/api/external-worker/channel/posts", {"signal_id": signal_id, "op": op, **answer}).status_code == 200
+
+
+def test_waiting_edit_survives_an_outage_of_telegram(channel):
+    """Telegram не отвечает дольше, чем EDIT_ATTEMPTS кругов бота: пост, который ждал правки, не заморожен, и бот
+    правит его, как только связь вернулась."""
+    signal = published(channel, "hi")
+    _sql("UPDATE signals SET title_ru = 'Буровой подрядчик получил контракт на 60 скважин' WHERE id = %s", (signal,))
+    telegram = Telegram()
+    line = Channel(telegram, _Core(), chat_id=CHANNEL, bot_username=BOT, telegram_error=TelegramError)
+
+    for method in ("editMessageCaption", "getMe"):
+        telegram.refuse[method] = TelegramOffline("Telegram недоступен: ConnectionError")
+    for _round in range(signal_channel.EDIT_ATTEMPTS + 1):
+        line.sync()
+    assert _sql("SELECT attempts, edited_at FROM channel_posts") == [(0, None)]
+    telegram.refuse.clear()
+    line.sync()
+
+    assert _sql("SELECT attempts, edited_at IS NOT NULL FROM channel_posts") == [(0, True)]
+    assert "60 скважин" in telegram.made("editMessageCaption")[-1]["caption"]
 
 
 def test_summary_written_by_a_person_is_marked_in_the_post(channel):

@@ -70,7 +70,7 @@ def echoed(row: dict[str, Any]) -> bool:
 
 def pending(signal_id: int, row: dict[str, Any]) -> dict[str, Any] | None:
     """Шёл ли этот ответ пересчётом по отметке: ждущие «Оценка завышена» карточки, которые вошли в задачу (номера
-    отметок вернул воркер), и прежняя ступень по базе (воркеру не верим)."""
+    отметок вернул воркер), и прежний балл по базе (воркеру не верим)."""
     echoed = {int(one) for one in row.get("human_event_ids") or [] if isinstance(one, int)}
     if not echoed:
         return None
@@ -80,13 +80,14 @@ def pending(signal_id: int, row: dict[str, Any]) -> dict[str, Any] | None:
         return None
     first = feedback_marks_store.part_of(actions[0], SCORES) or {}
     return {"event_ids": sorted(echoed & {int(one) for action in actions for one in action["event_ids"]}),
-            "band_before": first.get("band_before"), "score_before": first.get("score_before")}
+            "score_before": first.get("score_before")}
 
 
 def refusal(hinted: dict[str, Any], values: dict[str, Any]) -> str | None:
     """Новая ступень выше прежней: баллы не пишутся, «агент не согласился»."""
     order = signal_scoring.BAND_ORDER
-    before, after = hinted.get("band_before"), values.get("band")
+    # Обе ступени по нынешним границам: пока отметка ждала, границы могли сменить.
+    before, after = signal_scoring.band(hinted.get("score_before")), values.get("band")
     if before in order and after in order and order.index(after) < order.index(before):
         labels = signal_scoring.BAND_LABELS
         return (f"агент не согласился: новая ступень «{labels[after]}» выше прежней «{labels[before]}», баллы "

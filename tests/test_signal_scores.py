@@ -234,6 +234,40 @@ def test_bands_come_from_the_setting_and_both_keyword_variants_are_kept(user, pi
     assert card["score_band"] == "strong"  # 76 при границе «сильного» 75
 
 
+def test_moved_bounds_rewrite_the_bands_by_a_command_without_the_model(user, pipeline, monkeypatch, capsys):
+    monkeypatch.setattr(api.config, "SIGNAL_SCORE_BANDS", (74, 61, 40))
+    points = {"Станет сильным": 72, "Останется полезным": 66, "Станет наблюдать": 62}
+    texts = {title: f"{CONTRACT_TEXT} Участок {number}." for number, title in enumerate(points, 1)}
+    accepted(monkeypatch, {title: answer() for title in texts}, texts)
+    fill_cards(monkeypatch, {title: card_answer() for title in texts})
+    model = run_scores(monkeypatch, {title: scores(even("business", value)) for title, value in points.items()})
+    before = showcase(user)
+    assert {(card["score_band"], card["maturity"]) for card in before.values()} == {("useful", "watch")}
+    monkeypatch.setattr(api.config, "SIGNAL_SCORE_BANDS", (70, 65, 50))
+
+    # Сухой прогон только считает.
+    cli.main(["refresh-score-bands"])
+    planned = capsys.readouterr().out
+    assert "карточек с другой ступенью 2" in planned
+    assert f"полезный → сильный, 1: {before['Станет сильным']['id']}" in planned
+    assert showcase(user) == before
+
+    cli.main(["refresh-score-bands", "--apply"])
+
+    after = showcase(user)
+    assert {title: (card["score_band"], card["maturity"]) for title, card in after.items()} == {
+        "Станет сильным": ("strong", "shortlist"), "Останется полезным": ("useful", "watch"),
+        "Станет наблюдать": ("watch", "watch")}
+    assert {title: card["score"] for title, card in after.items()} == {
+        title: card["score"] for title, card in before.items()}
+    assert after["Станет сильным"]["decision_log"][-1]["text"] == (
+        "Границы ступеней сменились: было «полезный», стало «сильный».")
+    assert len(model.calls) == len(points)
+    capsys.readouterr()
+    cli.main(["refresh-score-bands"])
+    assert "карточек с другой ступенью 0" in capsys.readouterr().out
+
+
 def test_third_publication_from_dedup_confirms_a_strong_signal(user, contour, pipeline, monkeypatch):
     from tests.otbor_radar_support import event, page, run_radar, summarize
     from tests.otbor_support import decide
@@ -330,8 +364,9 @@ def test_wrong_score_bands_stop_the_step_before_a_paid_call(user, admin, pipelin
     fill_cards(monkeypatch, {CONTRACT: card_answer()})
     for bands in [(65, 80, 40), (80, 65)]:
         monkeypatch.setattr(api.config, "SIGNAL_SCORE_BANDS", bands)
-        with pytest.raises(SystemExit, match="SIGNAL_SCORE_BANDS"):
-            cli.main(["enqueue-signal-scores"])
+        for command in (["enqueue-signal-scores"], ["refresh-score-bands", "--apply"]):
+            with pytest.raises(SystemExit, match="SIGNAL_SCORE_BANDS"):
+                cli.main(command)
 
     assert api_get("/api/jobs", admin, kind="signal_scores") == []
 

@@ -132,6 +132,27 @@ def test_flow_sample_of_card_and_scores_measures_last_week_cards_and_bands_only_
     assert flow["moves"] == [{"before": "полезный", "after": "сильный", "count": 1}]
 
 
+def test_card_without_a_theme_is_not_a_shift_when_the_run_finds_no_theme_either(user, admin, pipeline, monkeypatch):
+    """Темы нет: у карточки служебный тег «Не классифицировано», а в ответе прогона «не определено». Это один ответ, и
+    размечать здесь нечего. Прогон, который тему нашёл, расхождением остаётся."""
+    from tests.card_pipeline_support import DRILLING, accepted, card_answer, fill_cards
+
+    texts = {"Главные новости за день": "Обзор новостей отрасли за сутки без одного события.",
+             "Подборка новостей телеграм-каналов": "Подборка сообщений отраслевых каналов о разном."}
+    same, found = texts
+    accepted(monkeypatch, {title: answer(industry="oilfield_services") for title in texts}, texts)
+    fill_cards(monkeypatch, {title: card_answer(theme="не определено") for title in texts})
+    rule = proposal("card", "theme", "Тему определять по предмету услуги.")
+
+    model = CheckModel({same: (None, card_answer(theme="не определено")), found: (None, card_answer(theme=DRILLING))},
+                       rule="по предмету услуги")
+    list_check(monkeypatch, model, "card", rule)
+
+    flow = set_check(admin, rule)["check"]["flow"]
+    assert (flow["total"], flow["changed"]) == (2, 1)
+    assert flow["moves"] == [{"before": "Тема: не определено", "after": f"Тема: {DRILLING}", "count": 1}]
+
+
 def test_flow_sample_of_summary_shows_the_latest_texts_before_and_after_without_a_count(
         user, admin, pipeline, monkeypatch):
     from tests.card_pipeline_support import accepted

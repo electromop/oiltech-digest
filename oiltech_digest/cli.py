@@ -2451,6 +2451,26 @@ def cmd_enqueue_signal_scores(args: argparse.Namespace) -> None:
               f"{', '.join(map(str, result['skipped']))}")
 
 
+def cmd_refresh_score_bands(args: argparse.Namespace) -> None:
+    """Ступени записанных баллов по нынешним границам SIGNAL_SCORE_BANDS: запускается после их смены. Моделей не зовёт,
+    балл не меняет. По умолчанию сухой прогон; --apply: запись по «да» владельца (дамп до и после)."""
+    from oiltech_digest import config, signal_scoring
+    from oiltech_digest.db import connection, signal_scores_store
+
+    problem = signal_scoring.bands_problem(config.SIGNAL_SCORE_BANDS)
+    if problem:
+        raise SystemExit(f"refresh-score-bands: SIGNAL_SCORE_BANDS {problem}")
+    with connection.get_connection() as conn:
+        moved = signal_scores_store.refresh_bands(None, conn=conn, apply=args.apply)
+        conn.commit()
+    mode = "записано" if args.apply else "сухой прогон, ничего не изменено"
+    print(f"refresh-score-bands ({mode}): границы {'/'.join(map(str, config.SIGNAL_SCORE_BANDS))}, карточек с другой "
+          f"ступенью {sum(map(len, moved.values()))}")
+    for (old, new), ids in sorted(moved.items()):
+        print(f"  {signal_scoring.BAND_LABELS.get(old, old)} → {signal_scoring.BAND_LABELS[new]}, {len(ids)}: "
+              f"{', '.join(map(str, ids))}")
+
+
 def cmd_enqueue_signal_card_history(args: argparse.Namespace) -> None:
     """Прогон по истории агента «Карточка сигнала» (#98): лента с августа 2026, весь радар и материалы коллег (дальше
     «Отбора»: только принятое им): по полосе пересчётов, сначала текущее окно ленты, радар и материалы. --since
@@ -3501,6 +3521,14 @@ def build_parser() -> argparse.ArgumentParser:
                                   help="повторить для названных сигналов (номера через запятую) по полосе "
                                        "пересчётов")
     p_enqueue_scores.set_defaults(func=cmd_enqueue_signal_scores)
+
+    p_score_bands = sub.add_parser(
+        "refresh-score-bands",
+        help="ступени записанных баллов по нынешним границам SIGNAL_SCORE_BANDS, после их смены; по умолчанию сухой "
+             "прогон",
+    )
+    p_score_bands.add_argument("--apply", action="store_true", help="записать ступени (по «да» владельца)")
+    p_score_bands.set_defaults(func=cmd_refresh_score_bands)
 
     p_feedback_slice = sub.add_parser(
         "feedback-slice",

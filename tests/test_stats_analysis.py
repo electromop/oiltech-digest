@@ -6,7 +6,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from oiltech_digest import api, api_access
+from oiltech_digest import api, api_access, config
 from oiltech_digest.db import analytics, analytics_signals as stats, repository
 
 MSK = analytics.MSK
@@ -100,6 +100,15 @@ def test_analysis_counts_showcase_cards_and_the_whole_stream(cards):
     assert links == {("Alpha", "Beta"): (2, True), ("Alpha", "Gamma"): (1, False)}
     assert data["options"]["countries"] == ["Бразилия", "Россия"]
     assert data["options"]["themes"][-1] == repository.NO_THEME and "Бурение" in data["options"]["themes"]
+
+
+def test_card_scored_before_otbor_keeps_the_step_of_its_own_scale(isolated_db, monkeypatch):
+    """Балл без ступени поставлен по прежней шкале: в «Статистике» та же ступень, что на карточке, и сдвиг границ её не
+    двигает."""
+    monkeypatch.setattr(config, "SIGNAL_SCORE_BANDS", (70, 65, 50))
+    _mark(_user("u1@example.ru"), _card("old", score=72, decision=None), "approved")
+
+    assert stats.analysis(_week(), stats.Filters())["agreement"]["cells"] == [["good", "useful", 1]]
 
 
 def test_filters_narrow_showcase_cards_but_not_the_stream(cards):

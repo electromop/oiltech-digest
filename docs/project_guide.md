@@ -171,7 +171,8 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
 - Суть и перевод ленты: `process`, `process-full`, `process-articles`, `enqueue-process`, `summarize`,
   `translate-titles`, `enqueue-translate`, `enqueue-resummarize`, `enqueue-title-edit`.
 - Агенты: `enqueue-otbor`, `enqueue-signal-summary`, `enqueue-signal-cards`, `enqueue-signal-scores`,
-  `enqueue-signal-card-history`, `otbor-materials`, `sync-feed-signals`.
+  `enqueue-signal-card-history`, `otbor-materials`, `sync-feed-signals`; `refresh-score-bands` (ступени записанных
+  баллов после смены `SIGNAL_SCORE_BANDS`, без моделей; сухой прогон по умолчанию).
 - Радар: `enqueue-daily-signal-discovery`, `enqueue-signal-discovery`, `radar-search-trial`, `signals`,
   `radar-weekly-report`, `radar-recall`, `import-reference-signals`, `archive-signals`, `unarchive-signals`,
   `unmerge-signal`, `refresh-signal-evidence-counts`.
