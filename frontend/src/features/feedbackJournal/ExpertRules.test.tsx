@@ -293,7 +293,7 @@ describe("правила эксперта на вкладке «Обратная
     const otbor = await screen.findByRole("region", { name: "Агент «Отбор»" });
     const row = within(otbor).getByRole("article", { name: "Тревога сторожа №140" });
     expect(row).toHaveTextContent("Версия 6: принято «технология»: 12,5% → 3,1%");
-    expect(row).toHaveTextContent("Решений за 14 дней до версии: 400, на версии: 190");
+    expect(row).toHaveTextContent("Решений за 14 дней до версии: 400, после неё: 190");
     fireEvent.click(within(row).getByRole("button", { name: "Откатить к версии 4" }));
     expect(posted("/api/feedback-journal/alarms/140/rollback")).toHaveLength(0);
     const dialog = within(row).getByRole("alertdialog");

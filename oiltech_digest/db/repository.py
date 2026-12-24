@@ -4652,6 +4652,19 @@ REPRINT_CHECKED_UNTIL_SQL = (
     f"(SELECT max(j.created_at) - interval '1 minute' FROM background_jobs j WHERE {_REPRINT_CHECK_DONE_SQL})"
 )
 
+# Пары, рассуженные судьёй в законченных сверках окна days, меньший номер первым (номера проверены: ответ воркера в базе
+# как есть; минус: карточка радара, см. reprint_store).
+REPRINT_JUDGED_SQL = f"""
+SELECT DISTINCT LEAST((v->>'a_id')::bigint, (v->>'b_id')::bigint) AS a_id,
+       GREATEST((v->>'a_id')::bigint, (v->>'b_id')::bigint) AS b_id
+FROM background_jobs j
+CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(j.result_json->'verdicts') = 'array' THEN j.result_json->'verdicts' ELSE '[]'::jsonb END) v
+WHERE j.kind = '{REPRINT_REVIEW_KIND}' AND j.status = 'ok' AND j.payload_json->>'dry_run' = 'false'
+  AND j.created_at > now() - make_interval(days => %(days)s)
+  AND COALESCE(v->>'error', '') = '' AND v->>'a_id' ~ '^-?[0-9]{{1,18}}$' AND v->>'b_id' ~ '^-?[0-9]{{1,18}}$'
+"""
+
 
 def record_empty_reprint_check(*, full_check: bool) -> int:
     """Сверка без пар: судье решать нечего, а канал сигналов ждёт законченную сверку. Записать её законченной, мимо
@@ -4735,18 +4748,7 @@ def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
                 AND NOT a.pending_deletion
                 AND {feed_window.selected_sql('a', 'c')}
             ),
-            -- Пары, рассуженные судьёй в законченных сверках окна (номера проверены: ответ воркера в базе как есть).
-            judged AS (
-              SELECT DISTINCT LEAST((v->>'a_id')::bigint, (v->>'b_id')::bigint) AS a_id,
-                     GREATEST((v->>'a_id')::bigint, (v->>'b_id')::bigint) AS b_id
-              FROM background_jobs j
-              CROSS JOIN LATERAL jsonb_array_elements(
-                  CASE WHEN jsonb_typeof(j.result_json->'verdicts') = 'array'
-                       THEN j.result_json->'verdicts' ELSE '[]'::jsonb END) v
-              WHERE j.kind = '{REPRINT_REVIEW_KIND}' AND j.status = 'ok' AND j.payload_json->>'dry_run' = 'false'
-                AND j.created_at > now() - make_interval(days => %(days)s)
-                AND COALESCE(v->>'error', '') = '' AND v->>'a_id' ~ '^[0-9]{{1,18}}$' AND v->>'b_id' ~ '^[0-9]{{1,18}}$'
-            ),
+            judged AS ({REPRINT_JUDGED_SQL}),
             -- Оба сходства пары считаются один раз (MATERIALIZED): иначе условие ниже вычисляло бы пересечения
             -- массивов заново в каждом месте, где они упомянуты. Заголовки — только у пар, прошедших отбор.
             p AS MATERIALIZED (

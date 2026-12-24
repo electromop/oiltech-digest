@@ -2,9 +2,9 @@
 смотрел, и его тревоги (строки журнала ОС watch_alarm).
 
 Окно до версии: решения, записанные с since до until (время задачи или отметка «заполнено» в рецепте). Окно версии:
-решения, в рецепте которых эта версия набора (ни одно решение до выпуска версии её номера не несёт). Решение, которое
-поставил или заменил человек, и пробный прогон поиска решением агента не считаются: условие одно с выборкой потока
-проверки набора (db/agent_decisions).
+решения до until, в рецепте которых эта версия набора (ни одно решение до выпуска версии её номера не несёт). Решение,
+которое поставил или заменил человек, и пробный прогон поиска решением агента не считаются: условие одно с выборкой
+потока проверки набора (db/agent_decisions).
 
 ВНИМАНИЕ про тесты: соединение: `connection.get_connection()` атрибутом модуля.
 """
@@ -25,10 +25,12 @@ from oiltech_digest.feed_window import OTBOR_ACCEPT
 
 def _window(recipe_sql: str, time_sql: str, *, version: int | None, since: datetime | None,
             until: datetime | None) -> tuple[str, dict[str, Any]]:
-    """Условие окна: версия набора в рецепте решения или время решения с since до until."""
+    """Условие окна: время решения до until, а его начало: версия набора в рецепте решения или since."""
+    begins, params = f"{time_sql} >= %(since)s", {"since": since}
     if version is not None:
-        return f"NULLIF({recipe_sql}->>'expert_rules_version', '')::int = %(version)s", {"version": int(version)}
-    return f"{time_sql} >= %(since)s AND {time_sql} < %(until)s", {"since": since, "until": until}
+        begins = f"NULLIF({recipe_sql}->>'expert_rules_version', '')::int = %(version)s"
+        params = {"version": int(version)}
+    return f"{begins} AND {time_sql} < %(until)s", {**params, "until": until}
 
 
 def otbor(*, version: int | None = None, since: datetime | None = None, until: datetime | None = None) -> Counter:
@@ -82,21 +84,23 @@ def card(*, version: int | None = None, since: datetime | None = None,
 def _jobs(kinds: tuple[str, ...], stages: tuple[str, ...], *, version: int | None, since: datetime | None,
           until: datetime | None) -> list[dict[str, Any]]:
     """Итоги прогонов судей «Дедупа» и поиска радара: версия набора у их записи расхода (у задачи своего рецепта
-    нет)."""
+    нет). Итог прогона радара ядро хранит внутри applied, ответ судьи перепечаток как есть."""
     if version is not None:
-        where = ("EXISTS (SELECT 1 FROM ai_processing_runs r WHERE r.job_id = j.id AND r.stage = ANY(%(stages)s)"
-                 " AND NULLIF(r.recipe->>'expert_rules_version', '')::int = %(version)s)")
+        begins = ("EXISTS (SELECT 1 FROM ai_processing_runs r WHERE r.job_id = j.id AND r.stage = ANY(%(stages)s)"
+                  " AND NULLIF(r.recipe->>'expert_rules_version', '')::int = %(version)s)")
         params: dict[str, Any] = {"version": int(version), "stages": list(stages)}
     else:
-        where, params = "j.finished_at >= %(since)s AND j.finished_at < %(until)s", {"since": since, "until": until}
+        begins, params = "j.finished_at >= %(since)s", {"since": since}
     return connection.select_rows(
         f"""
-        SELECT j.kind, j.result_json FROM background_jobs j
-        WHERE j.kind = ANY(%(kinds)s) AND j.status = 'ok' AND j.result_json IS NOT NULL
+        SELECT j.kind, run.result FROM background_jobs j
+        CROSS JOIN LATERAL (SELECT CASE WHEN j.kind = 'signal_discovery' THEN j.result_json->'applied'
+                                        ELSE j.result_json END AS result) run
+        WHERE j.kind = ANY(%(kinds)s) AND j.status = 'ok' AND jsonb_typeof(run.result) = 'object'
           AND COALESCE(j.payload_json->>'search_trial', '') = ''
-          AND COALESCE(j.result_json->>'dry_run', 'false') <> 'true' AND {where}
+          AND COALESCE(run.result->>'dry_run', 'false') <> 'true' AND {begins} AND j.finished_at < %(until)s
         ORDER BY j.finished_at, j.id
-        """, {**params, "kinds": list(kinds)})
+        """, {**params, "until": until, "kinds": list(kinds)})
 
 
 def dedup(*, version: int | None = None, since: datetime | None = None, until: datetime | None = None) -> Counter:
@@ -106,7 +110,7 @@ def dedup(*, version: int | None = None, since: datetime | None = None, until: d
     reprint_pairs: dict[tuple[int, int], bool] = {}
     for job in _jobs(("signal_discovery", "reprint_review"), ("radar_dedup", "reprint_review"), version=version,
                      since=since, until=until):
-        result = job["result_json"] or {}
+        result = job["result"]
         if job["kind"] != "reprint_review":
             stats = result.get("dedup") if isinstance(result.get("dedup"), dict) else {}
             judged, same = _int(stats.get("judged")), _int(stats.get("same"))
@@ -132,7 +136,7 @@ def search(*, version: int | None = None, since: datetime | None = None,
     """Новые находки поиска радара: (находок, прогонов темы)."""
     findings = runs = 0
     for job in _jobs(("signal_discovery",), ("radar_research",), version=version, since=since, until=until):
-        for topic in (job["result_json"] or {}).get("topics") or []:
+        for topic in job["result"].get("topics") or []:
             if isinstance(topic, dict):
                 runs += 1
                 findings += len(topic.get("signal_ids") or [])
@@ -164,6 +168,16 @@ def before_version(agent: str, version: int) -> tuple[int, int, dict[str, Any]] 
             " WHERE seen ? 'before_shares' AND (seen->>'version')::int = %s ORDER BY day LIMIT 1",
             (agent, int(version))).fetchone()
     return (int(row[0]), int(row[1]), row[2]) if row else None
+
+
+def compared_on(agent: str, version: int) -> date | None:
+    """День, когда сторож сравнил решения на этой версии набора с прежними; ещё не сравнивал: None."""
+    with connection.get_connection() as conn:
+        row = conn.execute(
+            "SELECT day FROM agent_watch_runs, LATERAL (SELECT details->'agents'->%s AS seen) agent"
+            " WHERE seen->>'compared' = 'true' AND (seen->>'version')::int = %s ORDER BY day LIMIT 1",
+            (agent, int(version))).fetchone()
+    return row[0] if row else None
 
 
 def record(day: date, details: dict[str, Any]) -> None:
