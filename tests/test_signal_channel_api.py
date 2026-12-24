@@ -289,12 +289,20 @@ def test_post_of_a_copy_is_removed_when_the_main_has_its_own_row(channel, main_r
     assert tasks() == [{"op": "remove", "signal_id": copy, "chat_id": -100777, "message_id": 501}]
 
 
-def test_radar_finding_does_not_wait_for_the_reprint_check(channel):
-    """Сверка перепечаток смотрит только статьи ленты: находку радара ей ждать нечего."""
-    signal = ready(channel["a"]["hi"], reprints_checked=False)
-    _sql("UPDATE signals SET origin = 'radar' WHERE id = %s", (signal,))
+def test_radar_finding_waits_for_the_reprint_check_and_a_colleague_material_does_not(channel):
+    """Сверка смотрит статьи ленты и находки радара: повтор ленты не должен выйти постом. Материал коллеги она не
+    смотрит, ему ждать нечего."""
+    radar = ready(channel["a"]["hi"], reprints_checked=False)
+    material = ready(channel["a"]["mid"], reprints_checked=False)
+    _sql("UPDATE signals SET origin = 'radar' WHERE id = %s", (radar,))
+    _sql("UPDATE signals SET origin = 'material' WHERE id = %s", (material,))
     [task] = tasks()
-    assert task["signal_id"] == signal
+    assert task["signal_id"] == material
+    posted(material, task["version"], message_id=901)
+
+    reprint_check()
+    [task] = tasks()
+    assert task["signal_id"] == radar
 
 
 def test_channel_is_off_without_a_start_date(bot):

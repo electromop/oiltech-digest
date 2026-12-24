@@ -144,7 +144,7 @@ def title_variants(signal: dict[str, Any]) -> list[set[str]]:
 
 
 def _title_overlap(left: list[set[str]], right: list[set[str]]) -> float:
-    return max((_overlap(a, b) for a in left for b in right), default=0.0)
+    return max((overlap(a, b) for a in left for b in right), default=0.0)
 
 
 def company_keys(signal: dict[str, Any]) -> set[str]:
@@ -177,7 +177,8 @@ def url_keys(urls: list[str] | set[str]) -> set[str]:
     return keys
 
 
-def _overlap(left: set[str], right: set[str]) -> float:
+def overlap(left: set[str], right: set[str]) -> float:
+    """Доля общих основ среди всех основ двух текстов."""
     return len(left & right) / len(left | right) if left and right else 0.0
 
 

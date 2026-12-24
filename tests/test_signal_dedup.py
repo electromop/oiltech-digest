@@ -690,7 +690,7 @@ def test_findings_of_the_next_run_meet_the_cards_of_the_previous_one(monkeypatch
                            "TETRA Technologies")
     # Правило до 04.11 (один заголовок: русский у карточки, страницы у находки) пары не видело.
     for row, finding in ((existing[0], adnoc), (existing[1], tetra)):
-        assert signal_dedup._overlap(signal_dedup.title_stems(row), signal_dedup.title_stems(finding["signal"])) < 0.25
+        assert signal_dedup.overlap(signal_dedup.title_stems(row), signal_dedup.title_stems(finding["signal"])) < 0.25
     judge = _Judge("")
     monkeypatch.setattr(signal_discovery, "_radar_client", lambda: judge)
     config = signal_discovery.SignalDiscoveryConfig(offline=False)

@@ -155,8 +155,11 @@ def _origin(row: dict[str, Any]) -> str:
 
 
 def alarm_entry(row: dict[str, Any], is_admin: bool, base: dict[str, Any]) -> dict[str, Any]:
-    """Тревога сторожа: агент, версия, какие доли сдвинулись (до и после, решений в окнах), «Откатить»."""
+    """Тревога сторожа: агент, версия (или все версии окна), какие доли сдвинулись (до и после, решений в окнах),
+    «Откатить»."""
     details = row["details"] or {}
+    version, since = details.get("version"), details.get("since_version")
+    named = f"Версии {since}-{version}" if since and since != version else f"Версия {version}"
     agent = details.get("agent") or ""
     applied = expert_rules_store.set_by_id(int(details["set_id"])) if details.get("set_id") else None
     live = bool(applied and applied["current"])
@@ -171,7 +174,8 @@ def alarm_entry(row: dict[str, Any], is_admin: bool, base: dict[str, Any]) -> di
     return {**base, "rule": None, "set_agent": agent, "set_agent_label": expert_rules.agent_label(agent),
             "version": details.get("version"), "shifts": shifts, "windows": {
                 **(details.get("windows") or {}), "days": details.get("days")},
-            "result": f"Версия {details.get('version')}: {result}", "status_label": status_label,
+            "result": f"{named}: {result}", "status_label": status_label,
             "can_rollback": is_admin and row["status"] == PENDING and live,
-            "rollback": feedback_rules.rollback_preview(applied, whole_list=True) if is_admin and live else None,
+            "rollback": feedback_rules.rollback_preview(applied, whole_list=True, since=since)
+            if is_admin and live else None,
             "path": []}

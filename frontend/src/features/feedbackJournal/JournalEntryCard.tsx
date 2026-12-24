@@ -321,7 +321,7 @@ function Body({ entry, busy, onLabel }: {
     return (
       <div aria-label="Сдвиг решений">
         <p className="metaText">Решений {entry.windows?.days ? `за ${entry.windows.days} дней ` : ""}до версии:{" "}
-          {entry.windows?.before ?? 0}, на версии: {entry.windows?.after ?? 0}</p>
+          {entry.windows?.before ?? 0}, после неё: {entry.windows?.after ?? 0}</p>
         <ul className="journalLines">
           {(entry.shifts ?? []).map((one) => (
             <li key={one.key}>

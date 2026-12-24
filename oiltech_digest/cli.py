@@ -857,8 +857,7 @@ def cmd_find_reprints(args: argparse.Namespace) -> None:
     print(f"кандидатов по правилу: {len(candidates)} "
           f"(окно {args.days} дн., полоса {band}, разрыв ≤{args.max_days_apart} дн.)")
     # Полная сверка: обычная полоса и все пары в лимите. Только по ней канал сигналов считает карточки ленты сверенными.
-    full_check = (args.max_overlap >= 1 and args.min_overlap <= reprints.DEFAULT_MIN_OVERLAP
-                  and len(candidates) < args.limit)
+    full_check = reprints.full_band(args.min_overlap, args.max_overlap) and len(candidates) < args.limit
     if args.apply and not candidates and not args.candidates_only and not args.local:
         job_id = repository.record_empty_reprint_check(full_check=full_check)
         print(f"find-reprints: пар нет, сверка {job_id} записана законченной")

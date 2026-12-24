@@ -4652,6 +4652,19 @@ REPRINT_CHECKED_UNTIL_SQL = (
     f"(SELECT max(j.created_at) - interval '1 minute' FROM background_jobs j WHERE {_REPRINT_CHECK_DONE_SQL})"
 )
 
+# Пары, рассуженные судьёй в законченных сверках окна days, меньший номер первым (номера проверены: ответ воркера в базе
+# как есть; минус: карточка радара, см. reprint_store).
+REPRINT_JUDGED_SQL = f"""
+SELECT DISTINCT LEAST((v->>'a_id')::bigint, (v->>'b_id')::bigint) AS a_id,
+       GREATEST((v->>'a_id')::bigint, (v->>'b_id')::bigint) AS b_id
+FROM background_jobs j
+CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(j.result_json->'verdicts') = 'array' THEN j.result_json->'verdicts' ELSE '[]'::jsonb END) v
+WHERE j.kind = '{REPRINT_REVIEW_KIND}' AND j.status = 'ok' AND j.payload_json->>'dry_run' = 'false'
+  AND j.created_at > now() - make_interval(days => %(days)s)
+  AND COALESCE(v->>'error', '') = '' AND v->>'a_id' ~ '^-?[0-9]{{1,18}}$' AND v->>'b_id' ~ '^-?[0-9]{{1,18}}$'
+"""
+
 
 def record_empty_reprint_check(*, full_check: bool) -> int:
     """Сверка без пар: судье решать нечего, а канал сигналов ждёт законченную сверку. Записать её законченной, мимо
@@ -4735,18 +4748,7 @@ def reprint_candidates(*, days: int = 14, min_overlap: float = 0.35,
                 AND NOT a.pending_deletion
                 AND {feed_window.selected_sql('a', 'c')}
             ),
-            -- Пары, рассуженные судьёй в законченных сверках окна (номера проверены: ответ воркера в базе как есть).
-            judged AS (
-              SELECT DISTINCT LEAST((v->>'a_id')::bigint, (v->>'b_id')::bigint) AS a_id,
-                     GREATEST((v->>'a_id')::bigint, (v->>'b_id')::bigint) AS b_id
-              FROM background_jobs j
-              CROSS JOIN LATERAL jsonb_array_elements(
-                  CASE WHEN jsonb_typeof(j.result_json->'verdicts') = 'array'
-                       THEN j.result_json->'verdicts' ELSE '[]'::jsonb END) v
-              WHERE j.kind = '{REPRINT_REVIEW_KIND}' AND j.status = 'ok' AND j.payload_json->>'dry_run' = 'false'
-                AND j.created_at > now() - make_interval(days => %(days)s)
-                AND COALESCE(v->>'error', '') = '' AND v->>'a_id' ~ '^[0-9]{{1,18}}$' AND v->>'b_id' ~ '^[0-9]{{1,18}}$'
-            ),
+            judged AS ({REPRINT_JUDGED_SQL}),
             -- Оба сходства пары считаются один раз (MATERIALIZED): иначе условие ниже вычисляло бы пересечения
             -- массивов заново в каждом месте, где они упомянуты. Заголовки — только у пар, прошедших отбор.
             p AS MATERIALIZED (
@@ -4907,7 +4909,10 @@ def mark_article_reprint(*, article_id: int, primary_id: int, similarity: float 
     карточку, выбранную в дайджест, mark_signal_merged). Если главную при этом не выбирал
     никто, главной становится выбранная копия, а прячется прежняя главная вместе со своей группой
     (ревью #84: отказ оставлял в ленте у всех обе копии). Выбраны обе: не прячем ни одну. Так же:
-    копию с обратной связью человека (блок ОС у её сигнала ленты, 04.11): _kept_by_people."""
+    копию с обратной связью человека (блок ОС у её сигнала ленты, 04.11): _kept_by_people. Прежняя
+    главная оценена выше такой копии: тоже ни одну, иначе сильная новость ушла бы за слабую."""
+    from oiltech_digest.db import reprint_store
+
     if int(article_id) == int(primary_id):
         raise ValueError("статья не может быть перепечаткой самой себя")
     duplicate_id = int(article_id)
@@ -4931,6 +4936,9 @@ def mark_article_reprint(*, article_id: int, primary_id: int, similarity: float 
             if (resolve_reprint_root(conn, duplicate_id) != duplicate_id
                     or not article_visible_in_feed(conn, duplicate_id)):
                 raise ValueError(f"статья {duplicate_id} {why.label} — её не прячем как перепечатку")
+            if reprint_store.stronger(primary_id, duplicate_id):
+                raise ValueError(f"статья {duplicate_id} {why.label}, а ступень балла у {primary_id} выше: не прячем"
+                                 " ни одну")
             # Выбранная копия из закрытого месяца, а прежняя главная, из открытого: главной стала бы
             # архивная, и новость пропала бы из ленты открытого месяца у всех (ревью #88: копия
             # 30.09 в сентябрьском выпуске, копия 01.10: главная после 05.10). Не переставляем,

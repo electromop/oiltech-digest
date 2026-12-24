@@ -204,12 +204,13 @@ def rollback(proposal_id: int, *, author: str | None, user_id: int | None) -> di
 
 
 def rollback_set(set_id: int, *, author: str | None, user_id: int | None,
-                 whole_list: bool = False) -> dict[str, Any]:
+                 whole_list: bool = False, since: int | None = None) -> dict[str, Any]:
     """Откатить действующую версию набора (из предложения или из тревоги сторожа): действует прежняя. whole_list (из
     тревоги): снимаются и все версии, которые подряд до неё выпустили согласования того же недельного списка (сдвиг
-    решений дал набор целиком). Предложения, которые выпустили снятые версии, «отменены» с шагом отката в пути."""
+    решений дал набор целиком); since: и все версии, начиная с этой (сторож сравнивал их вместе). Предложения, которые
+    выпустили снятые версии, «отменены» с шагом отката в пути."""
     applied = expert_rules_store.set_by_id(set_id)
-    steps = len(_rollback_chain(applied, whole_list=whole_list)[0]) if applied else 1
+    steps = len(_rollback_chain(applied, whole_list=whole_list, since=since)[0]) if applied else 1
     with connection.get_connection() as conn:
         try:
             done = expert_rules_store.rollback(set_id, conn=conn, steps=steps)
@@ -226,17 +227,18 @@ def rollback_set(set_id: int, *, author: str | None, user_id: int | None,
     return {"status": UNDONE, **done}
 
 
-def _rollback_chain(applied_set: dict[str, Any], *, whole_list: bool
+def _rollback_chain(applied_set: dict[str, Any], *, whole_list: bool, since: int | None = None
                     ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """Что снимет откат: версии от этой назад (одна; whole_list: и те, что подряд до неё выпустили согласования
-    предложений того же недельного списка) и версия, которая станет действующей (None: версия 0, правил нет)."""
+    """Что снимет откат: версии от этой назад (одна; since: до этой версии включительно; whole_list: и те, что подряд до
+    них выпустили согласования предложений того же недельного списка) и версия, которая станет действующей (None:
+    версия 0, правил нет)."""
     chain = expert_rules_store.lineage(int(applied_set["id"]))
+    undone = [one for one in chain if since and int(one["version"]) >= since] or chain[:1]
     listed: set[int] = set()
-    if whole_list and applied_set.get("action_id"):
-        found = feedback_store.list_of(int(applied_set["action_id"]))
+    if whole_list and undone[-1].get("action_id"):
+        found = feedback_store.list_of(int(undone[-1]["action_id"]))
         listed = {int(one) for one in ((found or {}).get("details") or {}).get("proposals") or []}
-    undone = chain[:1]
-    for version in chain[1:]:
+    for version in chain[len(undone):]:
         if not version.get("action_id") or int(version["action_id"]) not in listed:
             break
         undone.append(version)
@@ -259,14 +261,15 @@ def flow_shift_pct() -> float:
 # --- Набор правил для вкладки --------------------------------------------------------------------
 
 
-def rollback_preview(applied_set: dict[str, Any] | None, *, whole_list: bool = False) -> dict[str, Any] | None:
+def rollback_preview(applied_set: dict[str, Any] | None, *, whole_list: bool = False,
+                     since: int | None = None) -> dict[str, Any] | None:
     """Что сделает откат действующей версии (подтверждение на экране): какие версии снимутся (whole_list: и
-    согласованные подряд из того же недельного списка), к какой версии, какие правила перестанут действовать для новых
+    согласованные подряд из того же недельного списка; since: и все, начиная с этой), к какой версии, какие правила перестанут действовать для новых
     решений и какие (уточнённые, сведённые или снятые этими версиями) снова будут действовать. Не действующая версия:
     None."""
     if not applied_set or not applied_set.get("current"):
         return None
-    undone, previous = _rollback_chain(applied_set, whole_list=whole_list)
+    undone, previous = _rollback_chain(applied_set, whole_list=whole_list, since=since)
     now = [int(one) for one in applied_set.get("rule_ids") or []]
     kept = [int(one) for one in (previous or {}).get("rule_ids") or []]
     stops, returns = [one for one in now if one not in kept], [one for one in kept if one not in now]

@@ -1109,7 +1109,7 @@ def test_reprint_review_dry_run_writes_nothing(monkeypatch):
     assert written == [], "сухой прогон записал пометку"
 
 
-def test_reprint_apply_rejects_foreign_primary_id():
+def test_reprint_apply_rejects_foreign_primary_id(isolated_db):
     """Модель вернула id не из пары: дублем пометили бы не ту статью.
 
     Падаем на длину: короткая копия обычно и есть обрывок (в случае заказчика

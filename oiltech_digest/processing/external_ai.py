@@ -442,7 +442,7 @@ def build_reprint_review_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
     Тексты кладём в payload: у воркера нет базы.
     """
-    from oiltech_digest.db import repository
+    from oiltech_digest.db import reprint_store
 
     pairs = payload.get("pairs") or []
     if not pairs:
@@ -451,8 +451,8 @@ def build_reprint_review_payload(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("reprint_review: пустой список pairs")
     packed: list[dict[str, Any]] = []
     for pair in pairs:
-        left = repository.get_article(int(pair["a_id"]))
-        right = repository.get_article(int(pair["b_id"]))
+        left = reprint_store.publication(int(pair["a_id"]))
+        right = reprint_store.publication(int(pair["b_id"]))
         if left is None or right is None:
             continue
         packed.append({
@@ -546,7 +546,7 @@ def _issued_reprint_pairs(job_id: int | None) -> set[tuple[int, int]] | None:
 def apply_reprint_review_result(result: dict[str, Any], *, job_id: int | None = None) -> dict[str, Any]:
     """Сторона ядра: записать пометки. Удаления нет намеренно: запись обратима."""
     from oiltech_digest.db import repository
-    from oiltech_digest.processing.reprints import resolve_primary as reprints_resolve_primary
+    from oiltech_digest.processing import reprints
 
     if result.get("dry_run"):
         # Сухой прогон ничего не пишет: это умолчание CLI и главный сценарий
@@ -574,21 +574,18 @@ def apply_reprint_review_result(result: dict[str, Any], *, job_id: int | None = 
             skipped += 1
             continue
         # Правило выбора главной копии живёт в reprints.resolve_primary и только там.
-        primary = reprints_resolve_primary(
+        primary = reprints.resolve_primary(
             verdict.get("primary_id"),
             a_id, int(verdict.get("a_len") or 0),
             b_id, int(verdict.get("b_len") or 0),
         )
         duplicate = b_id if primary == a_id else a_id
         try:
-            repository.mark_article_reprint(
-                article_id=duplicate, primary_id=primary,
-                similarity=verdict.get("overlap"), reason=verdict.get("reason"),
-                decided_by="ai", model=verdict.get("model"),
-            )
+            reprints.mark_same_event(duplicate, primary, similarity=verdict.get("overlap"),
+                                     reason=verdict.get("reason"), model=verdict.get("model"))
         except ValueError as exc:
-            # Инварианты пометки (сам себе перепечатка, невидимая главная копия)
-            # отбивают одну пару, а не всю пачку: остальные вердикты годны.
+            # Инварианты пометки (сам себе перепечатка, невидимая главная копия, находка радара, разобранная
+            # человеком) отбивают одну пару, а не всю пачку: остальные вердикты годны.
             logger.warning("reprint_mark_skipped a=%s b=%s: %s", a_id, b_id, exc)
             skipped += 1
             continue
