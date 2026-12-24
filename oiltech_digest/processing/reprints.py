@@ -41,6 +41,7 @@ from typing import Any
 
 from oiltech_digest import config, signal_dedup, word_forms
 from oiltech_digest.db import reprint_store, repository
+from oiltech_digest.db.repository import SIGNAL_ORIGIN_FEED, SIGNAL_ORIGIN_RADAR
 from oiltech_digest.processing.openai_client import AIResponse, output_budget
 from oiltech_digest.processing.prompts import REPRINT_INSTRUCTIONS, REPRINT_SCHEMA
 
@@ -103,12 +104,14 @@ def find_candidates(days: int = 14, min_overlap: float = DEFAULT_MIN_OVERLAP,
 def gist_pairs(cards: list[dict[str, Any]], *, known: set[tuple[int, int]]) -> list[dict[str, Any]]:
     """Пары карточек разных изданий с похожей сутью, не дальше GIST_MAX_DAYS дней: при общей компании порог ниже.
     known: пары, которые судья уже видел или увидит. Две находки радара между собой не сверяются: их сводит прогон
-    радара."""
+    радара. Находка с лентой сверяется, когда обе оценены: судится пара один раз, а кому остаться, решает ступень
+    (mark_same_event)."""
     seen = [(card, word_forms.title_stems(card["gist"]), signal_dedup.company_keys(card)) for card in cards]
     found = []
     for (one, stems, firms), (other, other_stems, other_firms) in itertools.combinations(seen, 2):
         (a_id, a_title), (b_id, b_title) = sorted((int(card["ref"]), card["title"]) for card in (one, other))
         if b_id < 0 or (a_id, b_id) in known or (one["source_id"] and one["source_id"] == other["source_id"]) \
+                or (a_id < 0 and not (one["scored"] and other["scored"])) \
                 or abs(one["day"] - other["day"]).total_seconds() > GIST_MAX_DAYS * 86400:
             continue
         overlap = signal_dedup.overlap(stems, other_stems)
@@ -200,21 +203,42 @@ def review_candidates(candidates: list[dict], client, *, dry_run: bool = True) -
 
 def mark_same_event(duplicate_id: int, primary_id: int, *, similarity: Any, reason: str | None,
                     model: str | None) -> None:
-    """Записать «одно событие»: одна карточка остаётся, вторая уходит её дублем. Остаётся та, у которой выше ступень
-    балла: за более полной, но слабее оценённой статьёй событие ушло бы из канала и из списка сильных. Ступени равны: у
-    двух статей остаётся полная (primary_id), у статьи и находки радара карточка ленты. ValueError: не записано, пара
-    остаётся двумя карточками."""
-    radar, article_id = sorted((int(duplicate_id), int(primary_id)))
-    if radar < 0:
-        if not reprint_store.merge_radar_pair(radar, article_id, reason):
-            raise ValueError(f"находку радара {-radar} и статью {article_id} не склеиваем: карточку разобрал человек"
-                             " или статьи нет в ленте")
+    """Записать «одно событие»: у события остаётся одна карточка. Сходятся не статьи, а карточки, под которыми они стоят
+    в витрине: третий пересказ присоединяется ко всей группе.
+
+    Кто остаётся. Ступень балла важнее полноты: за полной, но слабой или ещё не оценённой статьёй событие ушло бы из
+    канала и из списка сильных. Ступени равны: та, что полнее (primary_id). Сильную карточку за слабой не прячем
+    никогда: если главной ей быть нельзя, остаются обе. Главной не становится карточка другого месяца (событие ушло бы
+    из витрины своего) и находка радара над статьёй ленты: статью держит ещё и своя пометка, и вдвоём с ней склейка
+    карточек могла бы спрятать обе. ValueError: не записано, пара остаётся двумя карточками."""
+    found = reprint_store.standing([duplicate_id, primary_id])
+    copy, main = found.get(int(duplicate_id)), found.get(int(primary_id))
+    if copy is None or main is None:
+        if min(int(duplicate_id), int(primary_id)) < 0:
+            raise ValueError(f"карточки пары {duplicate_id} и {primary_id} нет")
+        repository.mark_article_reprint(article_id=duplicate_id, primary_id=primary_id, similarity=similarity,
+                                        reason=reason, decided_by="ai", model=model)
         return
-    root = reprint_store.reprint_root(primary_id)
-    if reprint_store.outranks(duplicate_id, root):
-        duplicate_id, primary_id = root, duplicate_id
+    if copy.signal_id == main.signal_id:
+        return
+    if main.origin != SIGNAL_ORIGIN_FEED:
+        copy, main = main, copy
+    if main.origin != SIGNAL_ORIGIN_FEED or copy.origin not in (SIGNAL_ORIGIN_FEED, SIGNAL_ORIGIN_RADAR):
+        # Две находки радара сводит его прогон, а карточку материала коллеги сверка не трогает: статью мог склеить с ней
+        # человек.
+        raise ValueError(f"карточки {copy.signal_id} и {main.signal_id} сверка не склеивает")
+    if copy.origin == SIGNAL_ORIGIN_RADAR:
+        if copy.rank < main.rank:
+            raise ValueError(f"находка радара {copy.signal_id} сильнее карточки ленты {main.signal_id}: остаются обе")
+        if not reprint_store.hide_radar(copy, main, reason):
+            raise ValueError(f"находку радара {copy.signal_id} разобрал человек: не прячем")
+        return
+    if copy.rank < main.rank:
+        if copy.month != main.month:
+            raise ValueError(f"карточка {copy.signal_id} сильнее {main.signal_id}, но другого месяца: остаются обе")
+        copy, main = main, copy
         reason = "главная с более высокой ступенью балла" + (f"; судья: {reason}" if reason else "")
-    repository.mark_article_reprint(article_id=duplicate_id, primary_id=primary_id, similarity=similarity,
+    repository.mark_article_reprint(article_id=copy.article_id, primary_id=main.article_id, similarity=similarity,
                                     reason=reason, decided_by="ai", model=model)
 
 

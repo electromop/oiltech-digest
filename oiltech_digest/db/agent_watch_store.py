@@ -2,8 +2,8 @@
 смотрел, и его тревоги (строки журнала ОС watch_alarm).
 
 Окно до версии: решения, записанные с since до until (время задачи или отметка «заполнено» в рецепте). Окно версии:
-решения до until, в рецепте которых эта версия набора (ни одно решение до выпуска версии её номера не несёт). Решение,
-которое поставил или заменил человек, и пробный прогон поиска решением агента не считаются: условие одно с выборкой
+решения до until, в рецепте которых эта версия набора или более новая (ни одно решение до выпуска версии её номера не
+несёт). Решение, которое поставил или заменил человек, и пробный прогон поиска решением агента не считаются: условие одно с выборкой
 потока проверки набора (db/agent_decisions).
 
 ВНИМАНИЕ про тесты: соединение: `connection.get_connection()` атрибутом модуля.
@@ -22,13 +22,16 @@ from oiltech_digest.db import agent_decisions, connection
 from oiltech_digest.db.feedback_store import PENDING, WATCH_ALARM
 from oiltech_digest.feed_window import OTBOR_ACCEPT
 
+# Поиск на тему ответил: выдача есть или честно пуста (web_status темы в итоге прогона радара).
+SEARCH_ANSWERED = ("ok", "empty")
+
 
 def _window(recipe_sql: str, time_sql: str, *, version: int | None, since: datetime | None,
             until: datetime | None) -> tuple[str, dict[str, Any]]:
-    """Условие окна: время решения до until, а его начало: версия набора в рецепте решения или since."""
+    """Условие окна: время решения до until, а его начало: первая версия набора в рецепте решения или since."""
     begins, params = f"{time_sql} >= %(since)s", {"since": since}
     if version is not None:
-        begins = f"NULLIF({recipe_sql}->>'expert_rules_version', '')::int = %(version)s"
+        begins = f"NULLIF({recipe_sql}->>'expert_rules_version', '')::int >= %(version)s"
         params = {"version": int(version)}
     return f"{begins} AND {time_sql} < %(until)s", {**params, "until": until}
 
@@ -87,7 +90,7 @@ def _jobs(kinds: tuple[str, ...], stages: tuple[str, ...], *, version: int | Non
     нет). Итог прогона радара ядро хранит внутри applied, ответ судьи перепечаток как есть."""
     if version is not None:
         begins = ("EXISTS (SELECT 1 FROM ai_processing_runs r WHERE r.job_id = j.id AND r.stage = ANY(%(stages)s)"
-                  " AND NULLIF(r.recipe->>'expert_rules_version', '')::int = %(version)s)")
+                  " AND NULLIF(r.recipe->>'expert_rules_version', '')::int >= %(version)s)")
         params: dict[str, Any] = {"version": int(version), "stages": list(stages)}
     else:
         begins, params = "j.finished_at >= %(since)s", {"since": since}
@@ -98,7 +101,7 @@ def _jobs(kinds: tuple[str, ...], stages: tuple[str, ...], *, version: int | Non
                                         ELSE j.result_json END AS result) run
         WHERE j.kind = ANY(%(kinds)s) AND j.status = 'ok' AND jsonb_typeof(run.result) = 'object'
           AND COALESCE(j.payload_json->>'search_trial', '') = ''
-          AND COALESCE(run.result->>'dry_run', 'false') <> 'true' AND {begins} AND j.finished_at < %(until)s
+          AND COALESCE(j.payload_json->>'dry_run', 'false') <> 'true' AND {begins} AND j.finished_at < %(until)s
         ORDER BY j.finished_at, j.id
         """, {**params, "until": until, "kinds": list(kinds)})
 
@@ -133,11 +136,12 @@ def dedup(*, version: int | None = None, since: datetime | None = None, until: d
 
 def search(*, version: int | None = None, since: datetime | None = None,
            until: datetime | None = None) -> tuple[int, int]:
-    """Новые находки поиска радара: (находок, прогонов темы)."""
+    """Новые находки поиска радара: (находок, прогонов темы). Тема, на которую поиск не ответил, прогоном не считается:
+    иначе сбой поиска выглядел бы сдвигом решений."""
     findings = runs = 0
     for job in _jobs(("signal_discovery",), ("radar_research",), version=version, since=since, until=until):
         for topic in job["result"].get("topics") or []:
-            if isinstance(topic, dict):
+            if isinstance(topic, dict) and topic.get("web_status") in SEARCH_ANSWERED:
                 runs += 1
                 findings += len(topic.get("signal_ids") or [])
     return findings, runs
@@ -158,26 +162,22 @@ def ran_on(day: date) -> bool:
         return conn.execute("SELECT 1 FROM agent_watch_runs WHERE day = %s", (day,)).fetchone() is not None
 
 
-def before_version(agent: str, version: int) -> tuple[int, int, dict[str, Any]] | None:
-    """Окно до версии набора, каким сторож посчитал его в первый день на ней: за сколько дней, решений и доли по
-    ключам; ещё не считал: None."""
-    with connection.get_connection() as conn:
-        row = conn.execute(
-            "SELECT seen->'days', seen->'before', seen->'before_shares' FROM agent_watch_runs,"
-            " LATERAL (SELECT details->'agents'->%s AS seen) agent"
-            " WHERE seen ? 'before_shares' AND (seen->>'version')::int = %s ORDER BY day LIMIT 1",
-            (agent, int(version))).fetchone()
-    return (int(row[0]), int(row[1]), row[2]) if row else None
+def first_look(agent: str, since: int) -> dict[str, Any] | None:
+    """Что сторож записал в первый день счёта от версии since: сколько дней сравнивать, решений и доли до неё; счёт ещё
+    не начат: None."""
+    found = connection.select_rows(
+        "SELECT seen FROM agent_watch_runs, LATERAL (SELECT details->'agents'->%s AS seen) agent"
+        " WHERE seen ? 'days' AND (seen->>'since')::int = %s ORDER BY day LIMIT 1", (agent, int(since)))
+    return found[0]["seen"] if found else None
 
 
-def compared_on(agent: str, version: int) -> date | None:
-    """День, когда сторож сравнил решения на этой версии набора с прежними; ещё не сравнивал: None."""
+def compared_until(agent: str) -> datetime | None:
+    """До какого времени решения агента уже сравнены: конец последнего сравненного окна; ни одного: None."""
     with connection.get_connection() as conn:
-        row = conn.execute(
-            "SELECT day FROM agent_watch_runs, LATERAL (SELECT details->'agents'->%s AS seen) agent"
-            " WHERE seen->>'compared' = 'true' AND (seen->>'version')::int = %s ORDER BY day LIMIT 1",
-            (agent, int(version))).fetchone()
-    return row[0] if row else None
+        return conn.execute(
+            "SELECT max((seen->>'until')::timestamptz) FROM agent_watch_runs,"
+            " LATERAL (SELECT details->'agents'->%s AS seen) agent WHERE seen->>'compared' = 'true'",
+            (agent,)).fetchone()[0]
 
 
 def record(day: date, details: dict[str, Any]) -> None:
@@ -186,13 +186,6 @@ def record(day: date, details: dict[str, Any]) -> None:
         conn.execute("INSERT INTO agent_watch_runs (day, details) VALUES (%s, %s) ON CONFLICT (day) DO NOTHING",
                      (day, Json(details)))
         conn.commit()
-
-
-def alarm_exists(set_id: int) -> bool:
-    """Тревога по этой версии набора уже есть (любого статуса): по той же версии строка не повторяется."""
-    with connection.get_connection() as conn:
-        return conn.execute("SELECT 1 FROM feedback_actions WHERE kind = %s AND (details->>'set_id')::bigint = %s"
-                            " LIMIT 1", (WATCH_ALARM, int(set_id))).fetchone() is not None
 
 
 def pending_alarms() -> list[dict[str, Any]]:

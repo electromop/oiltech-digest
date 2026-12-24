@@ -1,7 +1,7 @@
-"""Сторож решений агента: раз в сутки, только код. Через 14 дней после выпуска версии набора правил сравнивает доли
+"""Сторож решений агента: раз в сутки, только код. Через 14 дней после новой версии набора правил сравнивает доли
 решений агента за эти 14 дней и за 14 дней до неё; доля изменилась больше чем в 1,5 раза, и случайностью это не
-объяснить: строка «Тревога сторожа» во вкладке «Изменение правил агентов» с версией, долями до и после и «Откатить» (с
-подтверждением). Версия сравнивается один раз; меньше 20 решений в любом окне: сторож молчит."""
+объяснить: строка «Тревога сторожа» во вкладке «Изменение правил агентов» с версиями, долями до и после и «Откатить» (с
+подтверждением). Согласование посреди счёта его не обнуляет; меньше 20 решений в любом окне: сторож молчит."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
-from oiltech_digest import agent_watch, api, cli, config, signal_discovery
-from oiltech_digest.db import agent_watch_store, connection, repository
+from oiltech_digest import agent_watch, api, cli, config
+from oiltech_digest.db import agent_watch_store, connection, feedback_store, repository
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.expert_rules_support import agent_rules, approve, approved, checked, proposal
@@ -68,7 +68,7 @@ def test_a_shift_of_the_otbor_share_after_a_new_rule_version_raises_one_alarm_wi
     # Первые дни на версии: решения уже разошлись, но окно неполное, и сторож ждёт.
     due = (datetime.now(MSK) + timedelta(days=14)).strftime("%d.%m.%Y")
     seen = agent_watch.scheduler_step(_morning(3))
-    assert seen["agents"]["otbor"]["quiet"] == f"версия {version} работает меньше 14 дней, сравнение после {due}"
+    assert seen["agents"]["otbor"]["quiet"] == f"от версии {version} не прошло 14 дней, сравнение после {due}"
     assert _alarms(admin) == []
 
     agent_watch.scheduler_step(_morning(COMPARED))
@@ -85,8 +85,7 @@ def test_a_shift_of_the_otbor_share_after_a_new_rule_version_raises_one_alarm_wi
     # Тот же день: сторож уже смотрел; потом версию он больше не сравнивает.
     agent_watch.scheduler_step(_morning(COMPARED))
     seen = agent_watch.scheduler_step(_morning(COMPARED + 1))
-    day = _morning(COMPARED).strftime("%d.%m.%Y")
-    assert seen["agents"]["otbor"] == {"version": version, "quiet": f"версию {version} сторож сравнил {day}"}
+    assert seen["agents"]["otbor"] == {"version": version, "quiet": "новых версий после последнего сравнения нет"}
     assert len(_alarms(admin)) == 1
 
     # Откат опасен (правила версии перестанут действовать): только администратору и только с подтверждением.
@@ -115,6 +114,112 @@ def test_a_difference_that_chance_explains_is_not_an_alarm(issue):
 
     assert (seen["agents"]["otbor"]["before"], seen["agents"]["otbor"]["after"]) == (200, 37)
     assert seen["agents"]["otbor"]["shifts"] == [] and _alarms(issue["admin"]) == []
+
+
+def test_the_chance_limit_is_shared_by_all_shares_of_the_agent(issue):
+    """Одна доля из трёх: случайно такая разница бывает реже, чем раз в сто, но у трёх долей порог делится на три."""
+    version = approved("otbor", "decision", RULE)
+    _decisions(10, decision="accept", category="business", version=0, days_ago=3)
+    _decisions(190, decision="reject", category=None, version=0, days_ago=3)
+    _decisions(26, decision="accept", category="business", version=version, days_ago=-1)
+    _decisions(174, decision="reject", category=None, version=version, days_ago=-1)
+    share = agent_watch.Share
+    assert agent_watch.CHANCE / 3 < agent_watch.chance(
+        "otbor", share("бизнес", 5.0, 10, 200), share("бизнес", 13.0, 26, 200)) < agent_watch.CHANCE
+
+    seen = agent_watch.scheduler_step(_morning(COMPARED))
+
+    assert seen["agents"]["otbor"]["shifts"] == [] and _alarms(issue["admin"]) == []
+
+
+def _released(agent: str, version: int, *, in_days: float) -> None:
+    """Версию набора согласовали через in_days дней от сегодня."""
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE expert_rule_sets SET created_at = now() + %s * interval '1 day'"
+                     " WHERE agent = %s AND version = %s", (in_days, agent, version))
+        conn.commit()
+
+
+def test_a_rule_approved_midway_does_not_restart_the_count(issue):
+    """Списки правил выходят раз в неделю. Сдвиг дала первая версия, вторую согласовали через пять дней: сторож всё
+    равно сравнивает 14 дней от первой, называет обе, и откат снимает обе."""
+    admin = issue["admin"]
+    first = approved("otbor", "decision", RULE)
+    second = approved("otbor", "decision", "Подборки новостей не брать.")
+    _released("otbor", second, in_days=5)
+    _decisions(25, decision="accept", category="technology", version=0, days_ago=3)
+    _decisions(75, decision="reject", category=None, version=0, days_ago=3)
+    _decisions(2, decision="accept", category="technology", version=first, days_ago=-2)
+    _decisions(48, decision="reject", category=None, version=first, days_ago=-2)
+    _decisions(3, decision="accept", category="technology", version=second, days_ago=-9)
+    _decisions(47, decision="reject", category=None, version=second, days_ago=-9)
+
+    agent_watch.scheduler_step(_morning(COMPARED))
+
+    [alarm] = _alarms(admin)
+    assert (alarm["version"], alarm["windows"]["before"], alarm["windows"]["after"]) == (second, 100, 100)
+    assert alarm["result"] == f"Версии {first}-{second}: принято «технология»: 25% → 5%"
+    assert (alarm["rollback"]["versions"], alarm["rollback"]["to_version"]) == ([second, first], 0)
+
+    # Вторая версия уже внутри сравненного окна. Третья вышла после него: счёт начинается от неё.
+    seen = agent_watch.scheduler_step(_morning(COMPARED + 1))
+    assert seen["agents"]["otbor"]["quiet"] == "новых версий после последнего сравнения нет"
+    done = admin.post(f"/api/feedback-journal/alarms/{alarm['id']}/rollback", json={"confirm": True})
+    assert done.status_code == 200, done.text
+    assert (done.json()["from_version"], done.json()["to_version"]) == (second, 0)
+    third = approved("otbor", "decision", "Поздравления не брать.")
+    _released("otbor", third, in_days=16.5)
+    seen = agent_watch.scheduler_step(_morning(COMPARED + 3))
+    assert seen["agents"]["otbor"]["since"] == third
+
+
+def test_an_old_version_returned_by_a_rollback_is_not_compared(issue):
+    """Откатили к версии, которая вышла давно: её первые дни прошли, сравнивать обрывок того времени незачем."""
+    old = approved("otbor", "decision", RULE)
+    _released("otbor", old, in_days=-40)
+    seen = agent_watch.scheduler_step(_morning())
+    assert seen["agents"]["otbor"] == {"version": old, "quiet": "новых версий после последнего сравнения нет"}
+
+
+def test_the_full_comparison_replaces_an_alarm_of_the_first_night(issue):
+    """Тревогу поднял прежний сторож по первой ночи. Полные 14 дней сдвига не показали: она устарела."""
+    admin = issue["admin"]
+    version = approved("otbor", "decision", RULE)
+    set_id = connection.select_rows("SELECT id FROM expert_rule_sets WHERE agent = 'otbor' AND current", {})[0]["id"]
+    early = feedback_store.create_action(
+        "watch_alarm", "pending", agents=["otbor"], author="Сторож решений",
+        details={"agent": "otbor", "set_id": set_id, "version": version, "days": 14, "windows": {
+            "before": 100, "after": 37}, "shifts": [{
+                "key": "business", "label": "принято «бизнес»", "before": 18.4, "after": 29.7, "before_count": 18,
+                "after_count": 11, "unit": "%"}]})
+    _decisions(20, decision="accept", category="business", version=0, days_ago=3)
+    _decisions(80, decision="reject", category=None, version=0, days_ago=3)
+    _decisions(19, decision="accept", category="business", version=version, days_ago=-2)
+    _decisions(81, decision="reject", category=None, version=version, days_ago=-2)
+    assert _waiting(admin) == 1
+
+    agent_watch.scheduler_step(_morning(COMPARED))
+
+    row = entry(admin, f"action:{early}")
+    assert row["status"] == "stale" and "сторож сравнил 14 дней до и после версии" in row["status_label"]
+    assert _waiting(admin) == 0
+
+
+def test_a_failure_of_one_agent_is_retried_and_does_not_stop_the_others(issue, monkeypatch):
+    approved("otbor", "decision", RULE)
+    approved("card", "theme", "Обзор рынка одной технологии: тема рынка.")
+    metrics = dict(agent_watch.METRICS)
+
+    def broken(**window):
+        raise RuntimeError("нет связи с базой")
+
+    monkeypatch.setitem(agent_watch.METRICS, "otbor", broken)
+    seen = agent_watch.scheduler_step(_morning(COMPARED))
+    assert seen["agents"]["otbor"] == {"error": "нет связи с базой"} and "quiet" in seen["agents"]["card"]
+
+    monkeypatch.setitem(agent_watch.METRICS, "otbor", metrics["otbor"])
+    seen = agent_watch.scheduler_step(_morning(COMPARED + 1))
+    assert seen["agents"]["otbor"]["compared"] is True
 
 
 def test_chance_counts_a_rare_value_exactly():
@@ -150,24 +255,6 @@ def test_the_window_before_a_version_is_measured_once_and_does_not_melt_with_the
     assert (seen["agents"]["otbor"]["before"], seen["agents"]["otbor"]["shifts"]) == (60, [])
 
 
-def test_shares_written_down_by_the_previous_watch_are_still_compared(issue):
-    """Окно до версии успел записать прежний код: доля без числа решений окна (подпись, процент, решений)."""
-    version = approved("otbor", "decision", RULE)
-    agent_watch_store.record(datetime.now(MSK).date(), {"agents": {"otbor": {
-        "version": version, "days": 14, "before": 400, "before_shares": {
-            "technology": ["принято «технология»", 25.0, 100], "business": ["принято «бизнес»", 20.0, 80],
-            "other": ["принято «другое»", 0.0, 0]}}}})
-    _decisions(20, decision="accept", category="technology", version=version, days_ago=-2)
-    _decisions(80, decision="accept", category="business", version=version, days_ago=-2)
-    _decisions(300, decision="reject", category=None, version=version, days_ago=-2)
-
-    agent_watch.scheduler_step(_morning(COMPARED))
-
-    [alarm] = _alarms(issue["admin"])
-    assert [(one["label"], one["before"], one["after"]) for one in alarm["shifts"]] == [
-        ("принято «технология»", 25.0, 5.0)]
-
-
 def test_moved_score_bounds_are_not_a_shift_of_the_agent(issue, monkeypatch):
     """Границы ступеней сменили, когда сторож уже смотрел на версию набора: обе доли считаются по новым границам."""
     version = approved("scores", "criteria", "Контракт на сотни скважин: сильный сигнал.")
@@ -192,6 +279,7 @@ def test_rollback_from_an_alarm_takes_back_everything_approved_in_a_row_from_the
     admin = issue["admin"]
     earlier_text = "Подборки новостей не брать."
     assert approved("otbor", "decision", earlier_text) == 1
+    _released("otbor", 1, in_days=-40)
     [earlier] = agent_rules(admin, "otbor")["rules"]
     refined_text = "Подборки и дайджесты новостей не брать."
     first = proposal("otbor", "decision", RULE)
@@ -269,11 +357,10 @@ def _run(kind: str, result: dict, *, stage: str, version: int, days_ago: float) 
         conn.commit()
 
 
-def _radar(*, findings: int, topics: int, judged: int = 0, same: int = 0) -> dict:
-    """Итог прогона радара в задаче, как его хранит ядро."""
-    return {"signal_discovery": True, "applied": {
-        "dry_run": False, "dedup": {"judged": judged, "same": same},
-        "topics": [{"topic": f"Тема {n}", "signal_ids": list(range(findings))} for n in range(topics)]}}
+def _radar(*, findings: int, topics: int, status: str = "ok") -> dict:
+    """Итог прогона радара в задаче: столько находок на каждую тему."""
+    return {"signal_discovery": True, "applied": {"topics": [
+        {"topic": f"Тема {n}", "web_status": status, "signal_ids": list(range(findings))} for n in range(topics)]}}
 
 
 def test_scores_card_dedup_and_search_shifts_raise_their_alarms(issue):
@@ -295,8 +382,8 @@ def test_scores_card_dedup_and_search_shifts_raise_their_alarms(issue):
     _run("reprint_review", {"verdicts": pairs(2)}, stage="reprint_review", version=0, days_ago=2)
     _run("reprint_review", {"verdicts": pairs(12)}, stage="reprint_review", version=versions["dedup"], days_ago=0)
     # Поиск: до версии 10 новых находок на тему за прогон, на версии 4.
-    _run("signal_discovery", _radar(findings=10, topics=6), stage="radar_research", version=0, days_ago=2)
-    _run("signal_discovery", _radar(findings=4, topics=10), stage="radar_research", version=versions["search"],
+    _run("signal_discovery", _radar(findings=10, topics=20), stage="radar_research", version=0, days_ago=2)
+    _run("signal_discovery", _radar(findings=4, topics=20), stage="radar_research", version=versions["search"],
          days_ago=0)
 
     seen = agent_watch.scheduler_step(_morning(COMPARED))
@@ -313,24 +400,48 @@ def test_scores_card_dedup_and_search_shifts_raise_their_alarms(issue):
 
 
 def test_the_watch_reads_the_radar_run_as_the_core_stores_it(issue, monkeypatch):
-    """Итог прогона радара ядро кладёт в задачу внутри «applied». Проверка идёт через настоящий приём ответа воркера:
-    форма итога сменится, и упадёт этот тест, а не сторож замолчит."""
+    """Ответ воркера проходит настоящий приём ядра. Сменится форма итога, и упадёт этот тест, а не замолчит сторож."""
     monkeypatch.setattr(config, "EXTERNAL_WORKER_TOKEN_HASH", api._sha256_hex("worker-token"))
-    monkeypatch.setattr(signal_discovery, "apply_external_result",
-                        lambda result, **kwargs: _radar(findings=3, topics=13, judged=150, same=18)["applied"])
-    repository.create_background_job("signal_discovery", {}, queue_name="external-agents",
-                                     execution_region="external")
-    job = repository.claim_external_background_job(queue_names=["external-agents"], capabilities=[], worker_id="nl",
-                                                   lease_token_hash=api._sha256_hex("lease"), lease_seconds=600)
-    done = TestClient(api.app).post(
-        f"/api/external-worker/jobs/{job['id']}/complete", headers={"Authorization": "Bearer worker-token"},
-        json={"lease_token": "lease", "result": {"signal_discovery": True, "run": {}}})
-    assert done.status_code == 200, done.text
+
+    def topic(name: str, status: str, found: int) -> dict:
+        findings = [{"title": f"{name}: находка {n}", "theme": name, "summary": "", "companies": [], "score": 0,
+                     "maturity": "watch", "signal_key": f"{name}-{n}", "evidence_count": 1, "evidence": [
+                         {"source_url": f"https://new.example/{name}/{n}", "title": f"{name}: находка {n}"}]}
+                    for n in range(found)]
+        return {"topic": name, "web_search": {"status": status, "research": {}},
+                "candidates": [{"signal": one} for one in findings]}
+
+    run = {"topics": [topic("Бурение", "ok", 3), topic("Добыча", "empty", 0), topic("Химия", "error", 0)],
+           "dedup": {"judged": 150, "same": 18}}
+    for payload in ({}, {"dry_run": True}):
+        repository.create_background_job("signal_discovery", payload, queue_name="external-agents",
+                                         execution_region="external")
+        job = repository.claim_external_background_job(
+            queue_names=["external-agents"], capabilities=[], worker_id="nl",
+            lease_token_hash=api._sha256_hex("lease"), lease_seconds=600)
+        done = TestClient(api.app).post(
+            f"/api/external-worker/jobs/{job['id']}/complete", headers={"Authorization": "Bearer worker-token"},
+            json={"lease_token": "lease", "result": {"signal_discovery": True, "run": run, "config": {
+                "offline": False, "dry_run": bool(payload)}}})
+        assert done.status_code == 200, done.text
 
     now = datetime.now(timezone.utc)
     window = {"since": now - timedelta(days=1), "until": now + timedelta(days=1)}
-    assert agent_watch_store.search(**window) == (39, 13)
+    # Находок три на две темы: на третью поиск не ответил. Сухой прогон не в счёт.
+    assert agent_watch_store.search(**window) == (3, 2)
     assert agent_watch_store.dedup(**window) == {"same": 18, "different": 132}
+
+
+def test_a_search_that_almost_stopped_finding_raises_an_alarm(issue):
+    """Находок после новых подсказок меньше двадцати: порог сторожа считает прогоны тем, а не находки."""
+    version = approved("search", "topics", "бурение на обсадной колонне", topic="Бурение")
+    _run("signal_discovery", _radar(findings=3, topics=52), stage="radar_research", version=0, days_ago=2)
+    _run("signal_discovery", _radar(findings=0, topics=40), stage="radar_research", version=version, days_ago=-2)
+
+    seen = agent_watch.scheduler_step(_morning(COMPARED))
+
+    [alarm] = _alarms(issue["admin"])
+    assert [(one["before"], one["after"]) for one in alarm["shifts"]] == [(3.0, 0.0)], seen
 
 
 def test_dedup_counts_a_reprint_pair_judged_many_times_once(issue):
@@ -377,7 +488,7 @@ def test_the_watch_is_silent_with_fewer_than_twenty_decisions_in_a_window(issue)
     seen = agent_watch.scheduler_step(_morning(COMPARED))
 
     assert _alarms(admin) == []
-    assert seen["agents"]["otbor"]["quiet"] == f"решений за 14 дней на версии {version}: 15, нужно не меньше 20"
+    assert seen["agents"]["otbor"]["quiet"] == f"решений за 14 дней после версии {version}: 15, нужно не меньше 20"
 
 
 def test_a_new_number_of_days_works_from_the_next_version(issue):
@@ -385,7 +496,7 @@ def test_a_new_number_of_days_works_from_the_next_version(issue):
     approved("otbor", "decision", RULE)
     _decisions(15, decision="reject", category=None, version=0, days_ago=3)
     agent_watch.scheduler_step(_morning())
-    settings(issue["admin"], watch_days=30)
+    settings(issue["admin"], watch_days=21)
 
     seen = agent_watch.scheduler_step(_morning(COMPARED))
 

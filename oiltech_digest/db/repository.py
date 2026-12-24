@@ -4909,7 +4909,10 @@ def mark_article_reprint(*, article_id: int, primary_id: int, similarity: float 
     карточку, выбранную в дайджест, mark_signal_merged). Если главную при этом не выбирал
     никто, главной становится выбранная копия, а прячется прежняя главная вместе со своей группой
     (ревью #84: отказ оставлял в ленте у всех обе копии). Выбраны обе: не прячем ни одну. Так же:
-    копию с обратной связью человека (блок ОС у её сигнала ленты, 04.11): _kept_by_people."""
+    копию с обратной связью человека (блок ОС у её сигнала ленты, 04.11): _kept_by_people. Прежняя
+    главная оценена выше такой копии: тоже ни одну, иначе сильная новость ушла бы за слабую."""
+    from oiltech_digest.db import reprint_store
+
     if int(article_id) == int(primary_id):
         raise ValueError("статья не может быть перепечаткой самой себя")
     duplicate_id = int(article_id)
@@ -4933,6 +4936,9 @@ def mark_article_reprint(*, article_id: int, primary_id: int, similarity: float 
             if (resolve_reprint_root(conn, duplicate_id) != duplicate_id
                     or not article_visible_in_feed(conn, duplicate_id)):
                 raise ValueError(f"статья {duplicate_id} {why.label} — её не прячем как перепечатку")
+            if reprint_store.stronger(primary_id, duplicate_id):
+                raise ValueError(f"статья {duplicate_id} {why.label}, а ступень балла у {primary_id} выше: не прячем"
+                                 " ни одну")
             # Выбранная копия из закрытого месяца, а прежняя главная, из открытого: главной стала бы
             # архивная, и новость пропала бы из ленты открытого месяца у всех (ревью #88: копия
             # 30.09 в сентябрьском выпуске, копия 01.10: главная после 05.10). Не переставляем,

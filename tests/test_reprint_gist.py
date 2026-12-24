@@ -73,6 +73,8 @@ def test_pair_found_by_gist_is_judged_once(user):
     first = _card(231, TITLE, FIELD, source="EnergyLand")
     second = _card(232, RETOLD, FIELD_RETOLD, source="Агентство")
     radar = _radar_card("gas", "Запуск Северного месторождения", summary=FIELD)
+    for ref in (first, second, -radar):
+        _band(ref, "useful")
     issued = {(first, second), (-radar, first), (-radar, second)}
     assert _pairs() == issued
 
@@ -86,9 +88,13 @@ def test_pair_found_by_gist_is_judged_once(user):
 def test_radar_finding_is_checked_against_the_feed_but_not_against_another_finding(user):
     article = _card(241, TITLE, FIELD, source="EnergyLand")
     radar = _radar_card("gas", "Запуск Северного месторождения", summary=FIELD_RETOLD)
-    _radar_card("rig", "Подрядчик расширяет парк установок", summary=RIG)
-    _radar_card("rig-again", "Вторая автоматическая установка", summary=RIG)
-
+    others = (_radar_card("rig", "Подрядчик расширяет парк установок", summary=RIG),
+              _radar_card("rig-again", "Вторая автоматическая установка", summary=RIG))
+    for signal in (radar, *others):
+        _band(-signal, "useful")
+    # Баллов у карточки ленты ещё нет: судится пара один раз, а кому остаться, решает ступень, поэтому пара ждёт.
+    assert _pairs() == set()
+    _band(article, "useful")
     assert _pairs() == {(-radar, article)}
 
     payload = external_ai.build_reprint_review_payload({"pairs": [{"a_id": -radar, "b_id": article}]})
@@ -125,14 +131,12 @@ def test_radar_copy_of_a_feed_event_gives_way_to_the_feed_card(user):
     assert root[1] is None
     assert _signal(copy)[1] == root[0]
     assert _sql("SELECT merged_into_signal_id, merge_reason FROM signals WHERE id = %s", (radar,)) == [
-        (root[0], "Один запуск")]
+        (root[0], "сверка с лентой: Один запуск")]
 
 
-def _band(ref, band, *, seen=None):
+def _band(ref, band):
     """Ступень балла карточки: статья ленты или находка радара (номер со знаком минус)."""
-    column = "origin_article_id" if ref > 0 else "-id"
-    _sql(f"UPDATE signals SET score_band = %s, first_seen_at = COALESCE(%s, first_seen_at) WHERE {column} = %s",
-         (band, seen, ref))
+    _sql(f"UPDATE signals SET score_band = %s WHERE {'origin_article_id' if ref > 0 else '-id'} = %s", (band, ref))
 
 
 def _hidden():
@@ -162,31 +166,101 @@ def test_equal_steps_leave_the_choice_to_the_fuller_text(user):
     assert _hidden() == {other: full}
 
 
-def test_a_stronger_radar_finding_stays_and_the_feed_card_goes_under_it(user):
+def test_a_stronger_radar_finding_and_the_feed_card_both_stay(user):
+    """Карточку ленты сверка под находку не прячет: у статьи своя пометка и свой выбор «в дайджест», а сильная находка
+    за слабой карточкой пропала бы из списка сильных."""
     article = _card(301, TITLE, FIELD, source="EnergyLand")
     radar = -_radar_card("gas", "Запуск Северного месторождения", summary=FIELD)
     _band(article, "watch"), _band(radar, "strong")
-    assert _apply([(radar, article)], [_same(radar, article, article)]) == {"applied": 1, "skipped": 0}
-    assert _hidden() == {article: radar}
+    assert _apply([(radar, article)], [_same(radar, article, article)]) == {"applied": 0, "skipped": 1}
+    assert _hidden() == {}
 
-
-def test_a_feed_card_reviewed_by_a_person_is_not_hidden_even_by_a_stronger_finding(user):
-    article = _card(311, TITLE, FIELD, source="EnergyLand")
-    radar = -_radar_card("gas", "Запуск Северного месторождения", summary=FIELD)
-    _band(article, "watch"), _band(radar, "strong")
-    _sql("INSERT INTO signal_feedback_events (signal_id, event_type, verdict)"
-         " SELECT id, 'verdict', 'watch_later' FROM signals WHERE origin_article_id = %s", (article,))
-    assert _apply([(radar, article)], [_same(radar, article, article)]) == {"applied": 1, "skipped": 0}
+    _band(article, "strong")
+    assert _apply([(radar, article)], [_same(radar, article, radar)]) == {"applied": 1, "skipped": 0}
     assert _hidden() == {radar: article}
 
 
-def test_a_card_of_another_month_does_not_take_over(user):
-    """Сильная карточка прошлого месяца главной не становится: событие пропало бы из витрины нынешнего."""
+def test_a_scored_card_does_not_go_under_a_copy_still_without_a_score(user):
+    """Пересказ приходит до своих баллов и полнее: уйди под него оценённая карточка, её пост снялся бы, а какими будут
+    баллы пересказа, ещё неизвестно."""
+    scored = _card(331, TITLE, FIELD, source="EnergyLand")
+    fresh = _card(332, RETOLD, FIELD_RETOLD, source="Агентство")
+    _band(scored, "useful")
+    _apply([(scored, fresh)], [_same(scored, fresh, fresh)])
+    assert _hidden() == {fresh: scored}
+
+
+def test_every_retelling_joins_the_whole_group(user):
+    """Судья сравнил первую карточку с каждой из двух, а их между собой не видел: у события всё равно одна карточка."""
+    first = _card(341, TITLE, FIELD, source="EnergyLand")
+    second = _card(342, RETOLD, FIELD_RETOLD, source="Агентство")
+    third = _card(343, "Промысел введён в строй", FIELD, source="World Oil")
+    _apply([(first, second), (first, third)], [_same(first, second, second), _same(first, third, third)])
+    assert _hidden() == {first: third, second: third}
+
+
+def test_a_shown_card_does_not_go_under_one_outside_the_showcases(user):
+    """Главной судья счёл статью, которую «Отбор» отнёс к «другому»: её нет ни в одной витрине."""
+    outside = _card(351, TITLE, FIELD, source="EnergyLand")
+    shown = _card(352, RETOLD, FIELD_RETOLD, source="Агентство")
+    _band(outside, "strong"), _band(shown, "watch")
+    _sql("UPDATE signals SET signal_category = 'other' WHERE origin_article_id = %s", (outside,))
+    _apply([(outside, shown)], [_same(outside, shown, outside)])
+    assert _hidden() == {outside: shown}
+
+
+def test_the_event_never_disappears_when_a_person_glued_the_feed_card_to_a_finding(user):
+    """Человек склеил карточку ленты с находкой радара, потом пришёл новый пересказ. Обе пары «одно событие», полной
+    судья счёл прежнюю статью: пометь сверка новую её копией, под спрятанной карточкой оказались бы все."""
+    old = _card(361, TITLE, FIELD, source="EnergyLand")
+    radar = _radar_card("gas", "Запуск Северного месторождения", summary=FIELD)
+    assert repository.mark_signal_merged(_signal(old)[0], radar, "Дубль", respect_review=False)
+    new = _card(362, RETOLD, FIELD_RETOLD, source="Агентство")
+    for order in ([(-radar, new), (new, old)], [(new, old), (-radar, new)]):
+        _apply(order, [_same(a, b, old if old in (a, b) else new) for a, b in order])
+        assert _hidden() == {-radar: new, old: new}
+        assert _sql("SELECT count(*) FROM article_reprints") == [(0,)]
+
+
+def test_a_colleague_material_is_left_alone(user):
+    article = _card(371, TITLE, FIELD, source="EnergyLand")
+    material = _radar_card("material", "Материал коллеги о запуске", summary=FIELD)
+    _sql("UPDATE signals SET origin = 'material' WHERE id = %s", (material,))
+    assert repository.mark_signal_merged(_signal(article)[0], material, "Дубль", respect_review=False)
+    new = _card(372, RETOLD, FIELD_RETOLD, source="Агентство")
+    assert _apply([(article, new)], [_same(article, new, new)]) == {"applied": 0, "skipped": 1}
+    assert _signal(new)[1] is None
+
+
+def test_a_weaker_card_rated_by_a_person_neither_hides_nor_hides_the_stronger_one(user):
+    """24.12 на проде: эксперт оценил раннюю новость «готовятся принять решение», а карточки о самом решении сильнее.
+    Его карточку не прячем, но и сильную за ней тоже: остаются обе. Так же у пары с находкой радара."""
+    article = _card(311, TITLE, FIELD, source="EnergyLand")
+    strong = _card(312, RETOLD, FIELD_RETOLD, source="Агентство")
+    radar = -_radar_card("gas", "Запуск Северного месторождения", summary=FIELD)
+    _band(article, "watch"), _band(strong, "strong"), _band(radar, "strong")
+    _sql("INSERT INTO signal_feedback_events (signal_id, event_type, verdict)"
+         " SELECT id, 'comment_added', 'watch_later' FROM signals WHERE origin_article_id = %s", (article,))
+    pairs = [(article, strong), (radar, article)]
+    assert _apply(pairs, [_same(article, strong, article), _same(radar, article, article)]) == {
+        "applied": 0, "skipped": 2}
+    assert _apply(pairs, [_same(article, strong, strong)]) == {"applied": 0, "skipped": 1}
+    assert _hidden() == {}
+
+    # Оценённая карточка не слабее: главной становится она, как и раньше.
+    _band(strong, "watch")
+    assert _apply(pairs, [_same(article, strong, strong)]) == {"applied": 1, "skipped": 0}
+    assert _hidden() == {strong: article}
+
+
+def test_a_stronger_card_of_another_month_neither_takes_over_nor_goes_under(user):
+    """Сильная карточка прошлого месяца главной не становится: событие пропало бы из витрины нынешнего. Но и за слабую
+    ей уходить нельзя."""
     full = _card(321, TITLE, FIELD, source="EnergyLand")
-    strong = _card(322, RETOLD, FIELD_RETOLD, source="Агентство")
-    _band(full, "watch"), _band(strong, "strong", seen=datetime.now(timezone.utc) - timedelta(days=40))
-    _apply([(full, strong)], [_same(full, strong, full)])
-    assert _hidden() == {strong: full}
+    strong = _card(322, RETOLD, FIELD_RETOLD, source="Агентство", days_ago=40)
+    _band(full, "watch"), _band(strong, "strong")
+    assert _apply([(full, strong)], [_same(full, strong, full)]) == {"applied": 0, "skipped": 1}
+    assert _hidden() == {}
 
 
 def test_reviewed_radar_finding_and_a_pair_not_issued_stay(user):
