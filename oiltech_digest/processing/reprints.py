@@ -200,18 +200,26 @@ def review_candidates(candidates: list[dict], client, *, dry_run: bool = True) -
 
 def mark_same_event(duplicate_id: int, primary_id: int, *, similarity: Any, reason: str | None,
                     model: str | None) -> None:
-    """Записать «одно событие»: перепечатка статьи; пара с находкой радара: находка всегда дубль карточки ленты, какую
-    бы из двух судья ни счёл полнее. ValueError: не записано, пара остаётся двумя карточками."""
+    """Записать «одно событие»: одна карточка остаётся, вторая уходит её дублем. Остаётся та, у которой выше ступень
+    балла: за более полной, но слабее оценённой статьёй событие ушло бы из канала и из списка сильных. Ступени равны: у
+    двух статей остаётся полная (primary_id), у статьи и находки радара карточка ленты. ValueError: не записано, пара
+    остаётся двумя карточками."""
     radar, article_id = sorted((int(duplicate_id), int(primary_id)))
-    if radar >= 0:
-        repository.mark_article_reprint(article_id=duplicate_id, primary_id=primary_id, similarity=similarity,
-                                        reason=reason, decided_by="ai", model=model)
-    elif not reprint_store.hide_radar_copy(radar, article_id, reason):
-        raise ValueError(f"находку радара {-radar} не прячем: её разобрал человек или статьи {article_id} нет в ленте")
+    if radar < 0:
+        if not reprint_store.merge_radar_pair(radar, article_id, reason):
+            raise ValueError(f"находку радара {-radar} и статью {article_id} не склеиваем: карточку разобрал человек"
+                             " или статьи нет в ленте")
+        return
+    root = reprint_store.reprint_root(primary_id)
+    if reprint_store.outranks(duplicate_id, root):
+        duplicate_id, primary_id = root, duplicate_id
+        reason = "главная с более высокой ступенью балла" + (f"; судья: {reason}" if reason else "")
+    repository.mark_article_reprint(article_id=duplicate_id, primary_id=primary_id, similarity=similarity,
+                                    reason=reason, decided_by="ai", model=model)
 
 
 def resolve_primary(raw: Any, a_id: int, a_len: int, b_id: int, b_len: int) -> int:
-    """Главная копия: та, что полнее как самостоятельный материал.
+    """Главная копия: та, что полнее как самостоятельный материал (если ступени балла равны: mark_same_event).
 
     ЕДИНСТВЕННОЕ место этого правила: раньше оно жило двумя копиями: здесь и в
     external_ai.apply_reprint_review_result, и молча разъехалось бы при первой

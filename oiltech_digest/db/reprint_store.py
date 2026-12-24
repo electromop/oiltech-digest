@@ -1,10 +1,8 @@
 """Сверка повторов: карточки витрин для подбора пар по сути (processing/reprints.gist_pairs), рассуженные пары и
 карточка радара в паре судьи.
 
-Своей статьи у находки радара нет. В паре она стоит под номером карточки со знаком минус: задача, ответ судьи и
-рассуженные пары остаются парами чисел, а для воркера это ещё одна публикация с заголовком и текстом. Находка радара о
-событии ленты уступает карточке ленты, и обратно не бывает: так же решает прогон радара
-(signal_dedup.assign_duplicates).
+Своей статьи у находки радара нет. В паре она стоит под номером карточки со знаком минус (ref): задача, ответ судьи и
+рассуженные пары остаются парами чисел, а для воркера это ещё одна публикация с заголовком и текстом.
 
 ВНИМАНИЕ про тесты: соединение: `connection.get_connection()` атрибутом модуля.
 """
@@ -15,6 +13,10 @@ from typing import Any
 
 from oiltech_digest.db import connection, repository
 from oiltech_digest.db.repository import SIGNAL_ORIGIN_FEED, SIGNAL_ORIGIN_RADAR
+from oiltech_digest.signal_scoring import BAND_ORDER
+
+_REF_SQL = f"CASE WHEN s.origin = '{SIGNAL_ORIGIN_FEED}' THEN s.origin_article_id ELSE -s.id END"
+_SHOWN_SQL = f"({repository._RADAR_VISIBLE_SQL} OR {repository._BUSINESS_VISIBLE_SQL})"
 
 
 def cards(days: int) -> list[dict[str, Any]]:
@@ -23,8 +25,8 @@ def cards(days: int) -> list[dict[str, Any]]:
     (у находки и статьи без даты: когда появилась)."""
     return connection.select_rows(
         f"""
-        SELECT CASE WHEN s.origin = '{SIGNAL_ORIGIN_FEED}' THEN s.origin_article_id ELSE -s.id END AS ref,
-               a.source_id, COALESCE(a.published_at, s.first_seen_at) AS day, COALESCE(a.title, s.title) AS title,
+        SELECT {_REF_SQL} AS ref, a.source_id, COALESCE(a.published_at, s.first_seen_at) AS day,
+               COALESCE(a.title, s.title) AS title,
                COALESCE(NULLIF(s.title_ru, ''), s.title) || ' ' || s.summary AS gist,
                {repository._dedup_companies_sql()} AS companies
         FROM signals s
@@ -32,7 +34,7 @@ def cards(days: int) -> list[dict[str, Any]]:
         WHERE s.origin IN ('{SIGNAL_ORIGIN_FEED}', '{SIGNAL_ORIGIN_RADAR}')
           AND s.first_seen_at > now() - make_interval(days => %(days)s)
           AND COALESCE(s.summary, '') <> ''
-          AND ({repository._RADAR_VISIBLE_SQL} OR {repository._BUSINESS_VISIBLE_SQL})
+          AND {_SHOWN_SQL}
         ORDER BY s.id
         """, {"days": int(days)})
 
@@ -59,13 +61,40 @@ def publication(ref: int) -> dict[str, Any] | None:
     return found[0] if found else None
 
 
-def hide_radar_copy(ref: int, article_id: int, reason: str | None) -> bool:
-    """Спрятать находку радара (ref) дублем карточки ленты: главной карточки группы, если статья сама копия. False: не
-    спрятана: главной нет в ленте, и новость пропала бы целиком, или находку уже разобрал человек."""
+def reprint_root(article_id: int) -> int:
+    """Главная статья группы перепечаток, в которой стоит эта."""
+    with connection.get_connection() as conn:
+        return repository.resolve_reprint_root(conn, int(article_id))
+
+
+def outranks(ref: int, other: int) -> bool:
+    """У карточки ref ступень балла выше, чем у other. Только если ref видна в витрине, обе оценены и появились в одном
+    месяце: спрячься событие за карточкой другого месяца, оно пропало бы из витрины своего."""
+    found = {int(row["ref"]): row for row in connection.select_rows(
+        f"""
+        SELECT {_REF_SQL} AS ref, s.score_band, {_SHOWN_SQL} AS shown,
+               date_trunc('month', s.first_seen_at AT TIME ZONE 'Europe/Moscow') AS month
+        FROM signals s
+        WHERE s.origin IN ('{SIGNAL_ORIGIN_FEED}', '{SIGNAL_ORIGIN_RADAR}') AND s.score_band IS NOT NULL
+          AND {_REF_SQL} = ANY(%(refs)s)
+        """, {"refs": [int(ref), int(other)]})}
+    one, two = found.get(int(ref)), found.get(int(other))
+    return bool(one and two and one["shown"] and one["month"] == two["month"]
+                and BAND_ORDER.index(one["score_band"]) < BAND_ORDER.index(two["score_band"]))
+
+
+def merge_radar_pair(ref: int, article_id: int, reason: str | None) -> bool:
+    """Находка радара (ref) и статья ленты об одном событии: остаётся карточка ленты (главная группы, если статья сама
+    копия), а находка со ступенью выше остаётся сама. Разобранную человеком карточку не прячет. False: не склеены:
+    статьи в ленте уже нет, и новость пропала бы целиком, или карточку, которой пора уступить, разобрал человек."""
     with connection.get_connection() as conn:
         root = repository.resolve_reprint_root(conn, int(article_id))
         if not repository.article_visible_in_feed(conn, root):
             return False
         row = conn.execute(f"SELECT id FROM signals WHERE origin = '{SIGNAL_ORIGIN_FEED}' AND origin_article_id = %s",
                            (root,)).fetchone()
-    return row is not None and repository.mark_signal_merged(-int(ref), int(row[0]), reason or "")
+    if row is None:
+        return False
+    feed, radar = int(row[0]), -int(ref)
+    return (outranks(ref, root) and repository.mark_signal_merged(feed, radar, reason or "")) \
+        or repository.mark_signal_merged(radar, feed, reason or "")

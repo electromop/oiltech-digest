@@ -170,7 +170,7 @@ def watch(agent: str, found: dict[str, Any], settings: dict[str, Any], now: date
         days = kept[0]
     end = start + timedelta(days=days)
     if kept is not None:
-        # Доли, записанные до 24.12, числа решений окна при себе не несут.
+        # Доли, записанные прежним кодом сторожа, числа решений окна при себе не несут: оно записано рядом.
         before_total, before = kept[1], {key: Share(*one, *([kept[1]] if len(one) == 3 else []))
                                          for key, one in kept[2].items()}
     elif agent != "scores" or now >= end:

@@ -150,6 +150,24 @@ def test_the_window_before_a_version_is_measured_once_and_does_not_melt_with_the
     assert (seen["agents"]["otbor"]["before"], seen["agents"]["otbor"]["shifts"]) == (60, [])
 
 
+def test_shares_written_down_by_the_previous_watch_are_still_compared(issue):
+    """Окно до версии успел записать прежний код: доля без числа решений окна (подпись, процент, решений)."""
+    version = approved("otbor", "decision", RULE)
+    agent_watch_store.record(datetime.now(MSK).date(), {"agents": {"otbor": {
+        "version": version, "days": 14, "before": 400, "before_shares": {
+            "technology": ["принято «технология»", 25.0, 100], "business": ["принято «бизнес»", 20.0, 80],
+            "other": ["принято «другое»", 0.0, 0]}}}})
+    _decisions(20, decision="accept", category="technology", version=version, days_ago=-2)
+    _decisions(80, decision="accept", category="business", version=version, days_ago=-2)
+    _decisions(300, decision="reject", category=None, version=version, days_ago=-2)
+
+    agent_watch.scheduler_step(_morning(COMPARED))
+
+    [alarm] = _alarms(issue["admin"])
+    assert [(one["label"], one["before"], one["after"]) for one in alarm["shifts"]] == [
+        ("принято «технология»", 25.0, 5.0)]
+
+
 def test_moved_score_bounds_are_not_a_shift_of_the_agent(issue, monkeypatch):
     """Границы ступеней сменили, когда сторож уже смотрел на версию набора: обе доли считаются по новым границам."""
     version = approved("scores", "criteria", "Контракт на сотни скважин: сильный сигнал.")
