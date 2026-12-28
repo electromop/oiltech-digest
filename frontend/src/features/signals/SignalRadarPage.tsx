@@ -79,6 +79,9 @@ function searchFromUrl(): string {
   return new URLSearchParams(window.location.search).get("q") ?? "";
 }
 
+// Ссылка на карточку, которой в ленте уже нет (?hidden=1): сразу «Отклонённые».
+const hiddenFromUrl = () => new URLSearchParams(window.location.search).get("hidden") === "1";
+
 function currentMonth(): string {
   const parts = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", timeZone: RADAR_TIME_ZONE })
     .formatToParts(new Date());
@@ -131,7 +134,7 @@ export function SignalRadarPage({
   const [sort, setSort] = useState<SignalSort>(DEFAULT_SORT);
   const [tile, setTile] = useState<SignalTile | "">("");
   // «Отклонённые»: только админу, все разделы «кто убрал → причина» одним списком в обеих витринах.
-  const [showHidden, setShowHidden] = useState(false);
+  const [showHidden, setShowHidden] = useState(() => isAdmin && hiddenFromUrl());
   const [cardFilters, setCardFilters] = useState<CardFilterValues>(EMPTY_CARD_FILTERS);
   const [dictionaries, setDictionaries] = useState<SignalDictionaries | null>(null);
   const [searchHealth, setSearchHealth] = useState<SignalSearchHealth | null>(null);

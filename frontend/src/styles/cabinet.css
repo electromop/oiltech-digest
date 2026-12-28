@@ -1,5 +1,5 @@
 /* Кабинет: платформа в телефонной раскладке и в мини-приложении Telegram. Роли дизайн-системы v2, своих цветов нет.
-   Внизу четыре вкладки; поля ввода 16 px (меньше iOS увеличивает страницу при вводе); зоны касания от 44 px; поля
+   Внизу вкладки, у администратора на одну больше; поля ввода 16 px (меньше iOS увеличивает страницу при вводе); зоны касания от 44 px; поля
    страницы 16 px, горизонтальной прокрутки нет. */
 
 :root {
@@ -16,7 +16,7 @@
   background: var(--ot-background);
   color: var(--ot-text-primary);
   padding-bottom: calc(var(--cabinet-tabs-height) + env(safe-area-inset-bottom, 0px));
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .cabinetContent {
@@ -24,6 +24,7 @@
   margin: 0 auto;
   padding: var(--ot-space-05);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ot-space-05);
   outline: none;
 }
@@ -50,7 +51,8 @@
   bottom: 0;
   z-index: 20;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   background: var(--ot-layer-01);
   border-top: 1px solid var(--ot-border-subtle);
   padding-bottom: env(safe-area-inset-bottom, 0px);

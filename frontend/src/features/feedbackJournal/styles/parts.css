@@ -1,0 +1,406 @@
+/* --- Куски содержания: прежний текст, цитаты, было и стало, таблицы, полосы тревоги, разметка --- */
+.fdWas {
+  max-width: 72ch;
+  padding: var(--ot-space-04) var(--ot-space-05);
+  background: var(--ot-layer-02);
+  color: var(--ot-text-secondary);
+}
+
+.fdWas b {
+  color: var(--ot-text-primary);
+}
+
+/* Итог проверки полосой во всю карточку: цвет, значок, слово и фраза. */
+.fdVerdict {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.25rem var(--ot-space-05);
+  padding: var(--ot-space-04) var(--ot-space-05);
+  background: var(--tone-bg);
+  border-inline-start: 4px solid var(--tone-line);
+  font-size: var(--ot-size-body-lg);
+  line-height: 1.45;
+}
+
+.fdVerdict b {
+  display: flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+  color: var(--tone-fg);
+}
+
+.fdVerdict p {
+  max-width: 75ch;
+  text-wrap: pretty;
+}
+
+.fdMoves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.375rem;
+  margin-top: 0.375rem;
+}
+
+.fdMove {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.0625rem 0.5rem;
+  background: var(--ot-layer-accent);
+  color: var(--ot-text-primary);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.fdMove b {
+  margin-inline-start: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.fdReason {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.fdReason span {
+  font-weight: var(--ot-weight-bold);
+}
+
+.fdReason textarea {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--ot-border-strong);
+  border-radius: 0;
+  background: var(--ot-field-01);
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-body-lg);
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.fdReason textarea[aria-invalid="true"] {
+  border-color: var(--ot-support-error);
+}
+
+.fdReason em {
+  color: var(--ot-text-error);
+  font-style: normal;
+}
+
+.fdFold {
+  background: var(--ot-layer-01);
+}
+
+.fdFold summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+  padding: 0.75rem var(--ot-space-05);
+  font-weight: var(--ot-weight-bold);
+  cursor: pointer;
+  list-style: none;
+}
+
+.fdFold summary::-webkit-details-marker {
+  display: none;
+}
+
+.fdFold summary .fdIcon {
+  transform: rotate(-90deg);
+}
+
+.fdFold[open] > summary .fdIcon {
+  transform: none;
+}
+
+.fdFold > div {
+  display: grid;
+  gap: var(--ot-space-04);
+  padding: 0 var(--ot-space-05) var(--ot-space-05);
+}
+
+.fdFold > div > .fdLink {
+  justify-self: start;
+}
+
+/* Цитаты и правила колонками: строка короткая, ширина занята. */
+.fdQuotes {
+  display: grid;
+  gap: var(--ot-space-04);
+}
+
+.fdRulesList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: var(--ot-space-04) var(--ot-space-06);
+}
+
+.fdCompareTexts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ot-space-04);
+}
+
+.fdRulesList li {
+  padding-inline-start: var(--ot-space-04);
+  border-inline-start: 3px solid var(--ot-border-subtle);
+}
+
+.fdQuote {
+  max-width: 70ch;
+  padding-inline-start: var(--ot-space-04);
+  border-inline-start: 3px solid var(--ot-border-subtle);
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-body-lg);
+  line-height: 1.45;
+}
+
+.fdCompare {
+  display: grid;
+  gap: var(--ot-space-04);
+}
+
+.fdBeforeAfter p {
+  max-width: 64ch;
+}
+
+.fdBeforeAfter {
+  padding-inline-start: var(--ot-space-04);
+  border-inline-start: 3px solid var(--ot-border-strong);
+}
+
+.fdBeforeAfter b {
+  color: var(--ot-text-secondary);
+}
+
+.fdAfter {
+  border-inline-start-color: var(--ot-interactive);
+}
+
+.fdScreen table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.fdScreen :is(th, td) {
+  padding: 0.4375rem var(--ot-space-04) 0.4375rem 0;
+  border-bottom: 1px solid var(--ot-border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+
+.fdScreen th {
+  color: var(--ot-text-secondary);
+  font-weight: var(--ot-weight-regular);
+}
+
+.fdDetails {
+  display: grid;
+  gap: var(--ot-space-04);
+  width: 100%;
+}
+
+.fdDetails li + li {
+  margin-top: 0.25rem;
+}
+
+.fdCloser { color: var(--sem-ok-fg); }
+.fdFarther { color: var(--sem-bad-fg); }
+
+/* --- Тревога --- */
+.fdBars {
+  display: grid;
+  gap: var(--ot-space-05);
+}
+
+.fdBars > div {
+  display: grid;
+  gap: var(--ot-space-04);
+}
+
+.fdBarTitle {
+  color: var(--ot-text-secondary);
+}
+
+.fdBar {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr) 4.5rem;
+  align-items: center;
+  gap: 0.125rem var(--ot-space-04);
+}
+
+.fdBar > i {
+  height: 1.25rem;
+  background: var(--ot-layer-selected);
+}
+
+.fdBar > i > i {
+  display: block;
+  height: 100%;
+  background: var(--bar);
+}
+
+.fdBarBefore { --bar: var(--ot-border-strong); }
+.fdBarAfter { --bar: var(--ot-interactive); }
+
+.fdBar > b {
+  font-size: 1.375rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.fdBar small {
+  grid-column: 2 / 4;
+  color: var(--ot-text-secondary);
+  font-size: 0.8125rem;
+}
+
+.fdCause {
+  display: grid;
+  gap: var(--ot-space-03);
+}
+
+.fdSample {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+  gap: 0 var(--ot-space-06);
+}
+
+.fdSample li {
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--ot-border-subtle);
+}
+
+.fdSample a,
+.fdApplied a {
+  color: var(--ot-link);
+}
+
+.fdSample small,
+.fdApplied small {
+  display: block;
+  color: var(--ot-text-secondary);
+  font-size: 0.8125rem;
+}
+
+/* --- Разметка --- */
+.fdLabels {
+  display: grid;
+  gap: var(--ot-space-05);
+}
+
+.fdStepper {
+  display: grid;
+  gap: var(--ot-space-04);
+  padding: var(--ot-space-05);
+  background: var(--ot-layer-02);
+  border: 1px solid var(--ot-border-subtle);
+}
+
+.fdStepperTop {
+  display: grid;
+  grid-template-columns: auto minmax(4rem, 1fr) auto;
+  align-items: center;
+  gap: var(--ot-space-04);
+  color: var(--ot-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fdStepper h4 {
+  margin: 0;
+  max-width: 75ch;
+  min-height: 2.7em;
+  font-size: 1.125rem;
+  line-height: 1.35;
+  outline: none;
+}
+
+.fdNumber {
+  color: var(--ot-text-secondary);
+  font-weight: var(--ot-weight-regular);
+}
+
+.fdPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ot-space-04);
+}
+
+.fdPair p {
+  min-height: 4.5rem;
+  padding: var(--ot-space-04);
+  background: var(--ot-layer-01);
+  border: 1px solid var(--ot-border-subtle);
+  font-size: var(--ot-size-body-lg);
+}
+
+.fdPair small {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--ot-text-secondary);
+  font-size: 0.8125rem;
+}
+
+.fdChoices3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ot-space-03);
+}
+
+.fdChoices3 button {
+  min-height: 2.75rem;
+  background: var(--ot-layer-01);
+}
+
+.fdChoices3 .fdChosen {
+  background: var(--ot-selected-subtle);
+  font-weight: var(--ot-weight-bold);
+}
+
+.fdChoices3 kbd {
+  min-width: 1.375rem;
+  padding: 0.0625rem 0.3125rem;
+  border: 1px solid var(--ot-border-strong);
+  font-family: inherit;
+  font-size: 0.8125rem;
+}
+
+.fdStepperFoot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem var(--ot-space-05);
+  color: var(--ot-text-secondary);
+}
+
+/* --- Большой экран: решение в три колонки, крупнее текст --- */
+@container fd (min-width: 94rem) {
+  .fdQuote,
+  .fdVerdict {
+    font-size: 1.1875rem;
+  }
+
+  .fdRulesList {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* --- Телефон --- */
+@container fd (max-width: 40rem) {
+  .fdCompareHead {
+    flex-wrap: wrap;
+  }
+
+  .fdCompareTexts,
+  .fdVerdict,
+  .fdPair,
+  .fdChoices3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fdPair p,
+  .fdStepper h4 {
+    min-height: 0;
+  }
+}

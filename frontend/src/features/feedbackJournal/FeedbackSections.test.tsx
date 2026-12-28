@@ -1,0 +1,141 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Applied, AppliedRow, CardChange } from "../../api/feedbackJournal";
+import { feedbackServer, json, libraryRule } from "./feedbackTestServer";
+import { FeedbackJournalPage } from "./FeedbackJournalPage";
+
+const toast = vi.fn();
+
+async function open(server: ReturnType<typeof feedbackServer>, section: string) {
+  window.history.replaceState(null, "", "/?screen=feedback-journal");
+  vi.stubGlobal("fetch", server.fetchMock);
+  vi.stubGlobal("scrollBy", vi.fn());
+  render(<FeedbackJournalPage onUnauthorized={() => undefined} showToast={toast} />);
+  fireEvent.click(await screen.findByRole("tab", { name: new RegExp(section) }));
+}
+
+const asked = (server: ReturnType<typeof feedbackServer>, path: string) =>
+  server.fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith(`/api/feedback-journal/${path}`));
+
+beforeEach(() => toast.mockReset());
+afterEach(() => vi.unstubAllGlobals());
+
+const change = (fields: Partial<CardChange>): CardChange => ({ change: 0, group: "field", label: "Регион", before: "Россия", after: "Европа",
+  note: null, texts: [], quote: null, undone: false, can_undo: true, can_redo: false, ...fields });
+const row = (id: number, title: string, fields: Partial<AppliedRow>): AppliedRow => ({ id, at: "2026-12-22T09:00:00+00:00", signal_id: 500 + id,
+  signal_title: title, showcase: "business", mark: 11, reason: null, comment: null, changes: [], refused: [], pending: [], ...fields });
+const applied: Applied = {
+  week: "2026-12-21", weeks: [{ start: "2026-12-21", changes: 4 }, { start: "2026-11-30", changes: 2 }],
+  rows: [
+    row(1, "Контракт на бурение", { changes: [change({ group: "text", label: "Заголовок", before: null, after: null,
+      texts: [{ label: "Заголовок", before: "Компания взяла контракт", after: "Компания взяла контракт на 40 скважин" }] })] }),
+    row(2, "Работы в Норвегии", { reason: "Работы идут в Норвегии.", changes: [change({})] }),
+    row(3, "Семинар по бурению", { reason: "Реклама семинара.", changes: [change({ group: "removed", label: "Убрано из лент", before: null, after: null, note: "шум" })] }),
+    row(4, "Пилот буровой", { showcase: "technology", refused: [{ field: "title", label: "Заголовок", reason: "числа 55 нет ни в публикации, ни в тексте эксперта" }] }),
+  ],
+};
+
+describe("«Уже применено»", () => {
+  it("показывает было и стало с выделенными словами, первым то, что не применилось", async () => {
+    await open(feedbackServer({ applied }), "Уже применено");
+
+    const groups = await screen.findAllByRole("region", { name: /Не применилось|Заголовки и суть|Поля карточки|Убрано из лент/ });
+    expect(groups.map((one) => one.getAttribute("aria-label"))).toEqual(["Не применилось", "Заголовки и суть", "Поля карточки", "Убрано из лент"]);
+    expect(groups[0]).toHaveTextContent("Заголовок не меняется. Числа 55 нет ни в публикации, ни в тексте эксперта");
+    expect(within(groups[1]).getByText("на 40 скважин", { selector: "ins" })).toBeInTheDocument();
+    expect(groups[2]).toHaveTextContent("РоссияЕвропа");
+    expect(groups[3]).toHaveTextContent("Реклама семинара.");
+    expect(screen.getByRole("region", { name: "Статистика раздела" })).toHaveTextContent("Неделя 21-27 декабря");
+  });
+
+  it("отменённое изменение можно применить снова", async () => {
+    const server = feedbackServer({ applied });
+    await open(server, "Уже применено");
+    const fields = await screen.findByRole("region", { name: "Поля карточки" });
+    server.state.applied = { ...applied, rows: applied.rows.map((one) => (one.id === 2 ? { ...one, changes: [change({ undone: true, can_undo: false, can_redo: true })] } : one)) };
+
+    fireEvent.click(within(fields).getByRole("button", { name: "Вернуть прежнее" }));
+
+    fireEvent.click(await within(fields).findByRole("button", { name: "Применить снова" }));
+    await waitFor(() => expect(server.posts).toEqual([{ path: "actions/2/undo", body: { change: 0 } }, { path: "actions/2/redo", body: { change: 0 } }]));
+  });
+
+  it("ищет по всем неделям на сервере, а неделю выбирают из тех, где что-то менялось", async () => {
+    const server = feedbackServer({ applied });
+    await open(server, "Уже применено");
+    fireEvent.change(await screen.findByRole("combobox", { name: "Неделя" }), { target: { value: "2026-11-30" } });
+    await waitFor(() => expect(asked(server, "applied")).toContain("/api/feedback-journal/applied?week=2026-11-30"));
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Найти карточку" }), { target: { value: "скважин" } });
+
+    await waitFor(() => expect(asked(server, "applied")).toContain(`/api/feedback-journal/applied?q=${encodeURIComponent("скважин")}`));
+    expect(await screen.findByText("Поиск идёт по всем неделям.")).toBeInTheDocument();
+  });
+});
+
+describe("«История правил»", () => {
+  const rules = [
+    libraryRule(1, "Рядовые контракты"),
+    libraryRule(2, "Подборки новостей", { status: "replaced", until: "2026-12-14T09:00:00+00:00", can_remove: false, can_restore: true,
+      displaces: [{ rule_id: 1, name: "Рядовые контракты", text: "Рядовые контракты: не брать." }] }),
+    libraryRule(3, "Обзор рынка", { agent: "card", step_label: "тема", status: "rejected", until: "2026-12-14T09:00:00+00:00", rule_id: null,
+      can_remove: false, can_offer: true }),
+  ];
+
+  it("находит правило по словам и убирает его, строка остаётся на месте", async () => {
+    const server = feedbackServer({ library: rules });
+    await open(server, "История правил");
+    const search = await screen.findByRole("textbox", { name: "Найти правило" });
+    await waitFor(() => expect(search).toHaveFocus());
+    fireEvent.change(search, { target: { value: "рядовые" } });
+    expect(screen.getByRole("status")).toHaveTextContent("Нашлось 1 правило");
+    server.state.library = [...rules.slice(1), { ...rules[0], status: "removed", until: "2026-12-28T09:00:00+00:00", can_remove: false, can_restore: true }];
+
+    fireEvent.click(screen.getByRole("button", { name: /^Убрать правило «Рядовые контракты»/ }));
+
+    expect(await screen.findByRole("button", { name: /^Вернуть правило «Рядовые контракты»/ })).toBeInTheDocument();
+    expect(server.posts).toEqual([{ path: "library/1/remove", body: {} }]);
+    expect(toast).toHaveBeenCalledWith("Правило убрано, агент «Отбор» его больше не применяет");
+  });
+
+  it("перед возвратом называет правило, которое уступит место", async () => {
+    const server = feedbackServer({ library: rules });
+    await open(server, "История правил");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Вернуть правило «Подборки новостей»/ }));
+
+    await waitFor(() => expect(server.posts).toEqual([{ path: "library/2/restore", body: { instead_of: [1] } }]));
+    expect(confirm.mock.calls[0][0]).toContain("Вместо него сейчас действует «Рядовые контракты»");
+  });
+
+  it("отклонённое возвращает в предложения и оставляет строку под рукой", async () => {
+    const server = feedbackServer({ library: rules });
+    await open(server, "История правил");
+    const button = await screen.findByRole("button", { name: /^В предложения правило «Обзор рынка»/ });
+    server.state.library = rules.slice(0, 2);
+
+    fireEvent.click(button);
+
+    expect(await screen.findByText("Снова в предложениях")).toBeInTheDocument();
+    expect(server.posts).toEqual([{ path: "library/proposals/103/offer", body: {} }]);
+    expect(screen.getByText("Обзор рынка", { selector: "h3" })).toBeInTheDocument();
+  });
+
+  it("поздний ответ прежнего раздела не попадает в открытый", async () => {
+    const server = feedbackServer({ applied, library: rules });
+    let release: (value: Response) => void = () => undefined;
+    const real = server.fetchMock.getMockImplementation()!;
+    server.fetchMock.mockImplementation((input, init) => (String(input).includes("/applied")
+      ? new Promise<Response>((resolve) => { release = resolve; }) : real(input, init)));
+    await open(server, "Уже применено");
+    fireEvent.click(screen.getByRole("tab", { name: /История правил/ }));
+    await screen.findByText("Рядовые контракты");
+
+    release(json(applied));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(screen.getByText("Рядовые контракты")).toBeInTheDocument();
+    expect(screen.queryByText("Работы в Норвегии")).not.toBeInTheDocument();
+  });
+});

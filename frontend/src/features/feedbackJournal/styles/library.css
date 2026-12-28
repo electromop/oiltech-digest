@@ -1,0 +1,146 @@
+/* --- История правил: строка на правило, слева о чём, справа состояние и одна кнопка --- */
+.fdFilters:has(> .ruAgents) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Равные доли: деления не встают рядом с линиями статистики, а середина с ней совпадает. */
+.fdSwitch.ruAgents {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+}
+
+.ruAgents button {
+  padding-inline: var(--ot-space-03);
+}
+
+.ruRows {
+  display: grid;
+  gap: var(--ot-space-03);
+}
+
+.ruRow {
+  display: grid;
+  grid-template-columns: 12.5rem minmax(0, 1fr) 12rem 8.5rem;
+  align-items: center;
+  gap: var(--ot-space-05);
+  padding: var(--ot-space-04) var(--ot-space-05);
+  background: var(--ot-layer-01);
+  border: 1px solid var(--ot-border-subtle);
+}
+
+.ruAgent {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ot-space-04);
+}
+
+.ruAgent b,
+.ruAgent small {
+  display: block;
+}
+
+.ruText {
+  display: grid;
+  gap: 0.125rem;
+}
+
+.ruText h3 {
+  font-size: 1.0625rem;
+  font-weight: var(--ot-weight-bold);
+  line-height: 1.35;
+}
+
+.ruText small {
+  max-width: 62ch;
+  color: var(--ot-text-helper);
+}
+
+.ruText p {
+  max-width: 66ch;
+  color: var(--ot-text-secondary);
+}
+
+.ruState b,
+.ruState span {
+  display: block;
+}
+
+.ruState b {
+  color: var(--sem-ok-fg);
+}
+
+.ruState span,
+.ruAgent small {
+  color: var(--ot-text-secondary);
+  font-size: 0.8125rem;
+}
+
+.ruRow:not(.ruRow-acting) .ruState b {
+  color: var(--ot-text-primary);
+}
+
+.ruRow:not(.ruRow-acting) .lnIcon {
+  background: var(--ot-layer-selected);
+  color: var(--ot-icon-secondary);
+}
+
+.ruRow > button {
+  width: 100%;
+  background: var(--ot-layer-01);
+}
+
+/* Красный текста, а не кнопки: в тёмной теме кнопочный тон на тёмном не читается. */
+.ruRow > .ghostButton.dangerButton:not(:hover) {
+  border-color: currentColor;
+  color: var(--ot-text-error);
+}
+
+/* --- Большой экран: решение в три колонки, крупнее текст --- */
+@container fd (min-width: 94rem) {
+  .ruText p {
+    font-size: var(--ot-size-body-lg);
+    line-height: 1.5;
+  }
+
+  .ruRows {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* --- Планшет и узкое окно: одна колонка --- */
+@container fd (max-width: 54rem) {
+  .ruRow {
+    grid-template-columns: 12.5rem minmax(0, 1fr) 9rem;
+    gap: var(--ot-space-03) var(--ot-space-05);
+  }
+
+  .ruText {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+/* --- Телефон --- */
+@container fd (max-width: 40rem) {
+  .fdSwitch.ruAgents {
+    grid-auto-columns: auto;
+  }
+
+  .ruRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: var(--ot-space-04);
+  }
+
+  .ruText,
+  .ruState {
+    grid-column: 1 / -1;
+    grid-row: auto;
+  }
+
+  .ruRow > button {
+    grid-area: 1 / 2;
+    padding-inline: var(--ot-space-04);
+  }
+}

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { buildUpdateNow, type SentState, type UpdateRun } from "../../api/exchangeJournal";
-import { formatMoment } from "../feedbackJournal/JournalEntryCard";
+import { formatMoment } from "./moment";
 import { cardHref } from "./ExchangePackageEntry";
 import { reportFailure, type Outcome } from "./outcome";
 

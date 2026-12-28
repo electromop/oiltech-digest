@@ -2362,10 +2362,6 @@
   min-width: 0;
 }
 
-.journalEntryHighlighted {
-  border-color: var(--sem-warn-fg);
-}
-
 /* Пакет, который потребитель отклонил (квитанция «отклонён», #200). */
 .journalEntryRefused {
   border-color: var(--sem-bad-fg);
@@ -2401,30 +2397,6 @@
   overflow-wrap: anywhere;
 }
 
-.journalQuote {
-  color: var(--ot-text-secondary);
-}
-
-.journalChanges {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--ot-size-body);
-}
-
-.journalChanges th,
-.journalChanges td {
-  text-align: left;
-  vertical-align: top;
-  padding: 2px 8px 2px 0;
-  overflow-wrap: anywhere;
-}
-
-.journalPath {
-  margin: var(--ot-space-03) 0 0;
-  padding-left: 1.4em;
-  font-size: var(--ot-size-body);
-}
-
 .journalActions {
   display: flex;
   flex-wrap: wrap;
@@ -2437,123 +2409,6 @@
 }
 
 .journalOverview p {
-  margin: 0 0 var(--ot-space-02);
-}
-
-/* ОС v2: вкладки журнала, первым заголовок карточки, под ним мета, одна строка итога,
-   подробности свёрнуты с превью в две строки, изменения блоками «поле: было → стало». */
-.journalTabs {
-  margin-bottom: var(--ot-space-03);
-}
-
-.journalTabCount {
-  font-weight: var(--ot-weight-bold);
-}
-
-.journalUndoneToggle {
-  align-self: end;
-}
-
-.journalEntryTitle {
-  margin: 0;
-  font-size: var(--ot-size-body-lg);
-  font-weight: var(--ot-weight-bold);
-  overflow-wrap: anywhere;
-}
-
-.journalEntryMeta {
-  margin: var(--ot-space-01) 0 0;
-}
-
-/* Строка, открытая со значка карточки: не только рамка, но и слова (цветом одним смысл не передаётся). */
-.journalOpened {
-  margin: var(--ot-space-02) 0 0;
-  font-weight: var(--ot-weight-bold);
-  color: var(--ot-text-primary);
-}
-
-/* Правка участника: поля, которые администратор уже менял после отметки участника (словами, не только цветом).
-   Предложение правила: почему согласовать нельзя или что для этого нужно (допуск по проверке набора). */
-.journalTouched,
-.journalHint {
-  margin: var(--ot-space-02) 0 0;
-  padding: var(--ot-space-02) var(--ot-space-03);
-  background: var(--sem-warn-bg);
-  color: var(--sem-warn-fg);
-}
-
-.journalEntryResult {
-  margin: var(--ot-space-03) 0 0;
-  overflow-wrap: anywhere;
-}
-
-.journalChangeList {
-  display: grid;
-  gap: var(--ot-space-02);
-  margin: var(--ot-space-03) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.journalChangeList li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ot-space-01) var(--ot-space-03);
-  overflow-wrap: anywhere;
-}
-
-.journalChangeBasis {
-  flex-basis: 100%;
-}
-
-.journalChangeUndone > span:first-child {
-  color: var(--ot-text-secondary);
-  text-decoration: line-through;
-}
-
-.journalDetails {
-  margin-top: var(--ot-space-03);
-}
-
-.journalPreview {
-  display: -webkit-box;
-  margin: var(--ot-space-02) 0 0;
-  overflow: hidden;
-  color: var(--ot-text-secondary);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.journalDetailsBody {
-  display: grid;
-  gap: var(--ot-space-03);
-  margin-top: var(--ot-space-03);
-}
-
-.journalTexts {
-  display: grid;
-  gap: var(--ot-space-03);
-  margin: 0;
-}
-
-.journalTexts dt {
-  color: var(--ot-text-secondary);
-  font-size: var(--ot-size-caption);
-}
-
-.journalTexts dd,
-.journalLayers p {
-  margin: 0;
-  font-size: var(--ot-size-body-lg);
-  overflow-wrap: anywhere;
-}
-
-.journalLayers {
-  display: grid;
-  gap: var(--ot-space-02);
-}
-
-.journalConfirm p {
   margin: 0 0 var(--ot-space-02);
 }
 
@@ -2573,57 +2428,4 @@
 .signalAttributeRows > .metaText {
   grid-column: 1 / -1;
   margin: 0;
-}
-
-/* Правила эксперта (#190): правило предложения, итог автопроверки и набор правил агента на вкладке. */
-.ruleSummary p,
-.ruleCheck p {
-  margin: 0 0 var(--ot-space-02);
-}
-
-.ruleText {
-  font-weight: var(--ot-weight-bold);
-  overflow-wrap: anywhere;
-}
-
-.ruleCheck {
-  margin-top: var(--ot-space-03);
-}
-
-/* Разметка расхождений выборки потока: строка на расхождение, «Верно» и «Неверно» в одну линию под текстом. */
-.ruleLabels {
-  min-width: 0;
-  margin: var(--ot-space-03) 0 0;
-  padding: var(--ot-space-03) var(--ot-space-04);
-  border: 1px solid var(--ot-border-subtle);
-}
-
-.ruleLabels legend {
-  padding: 0 var(--ot-space-02);
-}
-
-.ruleLabel {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 var(--ot-space-05);
-  padding: var(--ot-space-02) 0;
-  border-bottom: 1px solid var(--ot-border-subtle);
-}
-
-.ruleLabel > span {
-  flex: 1 0 100%;
-  overflow-wrap: anywhere;
-}
-
-.ruleLabels > button {
-  margin-top: var(--ot-space-03);
-}
-
-.ruleAgent {
-  margin-top: var(--ot-space-04);
-}
-
-.ruleAgent ol {
-  margin-bottom: var(--ot-space-02);
 }

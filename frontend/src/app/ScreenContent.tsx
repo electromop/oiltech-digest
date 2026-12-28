@@ -72,7 +72,7 @@ export function ScreenContent(props: Props) {
     case "digest":
       return <DigestPage {...common} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled} />;
     case "feedback-journal":
-      return <FeedbackJournalPage {...common} isAdmin={isAdmin} />;
+      return <FeedbackJournalPage {...common} />;
     case "exchange-journal":
       return <ExchangeJournalPage {...common} />;
     case "scoring":

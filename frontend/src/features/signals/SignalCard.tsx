@@ -143,10 +143,10 @@ export function SignalCard(props: SignalCardProps) {
           {signal.otbor_disputed ? (
             <div className="signalCardStatus signalDisputed">Спорный сигнал: {disputedWhy(signal.otbor_disputed)}</div>
           ) : null}
-          {/* Правка участника ждёт решения администратора: значок только у него, ведёт на её строку в журнале. */}
+          {/* Правка участника ждёт решения администратора: значок только у него, ведёт к самой правке. */}
           {signal.feedback_pending ? (
             <a className="signalCardStatus journalBadge"
-              href={`?screen=feedback-journal&tab=proposed&signal=${signal.id}&action=${signal.feedback_pending}`}>
+              href={`?screen=feedback-journal&action=${signal.feedback_pending}`}>
               Правка участника ждёт решения
             </a>
           ) : null}
