@@ -12,13 +12,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from psycopg.rows import dict_row
 
 from oiltech_digest.db import connection
-from oiltech_digest.db.feedback_store import (_AUTHOR_SQL, _MARK_FIELDS, DONE, IMMEDIATE, JOURNAL_MARK_SQL,
+from oiltech_digest.db.feedback_store import (_AUTHOR_SQL, _MARK_FIELDS, APPLIED, DONE, IMMEDIATE, JOURNAL_MARK_SQL,
                                               LIST_CHECK, LIST_CHECK_WAITING_SQL, MARK_AGENTS_SQL, PARTICIPANT_EDIT,
                                               PENDING, PROPOSAL, RULE_PROPOSAL, UNDONE, WATCH_ALARM)
 from oiltech_digest.db.repository import _FEEDBACK_IS_BLOCK_SQL, _like_contains
@@ -47,8 +47,10 @@ def _has_action_sql(alias: str) -> str:
 
 
 _ACTION_HAS_SQL = _has_action_sql("fa")
-_ACTION_PARTS_SQL = ("jsonb_array_elements(COALESCE(fa.details->'changes', '[]'::jsonb)"
-                     " || COALESCE(fa.details->'refused', '[]'::jsonb) || COALESCE(fa.details->'pending', '[]'::jsonb))")
+# Применённое, отказы и ждущее модели одним списком.
+_ALL_PARTS_SQL = ("COALESCE(fa.details->'changes', '[]'::jsonb) || COALESCE(fa.details->'refused', '[]'::jsonb)"
+                  " || COALESCE(fa.details->'pending', '[]'::jsonb)")
+_ACTION_PARTS_SQL = f"jsonb_array_elements({_ALL_PARTS_SQL})"
 
 
 def slice_bounds() -> tuple[datetime | None, datetime | None]:
@@ -216,6 +218,51 @@ def applied_actions(*, since: datetime | None, until: datetime | None, showcase:
             ORDER BY fa.created_at DESC, fa.id DESC
             LIMIT %(limit)s OFFSET %(offset)s
             """, params).fetchall()
+
+
+# Строка журнала с изменениями карточки: «сразу» по отметке и применение согласованного предложения прежнего разбора
+# (его номер, отметки и цитата у самого предложения, p: отменяют по нему).
+_CHANGES_FROM = f"""
+    feedback_actions fa
+    LEFT JOIN feedback_actions p ON p.id = fa.parent_id AND p.kind = '{PROPOSAL}' AND fa.kind = '{APPLIED}'
+    LEFT JOIN signals s ON s.id = fa.signal_id
+    LEFT JOIN signal_feedback_events sfe ON sfe.id = (COALESCE(p.event_ids, fa.event_ids))[1]"""
+_CHANGES_SQL = (f"((fa.kind = '{IMMEDIATE}' AND {_ACTION_HAS_SQL}) OR (p.id IS NOT NULL"
+                " AND jsonb_array_length(COALESCE(fa.details->'changes', '[]'::jsonb)) > 0))")
+
+
+def changes(*, since: datetime | None, until: datetime | None, signal_id: int | None, q: str | None,
+            limit: int) -> list[dict[str, Any]]:
+    """Что поменяли в карточках, новые сверху: по неделе или по всем; q: слова заголовка, самого изменения и отметки."""
+    params: dict[str, Any] = {"limit": int(limit)}
+    clauses = [_CHANGES_SQL, *_card_clauses("fa.created_at", since=since, until=until, showcase=None, signal_id=signal_id,
+                                            q=None, params=params, signal_column="fa.signal_id")]
+    if q:
+        clauses.append(f"({_TITLE_SQL} ILIKE %(q)s OR (fa.details->'changes')::text ILIKE %(q)s"
+                       " OR sfe.reason ILIKE %(q)s OR sfe.comment ILIKE %(q)s)")
+        params["q"] = _like_contains(q)
+    with connection.get_connection() as conn:
+        return conn.cursor(row_factory=dict_row).execute(
+            f"""
+            SELECT COALESCE(p.id, fa.id) AS id, fa.kind, fa.status, fa.details, fa.created_at, fa.author, fa.signal_id,
+                   COALESCE(p.quote, fa.quote) AS quote, {_TITLE_SQL} AS signal_title, {SHOWCASE_SQL} AS showcase,
+                   sfe.id AS mark_id, sfe.reason, sfe.comment, sfe.corrected_title, sfe.corrected_thesis
+            FROM {_CHANGES_FROM}
+            WHERE {' AND '.join(clauses)}
+            ORDER BY fa.created_at DESC, fa.id DESC
+            LIMIT %(limit)s
+            """, params).fetchall()
+
+
+def change_weeks() -> list[tuple[date, int]]:
+    """Недели с изменениями карточек (понедельник по Москве) и сколько в каждой изменений, вместе с неприменёнными и
+    ждущими модели, новые первыми."""
+    with connection.get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT date_trunc('week', fa.created_at AT TIME ZONE 'Europe/Moscow')::date AS monday,"
+            f" sum(jsonb_array_length({_ALL_PARTS_SQL})) FROM {_CHANGES_FROM} WHERE {_CHANGES_SQL}"
+            " GROUP BY 1 ORDER BY 1 DESC").fetchall()
+    return [(row[0], int(row[1])) for row in rows]
 
 
 def mark_authors() -> list[str]:

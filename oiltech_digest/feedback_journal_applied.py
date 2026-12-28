@@ -12,10 +12,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from oiltech_digest import feedback_describe
+from oiltech_digest import feedback_changes, feedback_describe
 from oiltech_digest.db import feedback_journal_store
 from oiltech_digest.db.feedback_marks_store import PART_LABELS
-from oiltech_digest.db.feedback_store import DONE, UNDONE
+from oiltech_digest.db.feedback_store import APPLIED_STATUS, DONE, UNDONE
 
 # Вид правки (фильтр вкладки): поля изменений, отказов и ждущих частей.
 EDIT_KINDS: dict[str, tuple[str, ...]] = {
@@ -32,6 +32,40 @@ EDIT_LABELS = {"removal": "Уборка", "category": "Категория", "mer
                "attributes": "Атрибуты", "return": "Возврат"}
 STATUS_LABELS = {"applied": "применено", "undone": "отменено", "refused": "не применено", "pending": "ждёт агента",
                  "recorded": "записано"}
+
+
+ROWS = 500
+
+
+def listing(*, week: str | None, signal_id: int | None, q: str | None, is_admin: bool) -> dict[str, Any]:
+    """«Уже применено»: что отметки поменяли в карточках за неделю (week: её понедельник или любой день; пусто: последняя,
+    в которую что-то менялось), а при поиске по номеру или словам за все недели. ValueError: неделя не дата."""
+    from oiltech_digest.feedback_journal import week_bounds
+
+    weeks = feedback_journal_store.change_weeks()
+    searching = bool(q) or signal_id is not None
+    since, until, monday = (None, None, None) if searching else week_bounds(week or (weeks[0][0].isoformat() if weeks else None))
+    rows = feedback_journal_store.changes(since=since, until=until, signal_id=signal_id, q=q, limit=ROWS) if weeks else []
+    return {"week": monday.isoformat() if monday and weeks else None,
+            "weeks": [{"start": start.isoformat(), "changes": count} for start, count in weeks],
+            "rows": [_shown_row(row, is_admin) for row in rows]}
+
+
+def _shown_row(row: dict[str, Any], is_admin: bool) -> dict[str, Any]:
+    details = row["details"] or {}
+    _shown, refused, pending = _parts(details)
+    live = row["status"] in (DONE, APPLIED_STATUS)
+    changes = []
+    for index, change in enumerate(details.get("changes") or []):
+        undone = bool(change.get("undone_at"))
+        changes.append({
+            "change": index, "field": change.get("field"), **feedback_describe.before_after(change),
+            "quote": change.get("quote") or row["quote"], "undone": undone, "can_undo": is_admin and live and not undone,
+            "can_redo": is_admin and undone and feedback_changes.redoable(change)})
+    return {"id": int(row["id"]), "at": iso(row["created_at"]), "by": row["author"] if is_admin else None,
+            "signal_id": row["signal_id"], "signal_title": row["signal_title"], "showcase": row["showcase"],
+            "mark": row["mark_id"], "reason": row["reason"], "comment": row["comment"], "changes": changes,
+            "refused": refused, "pending": pending}
 
 
 def entries(*, is_admin: bool, since: Any, until: Any, showcase: str | None, agent: str | None,
@@ -122,7 +156,7 @@ def touched_fields(details: dict[str, Any]) -> set[str]:
     """Поля карточки, которые задела строка журнала: изменения и отмены по полю (правка текста: заголовок и суть,
     «Вернуть»: уборка и категория), части, ждущие модели; смена категории задевает и баллы."""
     fields: set[str] = set()
-    for change in [*(details.get("changes") or []), *(details.get("undone") or [])]:
+    for change in [*(details.get("changes") or []), *(details.get("undone") or []), *(details.get("redone") or [])]:
         field = change.get("field")
         if field == "correction":
             fields |= {name for name in ("title", "summary") if change.get(name)}

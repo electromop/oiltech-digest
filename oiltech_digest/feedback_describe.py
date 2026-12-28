@@ -66,6 +66,45 @@ def describe(change: dict[str, Any]) -> str:
     return f"{label}: {display_value(str(field), before_columns)} → {after}"
 
 
+# Как изменение видно на экране «Уже применено»: правка текста, поле карточки или уход из лент.
+TEXT, FIELD, REMOVED = "text", "field", "removed"
+
+
+def before_after(change: dict[str, Any]) -> dict[str, Any]:
+    """Изменение частями для экрана: группа, подпись, было и стало (у правки текста список: заголовок и суть), у ухода
+    из лент почему. Прежнее значение неизвестно (правка без подгонки, старые записи): before = None."""
+    from oiltech_digest.feedback_changes import FIELDS
+
+    field = str(change.get("field") or "")
+    shown: dict[str, Any] = {"group": FIELD, "label": None, "before": None, "after": None, "note": None, "texts": []}
+    if field in ("correction", "title", "summary"):
+        layers = change.get("layers") or {}
+        names = [name for name in ("title", "summary") if change.get(name) or name in layers] or [field]
+        texts = [{"label": FIELDS[name].label, "before": (layers.get(name) or {}).get("before"),
+                  "after": (layers.get(name) or {}).get("fitted") or (change.get("after") if name == field else None)}
+                 for name in names if name in FIELDS]
+        return {**shown, "group": TEXT, "label": " и ".join(one["label"] for one in texts) or "Текст", "texts": texts}
+    if field == "removed":
+        return {**shown, "group": REMOVED, "label": "Убрано из лент", "note": REMOVAL_CAUSE_RU.get(change.get("cause") or "")}
+    if field == "duplicate_of":
+        return {**shown, "group": REMOVED, "label": "Склеено с повтором", "note": f"главная карточка №{change.get('root')}"}
+    if field == "signal_category":
+        before = (change.get("before") or {}).get("signal_category")
+        return {**shown, "label": "Лента", "before": CATEGORY_RU.get(before or "", before),
+                "after": CATEGORY_RU.get(change.get("after"), change.get("after"))}
+    if field == "scores":
+        return {**shown, "label": "Баллы", "before": score_text((change.get("before") or {}).get("score")),
+                "after": score_text((change.get("after") or {}).get("score"))}
+    if field == "returned":
+        category = (change.get("after") or {}).get("signal_category")
+        return {**shown, "label": "Возврат в ленту", "before": "в «Отклонённых»",
+                "after": CATEGORY_RU.get(category, category or "без категории")}
+    before_columns = (change.get("before") or {}).get("columns")
+    return {**shown, "label": FIELDS[field].label if field in FIELDS else field,
+            "before": None if before_columns is None else display_value(field, before_columns),
+            "after": display_value(field, (change.get("after") or {}).get("columns") or {})}
+
+
 def undo_label(change: dict[str, Any]) -> str:
     """Кнопка отмены одного изменения: что вернётся."""
     from oiltech_digest.feedback_changes import FIELDS

@@ -73,8 +73,9 @@ def test_everything_that_waits_for_the_admin_comes_in_one_answer(exchange, marks
     assert (by_kind["edit"]["signal_id"], change["label"], change["previous"], change["shown"]) == (
         edited, "Регион", "Россия", "Европа")
     assert (by_kind["reaction"]["signal_id"], by_kind["reaction"]["result"]) == (signal_id, "Мало фактов: 1")
-    # Отклики к сведению: в число решений не входят.
-    assert found["counts"]["waiting"] == 3
+    # Числа на разделах: отклики к сведению и в решения не входят; «Оценка завышена» не применилась (баллов ещё нет), это
+    # тоже строка «Уже применено»; правило в истории одно.
+    assert found["counts"] == {"waiting": 3, "applied": 1, "rules": 1}
     assert found["next_slice_at"] > found["now"]
 
     # Участник видит, что ждёт, но не решает, и откликов потребителя не видит.

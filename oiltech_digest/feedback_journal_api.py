@@ -16,8 +16,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from oiltech_digest import (agent_watch, feedback_cards, feedback_journal, feedback_journal_applied, feedback_rule_library,
-                            feedback_rules, feedback_settings, feedback_slice, feedback_waiting, feedback_week, rule_check_count,
-                            rule_check_verdict)
+                            feedback_rules, feedback_settings, feedback_slice, feedback_undo, feedback_waiting, feedback_week,
+                            rule_check_count, rule_check_verdict)
 from oiltech_digest.api_access import require_admin, require_user
 from oiltech_digest.db import feedback_store
 from oiltech_digest.exchange_reactions import NEGATIVE
@@ -102,6 +102,20 @@ def feedback_journal_waiting(user: dict[str, Any] = Depends(_reader)) -> dict[st
     """«Ждут решения»: предложения правил с проверкой и отметками, предупреждения сторожа, правки участников, выборка на
     просмотр и (администратору) отклики потребителя; решённое с последнего списка правил остаётся с итогом."""
     return feedback_waiting.overview(is_admin=_is_admin(user))
+
+
+@router.get("/api/feedback-journal/applied")
+def feedback_journal_changes(week: str | None = Query(None, max_length=10), q: str | None = Query(None, max_length=200),
+                             user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
+    """«Уже применено»: что отметки поменяли в карточках, было и стало. week: неделя (любой её день), пусто: последняя с
+    изменениями; q: номер карточки или слова, ищет по всем неделям."""
+    words = " ".join((q or "").split())
+    number = words.lstrip("#№").strip()
+    try:
+        return feedback_journal_applied.listing(week=week, signal_id=int(number) if number.isdecimal() else None,
+                                                q=None if number.isdecimal() else words or None, is_admin=_is_admin(user))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Неделя: день ГГГГ-ММ-ДД") from exc
 
 
 @router.get("/api/feedback-journal/overview")
@@ -290,6 +304,18 @@ def feedback_journal_undo(action_id: int, payload: UndoChange | None = None,
     with _refusals():
         return feedback_journal.undo(action_id, author=user.get("email"), user_id=int(user["id"]),
                                      change=payload.change if payload else None)
+
+
+class RedoChange(BaseModel):
+    change: int = Field(ge=0, le=100)
+
+
+@router.post("/api/feedback-journal/actions/{action_id}/redo")
+def feedback_journal_redo(action_id: int, payload: RedoChange,
+                          user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """Применить снова отменённое изменение карточки, если её с тех пор не меняли."""
+    with _refusals():
+        return feedback_undo.redo(action_id, payload.change, author=user.get("email"), user_id=int(user["id"]))
 
 
 @router.post("/api/feedback-journal/tasks/{action_id}/close")

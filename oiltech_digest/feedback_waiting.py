@@ -12,9 +12,10 @@ from __future__ import annotations
 from datetime import datetime, time, timedelta, timezone
 from typing import Any
 
-from oiltech_digest import (consumer_reactions_journal, expert_rules, feedback_cards, feedback_rules, feedback_rules_view,
-                            feedback_slice, participant_edits, participant_edits_journal)
-from oiltech_digest.db import expert_rules_store, feedback_store, feedback_waiting_store, rule_check_store
+from oiltech_digest import (consumer_reactions_journal, expert_rules, feedback_cards, feedback_rule_library, feedback_rules,
+                            feedback_rules_view, feedback_slice, participant_edits, participant_edits_journal)
+from oiltech_digest.db import (expert_rules_store, feedback_journal_store, feedback_store, feedback_waiting_store,
+                               rule_check_store)
 from oiltech_digest.db.feedback_store import (APPLIED_STATUS, APPROVED, DISMISSED, DONE, PARTICIPANT_EDIT, PENDING,
                                               RULE_PROPOSAL, SAMPLE_TASK, UNDONE, WATCH_ALARM)
 from oiltech_digest.feed_window import MSK
@@ -47,7 +48,9 @@ def overview(*, is_admin: bool, now: datetime | None = None) -> dict[str, Any]:
     return {
         "now": _iso(now), "next_slice_at": state["next_slice_at"],
         "warnings": [one for one in (state["warning"], state["marks_warning"]) if one],
-        "counts": {"waiting": sum(1 for one in decisions if one["kind"] in DECISIONS and one["outcome"] is None)},
+        "counts": {"waiting": sum(1 for one in decisions if one["kind"] in DECISIONS and one["outcome"] is None),
+                   "applied": next((count for _monday, count in feedback_journal_store.change_weeks()), 0),
+                   "rules": len(feedback_rule_library.listing(is_admin=False)["rules"])},
         "checks": {str(number): view for number, view in checks.items()}, "decisions": decisions,
     }
 

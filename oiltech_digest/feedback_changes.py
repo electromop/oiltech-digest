@@ -268,7 +268,45 @@ def undo_change(signal_id: int, change: dict[str, Any], *, author: str | None, a
     _undo_card_field(signal_id, change, author=author)
 
 
-def _undo_card_field(signal_id: int, change: dict[str, Any], *, author: str | None) -> None:
+# --- Применить снова -----------------------------------------------------------------------------
+
+
+def redoable(change: dict[str, Any]) -> bool:
+    """Отменённое изменение можно применить снова: правка текста, поле карточки, уборка из лент. Категорию, склейку и
+    баллы отметка пересчитывала моделью или меняла с другими карточками: для них нужна новая отметка."""
+    spec = FIELDS.get(str(change.get("field")))
+    return change.get("field") in ("correction", "removed") or (spec is not None and spec.kind in CARD_KINDS | {"text"})
+
+
+def redo_change(signal_id: int, change: dict[str, Any], *, reason: str | None, author: str | None) -> None:
+    """Вернуть на карточку отменённое изменение, если её с тех пор не меняли. reason: обоснование отметки, для записи
+    уборки. ChangeRefused: не применено (причина)."""
+    if not redoable(change):
+        raise ChangeRefused("применить снова нельзя: оставьте на карточке новую отметку")
+    problem = closed_issue_problem(signal_id)
+    if problem:
+        raise ChangeRefused(problem)
+    field = change["field"]
+    if field in ("correction", "title", "summary"):
+        with connection.get_connection() as conn:
+            conn.execute("UPDATE signal_feedback_events SET correction_undone_at = NULL WHERE id = %s",
+                         (int(change["event_id"]),))
+            conn.commit()
+    elif field == "removed":
+        from oiltech_digest.db import removed_by_people
+
+        problem = removed_by_people.remove(signal_id, author=author, reason=reason or "", cause=change.get("cause"))
+        if problem:
+            raise ChangeRefused(problem)
+    else:
+        # Обратное изменение: отменить возврат к прежнему значению значит поставить новое.
+        back = {"field": field, "before": {"columns": change["after"]["columns"], "set_by": CARD_SET_BY_HUMAN},
+                "after": {"columns": change["before"]["columns"]}}
+        _undo_card_field(signal_id, back, author=author, step="Снова применено")
+
+
+def _undo_card_field(signal_id: int, change: dict[str, Any], *, author: str | None,
+                     step: str = "Отмена") -> None:
     spec = FIELDS[change["field"]]
     before = change.get("before") or {}
     columns = before.get("columns") or {}
@@ -283,12 +321,12 @@ def _undo_card_field(signal_id: int, change: dict[str, Any], *, author: str | No
             raise ChangeRefused(problem)
         set_by = dict(row["card_set_by"] or {})
         _restore_set_by(set_by, change["field"], before.get("set_by"))
-        step = {"stage": "Человек", "text": f"Отмена из журнала ОС ({author or 'без имени'}): "
-                                            f"{spec.label.lower()} как было"}
+        log = {"stage": "Человек", "text": f"{step} из журнала ОС ({author or 'без имени'}): {spec.label.lower()}"
+                                           + (" как было" if step == "Отмена" else "")}
         conn.execute(
             f"UPDATE signals SET {', '.join(f'{column} = %s' for column in recorded)}, card_set_by = %s,"
             " decision_log = COALESCE(decision_log, '[]'::jsonb) || %s::jsonb, updated_at = now() WHERE id = %s",
-            (*(_db_value(column, columns.get(column)) for column in recorded), Json(set_by), Json([step]),
+            (*(_db_value(column, columns.get(column)) for column in recorded), Json(set_by), Json([log]),
              int(signal_id)))
         conn.commit()
 
