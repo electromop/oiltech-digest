@@ -32,8 +32,14 @@
   padding: var(--ot-space-04) var(--ot-space-06);
 }
 
-.lnToggle {
+.lnTitle {
   grid-area: name;
+  font-size: inherit;
+  font-weight: var(--ot-weight-regular);
+  line-height: inherit;
+}
+
+.lnToggle {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;

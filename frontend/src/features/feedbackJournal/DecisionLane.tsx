@@ -141,10 +141,14 @@ export function DecisionLane({ lane, shown, query, collapsed, start, following, 
   return (
     <section className={collapsed ? "lnLane" : "lnLane lnOpened"} ref={box} aria-label={lane.title}>
       <header className="lnHead">
-        <button type="button" className="lnToggle" onClick={onToggle} aria-expanded={!collapsed} aria-controls={bodyId}>
-          <span className={waiting.length ? "lnIcon" : "lnIcon lnIconDone"}><Icon name={waiting.length ? lane.icon : "check"} size={24} /></span>
-          <span className="lnName"><b><Marked text={lane.title} query={query} /></b><small>{lane.note}</small></span>
-        </button>
+        <h2 className="lnTitle">
+          <button type="button" className="lnToggle" onClick={onToggle} aria-expanded={!collapsed} aria-controls={bodyId}>
+            <span className={waiting.length ? "lnIcon" : "lnIcon lnIconDone"}>
+              <Icon name={waiting.length ? lane.icon : "check"} size={24} />
+            </span>
+            <span className="lnName"><b><Marked text={lane.title} query={query} /></b><small>{lane.note}</small></span>
+          </button>
+        </h2>
         <ol className="lnTicks" aria-label={`${yes} ${good} из ${shown.length}`}>
           {steps.map((step) => {
             const title = step.decision ? titleOf(step.decision) : "Разметка карточек";
@@ -222,11 +226,14 @@ function Done({ lane, shown, following, heading, onTakeBack, onNext }: {
         {shown.map((one) => {
           const outcome = one.outcome!;
           return (
-            <li key={one.key}><Icon name={GOOD.has(outcome.id) ? "check" : "cross"} size={20} />
-              <span>{titleOf(one)}<small>{OUTCOME[outcome.id].short}{outcome.reason ? `, причина «${outcome.reason}»` : ""}</small></span>
+            <li key={one.key} className={tick(one)}>
+              <Icon name={GOOD.has(outcome.id) ? "check" : "cross"} size={20} />
+              <b>{titleOf(one)}</b>
+              <span>{OUTCOME[outcome.id].short}{outcome.reason ? `, причина «${outcome.reason}»` : ""}</span>
               {one.can_undo ? (
                 <button type="button" className="ghostButton compactButton" onClick={() => onTakeBack(one)}>{OUTCOME[outcome.id].undo}</button>
-              ) : null}</li>
+              ) : null}
+            </li>
           );
         })}
       </ul>

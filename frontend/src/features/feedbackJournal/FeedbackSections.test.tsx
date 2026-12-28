@@ -123,7 +123,7 @@ describe("«История правил»", () => {
 
     expect(await screen.findByText("Снова в предложениях")).toBeInTheDocument();
     expect(server.posts).toEqual([{ path: "library/proposals/103/offer", body: {} }]);
-    expect(screen.getByText("Обзор рынка", { selector: "h3" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Обзор рынка" })).toBeInTheDocument();
   });
 
   it("поздний ответ прежнего раздела не попадает в открытый", async () => {

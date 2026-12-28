@@ -173,6 +173,11 @@
   color: var(--ot-text-secondary);
 }
 
+/* Прежний текст снова на карточке: зачёркнуто теперь новое. */
+.apUndone del {
+  text-decoration: none;
+}
+
 .apUndone ins {
   background: none;
   color: inherit;

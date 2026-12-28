@@ -46,7 +46,7 @@
   gap: 0.125rem;
 }
 
-.ruText h3 {
+.ruText h2 {
   font-size: 1.0625rem;
   font-weight: var(--ot-weight-bold);
   line-height: 1.35;
@@ -55,6 +55,7 @@
 .ruText small {
   max-width: 62ch;
   color: var(--ot-text-helper);
+  font-size: 0.8125rem;
 }
 
 .ruText p {
@@ -88,13 +89,6 @@
 
 .ruRow > button {
   width: 100%;
-  background: var(--ot-layer-01);
-}
-
-/* Красный текста, а не кнопки: в тёмной теме кнопочный тон на тёмном не читается. */
-.ruRow > .ghostButton.dangerButton:not(:hover) {
-  border-color: currentColor;
-  color: var(--ot-text-error);
 }
 
 /* --- Большой экран: решение в три колонки, крупнее текст --- */

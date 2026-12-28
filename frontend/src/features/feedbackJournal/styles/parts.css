@@ -424,6 +424,12 @@
     font-size: 1.1875rem;
   }
 
+  .fdSummary,
+  .fdRulesList p {
+    font-size: var(--ot-size-body-lg);
+    line-height: 1.5;
+  }
+
   .fdRulesList {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

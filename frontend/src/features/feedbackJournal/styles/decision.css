@@ -236,29 +236,36 @@
   border-top: 1px solid var(--ot-border-subtle);
 }
 
+/* Решённое строками на одной сетке: что решали, чем кончилось, кнопка. */
 .lnDone ul {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
-  gap: var(--ot-space-03);
   width: 100%;
+  border-top: 1px solid var(--ot-border-subtle);
 }
 
 .lnDone li {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 7rem;
   align-items: center;
   gap: var(--ot-space-04);
-  padding: var(--ot-space-04) var(--ot-space-05);
-  background: var(--ot-layer-02);
+  min-height: 3rem;
+  padding: 0.375rem 0;
+  border-bottom: 1px solid var(--ot-border-subtle);
 }
 
 .lnDone li > .fdIcon {
+  color: var(--ot-icon-secondary);
+}
+
+.lnDone .lnYes > .fdIcon {
   color: var(--ot-support-success);
 }
 
-.lnDone li small {
-  display: block;
+.lnDone li > span {
   color: var(--ot-text-secondary);
+}
+
+.lnDone li > button {
+  justify-self: end;
 }
 
 .lnDone > button {
@@ -428,15 +435,16 @@
 
   .lnDone li {
     grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.25rem var(--ot-space-04);
+  }
+
+  .lnDone li > span {
+    grid-column: 2;
   }
 
   .lnDone li > button {
     grid-column: 2;
     justify-self: start;
-  }
-
-  .lnDone ul {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

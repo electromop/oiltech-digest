@@ -31,8 +31,16 @@
 }
 
 .cdNumber {
+  position: relative;
   min-height: 0;
   font-size: inherit;
+}
+
+/* Номер стоит в строке текста, а нажать его должно быть легко: цель выше строки. */
+.cdNumber::after {
+  content: "";
+  position: absolute;
+  inset: -0.25rem 0;
 }
 
 .cdMissing {

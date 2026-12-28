@@ -66,7 +66,7 @@ export function LabelStepper({ check, onAnswer, onFinish, children }: {
   return (
     <div className="fdLabels" onKeyDown={onKey}>
       {children}
-      <div className="fdStepper" aria-describedby={hint}>
+      <div className="fdStepper" role="group" aria-label="Карточка на разметку" aria-describedby={hint}>
         <div className="fdStepperTop">
           <span>Карточка {index + 1} из {rows.length}</span>
           <span className="fdProgress" role="progressbar" aria-label="Размечено карточек" aria-valuemin={0} aria-valuemax={rows.length}

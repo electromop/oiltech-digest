@@ -1497,7 +1497,7 @@
   .signalDigestButton.primaryButton:not(:disabled):hover {
     background: var(--ot-button-tertiary-hover);
     border-color: var(--ot-button-tertiary-hover);
-    color: var(--ot-text-on-color);
+    color: var(--ot-text-on-tertiary);
   }
 }
 

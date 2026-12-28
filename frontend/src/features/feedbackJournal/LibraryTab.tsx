@@ -152,7 +152,7 @@ export function LibraryTab({ onChanged, onError, showToast }: {
               <p className="ruAgent"><span className="lnIcon"><Icon name={agentOf(rule.agent).icon} size={22} /></span>
                 <span><b>{agentOf(rule.agent).name}</b><small>{rule.step_label}</small></span></p>
               <div className="ruText">
-                {rule.name ? <h3><Marked text={rule.name} query={query} /></h3> : null}
+                {rule.name ? <h2><Marked text={rule.name} query={query} /></h2> : null}
                 <p><Marked text={rule.text} query={query} /></p>
                 <BasisLink marks={rule.event_ids} quotes={rule.quotes} title={`Откуда правило «${rule.name ?? rule.text}»`} />
                 {rule.reason ? <small>Согласовали с причиной «{rule.reason}»</small> : null}
