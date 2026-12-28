@@ -19,6 +19,7 @@ from oiltech_digest.db import (expert_rules_store, feedback_journal_store, feedb
 from oiltech_digest.db.feedback_store import (APPLIED_STATUS, APPROVED, DISMISSED, DONE, PARTICIPANT_EDIT, PENDING,
                                               RULE_PROPOSAL, SAMPLE_TASK, UNDONE, WATCH_ALARM)
 from oiltech_digest.feed_window import MSK
+from oiltech_digest.feedback_marks import NOT_NEEDED
 from oiltech_digest.feedback_journal_base import JournalNotFound, JournalRefused
 from oiltech_digest.feedback_journal_base import iso as _iso
 
@@ -49,7 +50,7 @@ def overview(*, is_admin: bool, now: datetime | None = None) -> dict[str, Any]:
         "now": _iso(now), "next_slice_at": state["next_slice_at"],
         "warnings": [one for one in (state["warning"], state["marks_warning"]) if one],
         "counts": {"waiting": sum(1 for one in decisions if one["kind"] in DECISIONS and one["outcome"] is None),
-                   "applied": next((count for _monday, count in feedback_journal_store.change_weeks()), 0),
+                   "applied": next((count for _monday, count in feedback_journal_store.change_weeks(NOT_NEEDED)), 0),
                    "rules": len(feedback_rule_library.listing(is_admin=False)["rules"])},
         "checks": {str(number): view for number, view in checks.items()}, "decisions": decisions,
     }

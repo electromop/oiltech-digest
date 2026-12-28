@@ -254,15 +254,15 @@ def changes(*, since: datetime | None, until: datetime | None, signal_id: int | 
             """, params).fetchall()
 
 
-def change_weeks() -> list[tuple[date, int]]:
+def change_weeks(not_needed: str) -> list[tuple[date, int]]:
     """Недели с изменениями карточек (понедельник по Москве) и сколько в каждой изменений, вместе с неприменёнными и
-    ждущими модели, новые первыми."""
+    ждущими модели, новые первыми. not_needed: причина у части, которая не понадобилась, она не в счёт."""
     with connection.get_connection() as conn:
         rows = conn.execute(
             f"SELECT date_trunc('week', fa.created_at AT TIME ZONE 'Europe/Moscow')::date AS monday,"
-            f" sum(jsonb_array_length({_ALL_PARTS_SQL})) FROM {_CHANGES_FROM} WHERE {_CHANGES_SQL}"
-            " GROUP BY 1 ORDER BY 1 DESC").fetchall()
-    return [(row[0], int(row[1])) for row in rows]
+            f" sum((SELECT count(*) FROM {_ACTION_PARTS_SQL} part WHERE part->>'reason' IS DISTINCT FROM %s))"
+            f" FROM {_CHANGES_FROM} WHERE {_CHANGES_SQL} GROUP BY 1 ORDER BY 1 DESC", (not_needed,)).fetchall()
+    return [(row[0], int(row[1])) for row in rows if row[1]]
 
 
 def mark_authors() -> list[str]:

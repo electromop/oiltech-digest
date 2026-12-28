@@ -151,10 +151,6 @@
 }
 
 .fdSearch {
-  flex: 1 1 22rem;
-}
-
-.fdSearch {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -200,6 +196,25 @@
   background: none;
 }
 
+/* Неделя: обычный список браузера в размер соседних полей. */
+.fdWeek {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: var(--ot-control-md);
+  padding-inline: var(--ot-space-04) var(--ot-space-06);
+  border: 1px solid var(--ot-border-strong);
+  border-radius: 0;
+  background: var(--ot-field-01);
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-body-lg);
+  text-overflow: ellipsis;
+}
+
+.fdWeek:disabled {
+  color: var(--ot-text-secondary);
+  opacity: 1;
+}
+
 .fdSwitch {
   display: flex;
   border: 1px solid var(--ot-border-strong);
@@ -239,6 +254,14 @@
   .fdSwitch button:not([aria-pressed="true"]):hover {
     background: var(--ot-layer-hover);
   }
+}
+
+.fdNotice {
+  padding: var(--ot-space-04) var(--ot-space-05);
+  background: var(--sem-warn-bg);
+  border-inline-start: 4px solid var(--ot-support-warning);
+  color: var(--sem-warn-fg);
+  font-size: var(--ot-size-body-lg);
 }
 
 .fdFound {
@@ -285,6 +308,21 @@
   .fdSwitch button {
     font-size: var(--ot-size-body-lg);
     line-height: 1.5;
+  }
+}
+
+/* --- Не большой экран: рядом с неделей помещаются только короткие имена витрин --- */
+@container fd (max-width: 93.99rem) {
+  .fdSwitchShort .fdShort {
+    display: inline;
+  }
+
+  .fdSwitchShort .fdWide {
+    display: none;
+  }
+
+  .fdFiltersEnd > .fdSwitchShort {
+    flex: none;
   }
 }
 

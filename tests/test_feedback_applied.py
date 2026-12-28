@@ -41,12 +41,14 @@ def test_a_change_shows_what_was_and_what_became_with_the_words_of_the_expert(is
     text, field, noise = business(a["hi"]), business(a["mid"], region="Россия"), business(a["low"])
     mark(admin, text, corrected_title="Сервисная компания взяла контракт на ремонт 40 скважин в Западной Сибири")
     saved = mark(admin, field, reason="Работы идут в Норвегии.", attributes={"region": "Европа"})
-    mark(admin, noise, verdict="reject", reason="Реклама семинара.")
+    # Рекомендации у карточки, которую эта же отметка убрала, агенту не нужны: это не отказ.
+    mark(admin, noise, verdict="reject", reason="Реклама семинара.", comment="Семинары не брать.")
     run_marks(monkeypatch, Models(fit={"title": fitted("Контракт на ремонт 40 скважин в Западной Сибири")}))
 
     found = changes(admin)
 
     [title], [region], [removed] = found[text], found[field], found[noise]
+    assert [row["refused"] for row in applied(admin)["rows"]] == [[], [], []] and applied(admin)["weeks"][0]["changes"] == 3
     assert (title["group"], title["texts"]) == ("text", [
         {"label": "Заголовок", "before": "Материал hi", "after": "Контракт на ремонт 40 скважин в Западной Сибири"}])
     assert (region["group"], region["label"], region["before"], region["after"]) == ("field", "Регион", "Россия", "Европа")

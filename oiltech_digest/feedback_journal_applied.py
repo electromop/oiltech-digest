@@ -16,6 +16,7 @@ from oiltech_digest import feedback_changes, feedback_describe
 from oiltech_digest.db import feedback_journal_store
 from oiltech_digest.db.feedback_marks_store import PART_LABELS
 from oiltech_digest.db.feedback_store import APPLIED_STATUS, DONE, UNDONE
+from oiltech_digest.feedback_marks import NOT_NEEDED
 
 # Вид правки (фильтр вкладки): поля изменений, отказов и ждущих частей.
 EDIT_KINDS: dict[str, tuple[str, ...]] = {
@@ -42,7 +43,7 @@ def listing(*, week: str | None, signal_id: int | None, q: str | None, is_admin:
     в которую что-то менялось), а при поиске по номеру или словам за все недели. ValueError: неделя не дата."""
     from oiltech_digest.feedback_journal import week_bounds
 
-    weeks = feedback_journal_store.change_weeks()
+    weeks = feedback_journal_store.change_weeks(NOT_NEEDED)
     searching = bool(q) or signal_id is not None
     since, until, monday = (None, None, None) if searching else week_bounds(week or (weeks[0][0].isoformat() if weeks else None))
     rows = feedback_journal_store.changes(since=since, until=until, signal_id=signal_id, q=q, limit=ROWS) if weeks else []
@@ -54,6 +55,7 @@ def listing(*, week: str | None, signal_id: int | None, q: str | None, is_admin:
 def _shown_row(row: dict[str, Any], is_admin: bool) -> dict[str, Any]:
     details = row["details"] or {}
     _shown, refused, pending = _parts(details)
+    refused = [one for one in refused if one.get("reason") != NOT_NEEDED]
     live = row["status"] in (DONE, APPLIED_STATUS)
     changes = []
     for index, change in enumerate(details.get("changes") or []):

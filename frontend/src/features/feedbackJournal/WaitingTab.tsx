@@ -43,7 +43,18 @@ export function WaitingTab({ waiting, start, actions, onHistory }: {
   actions: Actions;
   onHistory: () => void;
 }) {
-  const lanes = useMemo(() => buildLanes(waiting), [waiting]);
+  // Порядок лент держится, пока раздел открыт: решённая не уезжает вниз из-под рук.
+  const order = useRef<string[]>([]);
+  const lanes = useMemo(() => {
+    const built = buildLanes(waiting);
+    const places = new Map(built.map((lane, index) => {
+      const known = order.current.indexOf(lane.key);
+      return [lane.key, known < 0 ? order.current.length + index : known];
+    }));
+    built.sort((a, b) => places.get(a.key)! - places.get(b.key)!);
+    order.current = built.map((lane) => lane.key);
+    return built;
+  }, [waiting]);
   const all = lanes.flatMap((lane) => lane.decisions.map((one) => ({ one, stat: statOf(one, lane) })));
   const first = useRef(lanes.find((lane) => lane.kind === "edit" && lane.decisions.some((one) => one.id === start)) ?? null);
   const [query, setQuery] = useState("");

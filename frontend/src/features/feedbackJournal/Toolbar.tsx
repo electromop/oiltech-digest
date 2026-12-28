@@ -28,9 +28,10 @@ export function Toolbar({ label, className, children }: { label: string; classNa
 
 const SHOWCASES = [["", "Обе витрины", "Обе"], ["business", "Бизнес-лента", "Бизнес"], ["technology", "Технологический радар", "Радар"]] as const;
 
-export function ShowcaseSwitch({ value, onChange }: { value: string; onChange: (key: string) => void }) {
+// short: рядом ещё одно поле, полные имена витрин помещаются только на большом экране.
+export function ShowcaseSwitch({ value, onChange, short = false }: { value: string; onChange: (key: string) => void; short?: boolean }) {
   return (
-    <Toolbar label="Витрина" className="fdSwitch">
+    <Toolbar label="Витрина" className={short ? "fdSwitch fdSwitchShort" : "fdSwitch"}>
       {SHOWCASES.map(([key, title, short]) => (
         <button key={key} type="button" aria-pressed={value === key} aria-label={title} onClick={() => onChange(key)}>
           <span className="fdWide">{title}</span><span className="fdShort">{short}</span></button>

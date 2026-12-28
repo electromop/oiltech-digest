@@ -13,7 +13,7 @@ import { count, dayMonth, plural } from "./wording";
 // «было и стало» с выделенными словами, поля, и плотным списком убранное, его больше всего. Поиск идёт по всем неделям.
 
 type Kind = "refused" | "pending" | CardChange["group"];
-type Item = { key: string; kind: Kind; row: AppliedRow; change: CardChange | null; label: string; why: string | null };
+type Item = { key: string; kind: Kind; row: AppliedRow; change: CardChange | null; label: string; left?: string; why: string | null };
 const KINDS: Array<{ key: Kind; title: string; note: string; icon: IconName; tone: Tone; first: number }> = [
   { key: "refused", title: "Не применилось", note: "на карточке осталось прежнее", icon: "alert", tone: "warn", first: 6 },
   { key: "pending", title: "Ждёт агента", note: "изменится, когда агент ответит", icon: "clock", tone: "info", first: 6 },
@@ -32,10 +32,23 @@ function human(value: string | null): string {
   return month ? `${MONTHS[Number(month[2]) - 1]} ${month[1]}` : value;
 }
 
+// Что не применилось, словами: коротко для подписи и что осталось на карточке.
+const REFUSED: Record<string, [string, string]> = {
+  title: ["Заголовок", "Заголовок остался прежним."], summary: ["Суть", "Суть осталась прежней."],
+  fit: ["Текст", "Текст остался прежним."], scores: ["Баллы", "Баллы остались прежними."],
+  agent: ["Рекомендации", "Поля карточки остались прежними."], removed: ["Уборка из ленты", "Карточка осталась в ленте."],
+  signal_category: ["Лента", "Карточка осталась в своей ленте."], duplicate_of: ["Повтор", "Карточки не склеились."],
+};
+const refusedText = (field: string, label: string) => REFUSED[field] ?? [label, `Поле «${label}» осталось прежним.`];
+const PENDING: Record<string, string> = { fit: "Текст", scores: "Баллы", agent: "Рекомендации" };
+
 const PREFIX = /^Что исправить \/ проверить: /;
 const itemsOf = (row: AppliedRow): Item[] => [
-  ...row.refused.map((one, index): Item => ({ key: `${row.id}:r${index}`, kind: "refused", row, change: null, label: one.label, why: one.reason })),
-  ...row.pending.map((one, index): Item => ({ key: `${row.id}:p${index}`, kind: "pending", row, change: null, label: one.label, why: null })),
+  ...row.refused.map((one, index): Item => {
+    const [label, left] = refusedText(one.field, one.label);
+    return { key: `${row.id}:r${index}`, kind: "refused", row, change: null, label, left, why: one.reason };
+  }),
+  ...row.pending.map((one, index): Item => ({ key: `${row.id}:p${index}`, kind: "pending", row, change: null, label: PENDING[one.part] ?? one.label, why: null })),
   ...row.changes.map((change): Item => ({ key: `${row.id}:${change.change}`, kind: change.group, row, change, label: change.label,
     why: change.quote || row.reason || row.comment?.replace(PREFIX, "") || null })),
 ];
@@ -129,12 +142,11 @@ export function AppliedTab({ onChanged, onError, showToast }: {
       <div className="fdFilters">
         <SearchField value={typed} onChange={setTyped} placeholder="Найти карточку по номеру или словам" label="Найти карточку" />
         <div className="fdFiltersEnd">
-          <label className="fdWeek"><span>Неделя</span>
-            <select value={query ? "" : data.week ?? ""} disabled={Boolean(query)} onChange={(event) => setWeek(event.target.value)}>
-              {query ? <option value="">все недели</option> : null}
-              {data.weeks.map((one) => <option key={one.start} value={one.start}>{weekName(one.start)}, {count(one.changes, "изменение", "изменения", "изменений")}</option>)}
-            </select></label>
-          <ShowcaseSwitch value={showcase} onChange={setShowcase} />
+          <select className="fdWeek" aria-label="Неделя" value={query ? "" : data.week ?? ""} disabled={Boolean(query)} onChange={(event) => setWeek(event.target.value)}>
+            {query ? <option value="">Все недели</option> : null}
+            {data.weeks.map((one) => <option key={one.start} value={one.start}>{weekName(one.start)}, {count(one.changes, "изменение", "изменения", "изменений")}</option>)}
+          </select>
+          <ShowcaseSwitch value={showcase} onChange={setShowcase} short />
         </div>
       </div>
       {present.filter((one) => (!kind || kind === one.key) && of(one.key).length).map((one) => {
@@ -157,7 +169,7 @@ export function AppliedTab({ onChanged, onError, showToast }: {
 }
 
 function ChangeCard({ item, query, onPress }: { item: Item; query: string; onPress: () => void }) {
-  const { row, change, kind, label, why } = item;
+  const { row, change, kind, label, left, why } = item;
   const undone = Boolean(change?.undone);
   return (
     <article className={undone ? "apCard apUndone" : "apCard"}>
@@ -168,7 +180,7 @@ function ChangeCard({ item, query, onPress }: { item: Item; query: string; onPre
       {kind === "text" ? change!.texts.map((one) => <TextChange key={one.label} label={change!.texts.length > 1 ? one.label : null} before={one.before} after={one.after ?? ""} />) : null}
       {kind === "field" ? <p className="apSwap"><s>{human(change!.before)}</s><Icon name="arrow" size={18} /><b>{human(change!.after)}</b></p> : null}
       {kind === "text" ? null : <p className="apTitle"><Marked text={row.signal_title ?? `Карточка №${row.signal_id}`} query={query} /></p>}
-      {kind === "refused" ? <p className="apWhy"><b>{label} не меняется.</b> {why ? `${why[0].toUpperCase()}${why.slice(1)}` : null}</p>
+      {kind === "refused" ? <p className="apWhy"><b>{left}</b> {why ? `${why[0].toUpperCase()}${why.slice(1)}` : null}</p>
         : why ? <p className="apWhy"><Marked text={why} query={query} /></p> : null}
       {change && (change.can_undo || change.can_redo) ? (
         <button type="button" className="fdLink" onClick={onPress}><Icon name={undone ? "check" : "back"} size={16} />{undone ? "Применить снова" : UNDO[change.group]}</button>

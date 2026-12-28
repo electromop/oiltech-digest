@@ -74,7 +74,8 @@ export function buildLanes({ decisions, checks }: Pick<Waiting, "decisions" | "c
     }
     lane.decisions.push(one);
   }
-  const rank = (lane: Lane) => ORDER.indexOf(lane.state ?? lane.kind);
+  // Решённая целиком уходит вниз.
+  const rank = (lane: Lane) => (lane.decisions.some((one) => !one.outcome) ? ORDER.indexOf(lane.state ?? lane.kind) : ORDER.length);
   for (const lane of lanes.values()) if (lane.kind === "rule") lane.state = stateOf(lane.decisions as RuleDecision[]);
   return [...lanes.values()].sort((a, b) => rank(a) - rank(b));
 }
