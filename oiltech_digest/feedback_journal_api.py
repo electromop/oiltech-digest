@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from oiltech_digest import (agent_watch, feedback_journal, feedback_journal_applied, feedback_rule_library, feedback_rules,
+from oiltech_digest import (agent_watch, feedback_cards, feedback_journal, feedback_journal_applied, feedback_rule_library, feedback_rules,
                             feedback_settings, feedback_slice, feedback_week, rule_check_count, rule_check_verdict)
 from oiltech_digest.api_access import require_admin, require_user
 from oiltech_digest.db import feedback_store
@@ -191,6 +191,18 @@ def feedback_journal_alarm_rollback(alarm_id: int, payload: RollbackConfirm | No
 def feedback_journal_rules(user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
     """Правила эксперта по агентам: действующая версия набора и её правила, прежние версии."""
     return {**feedback_rules.overview(), "can_rollback": _is_admin(user)}
+
+
+# Номера через запятую, не больше 60: у самого длинного правила отметок втрое меньше.
+_NUMBERS = r"^\d{1,18}(,\d{1,18}){0,59}$"
+
+
+@router.get("/api/feedback-journal/cards")
+def feedback_journal_cards(marks: str | None = Query(None, pattern=_NUMBERS), signals: str | None = Query(None, pattern=_NUMBERS),
+                           user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
+    """Боковая панель: отметки по номерам и карточки, их и названные отдельно, с тем, где карточка сейчас."""
+    return feedback_cards.panel([int(one) for one in (marks or "").split(",") if one],
+                                [int(one) for one in (signals or "").split(",") if one], is_admin=_is_admin(user))
 
 
 # --- История правил ------------------------------------------------------------------------------
