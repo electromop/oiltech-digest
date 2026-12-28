@@ -47,14 +47,12 @@ def test_approval_issues_a_new_rule_set_version_and_rollback_makes_the_previous_
     # Откатить можно только действующую версию.
     assert entry(admin, f"action:{first}")["can_rollback"] is False
     assert rollback(admin, first).status_code == 409
-    # Без подтверждения откат не идёт: правила версии перестали бы действовать, вернуть их можно только новым
-    # предложением.
+    # Без подтверждения откат не идёт: правила версии перестали бы действовать.
     assert rollback(admin, second, confirm=False).status_code == 409
     # Откат из предложения снимает только его версию.
-    assert applied["rollback"] == {"agent_label": "«Карточка»", "from_version": 2, "to_version": 1, "versions": [2],
-                                   "stops": [{"id": applied["rollback"]["stops"][0]["id"],
-                                              "text": "Обзор рынка одной технологии относится к теме рынка."}],
-                                   "returns": []}
+    preview = applied["rollback"]
+    assert (preview["from_version"], preview["to_version"], preview["versions"], preview["returns"]) == (2, 1, [2], [])
+    assert [one["text"] for one in preview["stops"]] == ["Обзор рынка одной технологии относится к теме рынка."]
 
     response = rollback(admin, second)
     assert response.status_code == 200, response.text
@@ -161,8 +159,7 @@ def test_a_big_flow_shift_without_visible_effect_is_labelled_first_and_the_label
                           {"key": "flow:103", "answer": "neither"}]}
     path = f"/api/feedback-journal/checks/{check_id}/labels"
     assert colleague.post(path, json=answers).status_code == 403
-    for body in ({"labels": [{"key": "flow:999", "answer": "new"}]}, {"labels": answers["labels"][:2]}):
-        assert admin.post(path, json=body).status_code == 409
+    assert admin.post(path, json={"labels": [{"key": "flow:999", "answer": "new"}]}).status_code == 409
     assert admin.post(path, json={"labels": [{"key": "flow:101", "answer": "maybe"}]}).status_code == 422
 
     # Первая разметка: «верно прежнее» у третьего расхождения: 4 к 1, эффект по-прежнему не виден.

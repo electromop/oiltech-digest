@@ -1,0 +1,192 @@
+"""Раздел «Ждут решения» экрана «Обратная связь»: всё, что ждёт администратора, одним ответом.
+
+Пять видов: предложения правил агентам (с проверкой набора, которая их мерила, и отметками, на которых они стоят),
+предупреждения сторожа о действующей версии набора, правки участников, ежемесячная выборка отклонённого «Отбором» на
+просмотр и отрицательные отклики потребителя выпуска (только администратору). Выборка и отклики к сведению: в число
+решений не входят. Решённое остаётся в ответе с итогом (outcome), пока не придёт следующий список правил: видно, сколько
+сделано, и решение можно взять назад (undo). Решают и читают отклики только администраторы: проверка прав в API.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, time, timedelta, timezone
+from typing import Any
+
+from oiltech_digest import (consumer_reactions_journal, expert_rules, feedback_cards, feedback_rules, feedback_rules_view,
+                            feedback_slice, participant_edits, participant_edits_journal)
+from oiltech_digest.db import expert_rules_store, feedback_store, feedback_waiting_store, rule_check_store
+from oiltech_digest.db.feedback_store import (APPLIED_STATUS, APPROVED, DISMISSED, DONE, PARTICIPANT_EDIT, PENDING,
+                                              RULE_PROPOSAL, SAMPLE_TASK, UNDONE, WATCH_ALARM)
+from oiltech_digest.feed_window import MSK
+from oiltech_digest.feedback_journal_base import JournalNotFound, JournalRefused
+from oiltech_digest.feedback_journal_base import iso as _iso
+
+RULE, ALARM, EDIT, SAMPLE, REACTION = "rule", "alarm", "edit", "sample", "reaction"
+# Решения: их число стоит на разделе. Выборка и отклики к сведению.
+DECISIONS = (RULE, ALARM, EDIT)
+# Чем кончилось решение, по статусу строки журнала.
+_OUTCOMES = {
+    RULE_PROPOSAL: {APPLIED_STATUS: "approve", DISMISSED: "dismiss", UNDONE: "removed"},
+    PARTICIPANT_EDIT: {APPROVED: "accept", DISMISSED: "reject"},
+    SAMPLE_TASK: {DONE: "seen"},
+}
+
+
+def overview(*, is_admin: bool, now: datetime | None = None) -> dict[str, Any]:
+    """Всё, что ждёт решения, и решённое с последнего списка правил; проверки наборов по номерам; срок нынешнего
+    списка (следующий разбор отметок), предупреждения о потолке расходов и число решений на разделе."""
+    now = now or datetime.now(timezone.utc)
+    since = list_start(now)
+    rows = feedback_waiting_store.rows(since)
+    rules, checks = _rules([row for row in rows if row["kind"] == RULE_PROPOSAL], is_admin)
+    decisions = [*rules, *_alarms([row for row in rows if row["kind"] == WATCH_ALARM], is_admin),
+                 *_edits([row for row in rows if row["kind"] == PARTICIPANT_EDIT], is_admin),
+                 *(_sample(row, is_admin) for row in rows if row["kind"] == SAMPLE_TASK),
+                 *(_reactions(since) if is_admin else [])]
+    state = feedback_slice.overview(is_admin=is_admin, now=now)
+    return {
+        "now": _iso(now), "next_slice_at": state["next_slice_at"],
+        "warnings": [one for one in (state["warning"], state["marks_warning"]) if one],
+        "counts": {"waiting": sum(1 for one in decisions if one["kind"] in DECISIONS and one["outcome"] is None)},
+        "checks": {str(number): view for number, view in checks.items()}, "decisions": decisions,
+    }
+
+
+def undo(action_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
+    """Взять решение назад, пока оно видно в разделе: предложение правила или правка участника снова ждут. Решение по
+    прошлому списку правил так не отменяется: его правило уже в истории, изменение карточки в «Уже применено»."""
+    row = feedback_store.get_action(action_id)
+    if row is None or row["kind"] not in (RULE_PROPOSAL, PARTICIPANT_EDIT):
+        raise JournalNotFound(f"решения №{int(action_id)} нет")
+    decided = feedback_waiting_store.decided_at(action_id)
+    if row["status"] != PENDING and decided is not None and decided < list_start(datetime.now(timezone.utc)):
+        raise JournalRefused("решение по прошлому списку: " + (
+            "убрать или вернуть правило можно в «Истории правил»" if row["kind"] == RULE_PROPOSAL
+            else "отменить изменение карточки можно в «Уже применено»"))
+    take_back = feedback_rules.take_back if row["kind"] == RULE_PROPOSAL else participant_edits.take_back
+    return take_back(action_id, author=author, user_id=user_id)
+
+
+def list_start(now: datetime) -> datetime:
+    """Когда пришёл нынешний список правил: решённое с этого дня ещё видно в разделе. Списка не было: начало недели."""
+    found = feedback_store.last_list_slice()
+    if found is not None:
+        return found["finished_at"] or found["created_at"]
+    local = now.astimezone(MSK)
+    return datetime.combine(local.date() - timedelta(days=local.isoweekday() - 1), time(), MSK)
+
+
+def _base(kind: str, row: dict[str, Any], is_admin: bool) -> dict[str, Any]:
+    outcome = _outcome(row)
+    return {"key": f"{kind}:{row['id']}", "kind": kind, "id": int(row["id"]), "at": _iso(row["created_at"]),
+            "outcome": outcome, "can_decide": is_admin and outcome is None}
+
+
+def _outcome(row: dict[str, Any]) -> dict[str, Any] | None:
+    if row["status"] == PENDING:
+        return None
+    found = _OUTCOMES.get(row["kind"], {}).get(row["status"])
+    if row["kind"] == WATCH_ALARM:
+        found = "keep" if (row["details"] or {}).get("kept") else "rollback"
+    return {"id": found, "at": _iso(row["decided_at"]), "by": row["decided_by"],
+            "reason": (row["decision_details"] or {}).get("reason")}
+
+
+# --- Предложения правил --------------------------------------------------------------------------
+
+
+def _rules(rows: list[dict[str, Any]], is_admin: bool) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
+    checks = rule_check_store.for_proposals([row["id"] for row in rows])
+    sources = feedback_cards.basis([(row["event_ids"] or [], _quotes(row)) for row in rows])
+    built = [_rule(row, checks.get(int(row["id"])), basis, is_admin) for row, basis in zip(rows, sources)]
+    return built, {int(check["id"]): feedback_rules_view.check_view(check) for check in checks.values()}
+
+
+def _rule(row: dict[str, Any], check: dict[str, Any] | None, basis: list[dict[str, Any]],
+          is_admin: bool) -> dict[str, Any]:
+    details = row["details"] or {}
+    rule = details.get("rule") or {}
+    base = _base(RULE, row, is_admin)
+    return {
+        **base, "agent": rule.get("agent"), "rule": feedback_rules.describe(rule),
+        "rule_kind": details.get("rule_kind") or "new",
+        "replaced": [{"id": one.get("id"), "name": one.get("name"), "text": one.get("text")}
+                     for one in details.get("replaced") or []],
+        "check_id": int(check["id"]) if check else None,
+        "approval": feedback_rules.approval(check) if base["outcome"] is None else None,
+        "marks": len(row["event_ids"] or []),
+        "cards": len(details.get("signals") or []) or len({one["signal_id"] for one in basis}),
+        "basis": basis, "quotes": _quotes(row),
+        "can_undo": is_admin and (base["outcome"] or {}).get("id") in ("approve", "dismiss"),
+    }
+
+
+def _quotes(row: dict[str, Any]) -> list[str]:
+    return (row["details"] or {}).get("quotes") or ([row["quote"]] if row["quote"] else [])
+
+
+# --- Предупреждения сторожа ----------------------------------------------------------------------
+
+
+def _alarms(rows: list[dict[str, Any]], is_admin: bool) -> list[dict[str, Any]]:
+    """Предупреждение: какие доли решений агента сдвинулись, после каких версий и что сделает откат (какие правила
+    перестанут действовать, с отметками, на которых они стоят, и какие вернутся)."""
+    found = []
+    for row in rows:
+        details = row["details"] or {}
+        applied = expert_rules_store.set_by_id(int(details["set_id"])) if details.get("set_id") else None
+        since = details.get("since_version")
+        found.append({
+            **_base(ALARM, row, is_admin), "agent": details.get("agent"),
+            "agent_label": expert_rules.agent_label(details.get("agent") or ""), "version": details.get("version"),
+            "since_version": since, "shifts": details.get("shifts") or [],
+            "windows": {**(details.get("windows") or {}), "days": details.get("days")},
+            "rollback": feedback_rules.rollback_preview(applied, whole_list=True, since=since), "can_undo": False})
+    return found
+
+
+# --- Правки участников и выборка -----------------------------------------------------------------
+
+
+def _edits(rows: list[dict[str, Any]], is_admin: bool) -> list[dict[str, Any]]:
+    built = {one["id"]: one for one in participant_edits_journal.by_ids([int(row["id"]) for row in rows], is_admin=is_admin)}
+    fields = ("author", "signal_id", "signal_title", "showcase", "event_id", "verdict", "changes", "refused", "details",
+              "result", "can_undo")
+    return [{**_base(EDIT, row, is_admin), "agent": None, **{key: built[int(row["id"])][key] for key in fields}}
+            for row in rows if int(row["id"]) in built]
+
+
+def _sample(row: dict[str, Any], is_admin: bool) -> dict[str, Any]:
+    details = row["details"] or {}
+    return {**_base(SAMPLE, row, is_admin), "agent": "otbor", "month": details.get("month"),
+            "publications": details.get("publications") or [], "can_undo": False}
+
+
+# --- Отклики потребителя -------------------------------------------------------------------------
+
+
+def read_reactions(signal_id: int, reaction_ids: list[int], *, author: str | None, user_id: int | None) -> None:
+    """Отклики на карточке прочитаны: те, что показал экран. Пришедшие после него останутся в ленте."""
+    card = next((one for one in consumer_reactions_journal.cards() if one["signal_id"] == int(signal_id)), None)
+    if card is None or not set(reaction_ids) <= {row["id"] for row in card["reactions"]}:
+        raise JournalRefused("таких откликов на карточке нет, обновите экран")
+    feedback_waiting_store.record_seen(signal_id, reaction_ids, author=author, user_id=user_id)
+
+
+def _reactions(since: datetime) -> list[dict[str, Any]]:
+    """Карточки с отрицательными откликами: ещё не прочитанные и прочитанные с последнего списка правил. Новый отклик на
+    прочитанной карточке возвращает её в ленту, только с новым."""
+    seen = feedback_waiting_store.seen_reactions()
+    found = []
+    for one in consumer_reactions_journal.cards():
+        read = seen.get(one["signal_id"])
+        fresh = [row for row in one["reactions"] if read is None or row["id"] not in read["ids"]]
+        if not fresh and read["at"] < since:
+            continue
+        outcome = None if fresh else {"id": "seen", "at": _iso(read["at"]), "by": read["by"], "reason": None}
+        shown = fresh or one["reactions"]
+        found.append({"key": f"{REACTION}:{one['signal_id']}", "kind": REACTION, "id": one["signal_id"], "at": one["at"],
+                      "outcome": outcome, "can_decide": outcome is None, "can_undo": False, "agent": None,
+                      "signal_id": one["signal_id"], "signal_title": one["signal_title"], "showcase": one["showcase"],
+                      "reactions": shown, "result": consumer_reactions_journal.summary(shown)})
+    return found

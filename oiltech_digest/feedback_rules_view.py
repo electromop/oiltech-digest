@@ -137,6 +137,7 @@ def check_view(check: dict[str, Any] | None) -> dict[str, Any] | None:
             "flow": {**details["flow"], "examples": (details["flow"].get("discrepancies") or [])[:5]}
             if details.get("flow") else None,
             "labels": {key: one.get("answer") for key, one in (details.get("labels") or {}).items()},
+            "answers": rule_check_store.answers_of(check),
             "relabeled": len(details.get("labels_before") or []),
             "labels_needed": rule_check_verdict.labels_needed(check, shift_pct=feedback_rules.flow_shift_pct())
             if check["status"] == rule_check_store.DONE else 0,

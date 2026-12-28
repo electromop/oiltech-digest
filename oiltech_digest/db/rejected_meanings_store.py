@@ -58,11 +58,11 @@ def mark_returned(meaning_id: int, *, proposal_id: int, author: str | None, conn
 
 
 def of_proposals(proposal_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
-    """Отклонённый смысл по номеру предложения, которое его записало."""
+    """Отклонённый смысл по номеру предложения, которое его записало (отклоняли дважды: последний)."""
     ids = sorted({int(one) for one in proposal_ids})
     if not ids:
         return {}
     with connection.get_connection() as conn:
         rows = conn.cursor(row_factory=dict_row).execute(
-            "SELECT * FROM rejected_rule_meanings WHERE proposal_id = ANY(%s)", (ids,)).fetchall()
+            "SELECT * FROM rejected_rule_meanings WHERE proposal_id = ANY(%s) ORDER BY id", (ids,)).fetchall()
     return {int(row["proposal_id"]): row for row in rows}

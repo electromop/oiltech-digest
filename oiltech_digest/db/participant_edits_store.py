@@ -30,6 +30,14 @@ _AUTHOR_SQL = profile_store.admin_author_sql("u", "fa.author")
 _MARK_COLUMNS = ("sfe.verdict, sfe.reason, sfe.comment, sfe.corrected_title, sfe.corrected_thesis,"
                  " sfe.duplicate_of_signal_id, sfe.attributes_json, sfe.created_at AS mark_at")
 
+_SELECT = f"""
+    SELECT fa.*, {_TITLE_SQL} AS signal_title, {SHOWCASE_SQL} AS showcase, u.role AS author_role,
+           {_AUTHOR_SQL} AS author_name, sfe.id AS mark_id, {_MARK_COLUMNS}
+    FROM feedback_actions fa
+    LEFT JOIN signals s ON s.id = fa.signal_id
+    LEFT JOIN signal_feedback_events sfe ON sfe.id = fa.event_ids[1]
+    LEFT JOIN users u ON u.id = fa.user_id"""
+
 
 def record_decision(edit_id: int, status: str, *, author: str | None,
                     user_id: int | None) -> dict[str, Any] | None:
@@ -55,6 +63,22 @@ def reopen(edit_id: int) -> None:
         conn.execute(f"UPDATE feedback_actions SET status = '{PENDING}', updated_at = now() WHERE id = %s",
                      (int(edit_id),))
         conn.commit()
+
+
+def wait_again(edit_id: int, *, before: str, author: str | None, user_id: int | None) -> bool:
+    """Решение взяли назад: правка из статуса before снова ждёт, шаг отмены ложится под неё. False: статус уже другой."""
+    with connection.get_connection() as conn:
+        row = conn.cursor(row_factory=dict_row).execute(
+            f"UPDATE feedback_actions SET status = '{PENDING}', details = details - 'applied_action_id', updated_at = now()"
+            f" WHERE id = %s AND kind = '{PARTICIPANT_EDIT}' AND status = %s RETURNING signal_id",
+            (int(edit_id), before)).fetchone()
+        if row is None:
+            conn.rollback()
+            return False
+        feedback_store.create_action(UNDO, feedback_store.DONE, signal_id=row["signal_id"], parent_id=int(edit_id),
+                                     author=author, user_id=user_id, conn=conn)
+        conn.commit()
+    return True
 
 
 def attach_applied(edit_id: int, action_id: int) -> None:
@@ -105,16 +129,21 @@ def rows(*, since: datetime | None, until: datetime | None, showcase: str | None
     with connection.get_connection() as conn:
         return conn.cursor(row_factory=dict_row).execute(
             f"""
-            SELECT fa.*, {_TITLE_SQL} AS signal_title, {SHOWCASE_SQL} AS showcase, u.role AS author_role,
-                   {_AUTHOR_SQL} AS author_name, sfe.id AS mark_id, {_MARK_COLUMNS}
-            FROM feedback_actions fa
-            LEFT JOIN signals s ON s.id = fa.signal_id
-            LEFT JOIN signal_feedback_events sfe ON sfe.id = fa.event_ids[1]
-            LEFT JOIN users u ON u.id = fa.user_id
+            {_SELECT}
             WHERE {' AND '.join(clauses)}
             ORDER BY fa.created_at DESC, fa.id DESC
             LIMIT %(limit)s OFFSET %(offset)s
             """, params).fetchall()
+
+
+def by_ids(edit_ids: Sequence[int]) -> list[dict[str, Any]]:
+    """Правки участников по номерам, с полями отметки и ролью автора."""
+    ids = sorted({int(one) for one in edit_ids})
+    if not ids:
+        return []
+    with connection.get_connection() as conn:
+        return conn.cursor(row_factory=dict_row).execute(
+            f"{_SELECT} WHERE fa.kind = '{PARTICIPANT_EDIT}' AND fa.id = ANY(%s) ORDER BY fa.id", (ids,)).fetchall()
 
 
 def admin_actions_after(signal_ids: Sequence[int], since: datetime) -> list[dict[str, Any]]:

@@ -72,17 +72,30 @@ def finish(check_id: int, *, status: str, row_count: int = 0, toward: int = 0, a
 
 
 def label(check_id: int, answers: dict[str, str], *, author: str | None) -> None:
-    """Разметка расхождений выборки потока администратором: ключ расхождения → ответ (верно новое, верно прежнее, оба
-    неверны). Новая разметка заменяет прежнюю целиком, прежняя остаётся в истории (labels_before): видно, что итог
-    переразмечали."""
+    """Ответы администратора на расхождения выборки потока: ключ расхождения → ответ (верно новое, верно прежнее, оба
+    неверны), сколько размечено за раз, столько и пишется. Пока ответы есть не у всех показанных расхождений, они лежат
+    черновиком (labels_draft) и в счёт проверки не идут; с последним становятся разметкой (labels). Новая разметка
+    заменяет прежнюю, прежняя остаётся в истории (labels_before): видно, что итог переразмечали."""
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    marked = {key: {"answer": answer, "author": author, "at": at} for key, answer in answers.items()}
     with connection.get_connection() as conn:
-        conn.execute(
-            "UPDATE rule_checks SET details = jsonb_set(CASE WHEN details ? 'labels' THEN jsonb_set(details,"
-            " '{labels_before}', COALESCE(details->'labels_before', '[]'::jsonb) || jsonb_build_array(details->'labels'))"
-            " ELSE details END, '{labels}', %s::jsonb) WHERE id = %s", (Json(marked), int(check_id)))
+        details = conn.execute("SELECT details FROM rule_checks WHERE id = %s FOR UPDATE", (int(check_id),)).fetchone()[0]
+        given = {**(details.get("labels_draft") or details.get("labels") or {}),
+                 **{key: {"answer": answer, "author": author, "at": at} for key, answer in answers.items()}}
+        details.pop("labels_draft", None)
+        if any(one["key"] not in given for one in (details.get("flow") or {}).get("discrepancies") or []):
+            details["labels_draft"] = given
+        else:
+            if details.get("labels"):
+                details["labels_before"] = [*(details.get("labels_before") or []), details["labels"]]
+            details["labels"] = given
+        conn.execute("UPDATE rule_checks SET details = %s WHERE id = %s", (Json(details), int(check_id)))
         conn.commit()
+
+
+def answers_of(check: dict[str, Any]) -> dict[str, str]:
+    """Ответы на расхождения, как их дал администратор: полная разметка или черновик."""
+    details = check.get("details") or {}
+    return {key: one.get("answer") for key, one in (details.get("labels_draft") or details.get("labels") or {}).items()}
 
 
 def latest(action_ids: Sequence[int]) -> dict[int, dict[str, Any]]:

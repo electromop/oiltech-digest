@@ -32,6 +32,15 @@ def entries(*, is_admin: bool, since: datetime | None, until: datetime | None, s
             limit: int, offset: int) -> list[dict[str, Any]]:
     rows = participant_edits_store.rows(since=since, until=until, showcase=showcase, agent=agent, signal_id=signal_id,
                                         q=q, status=status, author=author, limit=limit, offset=offset)
+    return _built(rows, is_admin=is_admin)
+
+
+def by_ids(edit_ids: list[int], *, is_admin: bool) -> list[dict[str, Any]]:
+    """Правки по номерам: что предлагает каждая рядом с тем, что на карточке сейчас."""
+    return _built(participant_edits_store.by_ids(edit_ids), is_admin=is_admin)
+
+
+def _built(rows: list[dict[str, Any]], *, is_admin: bool) -> list[dict[str, Any]]:
     waiting = [row for row in rows if row["status"] == PENDING]
     cards = feedback_store.review_cards([row["signal_id"] for row in waiting if row["signal_id"]])
     touched = admin_touched(waiting)
@@ -46,8 +55,9 @@ def entry(row: dict[str, Any], *, card: dict[str, Any] | None, touched: set[str]
     details = row["details"] or {}
     status = row["status"]
     items = [_item(item, card if status == PENDING else None, ctx, touched) for item in details.get("items") or []]
-    applied = next((step for step in steps if step["kind"] == IMMEDIATE), None)
-    decision = next((step for step in steps if step["kind"] == DECISION), None)
+    # Решение могли взять назад и принять снова: действует последнее.
+    applied = next((step for step in reversed(steps) if step["kind"] == IMMEDIATE), None) if status == APPROVED else None
+    decision = next((step for step in reversed(steps) if step["kind"] == DECISION), None)
     return {
         "key": f"action:{row['id']}", "kind": PARTICIPANT_EDIT, "tab": "proposed", "id": int(row["id"]),
         "at": feedback_journal_applied.iso(row["created_at"]), "author": row["author_name"],
@@ -59,7 +69,14 @@ def entry(row: dict[str, Any], *, card: dict[str, Any] | None, touched: set[str]
         "refused": list(details.get("refused") or []), "details": feedback_journal_applied.mark_texts(row),
         "path": _path(row, decision, applied), "action_id": int(applied["id"]) if applied else None,
         "can_decide": is_admin and status == PENDING,
+        "can_undo": is_admin and (status == DISMISSED or status == APPROVED and _undoable(applied)),
     }
+
+
+def _undoable(applied: dict[str, Any] | None) -> bool:
+    """Принятую правку можно взять назад: на карточку ничего не легло (уже было так) или легшее ещё действует. Пока текст
+    или баллы у модели, отменять нечего."""
+    return applied is None or feedback_journal_applied.outcome(applied)[0] == "applied"
 
 
 def _item(item: dict[str, Any], card: dict[str, Any] | None, ctx: dict[str, Any],

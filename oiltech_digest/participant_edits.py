@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from oiltech_digest import feedback_attributes, feedback_changes, feedback_marks
+from oiltech_digest import feedback_attributes, feedback_changes, feedback_marks, feedback_undo
 from oiltech_digest.db import feedback_marks_store, feedback_store, participant_edits_store
 from oiltech_digest.db.feedback_store import APPROVED, DISMISSED, PARTICIPANT_EDIT, PENDING, STALE
 from oiltech_digest.feedback_journal_base import JournalNotFound, JournalRefused
@@ -115,6 +115,23 @@ def decide(edit_id: int, decision: str, *, author: str | None, user_id: int | No
         participant_edits_store.reopen(edit_id)
         raise JournalRefused(f"применить правку не вышло, она снова ждёт решения: {str(exc)[:200]}") from exc
     return {"status": APPROVED, **outcome}
+
+
+def take_back(edit_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
+    """Взять решение назад: правка снова ждёт. Принятая сначала снимается с карточки (как «Отменить» в «Уже применено»):
+    если карточку с тех пор меняли и отменить нельзя, решение остаётся."""
+    edit = feedback_store.get_action(edit_id)
+    if edit is None or edit["kind"] != PARTICIPANT_EDIT:
+        raise JournalNotFound(f"правки участника №{int(edit_id)} нет")
+    applied = (edit["details"] or {}).get("applied_action_id")
+    if edit["status"] == APPROVED and applied:
+        done = feedback_undo.undo(int(applied), author=author, user_id=user_id)
+        if done["failed"]:
+            raise JournalRefused(f"отменилось не всё: {done['failed']}")
+    if edit["status"] not in (APPROVED, DISMISSED) or not participant_edits_store.wait_again(
+            edit_id, before=edit["status"], author=author, user_id=user_id):
+        raise JournalRefused(f"брать назад нечего: правка {STATUS_LABELS.get(edit['status'], edit['status'])}")
+    return {"status": PENDING}
 
 
 def _apply(edit: dict[str, Any], *, author: str | None, user_id: int | None) -> dict[str, Any]:

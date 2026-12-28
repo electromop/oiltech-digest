@@ -10,7 +10,7 @@ from __future__ import annotations
 from oiltech_digest import expert_rules
 from oiltech_digest.db import connection, feedback_store
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
-from tests.expert_rules_support import agent_rules, approve, checked, decide, proposal
+from tests.expert_rules_support import agent_rules, alarm, approve, checked, decide, proposal
 from tests.os_journal_support import journal
 
 STAGE = "PoC не промышленное внедрение."
@@ -188,3 +188,21 @@ def test_a_rule_that_was_never_approved_returns_to_the_proposals_and_waits_for_a
     assert not any(row["approval"]["allowed"] for row in waiting.values())
     assert decide(admin, waiting[THEME]["id"]).status_code == 409
     assert offer(admin, rejected).status_code == 409 and offer(admin, missed).status_code == 409
+
+
+def test_a_rollback_from_an_alarm_also_undoes_what_was_removed_and_returned_by_hand(issue):
+    """Последней версией набора бывает «Убрать» или «Вернуть»: откат снимает и её, история говорит, когда и кем."""
+    admin = issue["admin"]
+    accepted(admin, "maturity", STAGE)
+    accepted(admin, "theme", THEME)
+    number = rule_id(admin, STAGE)
+    assert remove(admin, number).status_code == 200
+
+    assert admin.post(f"/api/feedback-journal/alarms/{alarm('card')}/rollback", json={"confirm": True}).status_code == 200
+
+    assert {text: row["status"] for text, row in library(admin).items()} == {STAGE: "acting", THEME: "acting"}
+    assert remove(admin, number).status_code == 200 and restore(admin, number).status_code == 200
+    assert admin.post(f"/api/feedback-journal/alarms/{alarm('card')}/rollback", json={"confirm": True}).status_code == 200
+    removed = library(admin)[STAGE]
+    assert (removed["status"], removed["by"], removed["can_restore"]) == ("removed", f"user{admin.id}@example.test", True)
+    assert removed["until"] is not None

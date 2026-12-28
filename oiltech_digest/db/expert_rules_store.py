@@ -122,6 +122,12 @@ def set_of_action(action_id: int, *, conn=None) -> dict[str, Any] | None:
         return own.cursor(row_factory=dict_row).execute(sql, (int(action_id),)).fetchone()
 
 
+def rule_of_action(action_id: int, *, conn) -> int | None:
+    """Правило, которое выпустило последнее согласование предложения; у «снять» своего правила нет: None."""
+    row = conn.execute("SELECT max(id) FROM expert_rules WHERE action_id = %s", (int(action_id),)).fetchone()
+    return int(row[0]) if row and row[0] is not None else None
+
+
 def apply_rule(rule: dict[str, Any], *, replaces: Sequence[int], action_id: int | None, event_ids: Sequence[int],
                quote: str | None, author: str | None, user_id: int | None, conn) -> dict[str, Any]:
     """Согласованное правило: новая версия набора агента поверх действующей, внутри транзакции вызывающего (её коммитит
@@ -195,6 +201,17 @@ def remove_rules(agent: str, rule_ids: Sequence[int], *, action_id: int | None, 
     kept = [one for one in rule_ids_now if one not in {int(value) for value in rule_ids}]
     return {"rule_id": None, "removed": sorted({int(one) for one in rule_ids}),
             **_issue(agent, current, kept, action_id=action_id, author=author, user_id=user_id, conn=conn)}
+
+
+def settle_proposals(before: Sequence[int], after: Sequence[int], *, conn) -> None:
+    """Статус предложений вслед за их правилами, когда состав набора сменило не согласование: правило вышло из набора
+    (было среди before, нет среди after), предложение «отменено»; вернулось, снова «применено». Внутри транзакции
+    вызывающего."""
+    was, now = {int(one) for one in before}, {int(one) for one in after}
+    for rule_ids, old, new in ((was - now, "applied", "undone"), (now - was, "undone", "applied")):
+        conn.execute("UPDATE feedback_actions SET status = %s, updated_at = now() WHERE kind = 'rule_proposal'"
+                     " AND status = %s AND id IN (SELECT action_id FROM expert_rules WHERE id = ANY(%s))",
+                     (new, old, sorted(rule_ids)))
 
 
 def lineage(set_id: int, *, conn=None) -> list[dict[str, Any]]:

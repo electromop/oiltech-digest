@@ -15,8 +15,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from oiltech_digest import (agent_watch, feedback_cards, feedback_journal, feedback_journal_applied, feedback_rule_library, feedback_rules,
-                            feedback_settings, feedback_slice, feedback_week, rule_check_count, rule_check_verdict)
+from oiltech_digest import (agent_watch, feedback_cards, feedback_journal, feedback_journal_applied, feedback_rule_library,
+                            feedback_rules, feedback_settings, feedback_slice, feedback_waiting, feedback_week, rule_check_count,
+                            rule_check_verdict)
 from oiltech_digest.api_access import require_admin, require_user
 from oiltech_digest.db import feedback_store
 from oiltech_digest.exchange_reactions import NEGATIVE
@@ -96,6 +97,13 @@ def feedback_journal_entries(
                                     rule_kind=rule_kind, verdict=verdict, limit=limit, offset=offset)
 
 
+@router.get("/api/feedback-journal/waiting")
+def feedback_journal_waiting(user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
+    """«Ждут решения»: предложения правил с проверкой и отметками, предупреждения сторожа, правки участников, выборка на
+    просмотр и (администратору) отклики потребителя; решённое с последнего списка правил остаётся с итогом."""
+    return feedback_waiting.overview(is_admin=_is_admin(user))
+
+
 @router.get("/api/feedback-journal/overview")
 def feedback_journal_overview(user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
     """Срезы, следующий по расписанию, расход и потолок; предупреждение о потолке: администратору."""
@@ -138,8 +146,15 @@ def feedback_journal_decide(proposal_id: int, payload: ProposalDecision,
                                        user_id=int(user["id"]), text=payload.text, reason=payload.reason)
 
 
+@router.post("/api/feedback-journal/proposals/{proposal_id}/undo")
+def feedback_journal_take_back(proposal_id: int, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """Взять решение назад, пока действует нынешний список: предложение правила или правка участника снова ждут."""
+    with _refusals():
+        return feedback_waiting.undo(proposal_id, author=user.get("email"), user_id=int(user["id"]))
+
+
 class RollbackConfirm(BaseModel):
-    # Откат необратим (вернуть правила можно только новым предложением): без подтверждения на экране не идёт (ОС v2).
+    # Откат снимает сразу несколько правил: без подтверждения на экране не идёт.
     confirm: bool = False
 
 
@@ -150,7 +165,7 @@ def feedback_journal_rollback(proposal_id: int, payload: RollbackConfirm | None 
     подтверждением: экран называет версию и правила, которые перестанут действовать."""
     if payload is None or not payload.confirm:
         raise HTTPException(status_code=409, detail="Откат нужно подтвердить: правила этой версии перестанут "
-                                                    "действовать, вернуть их можно только новым предложением")
+                                                    "действовать, вернуть их можно в «Истории правил»")
     with _refusals():
         return feedback_rules.rollback(proposal_id, author=user.get("email"), user_id=int(user["id"]))
 
@@ -168,11 +183,31 @@ class DiscrepancyLabels(BaseModel):
 @router.post("/api/feedback-journal/checks/{check_id}/labels")
 def feedback_journal_label(check_id: int, payload: DiscrepancyLabels,
                            user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
-    """Разметка всех показанных расхождений выборки потока (верно новое решение, верно прежнее, оба неверны): ответы
-    идут в тест проверки набора как строки эталона, итог пересчитывает код; модели не зовутся."""
+    """Ответы на расхождения выборки потока (верно новое решение, верно прежнее, оба неверны), по одному или сразу
+    несколько: сохраняются сразу, а в тест проверки набора идут, когда ответ есть у всех показанных."""
     with _refusals():
         return feedback_rules.label_discrepancies(check_id, [one.model_dump() for one in payload.labels],
                                                   author=user.get("email"))
+
+
+@router.post("/api/feedback-journal/alarms/{alarm_id}/keep")
+def feedback_journal_alarm_keep(alarm_id: int, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """«Оставить правила»: сдвиг в решениях агента ожидаемый, предупреждение закрывается, правила действуют дальше."""
+    with _refusals():
+        return agent_watch.keep(alarm_id, author=user.get("email"), user_id=int(user["id"]))
+
+
+class ReactionsSeen(BaseModel):
+    reactions: list[int] = Field(min_length=1, max_length=200)
+
+
+@router.post("/api/feedback-journal/reactions/{signal_id}/seen")
+def feedback_journal_reactions_seen(signal_id: int, payload: ReactionsSeen,
+                                    user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """Отклики потребителя на карточке прочитаны: из «Ждут решения» уходят, на карточке остаются."""
+    with _refusals():
+        feedback_waiting.read_reactions(signal_id, payload.reactions, author=user.get("email"), user_id=int(user["id"]))
+    return {"ok": True}
 
 
 @router.post("/api/feedback-journal/alarms/{alarm_id}/rollback")
@@ -182,7 +217,7 @@ def feedback_journal_alarm_rollback(alarm_id: int, payload: RollbackConfirm | No
     подтверждением: экран называет версию и правила, которые перестанут действовать."""
     if payload is None or not payload.confirm:
         raise HTTPException(status_code=409, detail="Откат нужно подтвердить: правила этой версии перестанут "
-                                                    "действовать, вернуть их можно только новым предложением")
+                                                    "действовать, вернуть их можно в «Истории правил»")
     with _refusals():
         return agent_watch.rollback(alarm_id, author=user.get("email"), user_id=int(user["id"]))
 

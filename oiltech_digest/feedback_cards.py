@@ -56,23 +56,31 @@ def _card(row: dict[str, Any], in_business: bool | None, in_radar: bool | None) 
             "merged_into": row["merged_into_signal_id"], "band_label": BAND_LABELS.get(row["score_band"] or "")}
 
 
-def basis(event_ids: Sequence[int], quotes: Sequence[str]) -> list[dict[str, Any]]:
-    """Источники правила: отметка, её карточка и процитированные слова; отметки с цитатой первыми. У отметки без цитаты
-    начало её текста."""
-    marks = feedback_store.marks_by_id(event_ids)
-    found = cards([row["signal_id"] for row in marks.values() if row["signal_id"]])
+def basis(rules: Sequence[tuple[Sequence[int], Sequence[str]]]) -> list[list[dict[str, Any]]]:
+    """Источники правил, списком на каждое: rules это номера отметок правила и слова эксперта, на которых оно стоит.
+    Отметки и заголовки карточек читаются один раз на все правила."""
+    marks = feedback_store.marks_by_id([one for event_ids, _quotes in rules for one in event_ids])
+    with connection.get_connection() as conn:
+        titles = showcase_cards.titles(conn, [row["signal_id"] for row in marks.values() if row["signal_id"]])
+    return [_sources([marks[int(one)] for one in event_ids if int(one) in marks], quotes, titles)
+            for event_ids, quotes in rules]
+
+
+def _sources(marks: list[dict[str, Any]], quotes: Sequence[str], titles: dict[int, dict]) -> list[dict[str, Any]]:
+    """Отметка, её карточка и процитированные слова; отметки с цитатой первыми. У отметки без цитаты начало её текста."""
     waiting = [one for one in quotes if one]
     rows = []
-    for number in sorted(marks):
-        mark, card = marks[number], found.get(int(marks[number]["signal_id"] or 0))
+    for mark in sorted(marks, key=lambda one: int(one["id"])):
+        card = titles.get(int(mark["signal_id"] or 0))
         if card is None:
             continue
         text = plain(" ".join(str(mark[key] or "") for key in ("reason", "comment", "corrected_title", "corrected_thesis")))
         quote = next((one for one in waiting if plain(one) in text), None)
         if quote is not None:
             waiting.remove(quote)
-        rows.append({"mark": number, "signal_id": card["id"], "title": card["title"], "at": _iso(mark["created_at"]),
-                     "verdict_label": VERDICT_RU.get(mark["verdict"] or ""), "quote": quote, "opening": _begin(mark)})
+        rows.append({"mark": int(mark["id"]), "signal_id": int(mark["signal_id"]), "title": card["title"],
+                     "at": _iso(mark["created_at"]), "verdict_label": VERDICT_RU.get(mark["verdict"] or ""),
+                     "quote": quote, "opening": _begin(mark)})
     return sorted(rows, key=lambda one: one["quote"] is None)
 
 

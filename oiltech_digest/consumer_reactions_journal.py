@@ -43,6 +43,18 @@ def entries(*, since: datetime | None, until: datetime | None, showcase: str | N
     return built[int(offset):int(offset) + int(limit)]
 
 
+def cards() -> list[dict[str, Any]]:
+    """Все карточки с отрицательными откликами, которые стоят, новые сверху: сами отклики с номером, видом и днём."""
+    return entries(since=None, until=None, showcase=None, agent=None, signal_id=None, q=None, reaction=None, limit=500,
+                   offset=0)
+
+
+def summary(rows: list[dict[str, Any]]) -> str:
+    """Виды откликов строкой и сколько каждого: «Мало фактов: 2 · Не новое: 1»."""
+    counts = Counter(str(row["reaction"]) for row in rows)
+    return " · ".join(f"{LABELS[kind]}: {counts[LABELS[kind]]}" for kind in NEGATIVE if counts.get(LABELS[kind]))
+
+
 def entry(root: int, rows: list[dict[str, Any]], card: dict[str, Any]) -> dict[str, Any]:
     """Строка карточки: виды откликов и сколько стоит каждого, сами отклики (номер, вид, день) под ней."""
     counts = Counter(str(row["reaction"]) for row in rows)

@@ -18,7 +18,7 @@ from typing import Any
 from oiltech_digest import expert_rules
 from oiltech_digest.db import connection, expert_rules_store, feedback_store, rejected_meanings_store
 from oiltech_digest.db.expert_rules_store import RulesRefused
-from oiltech_digest.db.feedback_store import APPLIED_STATUS, DONE, RULE_REMOVED, RULE_RESTORED, UNDONE
+from oiltech_digest.db.feedback_store import DONE, RULE_REMOVED, RULE_RESTORED
 from oiltech_digest.feedback_describe import plain
 from oiltech_digest.feedback_journal_base import JournalNotFound, JournalRefused
 from oiltech_digest.feedback_journal_base import iso as _iso
@@ -196,16 +196,7 @@ def _change(rule_id: int, kind: str, *, drop: list[int], add: list[int], author:
                                                 user_id=user_id, conn=conn)
         except RulesRefused as exc:
             raise JournalRefused(str(exc)) from exc
-        settle_proposals([rules[one]["action_id"] for one in drop], [rules[one]["action_id"] for one in add], conn=conn)
+        expert_rules_store.settle_proposals(drop, add, conn=conn)
         conn.commit()
     return issued
 
-
-def settle_proposals(out: list[int | None], back: list[int | None], *, conn) -> None:
-    """Статус предложений вслед за их правилами: правило вышло из набора, предложение «отменено»; вернулось, снова
-    «применено»."""
-    for ids, before, after in ((out, APPLIED_STATUS, UNDONE), (back, UNDONE, APPLIED_STATUS)):
-        for action_id in ids:
-            found = feedback_store.get_action(int(action_id), for_update=True, conn=conn) if action_id else None
-            if found is not None and found["status"] == before:
-                feedback_store.set_status(int(found["id"]), after, conn=conn)

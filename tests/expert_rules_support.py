@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from oiltech_digest import expert_rules, feedback_rules
-from oiltech_digest.db import connection, feedback_store, rule_check_store
+from oiltech_digest.db import connection, expert_rules_store, feedback_store, rule_check_store
 
 
 def proposal(agent: str, step: str, text: str, *, category: str | None = None, topic: str | None = None,
@@ -35,6 +35,17 @@ def checked(action_id: int, agent: str = "card", *, rows: int = 40, toward: int 
         rule_check_store.finish(check_id, status="done", row_count=rows, toward=toward, away=away,
                                 unchanged=rows - toward - away, details={"flow": flow} if flow else {})
     return check_id
+
+
+def alarm(agent: str) -> int:
+    """Тревога сторожа о действующей версии набора агента, как её пишет суточный шаг; номер."""
+    found = expert_rules_store.current_set(agent)
+    return feedback_store.create_action(
+        "watch_alarm", "pending", agents=[agent], author="Сторож решений",
+        details={"agent": agent, "set_id": int(found["id"]), "version": int(found["version"]), "days": 14,
+                 "windows": {"before": 400, "after": 380},
+                 "shifts": [{"key": "technology", "label": "принято «технология»", "before": 25.0, "after": 5.0,
+                             "before_count": 100, "after_count": 19, "unit": "%"}]})
 
 
 def decide(person, action_id: int, decision: str = "approve", **body):
