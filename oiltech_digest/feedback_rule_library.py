@@ -140,6 +140,20 @@ def _missed() -> list[dict[str, Any]]:
             for row in expert_rules_store.proposals("stale") if row["rule_kind"] != "remove" and row["rule"].get("text")]
 
 
+def give_names(names: dict[int, str], *, apply: bool) -> dict[str, Any]:
+    """Короткие имена правил, предложенных до того, как их стал давать недельный разбор: номер предложения → имя.
+    Возвращает, что назвал бы (или назвал при apply), и номера, у которых правила нет."""
+    known = {int(row["id"]): row["rule"] for row in
+             expert_rules_store.proposals("pending", "applied", "dismissed", "stale", "undone") if row["rule"].get("text")}
+    wanted = {number: expert_rules.rule_name(name) for number, name in names.items()}
+    named = [{"proposal_id": number, "name": name, "text": known[number]["text"]} for number, name in sorted(wanted.items())
+             if name and number in known]
+    if apply:
+        expert_rules_store.write_names({one["proposal_id"]: one["name"] for one in named})
+    return {"named": named, "unknown": sorted(number for number in wanted if number not in known),
+            "unfit": sorted(number for number, name in wanted.items() if number in known and not name)}
+
+
 # --- «Убрать» и «Вернуть» ------------------------------------------------------------------------
 
 

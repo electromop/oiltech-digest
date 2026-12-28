@@ -308,6 +308,15 @@ def proposals(*statuses: str) -> list[dict[str, Any]]:
             for row in rows]
 
 
+def write_names(names: dict[int, str]) -> None:
+    """Имена правил у их предложений (номер предложения → имя)."""
+    with connection.get_connection() as conn:
+        for number, name in names.items():
+            conn.execute("UPDATE feedback_actions SET details = jsonb_set(details, '{rule,name}', to_jsonb(%s::text))"
+                         " WHERE id = %s AND kind = 'rule_proposal'", (name, int(number)))
+        conn.commit()
+
+
 # --- Основание действующих правил ----------------------------------------------------------------
 
 # Отметки, на которых стоят правила действующих наборов: свои и правил, которые правило уточнило или свело, по цепочке

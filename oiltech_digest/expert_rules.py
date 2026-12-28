@@ -44,6 +44,8 @@ LIMIT = 20
 CATEGORIES = {"business": "бизнес", "technology": "технология"}
 # Правило короткое: в среднем около 25 токенов (расчёт 12.11); потолок длины текста.
 TEXT_LIMIT = 400
+# Имя правила: несколько слов, помещается в строку списка.
+NAME_LIMIT = 60
 # Подсказки поиска: до стольких терминов, каждый до стольких слов и знаков.
 SEARCH_TERMS, TERM_WORDS, TERM_CHARS = 5, 6, 60
 
@@ -97,6 +99,13 @@ def checked_rule(agent: Any, step: Any, category: Any, topic: Any, text: Any, *,
     if len(words) > TEXT_LIMIT:
         raise RuleProblem(f"правило длиннее {TEXT_LIMIT} знаков")
     return {"agent": agent, "step": step, "category": category, "topic": None, "text": words}
+
+
+def rule_name(value: Any) -> str | None:
+    """Короткое имя правила для человека, агенту оно не идёт: одной строкой, без точки в конце, тире запятой. Пусто или
+    длиннее NAME_LIMIT: имени нет, экран покажет текст правила."""
+    name = re.sub(r"\s*[\u2013\u2014]\s*", ", ", " ".join(str(value or "").split())).strip(" .,;:")
+    return name if 0 < len(name) <= NAME_LIMIT else None
 
 
 def category_code(value: Any) -> str | None:

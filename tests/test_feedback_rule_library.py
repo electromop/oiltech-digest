@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
-from oiltech_digest import expert_rules
+import json
+
+from oiltech_digest import cli, expert_rules
 from oiltech_digest.db import connection, feedback_store
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.expert_rules_support import agent_rules, alarm, approve, checked, decide, proposal
@@ -206,3 +208,21 @@ def test_a_rollback_from_an_alarm_also_undoes_what_was_removed_and_returned_by_h
     removed = library(admin)[STAGE]
     assert (removed["status"], removed["by"], removed["can_restore"]) == ("removed", f"user{admin.id}@example.test", True)
     assert removed["until"] is not None
+
+
+def test_the_command_names_the_rules_that_appeared_before_names(issue, tmp_path, capsys):
+    """Правила, предложенные до имён, называет разовая команда по файлу: сначала сухой прогон, потом запись."""
+    admin = issue["admin"]
+    approved_before, missed = accepted(admin, "maturity", STAGE), undecided(THEME)
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps({str(approved_before): "Обещание не внедрение", str(missed): "Рынок одной технологии.",
+                                 "9999": "Нет такого"}), encoding="utf-8")
+
+    cli.main(["rule-names", "--file", str(names)])
+
+    shown = capsys.readouterr().out
+    assert "сухой прогон" in shown and f"№{approved_before}: Обещание не внедрение" in shown and "нет правил: 9999" in shown
+    assert {row["name"] for row in library(admin).values()} == {None}
+    cli.main(["rule-names", "--file", str(names), "--apply"])
+    assert {text: row["name"] for text, row in library(admin).items()} == {
+        STAGE: "Обещание не внедрение", THEME: "Рынок одной технологии"}

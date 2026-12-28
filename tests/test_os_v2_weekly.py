@@ -158,6 +158,30 @@ def test_a_foreign_mark_number_is_dropped_and_does_not_sink_a_rule_that_stands_o
         ("code", "номера отметок не из разметок с этой ошибкой")]
 
 
+def test_a_rule_gets_a_short_name_from_the_weekly_model(issue, marks_contour, monkeypatch):
+    """По имени правило узнают на экране, агент получает текст. Прежняя сборка NL имён не пишет, имя длиннее строки
+    списка не годится: правило остаётся без имени."""
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    today_settings(admin)
+    numbers = [business(a["hi"]), business(a["mid"]), business(a["low"])]
+    events = _marked_up(colleague, monkeypatch, {one: ("otbor", "decision") for one in numbers})
+    marks = [events[one] for one in numbers]
+    unnamed, wordy = "Подборки новостей не брать.", "Поздравления и юбилеи не брать."
+
+    models = _week(monkeypatch, Models(weekly={"proposals": [
+        {**proposal("otbor", "decision", RULE, numbers, marks, ROUTINE), "name": " Рядовые контракты \u2014 без новизны. "},
+        proposal("otbor", "decision", unnamed, numbers, marks, ROUTINE),
+        {**proposal("otbor", "decision", wordy, numbers, marks, ROUTINE), "name": "Поздравления " * 12},
+    ], "rejected": []}))
+
+    rows = admin.get("/api/feedback-journal/waiting").json()["decisions"]
+    assert {row["rule"]["text"]: row["rule"]["name"] for row in rows if row["kind"] == "rule"} == {
+        RULE: "Рядовые контракты, без новизны", unnamed: None, wordy: None}
+    [call] = [one for one in models.calls if one["name"] == "feedback_weekly"]
+    item = call["schema"]["schema"]["properties"]["proposals"]["items"]
+    assert "name" in item["required"] and "name:" in call["instructions"]
+
+
 def test_cards_of_named_marks_count_toward_the_threshold_and_the_basis_covers_every_counted_card(
         issue, marks_contour, monkeypatch):
     admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]

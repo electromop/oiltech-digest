@@ -127,6 +127,7 @@ def _proposal(one: dict[str, Any], item: dict[str, Any], current: dict[str, dict
     quote = " ".join(str(one.get("quote") or "").split())[:500]
     if not feedback_markup.quoted(quote, [_text(marks[n]) for n in quoted_from if n in marks]):
         raise expert_rules.RuleProblem("цитаты нет в тексте отметок")
+    rule["name"] = expert_rules.rule_name(one.get("name"))
     quotes = list(dict.fromkeys([quote, *(error.get("quote") for error in errors if error.get("quote"))]))[:_QUOTES]
     return {"rule": rule, "kind": kind, "replaces": replaces, "signals": signals, "marks": cited, "against": against,
             "dropped_marks": dropped, "quote": quote, "quotes": quotes,
