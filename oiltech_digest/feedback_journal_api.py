@@ -14,9 +14,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from oiltech_digest import (agent_watch, feedback_cards, feedback_journal, feedback_journal_applied, feedback_rule_library,
-                            feedback_rules, feedback_settings, feedback_undo, feedback_waiting, rule_check_count,
-                            rule_check_verdict)
+from oiltech_digest import (agent_watch, feedback_cards, feedback_journal, feedback_journal_applied,
+                            feedback_rule_library, feedback_rules, feedback_settings, feedback_undo, feedback_waiting,
+                            rule_check_count, rule_check_verdict)
 from oiltech_digest.api_access import require_admin, require_user
 from oiltech_digest.feedback_journal_base import JournalNotFound, JournalRefused
 
@@ -75,7 +75,8 @@ class ProposalDecision(BaseModel):
 
 
 @router.post("/api/feedback-journal/proposals/{proposal_id}/decision")
-def decide(proposal_id: int, payload: ProposalDecision, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+def decide(proposal_id: int, payload: ProposalDecision,
+           user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
     """Решение по предложению правила или правке участника: согласованное правило система сразу выпускает новой версией
     набора правил агента, принятую правку применяет к карточке; отклонённое правило запоминается отклонённым смыслом."""
     with _refusals():
@@ -137,7 +138,8 @@ class ReactionsSeen(BaseModel):
 
 
 @router.post("/api/feedback-journal/reactions/{signal_id}/seen")
-def reactions_seen(signal_id: int, payload: ReactionsSeen, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+def reactions_seen(signal_id: int, payload: ReactionsSeen,
+                   user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
     """Отклики потребителя на карточке прочитаны: из «Ждут решения» уходят, на карточке остаются."""
     with _refusals():
         feedback_waiting.read_reactions(signal_id, payload.reactions, **_by(user))
@@ -157,8 +159,8 @@ def close_task(action_id: int, user: dict[str, Any] = Depends(require_admin)) ->
 @router.get("/api/feedback-journal/applied")
 def applied(week: str | None = Query(None, max_length=10), q: str | None = Query(None, max_length=200),
             user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
-    """«Уже применено»: что отметки поменяли в карточках, было и стало. week: неделя (любой её день), пусто: последняя с
-    изменениями; q: номер карточки или слова, ищет по всем неделям."""
+    """«Уже применено»: что отметки поменяли в карточках, было и стало. week: неделя (любой её день), пусто: последняя
+    с изменениями; q: номер карточки или слова, ищет по всем неделям."""
     words = " ".join((q or "").split())
     number = words.lstrip("#№").strip()
     try:
@@ -174,7 +176,8 @@ class UndoChange(BaseModel):
 
 
 @router.post("/api/feedback-journal/actions/{action_id}/undo")
-def undo(action_id: int, payload: UndoChange | None = None, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+def undo(action_id: int, payload: UndoChange | None = None,
+         user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
     """Отменить изменение карточки: прежнее состояние, целиком или одно изменение; итог называет последствие."""
     with _refusals():
         return feedback_undo.undo(action_id, change=payload.change if payload else None, **_by(user))
@@ -196,7 +199,8 @@ def redo(action_id: int, payload: RedoChange, user: dict[str, Any] = Depends(req
 
 @router.get("/api/feedback-journal/library")
 def library(user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
-    """История правил: каждое правило один раз и что с ним сейчас (действует, убрано, заменено, отклонено, не решено)."""
+    """История правил: каждое правило один раз и что с ним сейчас (действует, убрано, заменено, отклонено, не
+    решено)."""
     return feedback_rule_library.listing(is_admin=_is_admin(user))
 
 

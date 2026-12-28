@@ -99,20 +99,22 @@ def run(*, trigger: str, author: str | None, now: datetime, settings: dict[str, 
     return {"slice_id": slice_id, "status": "running", "signals": markups, "job_id": int(job["id"])}
 
 
-def warnings(now: datetime) -> list[str]:
-    """Что администратору знать о расходах контура: разбор и проверки ждут следующего месяца, части отметок ждут суток."""
+def warnings(now: datetime, settings: dict[str, Any]) -> list[str]:
+    """Что администратору знать о расходах контура: разбор и проверки ждут следующего месяца, части отметок ждут
+    суток."""
     last = next(iter(feedback_store.slices(limit=1)), None)
-    spent, ceiling = month_spend(now), float(feedback_settings.current()["monthly_ceiling_usd"])
+    spent, ceiling = month_spend(now), float(settings["monthly_ceiling_usd"])
     ceiling_reached = spent >= ceiling or (last is not None and last["status"] == "postponed")
     return [one for one in (
-        f"Потолок расходов на обратную связь: ${spent:.2f} из ${ceiling:.2f} в этом месяце. Еженедельный разбор отметок и "
-        "проверка правил ждут следующего месяца." if ceiling_reached else None, _marks_warning()) if one]
+        f"Потолок расходов на обратную связь: ${spent:.2f} из ${ceiling:.2f} в этом месяце. Еженедельный разбор "
+        "отметок и проверка правил ждут следующего месяца." if ceiling_reached else None,
+        _marks_warning(settings)) if one]
 
 
-def _marks_warning() -> str | None:
+def _marks_warning(settings: dict[str, Any]) -> str | None:
     from oiltech_digest import feedback_marks
 
-    return feedback_marks.cap_warning()
+    return feedback_marks.cap_warning(settings)
 
 
 def month_spend(now: datetime) -> float:

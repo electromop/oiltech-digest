@@ -9,7 +9,8 @@ from typing import Any
 
 from oiltech_digest import feedback_changes, feedback_rules, feedback_settings, feedback_undo
 from oiltech_digest.db import connection, feedback_store
-from oiltech_digest.db.feedback_store import DECISION, DONE, IMMEDIATE, PARTICIPANT_EDIT, PENDING, PROPOSAL, RULE_PROPOSAL, SAMPLE_TASK
+from oiltech_digest.db.feedback_store import (DECISION, DONE, IMMEDIATE, PARTICIPANT_EDIT, PENDING, PROPOSAL,
+                                              RULE_PROPOSAL, SAMPLE_TASK)
 from oiltech_digest.feedback_journal_base import STATUS_RU, JournalNotFound, JournalRefused
 
 # --- Явное действие администратора ---------------------------------------------------------------
@@ -46,8 +47,8 @@ def _agent_of(field: str) -> str | None:
 
 def decide(proposal_id: int, decision: str, *, author: str | None, user_id: int | None,
            reason: str | None = None) -> dict[str, Any]:
-    """Решение администратора. Предложение правила: «Согласовать» или «Отклонить» (feedback_rules.decide; reason: причина
-    при «эффект не виден»). Правка участника: «Принять» или «Отклонить» (participant_edits.decide). Прежние предложения
+    """Решение администратора. Предложение правила: «Согласовать» или «Отклонить» (feedback_rules.decide; reason:
+    причина при «эффект не виден»). Правка участника: «Принять» или «Отклонить» (participant_edits.decide). Прежние предложения
     по карточке больше не решаются."""
     found = feedback_store.get_action(proposal_id)
     kind = found["kind"] if found is not None else None

@@ -344,9 +344,9 @@ def scheduler_step() -> dict[str, Any]:
             "limit": int(feedback_settings.current()["mark_calls_per_day"])}
 
 
-def cap_warning() -> str | None:
+def cap_warning(settings: dict[str, Any]) -> str | None:
     """Предупреждение администратору: предохранитель сработал, части отметок ждут."""
-    limit = int(feedback_settings.current()["mark_calls_per_day"])
+    limit = int(settings["mark_calls_per_day"])
     used = feedback_marks_store.calls_last_day()
     if used < limit or not feedback_marks_store.signals_with_pending():
         return None

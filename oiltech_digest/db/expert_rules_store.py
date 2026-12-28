@@ -294,9 +294,12 @@ def proposals(*statuses: str) -> list[dict[str, Any]]:
         rows = conn.cursor(row_factory=dict_row).execute(
             "SELECT id, status, event_ids, quote, details, slice_id, author, created_at, updated_at FROM feedback_actions"
             " WHERE kind = 'rule_proposal' AND status = ANY(%s) ORDER BY id", (list(statuses),)).fetchall()
-    return [{**row, "rule": (row["details"] or {}).get("rule") or {}, "quotes": (row["details"] or {}).get("quotes") or [],
-             "rule_kind": (row["details"] or {}).get("rule_kind") or "new", "carries": (row["details"] or {}).get("carries") or []}
-            for row in rows]
+    found = []
+    for row in rows:
+        details = row["details"] or {}
+        found.append({**row, "rule": details.get("rule") or {}, "quotes": details.get("quotes") or [],
+                      "rule_kind": details.get("rule_kind") or "new", "carries": details.get("carries") or []})
+    return found
 
 
 def write_names(names: dict[int, str]) -> None:

@@ -7,8 +7,8 @@
 
 from __future__ import annotations
 
-from oiltech_digest import exchange_packages, feedback_slice
-from oiltech_digest.db import connection, feedback_store
+from oiltech_digest import exchange_packages
+from oiltech_digest.db import feedback_store
 from tests.digest_user_path_support import SEPT
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.exchange_consumer import reactions
@@ -70,6 +70,13 @@ def test_everything_that_waits_for_the_admin_comes_in_one_answer(exchange, marks
     # Участник видит, что ждёт, но не решает, и откликов потребителя не видит.
     seen = [one for one in waiting(colleague)["decisions"] if one["outcome"] is None]
     assert [one["kind"] for one in seen] == ["rule", "alarm", "edit"] and not any(one["can_decide"] for one in seen)
+    # Итог решения участник видит, а почту решившего нет: ни в разделе, ни в истории правил.
+    approve(admin, rule)
+    decided, of_admin = (next(one["outcome"] for one in waiting(person)["decisions"] if one["key"] == first["key"])
+                         for person in (colleague, admin))
+    assert (decided["id"], decided["by"]) == ("approve", None) and "@" in of_admin["by"]
+    history = {person: person.get("/api/feedback-journal/library").json()["rules"] for person in (colleague, admin)}
+    assert {row["by"] for row in history[colleague]} == {None} and all("@" in row["by"] for row in history[admin])
     settings(admin, tab_visible_to="admin")
     assert colleague.get("/api/feedback-journal/waiting").status_code == 403
 

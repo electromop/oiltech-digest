@@ -51,7 +51,8 @@ def undo(action_id: int, *, change: int | None = None, author: str | None, user_
 
 
 def redo(action_id: int, change: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
-    """Применить снова изменение, отменённое по ошибке: на карточку ложится то же значение, если её с тех пор не меняли."""
+    """Применить снова изменение, отменённое по ошибке: на карточку ложится то же значение, если её с тех пор не
+    меняли."""
     with connection.get_connection() as conn:
         action = feedback_store.get_action(action_id, for_update=True, conn=conn)
         if action is None:
@@ -80,7 +81,8 @@ def redo(action_id: int, change: int, *, author: str | None, user_id: int | None
 
 def _application(proposal: dict[str, Any]) -> dict[str, Any] | None:
     """Применение прежнего предложения по карточке: в нём лежат его изменения."""
-    return next((step for step in feedback_store.children([proposal["id"]])[proposal["id"]] if step["kind"] == APPLIED), None)
+    steps = feedback_store.children([proposal["id"]])[proposal["id"]]
+    return next((step for step in steps if step["kind"] == APPLIED), None)
 
 
 def consequence(change: dict[str, Any]) -> str:

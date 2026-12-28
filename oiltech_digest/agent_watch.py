@@ -242,7 +242,8 @@ def _settle(current: dict[str, dict[str, Any]]) -> int:
 
 
 def keep(alarm_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
-    """«Оставить правила»: сдвиг ожидаемый, тревога закрывается, набор прежний. Эту версию сторож больше не сравнивает."""
+    """«Оставить правила»: сдвиг ожидаемый, тревога закрывается, набор прежний. Эту версию сторож больше не
+    сравнивает."""
     with connection.get_connection() as conn:
         alarm = feedback_store.get_action(alarm_id, for_update=True, conn=conn)
         _pending(alarm, alarm_id)

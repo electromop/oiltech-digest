@@ -76,9 +76,11 @@ def before_after(change: dict[str, Any]) -> dict[str, Any]:
                  for name in names if name in FIELDS]
         return {**shown, "group": TEXT, "label": " и ".join(one["label"] for one in texts) or "Текст", "texts": texts}
     if field == "removed":
-        return {**shown, "group": REMOVED, "label": "Убрано из лент", "note": REMOVAL_CAUSE_RU.get(change.get("cause") or "")}
+        return {**shown, "group": REMOVED, "label": "Убрано из лент",
+                "note": REMOVAL_CAUSE_RU.get(change.get("cause") or "")}
     if field == "duplicate_of":
-        return {**shown, "group": REMOVED, "label": "Склеено с повтором", "note": f"главная карточка №{change.get('root')}"}
+        return {**shown, "group": REMOVED, "label": "Склеено с повтором",
+                "note": f"главная карточка №{change.get('root')}"}
     if field == "signal_category":
         before = (change.get("before") or {}).get("signal_category")
         return {**shown, "label": "Лента", "before": CATEGORY_RU.get(before or "", before),

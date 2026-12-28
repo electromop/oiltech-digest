@@ -22,13 +22,15 @@ ROWS = 500
 
 
 def listing(*, week: str | None, signal_id: int | None, q: str | None, is_admin: bool) -> dict[str, Any]:
-    """«Уже применено»: что отметки поменяли в карточках за неделю (week: её понедельник или любой день; пусто: последняя,
-    в которую что-то менялось), а при поиске по номеру или словам за все недели. ValueError: неделя не дата."""
+    """«Уже применено»: что отметки поменяли в карточках за неделю (week: её понедельник или любой день; пусто:
+    последняя, в которую что-то менялось), а при поиске по номеру или словам за все недели. ValueError: неделя не
+    дата."""
     weeks = feedback_journal_store.change_weeks(NOT_NEEDED)
     searching = bool(q) or signal_id is not None
     since, until, monday = (None, None, None) if searching else week_bounds(
         date.fromisoformat(week) if week else weeks[0][0] if weeks else None)
-    rows = feedback_journal_store.changes(since=since, until=until, signal_id=signal_id, q=q, limit=ROWS) if weeks else []
+    rows = (feedback_journal_store.changes(since=since, until=until, signal_id=signal_id, q=q, limit=ROWS)
+            if weeks else [])
     return {"week": monday.isoformat() if monday and weeks else None,
             "weeks": [{"start": start.isoformat(), "changes": count} for start, count in weeks],
             "rows": [_shown_row(row, is_admin) for row in rows]}
@@ -57,8 +59,9 @@ def _shown_row(row: dict[str, Any], is_admin: bool) -> dict[str, Any]:
             "can_redo": is_admin and undone and feedback_changes.redoable(change)})
     return {"id": int(row["id"]), "at": iso(row["created_at"]), "by": row["author"] if is_admin else None,
             "signal_id": row["signal_id"], "signal_title": row["signal_title"], "showcase": row["showcase"],
-            "participant": bool((details.get("origin") or {}).get("edit_id")), "mark": row["mark_id"], "reason": row["reason"], "comment": row["comment"], "changes": changes,
-            "refused": refused, "pending": pending}
+            "participant": bool((details.get("origin") or {}).get("edit_id")), "mark": row["mark_id"],
+            "reason": row["reason"], "comment": row["comment"], "changes": changes, "refused": refused,
+            "pending": pending}
 
 
 def _parts(details: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:

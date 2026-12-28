@@ -25,15 +25,21 @@ from oiltech_digest.feedback_journal_base import iso as _iso
 
 ACTING, REMOVED, REPLACED, REJECTED, MISSED = "acting", "removed", "replaced", "rejected", "missed"
 _ORDER = {ACTING: 0, REMOVED: 1, REPLACED: 1, REJECTED: 2, MISSED: 3}
+# Предложения правил в любом статусе.
+_ANY = ("pending", "applied", "dismissed", "stale", "undone")
 
 
 def listing(*, is_admin: bool) -> dict[str, Any]:
     """Все правила: действующие, затем убранные и заменённые, отклонённые, не решённые в срок; внутри новые сверху."""
-    pending = {(row["rule"].get("agent"), plain(row["rule"].get("text"))) for row in expert_rules_store.proposals("pending")}
-    carried = {int(one) for row in expert_rules_store.proposals("pending", "applied", "dismissed", "stale", "undone")
-               for one in row["carries"]}
-    rows = [*_issued(), *_rejected(), *(row for row in _missed() if row["proposal_id"] not in carried)]
-    swaps = _swaps()
+    proposals = expert_rules_store.proposals(*_ANY)
+    rules = {int(row["id"]): row for row in expert_rules_store.issued_rules()}
+    chains = expert_rules_store.set_chains()
+    pending = {(row["rule"].get("agent"), plain(row["rule"].get("text")))
+               for row in proposals if row["status"] == "pending"}
+    carried = {int(one) for row in proposals for one in row["carries"]}
+    rows = [*_issued(rules, chains), *_rejected([row for row in proposals if row["status"] == "dismissed"]),
+            *_missed([row for row in proposals if row["status"] == "stale" and int(row["id"]) not in carried])]
+    swaps = _swaps(rules, chains)
     found: dict[tuple[str, str], dict[str, Any]] = {}
     for row in sorted(rows, key=lambda one: (_ORDER[one["status"]], -_moment(one), -(one["proposal_id"] or 0))):
         # Тот же текст у того же агента (отклонили, а потом согласовали снова): в истории последнее состояние.
@@ -52,6 +58,7 @@ def _shown(row: dict[str, Any], is_admin: bool) -> dict[str, Any]:
     status, agent, category = row["status"], row["agent"], row["category"]
     return {
         **row, "since": _iso(row["since"]), "until": _iso(row["until"]), "proposed_at": _iso(row["proposed_at"]),
+        "by": row["by"] if is_admin else None,
         "agent_label": expert_rules.agent_label(agent), "step_label": expert_rules.step_label(agent, row["step"]),
         "category_label": expert_rules.CATEGORIES.get(category) if category else None,
         "can_remove": is_admin and status == ACTING, "can_restore": is_admin and status in (REMOVED, REPLACED),
@@ -59,22 +66,20 @@ def _shown(row: dict[str, Any], is_admin: bool) -> dict[str, Any]:
     }
 
 
-def _row(rule: dict[str, Any], *, status: str, rule_id: int | None = None, proposal_id: int | None = None, since=None, until=None,
-         by: str | None = None, proposed_at=None, reason: str | None = None, name: str | None = None, event_ids=(),
-         quotes=()) -> dict[str, Any]:
+def _row(rule: dict[str, Any], *, status: str, rule_id: int | None = None, proposal_id: int | None = None, since=None,
+         until=None, by: str | None = None, proposed_at=None, reason: str | None = None, name: str | None = None,
+         event_ids=(), quotes=()) -> dict[str, Any]:
     return {"rule_id": rule_id, "proposal_id": proposal_id, "agent": rule["agent"], "step": rule["step"],
-            "category": rule.get("category"), "topic": rule.get("topic"), "name": name, "text": rule["text"], "status": status,
-            "since": since, "until": until, "by": by, "proposed_at": proposed_at, "reason": reason,
+            "category": rule.get("category"), "topic": rule.get("topic"), "name": name, "text": rule["text"],
+            "status": status, "since": since, "until": until, "by": by, "proposed_at": proposed_at, "reason": reason,
             "event_ids": [int(one) for one in event_ids or []], "quotes": [one for one in quotes or [] if one]}
 
 
 # --- Согласованные правила -----------------------------------------------------------------------
 
 
-def _issued() -> list[dict[str, Any]]:
+def _issued(rules: dict[int, dict[str, Any]], chains: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """Правила, которые хоть раз вошли в набор. Решение отменили, и предложение снова ждёт: не в истории."""
-    rules = {int(row["id"]): row for row in expert_rules_store.issued_rules()}
-    chains = expert_rules_store.set_chains()
     latest: dict[int, int] = {}
     for rule_id, row in rules.items():
         if row["action_id"] is not None:
@@ -120,31 +125,35 @@ def _state(rule_id: int, rules: dict[int, dict[str, Any]], chain: list[dict[str,
 # --- Ни разу не согласованные --------------------------------------------------------------------
 
 
-def _rejected() -> list[dict[str, Any]]:
+def _rejected(dismissed: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Отклонённые смыслы. «Снять правило», которое отклонили, правилом не было."""
-    rows = [row for row in rejected_meanings_store.active() if (row["rule_kind"] or "new") != "remove"]
-    names = {int(row["id"]): row for row in expert_rules_store.proposals("dismissed")}
-    return [_row(row, status=REJECTED, proposal_id=row["proposal_id"], until=row["created_at"], by=row["author"],
-                 name=(names.get(int(row["proposal_id"] or 0)) or {}).get("rule", {}).get("name"),
-                 proposed_at=(names.get(int(row["proposal_id"] or 0)) or {}).get("created_at"), event_ids=row["event_ids"],
-                 quotes=(names.get(int(row["proposal_id"] or 0)) or {}).get("quotes") or [row["quote"]]) for row in rows]
+    proposals = {int(row["id"]): row for row in dismissed}
+    found = []
+    for row in rejected_meanings_store.active():
+        if row["rule_kind"] == "remove":
+            continue
+        proposal = proposals.get(int(row["proposal_id"] or 0)) or {}
+        found.append(_row(row, status=REJECTED, proposal_id=row["proposal_id"], until=row["created_at"], by=row["author"],
+                          name=(proposal.get("rule") or {}).get("name"), proposed_at=proposal.get("created_at"),
+                          event_ids=row["event_ids"], quotes=proposal.get("quotes") or [row["quote"]]))
+    return found
 
 
-def _missed() -> list[dict[str, Any]]:
+def _missed(stale: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Предложения, которые не решили до следующего списка."""
-    return [_row(row["rule"], status=MISSED, proposal_id=int(row["id"]), until=row["updated_at"], name=row["rule"].get("name"),
-                 proposed_at=row["created_at"], event_ids=row["event_ids"], quotes=row["quotes"] or [row["quote"]])
-            for row in expert_rules_store.proposals("stale") if row["rule_kind"] != "remove" and row["rule"].get("text")]
+    return [_row(row["rule"], status=MISSED, proposal_id=int(row["id"]), until=row["updated_at"],
+                 name=row["rule"].get("name"), proposed_at=row["created_at"], event_ids=row["event_ids"],
+                 quotes=row["quotes"] or [row["quote"]])
+            for row in stale if row["rule_kind"] != "remove" and row["rule"].get("text")]
 
 
 def give_names(names: dict[int, str], *, apply: bool) -> dict[str, Any]:
     """Короткие имена правил, предложенных до того, как их стал давать недельный разбор: номер предложения → имя.
     Возвращает, что назвал бы (или назвал при apply), и номера, у которых правила нет."""
-    known = {int(row["id"]): row["rule"] for row in
-             expert_rules_store.proposals("pending", "applied", "dismissed", "stale", "undone") if row["rule"].get("text")}
+    known = {int(row["id"]): row["rule"] for row in expert_rules_store.proposals(*_ANY) if row["rule"].get("text")}
     wanted = {number: expert_rules.rule_name(name) for number, name in names.items()}
-    named = [{"proposal_id": number, "name": name, "text": known[number]["text"]} for number, name in sorted(wanted.items())
-             if name and number in known]
+    named = [{"proposal_id": number, "name": name, "text": known[number]["text"]}
+             for number, name in sorted(wanted.items()) if name and number in known]
     if apply:
         expert_rules_store.write_names({one["proposal_id"]: one["name"] for one in named})
     return {"named": named, "unknown": sorted(number for number in wanted if number not in known),
@@ -161,11 +170,13 @@ def remove(rule_id: int, *, author: str | None, user_id: int | None) -> dict[str
 
 def restore(rule_id: int, *, instead_of: list[int], author: str | None, user_id: int | None) -> dict[str, Any]:
     """Вернуть прежнее правило. Правила об одном вместе не действуют: действующие, которые заменили это или которые это
-    заменило, уступят место. instead_of должен назвать их все, иначе отказ с их текстом (экран их показывает и спрашивает)."""
+    заменило, уступят место. instead_of должен назвать их все, иначе отказ с их текстом (экран их показывает и
+    спрашивает)."""
     rules = {int(row["id"]): row for row in expert_rules_store.issued_rules()}
     if int(rule_id) not in rules:
         raise JournalNotFound(f"правила №{int(rule_id)} нет")
-    acting = [int(one["id"]) for one in (expert_rules_store.current_set(rules[int(rule_id)]["agent"]) or {}).get("rules") or []]
+    current = expert_rules_store.current_set(rules[int(rule_id)]["agent"]) or {}
+    acting = [int(one["id"]) for one in current.get("rules") or []]
     if int(rule_id) in acting:
         raise JournalRefused("правило и так действует")
     drop, add = _swap(int(rule_id), acting, rules)
@@ -186,11 +197,11 @@ def _swap(rule_id: int, acting: list[int], rules: dict[int, dict[str, Any]]) -> 
     return newer, direct if rule_id in direct else [rule_id]
 
 
-def _swaps() -> dict[int, dict[str, Any]]:
+def _swaps(rules: dict[int, dict[str, Any]], chains: dict[str, list[dict[str, Any]]]) -> dict[int, dict[str, Any]]:
     """Для правил, которые сейчас не действуют: какие действующие уступят место, если правило вернуть, и какие прежние
     вернутся вместе с ним."""
-    rules = {int(row["id"]): row for row in expert_rules_store.issued_rules()}
-    acting = {agent: [int(one) for one in found["rule_ids"]] for agent, found in expert_rules_store.current_sets().items()}
+    acting = {agent: [int(one) for one in version["rule_ids"]]
+              for agent, chain in chains.items() for version in chain if version["current"]}
     found = {}
     for number, row in rules.items():
         now = acting.get(row["agent"]) or []
@@ -224,9 +235,9 @@ def _change(rule_id: int, kind: str, *, drop: list[int], add: list[int], author:
         rule = rules.get(int(rule_id))
         if rule is None:
             raise JournalNotFound(f"правила №{int(rule_id)} нет")
-        action_id = feedback_store.create_action(kind, DONE, parent_id=rule["action_id"], agents=[rule["agent"]], author=author,
-                                                 user_id=user_id, details={"rule_id": int(rule_id), "drop": drop, "add": add},
-                                                 conn=conn)
+        action_id = feedback_store.create_action(
+            kind, DONE, parent_id=rule["action_id"], agents=[rule["agent"]], author=author, user_id=user_id,
+            details={"rule_id": int(rule_id), "drop": drop, "add": add}, conn=conn)
         try:
             issued = expert_rules_store.reissue(rule["agent"], drop=drop, add=add, action_id=action_id, author=author,
                                                 user_id=user_id, conn=conn)

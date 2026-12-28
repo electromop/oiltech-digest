@@ -43,16 +43,17 @@ def entry(row: dict[str, Any], *, card: dict[str, Any] | None, touched: set[str]
     # Решение могли взять назад и принять снова: действует последнее.
     applied = next((step for step in reversed(steps) if step["kind"] == IMMEDIATE), None) if status == APPROVED else None
     return {
-        "id": int(row["id"]), "author": row["author_name"], "signal_id": row["signal_id"], "signal_title": row["signal_title"],
-        "showcase": row["showcase"], "event_id": row.get("mark_id"), "result": _result(status, items, applied, details),
-        "changes": items, "refused": list(details.get("refused") or []), "details": feedback_journal_applied.mark_texts(row),
+        "id": int(row["id"]), "author": row["author_name"], "signal_id": row["signal_id"],
+        "signal_title": row["signal_title"], "showcase": row["showcase"], "event_id": row.get("mark_id"),
+        "result": _result(status, items, applied, details), "changes": items,
+        "refused": list(details.get("refused") or []), "details": feedback_journal_applied.mark_texts(row),
         "can_undo": is_admin and (status == DISMISSED or status == APPROVED and _undoable(applied)),
     }
 
 
 def _undoable(applied: dict[str, Any] | None) -> bool:
-    """Принятую правку можно взять назад: на карточку ничего не легло (уже было так) или легшее ещё действует. Пока текст
-    или баллы у модели, отменять нечего."""
+    """Принятую правку можно взять назад: на карточку ничего не легло (уже было так) или легшее ещё действует. Пока
+    текст или баллы у модели, отменять нечего."""
     return applied is None or feedback_journal_applied.outcome(applied)[0] == "applied"
 
 

@@ -1,5 +1,5 @@
-"""Правила эксперта: предложение правила агенту, решение администратора, применение системой новой версией набора, решение
-назад и откат.
+"""Правила эксперта: предложение правила агенту, решение администратора, применение системой новой версией набора,
+решение назад и откат.
 
 Предложение правила (rule_proposal) приходит из недельного списка (feedback_weekly: добавить, уточнить, свести, снять)
 или из отклонённых смыслов («Вернуть в предложения»). Набор агента целиком (действующий и все предложения списка)
@@ -8,8 +8,9 @@
 нельзя, «эффект не виден» с причиной словами, а при большом сдвиге потока сначала разметка расхождений. Согласованное
 система сразу применяет: новая версия набора правил агента (expert_rules_store.apply_rule, у «снять»: remove_rules).
 «Отклонить» запоминает смысл навсегда (rejected_meanings_store): недельное сведение его больше не предлагает, пока его
-не вернут в предложения из «Истории правил» (offer_again). Решение по нынешнему списку можно взять назад (take_back). Не нажато: не применено, через неделю предложение снова идёт в сравнение. Больше LIMIT
-действующих правил у агента согласовать нельзя. Откат делает действующей прежнюю версию набора. Прошлые решения агентов
+не вернут в предложения из «Истории правил» (offer_again). Решение по нынешнему списку можно взять назад (take_back).
+Не нажато: не применено, через неделю предложение снова идёт в сравнение. Больше LIMIT действующих правил у агента
+согласовать нельзя. Откат делает действующей прежнюю версию набора. Прошлые решения агентов
 не пересчитываются ни при согласовании, ни при откате: новая версия действует для новых вызовов.
 """
 
@@ -129,7 +130,7 @@ def approval(check: dict[str, Any] | None) -> dict[str, Any]:
 
 def label_discrepancies(check_id: int, labels: list[dict[str, Any]], *, author: str | None) -> dict[str, Any]:
     """Разметка расхождений выборки потока администратором: у расхождения ответ «верно новое», «верно прежнее» или «оба
-    неверны». Ответы приходят по одному и сохраняются сразу, разметку можно прервать; в тест как строки эталона они идут,
+    неверны». Ответы приходят по одному или пачкой и сохраняются сразу, разметку можно прервать; в тест как строки эталона они идут,
     когда ответ есть у всех показанных расхождений, итог пересчитывает код, модели не зовутся. Только у проверки списка,
     где разметка нужна (по прогонам «эффект не виден», сдвиг потока больше порога), пока её предложения ждут решения;
     ответ можно поправить и после."""
@@ -153,7 +154,7 @@ def label_discrepancies(check_id: int, labels: list[dict[str, Any]], *, author: 
             **(rule_check_verdict.of_check(rule_check_store.get(int(check["id"]))) or {})}
 
 
-def return_meaning(meaning_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
+def _return_meaning(meaning_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
     """Отклонённое снова в предложения: смысл больше не «не предлагать», предложение по нему заводится снова и ждёт
     решения. Проверки набора у него нет: оно пойдёт во вход следующего недельного сведения, и согласовать его
     можно, если сведение его повторит (модели здесь не зовутся)."""
@@ -186,7 +187,7 @@ def offer_again(proposal_id: int, *, author: str | None, user_id: int | None) ->
         meaning = rejected_meanings_store.of_proposals([proposal_id]).get(int(proposal_id))
         if meaning is None or meaning["returned_at"] is not None:
             raise JournalRefused("правило уже возвращено в предложения")
-        return return_meaning(int(meaning["id"]), author=author, user_id=user_id)
+        return _return_meaning(int(meaning["id"]), author=author, user_id=user_id)
     if proposal["status"] != STALE:
         raise JournalRefused("вернуть в предложения можно только то, что ни разу не согласовали")
     with connection.get_connection() as conn:
@@ -195,7 +196,8 @@ def offer_again(proposal_id: int, *, author: str | None, user_id: int | None) ->
         if details.get("offered_as"):
             raise JournalRefused("правило уже возвращено в предложения")
         rule = dict(details.get("rule") or {})
-        acting = {int(one["id"]) for one in (expert_rules_store.current_set(rule["agent"], conn=conn) or {}).get("rules") or []}
+        current = expert_rules_store.current_set(rule["agent"], conn=conn) or {}
+        acting = {int(one["id"]) for one in current.get("rules") or []}
         replaces = [int(one) for one in details.get("replaces") or []]
         # Уточнять и сводить можно только действующие правила: если набор с тех пор сменился, это новое правило.
         live = bool(replaces) and set(replaces) <= acting
@@ -222,7 +224,8 @@ def take_back(proposal_id: int, *, author: str | None, user_id: int | None) -> d
         if proposal["status"] == DISMISSED:
             meaning = rejected_meanings_store.of_proposals([proposal["id"]]).get(int(proposal["id"]))
             if meaning is not None and meaning["returned_at"] is None:
-                rejected_meanings_store.mark_returned(meaning["id"], proposal_id=proposal["id"], author=author, conn=conn)
+                rejected_meanings_store.mark_returned(meaning["id"], proposal_id=proposal["id"], author=author,
+                                                      conn=conn)
         elif proposal["status"] == APPLIED_STATUS:
             step = _withdraw(proposal, details, author=author, user_id=user_id, conn=conn)
         else:
@@ -318,9 +321,9 @@ def flow_shift_pct() -> float:
 def rollback_preview(applied_set: dict[str, Any] | None, *, whole_list: bool = False,
                      since: int | None = None) -> dict[str, Any] | None:
     """Что сделает откат действующей версии (подтверждение на экране): какие версии снимутся (whole_list: и
-    согласованные подряд из того же недельного списка; since: и все, начиная с этой), к какой версии, какие правила перестанут действовать для новых
-    решений и какие (уточнённые, сведённые или снятые этими версиями) снова будут действовать. Не действующая версия:
-    None."""
+    согласованные подряд из того же недельного списка; since: и все, начиная с этой), к какой версии, какие правила
+    перестанут действовать для новых решений и какие (уточнённые, сведённые или снятые этими версиями) снова будут
+    действовать. Не действующая версия: None."""
     if not applied_set or not applied_set.get("current"):
         return None
     undone, previous = _rollback_chain(applied_set, whole_list=whole_list, since=since)

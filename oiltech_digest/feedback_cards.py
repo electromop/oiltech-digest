@@ -18,6 +18,8 @@ from oiltech_digest.signal_scoring import BAND_LABELS
 
 SHOWN, REMOVED, REJECTED, MERGED = "shown", "removed", "rejected", "merged"
 _OPENING = 130
+# Что эксперт написал в отметке словами.
+_TEXTS = ("reason", "comment", "corrected_title", "corrected_thesis")
 
 
 def panel(event_ids: Sequence[int], signal_ids: Sequence[int], *, is_admin: bool) -> dict[str, Any]:
@@ -29,9 +31,10 @@ def panel(event_ids: Sequence[int], signal_ids: Sequence[int], *, is_admin: bool
 
 
 def _mark(row: dict[str, Any], is_admin: bool) -> dict[str, Any]:
-    return {"id": int(row["id"]), "signal_id": row["signal_id"], "at": _iso(row["created_at"]), "verdict": row["verdict"],
-            "verdict_label": VERDICT_RU.get(row["verdict"] or ""), "author": row["author"] if is_admin else None,
-            **{key: row[key] for key in ("reason", "comment", "corrected_title", "corrected_thesis")}}
+    return {"id": int(row["id"]), "signal_id": row["signal_id"], "at": _iso(row["created_at"]),
+            "verdict": row["verdict"], "verdict_label": VERDICT_RU.get(row["verdict"] or ""),
+            "author": row["author"] if is_admin else None,
+            **{key: row[key] for key in _TEXTS}}
 
 
 def cards(signal_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
@@ -67,14 +70,15 @@ def basis(rules: Sequence[tuple[Sequence[int], Sequence[str]]]) -> list[list[dic
 
 
 def _sources(marks: list[dict[str, Any]], quotes: Sequence[str], titles: dict[int, dict]) -> list[dict[str, Any]]:
-    """Отметка, её карточка и процитированные слова; отметки с цитатой первыми. У отметки без цитаты начало её текста."""
+    """Отметка, её карточка и процитированные слова; отметки с цитатой первыми. У отметки без цитаты начало её
+    текста."""
     waiting = [one for one in quotes if one]
     rows = []
     for mark in sorted(marks, key=lambda one: int(one["id"])):
         card = titles.get(int(mark["signal_id"] or 0))
         if card is None:
             continue
-        text = plain(" ".join(str(mark[key] or "") for key in ("reason", "comment", "corrected_title", "corrected_thesis")))
+        text = plain(" ".join(str(mark[key] or "") for key in _TEXTS))
         quote = next((one for one in waiting if plain(one) in text), None)
         if quote is not None:
             waiting.remove(quote)
@@ -85,5 +89,6 @@ def _sources(marks: list[dict[str, Any]], quotes: Sequence[str], titles: dict[in
 
 
 def _begin(mark: dict[str, Any]) -> str:
-    text = " ".join(str(mark["comment"] or mark["reason"] or mark["corrected_title"] or mark["corrected_thesis"] or "").split())
+    said = mark["comment"] or mark["reason"] or mark["corrected_title"] or mark["corrected_thesis"] or ""
+    text = " ".join(str(said).split())
     return text if len(text) <= _OPENING else text[:_OPENING].rsplit(" ", 1)[0] + "…"
