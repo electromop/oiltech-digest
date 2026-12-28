@@ -76,13 +76,15 @@ describe("«Статистика» за период", () => {
     renderPage();
     await screen.findByRole("region", { name: "Вывод за период" });
     const calls = vi.mocked(getPeriodStats).mock.calls.length;
-    fireEvent.change(screen.getByLabelText("Период с"), { target: { value: "2026-11-30" } });
-    fireEvent.change(screen.getByLabelText("по"), { target: { value: "2026-11-01" } });
+    // Даты от сегодняшней: постоянная раз в году совпала бы с датой по умолчанию, и поле не изменилось бы.
+    const [since, before, until] = [-40, -60, -10].map((days) => addDays(moscowToday(), days));
+    fireEvent.change(screen.getByLabelText("Период с"), { target: { value: since } });
+    fireEvent.change(screen.getByLabelText("по"), { target: { value: before } });
     expect(screen.getByText("Конец раньше начала")).toBeInTheDocument();
     expect(getPeriodStats).toHaveBeenCalledTimes(calls + 1);
-    fireEvent.change(screen.getByLabelText("по"), { target: { value: "2026-12-07" } });
-    expect(getPeriodStats).toHaveBeenLastCalledWith("2026-11-30", "2026-12-07");
-    expect(getStatsAnalysis).toHaveBeenLastCalledWith("2026-11-30", "2026-12-07", NO_FILTERS);
+    fireEvent.change(screen.getByLabelText("по"), { target: { value: until } });
+    expect(getPeriodStats).toHaveBeenLastCalledWith(since, until);
+    expect(getStatsAnalysis).toHaveBeenLastCalledWith(since, until, NO_FILTERS);
   });
 
   it("нажатие на этап открывает список справа, фильтры не меняются; карточка ведёт в витрину", async () => {
