@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from oiltech_digest import (agent_watch, feedback_journal, feedback_journal_applied, feedback_rules,
+from oiltech_digest import (agent_watch, feedback_journal, feedback_journal_applied, feedback_rule_library, feedback_rules,
                             feedback_settings, feedback_slice, feedback_week, rule_check_count, rule_check_verdict)
 from oiltech_digest.api_access import require_admin, require_user
 from oiltech_digest.db import feedback_store
@@ -191,6 +191,43 @@ def feedback_journal_alarm_rollback(alarm_id: int, payload: RollbackConfirm | No
 def feedback_journal_rules(user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
     """Правила эксперта по агентам: действующая версия набора и её правила, прежние версии."""
     return {**feedback_rules.overview(), "can_rollback": _is_admin(user)}
+
+
+# --- История правил ------------------------------------------------------------------------------
+
+
+@router.get("/api/feedback-journal/library")
+def feedback_rules_library(user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
+    """История правил: каждое правило один раз и что с ним сейчас (действует, убрано, заменено, отклонено, не решено)."""
+    return feedback_rule_library.listing(is_admin=_is_admin(user))
+
+
+@router.post("/api/feedback-journal/library/{rule_id}/remove")
+def feedback_rule_remove(rule_id: int, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """«Убрать»: агент перестаёт применять правило со следующего вызова."""
+    with _refusals():
+        return feedback_rule_library.remove(rule_id, author=user.get("email"), user_id=int(user["id"]))
+
+
+class RuleRestore(BaseModel):
+    # Действующее правило, которое прежнее заменит: экран его назвал. Нет замены: пусто.
+    instead_of: int | None = Field(None, ge=1)
+
+
+@router.post("/api/feedback-journal/library/{rule_id}/restore")
+def feedback_rule_restore(rule_id: int, payload: RuleRestore | None = None,
+                          user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """«Вернуть»: прежнее правило снова действует, со следующего вызова агента и без новой проверки."""
+    with _refusals():
+        return feedback_rule_library.restore(rule_id, instead_of=payload.instead_of if payload else None,
+                                             author=user.get("email"), user_id=int(user["id"]))
+
+
+@router.post("/api/feedback-journal/library/proposals/{proposal_id}/offer")
+def feedback_rule_offer(proposal_id: int, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """«В предложения»: ни разу не согласованное правило снова ждёт решения, проверку получит в следующем списке."""
+    with _refusals():
+        return feedback_rules.offer_again(proposal_id, author=user.get("email"), user_id=int(user["id"]))
 
 
 class UndoChange(BaseModel):

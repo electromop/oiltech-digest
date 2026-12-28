@@ -22,7 +22,7 @@ from oiltech_digest.db import (connection, expert_rules_store, feedback_store, r
                                rule_check_store)
 from oiltech_digest.db.expert_rules_store import RulesRefused
 from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DECISION, DISMISSED, PENDING,
-                                              RULE_PROPOSAL, UNDO, UNDONE)
+                                              RULE_PROPOSAL, STALE, UNDO, UNDONE)
 from oiltech_digest.feedback_journal_base import STATUS_RU, JournalNotFound, JournalRefused
 
 # У предложения правила только два решения: без «Изменить».
@@ -167,13 +167,48 @@ def return_meaning(meaning_id: int, *, author: str | None, user_id: int | None) 
             raise JournalNotFound(f"отклонённого смысла №{int(meaning_id)} нет")
         if meaning["returned_at"] is not None:
             raise JournalRefused("этот смысл уже возвращён в предложения")
+        source = feedback_store.get_action(int(meaning["proposal_id"]), conn=conn) if meaning["proposal_id"] else None
         rule = {key: meaning[key] for key in ("agent", "step", "category", "topic", "text")}
+        rule["name"] = (((source or {}).get("details") or {}).get("rule") or {}).get("name")
         action_id = create_proposal(
             rule, rule_kind=meaning["rule_kind"] or "new", replaces=meaning["replaces"] or [],
             event_ids=meaning["event_ids"] or [], quote=meaning["quote"], slice_id=None, author=author,
             details={"returned_from": int(meaning["id"]), "signals": [int(one) for one in meaning["signal_ids"] or []]},
             conn=conn)
         rejected_meanings_store.mark_returned(meaning["id"], proposal_id=action_id, author=author, conn=conn)
+        conn.commit()
+    return {"proposal_id": action_id}
+
+
+def offer_again(proposal_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
+    """«В предложения» из истории правил: то, что ни разу не согласовали (отклонённое или не решённое в срок), снова ждёт
+    решения. Проверки у него нет: её получит, если следующее недельное сведение правило повторит."""
+    proposal = feedback_store.get_action(proposal_id)
+    if proposal is None or proposal["kind"] != RULE_PROPOSAL:
+        raise JournalNotFound(f"предложения правила №{int(proposal_id)} нет")
+    if proposal["status"] == DISMISSED:
+        meaning = rejected_meanings_store.of_proposals([proposal_id]).get(int(proposal_id))
+        if meaning is None or meaning["returned_at"] is not None:
+            raise JournalRefused("правило уже возвращено в предложения")
+        return return_meaning(int(meaning["id"]), author=author, user_id=user_id)
+    if proposal["status"] != STALE:
+        raise JournalRefused("вернуть в предложения можно только то, что ни разу не согласовали")
+    with connection.get_connection() as conn:
+        found = feedback_store.get_action(proposal_id, for_update=True, conn=conn)
+        details = found["details"] or {}
+        if details.get("offered_as"):
+            raise JournalRefused("правило уже возвращено в предложения")
+        rule = dict(details.get("rule") or {})
+        acting = {int(one["id"]) for one in (expert_rules_store.current_set(rule["agent"], conn=conn) or {}).get("rules") or []}
+        replaces = [int(one) for one in details.get("replaces") or []]
+        # Уточнять и сводить можно только действующие правила: если набор с тех пор сменился, это новое правило.
+        live = bool(replaces) and set(replaces) <= acting
+        action_id = create_proposal(
+            rule, rule_kind=(details.get("rule_kind") or "new") if live else "new", replaces=replaces if live else [],
+            event_ids=found["event_ids"] or [], quote=found["quote"], slice_id=None, author=author,
+            details={"returned_from_proposal": int(found["id"]), "signals": details.get("signals") or [],
+                     "quotes": details.get("quotes") or []}, conn=conn)
+        feedback_store.set_status(int(found["id"]), STALE, details={"offered_as": action_id}, conn=conn)
         conn.commit()
     return {"proposal_id": action_id}
 
