@@ -70,7 +70,8 @@ def test_every_rule_is_listed_once_with_its_present_state(issue):
     acting, replaced = rules[STAGE_WIDER], rules[STAGE]
     assert (acting["agent"], acting["agent_label"], acting["step_label"]) == ("card", "«Карточка»", "стадия")
     assert acting["since"] and acting["until"] is None and replaced["until"]
-    assert replaced["replaced_by"] == {"rule_id": acting["rule_id"], "name": None, "text": STAGE_WIDER}
+    # Что перестанет действовать, если прежнее вернуть.
+    assert replaced["displaces"] == [{"rule_id": acting["rule_id"], "name": None, "text": STAGE_WIDER}]
     assert [(row["can_remove"], row["can_restore"], row["can_offer"]) for row in (
         acting, replaced, rules[REGION], rules[THEME])] == [
         (True, False, False), (False, True, False), (False, False, True), (False, False, True)]
@@ -132,9 +133,9 @@ def test_a_replaced_rule_returns_instead_of_the_one_that_replaced_it(issue):
 
     assert (refused.status_code, refused.json()["detail"]) == (
         409, f"вместо этого правила сейчас действует «{STAGE_WIDER}», подтвердите замену")
-    assert restore(admin, old, instead_of=old).status_code == 409
+    assert restore(admin, old, instead_of=[old]).status_code == 409
     assert card_rules(admin)[1] == [STAGE_WIDER]
-    assert restore(admin, old, instead_of=new).status_code == 200
+    assert restore(admin, old, instead_of=[new]).status_code == 200
     assert card_rules(admin)[1] == [STAGE]
     assert {text: row["status"] for text, row in library(admin).items()} == {STAGE: "acting", STAGE_WIDER: "removed"}
 
@@ -146,8 +147,9 @@ def test_a_merged_pair_returns_together(issue):
     accepted(admin, "theme", THEME)
     both = "Стадию и тему ставить по предмету работ."
     accepted(admin, "maturity", both, kind="merge", replaces=(rule_id(admin, STAGE), rule_id(admin, THEME)))
+    assert [one["text"] for one in library(admin)[STAGE]["returns_with"]] == [THEME]
 
-    assert restore(admin, rule_id(admin, STAGE), instead_of=rule_id(admin, both)).status_code == 200
+    assert restore(admin, rule_id(admin, STAGE), instead_of=[rule_id(admin, both)]).status_code == 200
 
     assert sorted(card_rules(admin)[1]) == sorted([STAGE, THEME])
 
@@ -226,3 +228,23 @@ def test_the_command_names_the_rules_that_appeared_before_names(issue, tmp_path,
     cli.main(["rule-names", "--file", str(names), "--apply"])
     assert {text: row["name"] for text, row in library(admin).items()} == {
         STAGE: "Обещание не внедрение", THEME: "Рынок одной технологии"}
+
+
+def test_a_chain_of_refinements_names_the_rule_that_acts_now(issue):
+    """Правило уточнили дважды. Вместо первого действует третье, оно и уступит место; потом третье вернётся вместо первого."""
+    admin = issue["admin"]
+    last = "PoC, пилот, опытная партия и макет не промышленное внедрение."
+    accepted(admin, "maturity", STAGE)
+    accepted(admin, "maturity", STAGE_WIDER, kind="refine", replaces=(rule_id(admin, STAGE),))
+    accepted(admin, "maturity", last, kind="refine", replaces=(rule_id(admin, STAGE_WIDER),))
+    first, third = rule_id(admin, STAGE), rule_id(admin, last)
+    assert [one["rule_id"] for one in library(admin)[STAGE]["displaces"]] == [third]
+
+    assert restore(admin, first, instead_of=[third]).status_code == 200
+
+    assert card_rules(admin)[1] == [STAGE]
+    # Обратный путь: третье выросло из первого, вместе они не действуют.
+    assert [one["text"] for one in library(admin)[last]["displaces"]] == [STAGE]
+    assert restore(admin, third).status_code == 409
+    assert restore(admin, third, instead_of=[first]).status_code == 200
+    assert card_rules(admin)[1] == [last]

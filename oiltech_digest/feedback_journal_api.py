@@ -271,8 +271,8 @@ def feedback_rule_remove(rule_id: int, user: dict[str, Any] = Depends(require_ad
 
 
 class RuleRestore(BaseModel):
-    # Действующее правило, которое прежнее заменит: экран его назвал. Нет замены: пусто.
-    instead_of: int | None = Field(None, ge=1)
+    # Действующие правила, которые уступят место прежнему: экран их назвал. Замены нет: пусто.
+    instead_of: list[int] = Field(default_factory=list, max_length=20)
 
 
 @router.post("/api/feedback-journal/library/{rule_id}/restore")
@@ -280,7 +280,7 @@ def feedback_rule_restore(rule_id: int, payload: RuleRestore | None = None,
                           user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
     """«Вернуть»: прежнее правило снова действует, со следующего вызова агента и без новой проверки."""
     with _refusals():
-        return feedback_rule_library.restore(rule_id, instead_of=payload.instead_of if payload else None,
+        return feedback_rule_library.restore(rule_id, instead_of=payload.instead_of if payload else [],
                                              author=user.get("email"), user_id=int(user["id"]))
 
 
