@@ -32,7 +32,8 @@ function statOf(one: Decision, lane: Lane): StatKey {
   return one.kind === "alarm" || one.kind === "edit" ? one.kind : "info";
 }
 
-const showcaseOf = (one: Decision) => (one.kind === "rule" ? one.rule.category : one.kind === "edit" || one.kind === "reaction" ? one.showcase : null);
+const showcaseOf = (one: Decision) => (one.kind === "rule" ? one.rule.category
+  : one.kind === "edit" || one.kind === "reaction" ? one.showcase : null);
 const numbersOf = (one: Decision) => [String(one.id), ...(one.kind === "edit" || one.kind === "reaction" ? [String(one.signal_id)]
   : one.kind === "rule" ? one.basis.map((source) => String(source.signal_id)) : [])];
 
@@ -107,13 +108,15 @@ export function WaitingTab({ waiting, start, actions, onHistory }: {
               : "У остального срока нет, решайте, когда удобно."}
             strip={<><span>Решено {decisions.length - left.length} из {decisions.length}</span><TotalStrip lanes={lanes} /></>}
             tilesLabel="Что ждёт решения" value={stat?.key ?? null}
-            tiles={STATS.map((one) => ({ ...one, count: all.filter((each) => each.stat === one.key).length })).filter((one) => one.count || one.key === "done")}
+            tiles={STATS.map((one) => ({ ...one, count: all.filter((each) => each.stat === one.key).length }))
+              .filter((one) => one.count || one.key === "done")}
             onPick={(key) => setStat(key && { key, keys: new Set(all.filter((one) => one.stat === key).map(({ one }) => one.key)) })} />
           <div className="fdFilters">
             <SearchField value={query} onChange={setQuery} placeholder="Найти решение по словам, агенту или номеру карточки" label="Найти решение" />
             <div className="fdFiltersEnd">
               <ShowcaseSwitch value={showcase} onChange={setShowcase} />
-              <button type="button" className="ghostButton" onClick={() => setOpen(open.size ? new Set() : new Set(visible.map(({ lane }) => lane.key)))}>
+              <button type="button" className="ghostButton"
+                onClick={() => setOpen(open.size ? new Set() : new Set(visible.map(({ lane }) => lane.key)))}>
                 {open.size ? "Свернуть все" : "Раскрыть все"}
               </button>
             </div>

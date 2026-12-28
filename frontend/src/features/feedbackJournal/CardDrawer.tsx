@@ -86,9 +86,13 @@ export function CardDrawer({ what, onClose, onUnauthorized }: { what: Opened; on
           <p>{what.title}</p>
           {what.items.length > 1 ? (
             <span className="cdStep">
-              <button type="button" aria-label="Предыдущая отметка" disabled={at === 0} onClick={() => setAt(at - 1)}><Icon name="left" size={20} /></button>
+              <button type="button" aria-label="Предыдущая отметка" disabled={at === 0} onClick={() => setAt(at - 1)}>
+                <Icon name="left" size={20} />
+              </button>
               <b>{at + 1}</b> из {what.items.length}
-              <button type="button" aria-label="Следующая отметка" disabled={at === what.items.length - 1} onClick={() => setAt(at + 1)}><Icon name="right" size={20} /></button>
+              <button type="button" aria-label="Следующая отметка" disabled={at === what.items.length - 1} onClick={() => setAt(at + 1)}>
+                <Icon name="right" size={20} />
+              </button>
             </span>
           ) : null}
           <button type="button" className="cdClose" aria-label="Закрыть" onClick={onClose}><Icon name="cross" size={22} /></button>
@@ -96,7 +100,9 @@ export function CardDrawer({ what, onClose, onUnauthorized }: { what: Opened; on
         <div className="cdBody" key={at}>
           {card ? <CardView card={card} heading={heading} /> : (
             <section>
-              <h2 id="cd-title" ref={heading} tabIndex={-1}>{failed ? "Карточка не загрузилась" : loaded ? "Карточки больше нет" : "Загружаем карточку"}</h2>
+              <h2 id="cd-title" ref={heading} tabIndex={-1}>
+                {failed ? "Карточка не загрузилась" : loaded ? "Карточки больше нет" : "Загружаем карточку"}
+              </h2>
               {failed ? <button type="button" className="ghostButton" onClick={() => void load()}>Повторить</button> : null}
             </section>
           )}
@@ -118,7 +124,8 @@ function CardView({ card, heading }: { card: CardInfo; heading: React.RefObject<
       {card.summary ? <p>{card.summary}</p> : null}
       {about ? <p className="cdMeta">{about}</p> : null}
       <a className="fdLink" href={platformLink(card)} target="_blank" rel="noopener noreferrer">
-        {card.place === "merged" ? `Открыть главную карточку №${card.merged_into}` : card.place === "shown" ? "Открыть карточку в ленте" : "Открыть карточку в «Отклонённых»"}
+        {card.place === "merged" ? `Открыть главную карточку №${card.merged_into}`
+          : card.place === "shown" ? "Открыть карточку в ленте" : "Открыть карточку в «Отклонённых»"}
         <Icon name="out" size={14} />
       </a>
     </section>

@@ -1,7 +1,9 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Decision, DiscrepancyAnswer, OutcomeId, RuleDecision } from "../../api/feedbackJournal";
 import { CardNumber } from "./cards";
-import { AlarmBars, AlarmFew, AlarmReason, AllShifts, CheckedRules, EditTable, Examples, Moves, Replaced, RuleEvidence, SampleList } from "./decisionParts";
+import {
+  AlarmBars, AlarmFew, AlarmReason, AllShifts, CheckedRules, EditTable, Examples, Moves, Replaced, RuleEvidence, SampleList,
+} from "./decisionParts";
 import { Icon, type IconName } from "./icons";
 import { LabelStepper } from "./LabelStepper";
 import { OUTCOME, RULE_KIND, effect, labelled, titleOf, together, verdict, weekEffect, where, type Lane } from "./lanes";
@@ -44,10 +46,13 @@ export function actionsFor(one: Decision, lane: Lane): Action[] {
   }
 }
 
-export function DecisionCard({ one, lane, size, query, heading, busy, onAct, onLabels, onTakeBack }: {
+// Место под решение: ширина ленты и высота окна.
+export type Room = { width: number; height: number };
+
+export function DecisionCard({ one, lane, room, query, heading, busy, onAct, onLabels, onTakeBack }: {
   one: Decision;
   lane: Lane;
-  size: number;
+  room: Room;
   query: string;
   heading: Heading;
   busy: boolean;
@@ -57,9 +62,13 @@ export function DecisionCard({ one, lane, size, query, heading, busy, onAct, onL
 }) {
   const [reason, setReason] = useState("");
   const [asking, setAsking] = useState(false);
-  // Есть место: отметки раскрыты сразу, на большом экране вместе с подробностями проверки.
-  const wide = size >= 860;
-  const huge = size >= 1500;
+  // Согласовать нажали, а поле причины пустое.
+  const [missing, setMissing] = useState(false);
+  // Есть место: отметки раскрыты сразу, на большом и высоком экране вместе с подробностями проверки. На широком, но
+  // невысоком подробности свёрнуты: раскрытые, они выше окна.
+  const wide = room.width >= 860;
+  const huge = room.width >= 1500 && room.height >= 1180;
+  const publications = !wide ? 3 : room.height >= 880 ? 9 : 6;
   const field = useRef<HTMLTextAreaElement>(null);
   const foot = useRef<HTMLElement>(null);
   const reasonId = useId();
@@ -71,6 +80,7 @@ export function DecisionCard({ one, lane, size, query, heading, busy, onAct, onL
     if (busy) return;
     if (id === "approve" && lane.state === "reason" && !reason.trim()) {
       setAsking(true);
+      setMissing(asking);
       // Поле раздвигает ленту вниз: подводим к нему окно вместе с кнопками.
       window.setTimeout(() => {
         field.current?.focus({ preventScroll: true });
@@ -86,22 +96,29 @@ export function DecisionCard({ one, lane, size, query, heading, busy, onAct, onL
       <div className="lnMain">
         <p className="lnKicker">
           {one.kind === "rule" ? `${RULE_KIND[one.rule_kind]}, ${where(one)}` : KICKER[one.kind]}
-          {one.kind === "edit" || one.kind === "reaction" ? <CardNumber id={one.signal_id} mark={one.kind === "edit" ? one.event_id : null}>Карточка №{one.signal_id}</CardNumber> : null}
+          {one.kind === "edit" || one.kind === "reaction" ? (
+            <CardNumber id={one.signal_id} mark={one.kind === "edit" ? one.event_id : null}>Карточка №{one.signal_id}</CardNumber>
+          ) : null}
         </p>
         <h3 ref={heading} tabIndex={-1} className={title.length > 70 ? "lnLong" : undefined}><Marked text={title} query={query} /></h3>
-        {one.kind === "rule" ? <>{one.rule.name ? <p className="lnRule"><Marked text={one.rule.text} query={query} /></p> : null}<Replaced rule={one} /></> : null}
+        {one.kind === "rule" && one.rule.name ? <p className="lnRule"><Marked text={one.rule.text} query={query} /></p> : null}
+        {one.kind === "rule" ? <Replaced rule={one} /> : null}
         {one.kind === "alarm" ? <><AlarmFew alarm={one} /><AlarmBars alarm={one} /></> : null}
         {one.kind === "edit" ? <EditTable edit={one} /> : null}
-        {one.kind === "sample" ? <SampleList sample={one} limit={wide ? 9 : 3} /> : null}
+        {one.kind === "sample" ? <SampleList sample={one} limit={publications} /> : null}
       </div>
       <div className="lnRest">
         {one.kind === "rule" ? <Facts rule={one} lane={lane} /> : null}
         {texts ? <div className="lnTexts"><Examples check={lane.check} /></div> : null}
         <footer className="lnFoot" ref={foot}>
           {asking && !one.outcome ? (
-            <label className="fdReason" htmlFor={reasonId}><span>Почему согласовать, если проверка не дала ответа</span>
-              <textarea id={reasonId} ref={field} rows={2} maxLength={1000} value={reason} placeholder="Например, эксперт пять раз поправил это вручную"
-                onChange={(event) => setReason(event.target.value)} /></label>
+            <div className="fdReason">
+              <label htmlFor={reasonId}>Почему согласовать, если проверка не дала ответа</label>
+              <textarea id={reasonId} ref={field} rows={2} maxLength={1000} value={reason} aria-invalid={missing}
+                aria-describedby={`${reasonId}-hint`} placeholder="Например, эксперт пять раз поправил это вручную"
+                onChange={(event) => { setReason(event.target.value); setMissing(false); }} />
+              <p id={`${reasonId}-hint`} role="status">{missing ? "Напишите причину, без неё согласовать нельзя." : null}</p>
+            </div>
           ) : null}
           {one.outcome ? <Result one={one} onTakeBack={onTakeBack} /> : !one.can_decide ? (
             <p className="lnNote">Решает администратор.</p>
@@ -109,7 +126,9 @@ export function DecisionCard({ one, lane, size, query, heading, busy, onAct, onL
             <div className="lnChoices">
               {one.kind === "sample" ? <p className="lnNote">Нашли нужную, верните её в ленту кнопкой «Вернуть» в «Отклонённых».</p>
                 : one.kind === "reaction" ? <p className="lnNote">Карточку отклик не меняет. Согласны с ним, поправьте её своей отметкой.</p> : null}
-              {toLabel ? <Choice icon="list" label="Разметить карточки" hint="После этого откроется «Согласовать»" tone="main" onClick={onLabels} /> : null}
+              {toLabel ? (
+                <Choice icon="list" label="Разметить карточки" hint="После этого откроется «Согласовать»" tone="main" onClick={onLabels} />
+              ) : null}
               {actionsFor(one, lane).map((action) => (
                 <Choice key={action.id} tone={action.tone} busy={busy} onClick={() => press(action.id)}
                   icon={action.tone === "danger" ? "back" : action.id === "dismiss" || action.id === "reject" ? "cross" : "check"}
@@ -123,9 +142,12 @@ export function DecisionCard({ one, lane, size, query, heading, busy, onAct, onL
       {one.kind === "sample" ? null : (
         <div className="lnSide">
           {one.kind === "rule" ? <RuleEvidence rule={one} check={lane.check} open={wide} all={huge} /> : null}
-          {one.kind === "alarm" ? <><AlarmReason alarm={one} /><AllShifts alarm={one} open={huge} /></> : null}
+          {one.kind === "alarm" ? <><AlarmReason alarm={one} /><AllShifts alarm={one} open={huge && one.shifts.length <= 12} /></> : null}
           {one.kind === "reaction" ? <Why title="Отклик" text={one.result} /> : null}
-          {one.kind === "edit" ? <Why title={`Почему, словами участника${one.author ? ` (${one.author})` : ""}`} text={one.details.reason || one.details.comment || "Обоснования нет"} /> : null}
+          {one.kind === "edit" ? (
+            <Why title={`Почему, словами участника${one.author ? ` (${one.author})` : ""}`}
+              text={one.details.reason || one.details.comment || "Обоснования нет"} />
+          ) : null}
         </div>
       )}
     </div>
@@ -184,7 +206,7 @@ export function LabelsCard({ lane, open, heading, onAnswer, onFinish }: {
   open: boolean;
   heading: Heading;
   onAnswer: (key: string, answer: DiscrepancyAnswer) => void;
-  onFinish: () => void;
+  onFinish: () => Promise<void>;
 }) {
   const [again, setAgain] = useState(false);
   const check = lane.check!;
@@ -192,7 +214,9 @@ export function LabelsCard({ lane, open, heading, onAnswer, onFinish }: {
   const canLabel = lane.decisions.some((one) => one.can_decide);
   const question = (
     <>
-      <p className="lnKicker">{rules > 1 ? `Одна разметка на ${count(rules, "правило", "правила", "правил")}` : "Разметка одна"}, после неё откроется «Согласовать»</p>
+      <p className="lnKicker">
+        {rules > 1 ? `Одна разметка на ${count(rules, "правило", "правила", "правил")}` : "Разметка одна"}, после неё откроется «Согласовать»
+      </p>
       <h3 ref={heading} tabIndex={-1}>Чей ответ верный?</h3>
     </>
   );
@@ -204,8 +228,11 @@ export function LabelsCard({ lane, open, heading, onAnswer, onFinish }: {
         ) : (
           <>
             {question}
-            <p className="lnRule">{open ? "Размечает администратор." : `Размечено ${count(labelled(check).total, "карточка", "карточки", "карточек")}. ${verdict(lane).label}. ${verdict(lane).text}`}</p>
-            {canLabel ? <button type="button" className="ghostButton lnAgain" onClick={() => setAgain(true)}>Изменить ответы</button> : null}
+            <p className="lnRule">
+              {open ? "Размечает администратор."
+                : `Размечено ${count(labelled(check).total, "карточка", "карточки", "карточек")}. ${verdict(lane).label}. ${verdict(lane).text}`}
+            </p>
+            {canLabel ? <button type="button" className="ghostButton" onClick={() => setAgain(true)}>Изменить ответы</button> : null}
           </>
         )}
       </div>

@@ -37,6 +37,21 @@ describe("«Ждут решения»", () => {
     expect(screen.queryByRole("button", { name: /^Согласовать/ })).not.toBeInTheDocument();
   });
 
+  it("лента, где всё решено, стоит последней, а решённая при человеке не уезжает из-под рук", async () => {
+    const accepted = { id: "accept" as const, at: "2026-12-28T08:00:00+00:00", by: "admin@example.test", reason: null };
+    const names = () => screen.getAllByRole("region").map((one) => one.getAttribute("aria-label")).filter((one) => one !== "Статистика раздела");
+    const seen = open(feedbackServer({ decisions: [edit(6, { outcome: accepted, can_decide: false }), rule(1, "Рядовые контракты")] }));
+    await lane("«Отбор»");
+    expect(names()).toEqual(["«Отбор»", "Правки участников"]);
+    seen.unmount();
+
+    open(feedbackServer({ decisions: [rule(1, "Рядовые контракты"), edit(7)] }));
+    const otbor = await unfold("«Отбор»");
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать правило/ }));
+    expect(await screen.findByRole("tab", { name: /Ждут решения\s*1/ })).toBeInTheDocument();
+    expect(names()).toEqual(["«Отбор»", "Правки участников"]);
+  });
+
   it("раскрытая лента ведёт по решениям по одному, решение можно вернуть", async () => {
     const server = feedbackServer({ decisions: [rule(1, "Рядовые контракты"), rule(2, "Подборки новостей")] });
     open(server);
@@ -64,8 +79,14 @@ describe("«Ждут решения»", () => {
     fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать правило/ }));
     const reason = await within(otbor).findByRole("textbox", { name: /Почему согласовать/ });
     await waitFor(() => expect(reason).toHaveFocus());
+    expect(reason).not.toHaveAttribute("aria-invalid", "true");
+    // Поле осталось пустым: экран говорит, чего не хватает, и ничего не отправляет.
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать с причиной/ }));
+    expect(reason).toHaveAccessibleDescription("Напишите причину, без неё согласовать нельзя.");
+    expect(reason).toHaveAttribute("aria-invalid", "true");
     expect(server.posts).toEqual([]);
     fireEvent.change(reason, { target: { value: "Эксперт пять раз поправил это вручную" } });
+    expect(reason).toHaveAccessibleDescription("");
     fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать с причиной/ }));
 
     await waitFor(() => expect(server.posts).toEqual([{ path: "proposals/1/decision",
@@ -84,7 +105,7 @@ describe("«Ждут решения»", () => {
   });
 
   it("разметка сохраняется по одной карточке, продолжается с места и открывает «Согласовать»", async () => {
-    const discrepancies = [101, 102, 103].map((id) => ({ key: `flow:${id}`, signal_id: id, label: `Контракт ${id}`, before: "брать", after: "не брать" }));
+    const discrepancies = [101, 102, 103].map((id) => ({ key: `flow:${id}`, signal_id: id, label: `Contract ${id}`, before: "брать", after: "не брать" }));
     const server = feedbackServer({
       checks: [check(5, { verdict: "unseen", flow: { total: 100, changed: 12, pct: 12, sample_pct: 12, discrepancies } })],
       decisions: [rule(1, "Рядовые контракты", { approval: { verdict: "unseen", allowed: false, needs_reason: false, labels_needed: 3 } })],
@@ -92,6 +113,12 @@ describe("«Ждут решения»", () => {
     const first = open(server);
     let otbor = await unfold("«Отбор»");
     expect(within(otbor).getByRole("heading", { name: "Чей ответ верный?" })).toBeInTheDocument();
+    // Заголовок по-русски и суть приходят с карточкой: судить по английскому заголовку нельзя.
+    expect(await within(otbor).findByRole("heading", { level: 4, name: "№101 Карточка 101" })).toBeInTheDocument();
+    expect(within(otbor).getByText("Суть.")).toBeInTheDocument();
+    // Кнопки стоят в том же порядке, что ответы над ними.
+    expect(within(otbor).getAllByRole("button", { name: /^Верно|^Оба/ }).map((one) => one.textContent))
+      .toEqual(["Верно прежнее1", "Верно новое2", "Оба неверны3"]);
     fireEvent.click(within(otbor).getByRole("button", { name: /^Верно новое/ }));
     await waitFor(() => expect(server.posts).toEqual([{ path: "checks/5/labels", body: { labels: [{ key: "flow:101", answer: "new" }] } }]));
     first.unmount();
@@ -100,14 +127,47 @@ describe("«Ждут решения»", () => {
     open(server);
     otbor = await unfold("«Отбор»");
     expect(within(otbor).getByRole("progressbar", { name: "Размечено карточек" })).toHaveAttribute("aria-valuenow", "1");
-    expect(within(otbor).getByRole("heading", { level: 4, name: /Контракт 102/ })).toBeInTheDocument();
-    // Клавишами: 1 верно новое, 2 верно прежнее, 3 оба неверны.
-    fireEvent.keyDown(within(otbor).getByRole("heading", { name: "Чей ответ верный?" }), { key: "2" });
-    fireEvent.keyDown(await within(otbor).findByRole("heading", { level: 4, name: /Контракт 103/ }), { key: "3" });
+    expect(within(otbor).getByRole("heading", { level: 4, name: /102/ })).toBeInTheDocument();
+    // Клавишами: 1 верно прежнее, 2 верно новое, 3 оба неверны.
+    fireEvent.keyDown(within(otbor).getByRole("heading", { name: "Чей ответ верный?" }), { key: "1" });
+    const last = await within(otbor).findByRole("heading", { level: 4, name: /103/ });
+    await waitFor(() => expect(server.posts).toHaveLength(2));
+    const resume = server.pause();
+    fireEvent.keyDown(last, { key: "3" });
+    // Пока сервер пересчитывает, экран говорит об этом и лишнее нажатие ответом не считает.
+    expect(within(otbor).getByText("Все карточки размечены, пересчитываем проверку.")).toBeInTheDocument();
+    fireEvent.keyDown(last, { key: "1" });
+    resume();
 
     expect(await within(otbor).findByRole("button", { name: /^Согласовать правило/ })).toBeInTheDocument();
     expect(server.posts.slice(1).map((one) => one.body)).toEqual([
       { labels: [{ key: "flow:102", answer: "old" }] }, { labels: [{ key: "flow:103", answer: "neither" }] }]);
+  });
+
+  it("ответы разметки уходят сразу: при медленной связи следующие одной пачкой, а закрытая вкладка досылает остаток", async () => {
+    const discrepancies = [101, 102, 103, 104, 105].map((id) => (
+      { key: `flow:${id}`, signal_id: id, label: `Contract ${id}`, before: "брать", after: "не брать" }));
+    const server = feedbackServer({
+      checks: [check(5, { verdict: "unseen", flow: { total: 100, changed: 12, pct: 12, sample_pct: 12, discrepancies } })],
+      decisions: [rule(1, "Рядовые контракты", { approval: { verdict: "unseen", allowed: false, needs_reason: false, labels_needed: 5 } })],
+    });
+    open(server);
+    const question = within(await unfold("«Отбор»")).getByRole("heading", { name: "Чей ответ верный?" });
+    const sent = () => server.posts.map((one) => (one.body as { labels: Array<{ key: string }> }).labels.map((label) => label.key));
+
+    let resume = server.pause();
+    for (const key of ["1", "2", "3"]) fireEvent.keyDown(question, { key });
+    expect(sent()).toEqual([["flow:101"]]);
+    resume();
+    await waitFor(() => expect(sent()).toEqual([["flow:101"], ["flow:102", "flow:103"]]));
+
+    resume = server.pause();
+    fireEvent.keyDown(question, { key: "1" });
+    await waitFor(() => expect(sent()).toHaveLength(3));
+    fireEvent.keyDown(question, { key: "1" });
+    fireEvent(window, new Event("pagehide"));
+    expect(sent().slice(2)).toEqual([["flow:104"], ["flow:105"]]);
+    resume();
   });
 
   const alarm: AlarmDecision = {

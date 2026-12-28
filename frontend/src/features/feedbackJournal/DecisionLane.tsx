@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Decision, DiscrepancyAnswer, OutcomeId } from "../../api/feedbackJournal";
 import { Chip } from "./Chip";
-import { DecisionCard, LabelsCard } from "./DecisionCard";
+import { DecisionCard, LabelsCard, type Room } from "./DecisionCard";
 import { Icon } from "./icons";
 import { GOOD, OUTCOME, STATE, labelled, titleOf, type Lane } from "./lanes";
 import { Marked, snippet } from "./textSearch";
@@ -40,13 +40,17 @@ export const tick = (one: Decision | null) => (one?.outcome ? (GOOD.has(one.outc
 export const textsOf = (one: Decision): Array<string | null> => [titleOf(one),
   ...(one.kind === "rule" ? [one.rule.text, ...one.quotes] : one.kind === "alarm" ? (one.rollback?.stops ?? []).map((rule) => rule.text) : [])];
 
-// Лента целиком в окне, а не помещается, так с шапки: после каждого решения видно, где человек.
+// После каждого шага лента целиком в окне. Не помещается: видны решение и его кнопки, шапка ленты уходит под край; не
+// помещается и решение: лента с шапки.
 function reveal(box: HTMLElement | null) {
   if (!box) return;
   const top = 56;
-  const rect = box.getBoundingClientRect();
-  const by = rect.top < top || rect.height > window.innerHeight - top ? rect.top - top
-    : rect.bottom > window.innerHeight ? rect.bottom - window.innerHeight + 8 : 0;
+  const room = window.innerHeight - top;
+  const lane = box.getBoundingClientRect();
+  const body = box.querySelector(".lnBody")?.getBoundingClientRect() ?? lane;
+  const toBottom = lane.bottom - window.innerHeight + 8;
+  const by = lane.height <= room ? (lane.top < top ? lane.top - top : Math.max(0, toBottom))
+    : body.height <= room ? toBottom : lane.top - top;
   if (by) window.scrollBy({ top: by });
 }
 
@@ -67,7 +71,7 @@ export function DecisionLane({ lane, shown, query, collapsed, start, following, 
   const isOpen = (step: Step) => (step.decision ? !step.decision.outcome : lane.state === "labels");
   const [picked, setPicked] = useState<string | null>(start);
   const [lastKey, setLastKey] = useState<string | null>(null);
-  const [size, setSize] = useState(0);
+  const [room, setRoom] = useState<Room>({ width: 0, height: 0 });
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
@@ -78,9 +82,17 @@ export function DecisionLane({ lane, shown, query, collapsed, start, following, 
 
   useEffect(() => {
     if (typeof ResizeObserver === "undefined" || !box.current) return undefined;
-    const watch = new ResizeObserver(([entry]) => setSize(entry.contentRect.width));
+    const measure = () => {
+      const now = { width: box.current?.clientWidth ?? 0, height: window.innerHeight };
+      setRoom((before) => (before.width === now.width && before.height === now.height ? before : now));
+    };
+    const watch = new ResizeObserver(measure);
     watch.observe(box.current);
-    return () => watch.disconnect();
+    window.addEventListener("resize", measure);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("resize", measure);
+    };
   }, []);
   useEffect(() => {
     if (!moved.current) return;
@@ -139,40 +151,56 @@ export function DecisionLane({ lane, shown, query, collapsed, start, following, 
             const state = step.decision ? tick(step.decision) : isOpen(step) ? "" : "lnYes";
             return (
               <li key={step.key} className={`${state}${step === current && !collapsed ? " lnNow" : ""}`}>
-                <button type="button" tabIndex={-1} title={title} onClick={() => { go(step.key); if (collapsed) onToggle(); }}><i /><span>{title}</span></button>
+                <button type="button" tabIndex={-1} title={title} onClick={() => { go(step.key); if (collapsed) onToggle(); }}>
+                  <i /><span>{title}</span>
+                </button>
               </li>
             );
           })}
         </ol>
-        <p className="lnTally">{yes} <b>{good}</b>{settled.length - good ? <>, {no} <b>{settled.length - good}</b></> : null}{waiting.length ? <>, осталось <b>{shown.length - settled.length}</b></> : null}</p>
+        <p className="lnTally">
+          {yes} <b>{good}</b>{settled.length - good ? <>, {no} <b>{settled.length - good}</b></> : null}
+          {waiting.length ? <>, осталось <b>{shown.length - settled.length}</b></> : null}
+        </p>
         {collapsed ? (
           <p className="lnNext"><small>{hit ? "Нашлось в тексте" : !ahead ? "Всё решено" : labelsFirst ? "После разметки" : "Следующее"}</small>
             {hit ? <Marked text={hit} query={query} /> : ahead ? titleOf(ahead) : "Раскройте, чтобы посмотреть или вернуть"}</p>
         ) : (
           <div className="lnStep">
-            {last ? <button type="button" className="fdLink" onClick={() => void takeBack(last)}><Icon name="back" size={16} />{OUTCOME[last.outcome!.id].undo} последнее</button> : null}
+            {last ? (
+              <button type="button" className="fdLink" onClick={() => void takeBack(last)}>
+                <Icon name="back" size={16} />{OUTCOME[last.outcome!.id].undo} последнее
+              </button>
+            ) : null}
             {current && steps.length > 1 ? (
               <span>
-                <button type="button" aria-label="Предыдущее" disabled={at === 0} onClick={() => go(steps[at - 1].key)}><Icon name="left" size={20} /></button>
+                <button type="button" aria-label="Предыдущее" disabled={at === 0} onClick={() => go(steps[at - 1].key)}>
+                  <Icon name="left" size={20} />
+                </button>
                 <b>{at + 1}</b> из {steps.length}
-                <button type="button" aria-label="Следующее" disabled={at === steps.length - 1} onClick={() => go(steps[at + 1].key)}><Icon name="right" size={20} /></button>
+                <button type="button" aria-label="Следующее" disabled={at === steps.length - 1} onClick={() => go(steps[at + 1].key)}>
+                  <Icon name="right" size={20} />
+                </button>
               </span>
             ) : null}
           </div>
         )}
-        <span className="lnState">{waiting.length ? <LaneChip lane={lane} left={shown.length - settled.length} /> : <Chip tone="ok" icon="check">Готово</Chip>}</span>
+        <span className="lnState">
+          {waiting.length ? <LaneChip lane={lane} left={shown.length - settled.length} /> : <Chip tone="ok" icon="check">Готово</Chip>}
+        </span>
         <span className="lnArrow"><Icon name="down" size={22} /></span>
       </header>
       <div id={bodyId} hidden={collapsed} className={collapsed ? undefined : "revealIn"}>
         {collapsed ? null : !current ? (
           <Done lane={lane} shown={settled} following={following} heading={heading} onTakeBack={(one) => void takeBack(one)} onNext={onNext} />
         ) : current.decision ? (
-          <DecisionCard key={current.key} one={current.decision} lane={lane} size={size} query={query} heading={heading} busy={actions.busy}
-            onAct={(one, id, reason) => void decide(one, id, reason)} onLabels={() => go(steps[0].key)} onTakeBack={() => void takeBack(current.decision!)} />
+          <DecisionCard key={current.key} one={current.decision} lane={lane} room={room} query={query} heading={heading} busy={actions.busy}
+            onAct={(one, id, reason) => void decide(one, id, reason)} onLabels={() => go(steps[0].key)}
+            onTakeBack={() => void takeBack(current.decision!)} />
         ) : (
           <LabelsCard lane={lane} open={isOpen(current)} heading={heading}
             onAnswer={(key, answer) => actions.answer(lane.check!.id, key, answer)}
-            onFinish={() => void actions.finishLabels().then(() => next(current.key))} />
+            onFinish={() => actions.finishLabels().then(() => next(current.key))} />
         )}
       </div>
     </section>
@@ -196,11 +224,17 @@ function Done({ lane, shown, following, heading, onTakeBack, onNext }: {
           return (
             <li key={one.key}><Icon name={GOOD.has(outcome.id) ? "check" : "cross"} size={20} />
               <span>{titleOf(one)}<small>{OUTCOME[outcome.id].short}{outcome.reason ? `, причина «${outcome.reason}»` : ""}</small></span>
-              {one.can_undo ? <button type="button" className="ghostButton compactButton" onClick={() => onTakeBack(one)}>{OUTCOME[outcome.id].undo}</button> : null}</li>
+              {one.can_undo ? (
+                <button type="button" className="ghostButton compactButton" onClick={() => onTakeBack(one)}>{OUTCOME[outcome.id].undo}</button>
+              ) : null}</li>
           );
         })}
       </ul>
-      {following ? <button type="button" className="primaryButton" onClick={() => onNext(following.key)}>Дальше {following.title}<Icon name="arrow" size={18} /></button> : null}
+      {following ? (
+        <button type="button" className="primaryButton" onClick={() => onNext(following.key)}>
+          Дальше {following.title}<Icon name="arrow" size={18} />
+        </button>
+      ) : null}
     </div>
   );
 }

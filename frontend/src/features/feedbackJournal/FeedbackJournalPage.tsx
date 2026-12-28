@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError } from "../../api/client";
-import { closeSample, decideProposal, getWaiting, keepRules, labelCard, readReactions, rollbackRules, takeBack, type Decision,
+import { closeSample, decideProposal, getWaiting, keepRules, readReactions, rollbackRules, takeBack, type Decision,
   type DiscrepancyAnswer, type OutcomeId, type Waiting } from "../../api/feedbackJournal";
 import { askConfirm } from "../shared/confirm";
 import { ErrorState, LoadingState, failureOf } from "../shared/ScreenState";
@@ -8,6 +8,7 @@ import { AppliedTab } from "./AppliedTab";
 import { CardsProvider } from "./cards";
 import type { Actions } from "./DecisionLane";
 import { LibraryTab } from "./LibraryTab";
+import { useLabelQueue } from "./useLabelQueue";
 import { WaitingTab } from "./WaitingTab";
 import { count } from "./wording";
 import "./styles/feedback.css";
@@ -57,7 +58,6 @@ export function FeedbackJournalPage({ onUnauthorized, showToast }: Props) {
   outer.current = { onUnauthorized, showToast };
   // Поздний ответ на прежний запрос экран не перезаписывает.
   const request = useRef(0);
-  const saving = useRef<Promise<void>>(Promise.resolve());
 
   const load = useCallback(async () => {
     const number = ++request.current;
@@ -80,6 +80,11 @@ export function FeedbackJournalPage({ onUnauthorized, showToast }: Props) {
     if (error instanceof ApiError && error.status === 401) outer.current.onUnauthorized();
     else outer.current.showToast(errorText(error), "error");
   }, []);
+
+  const labels = useLabelQueue(async (error) => {
+    fail(error);
+    await load();
+  });
 
   // Записать и перечитать: экран показывает то, что записал сервер. Отказ (кто-то решил раньше) тоже перечитывает.
   async function act(run: () => Promise<unknown>): Promise<boolean> {
@@ -112,19 +117,16 @@ export function FeedbackJournalPage({ onUnauthorized, showToast }: Props) {
       return act(() => send(one, id, reason));
     },
     takeBack: (one) => act(() => takeBack(one.id)),
-    // Ответ виден сразу, запись идёт следом по порядку: разметку двадцати карточек связь не держит.
+    // Ответ виден сразу, запись идёт следом.
     answer: (checkId: number, key: string, answer: DiscrepancyAnswer) => {
       setWaiting((now) => {
         const check = now?.checks[String(checkId)];
         return now && check ? { ...now, checks: { ...now.checks, [checkId]: { ...check, answers: { ...check.answers, [key]: answer } } } } : now;
       });
-      saving.current = saving.current.then(() => labelCard(checkId, key, answer)).then(() => undefined, (error) => {
-        fail(error);
-        return load();
-      });
+      labels.push(checkId, key, answer);
     },
     finishLabels: async () => {
-      await saving.current;
+      await labels.saved();
       await load();
     },
   };
@@ -171,8 +173,8 @@ function Tabs({ tab, onTab, counts }: { tab: TabKey; onTab: (tab: TabKey) => voi
   return (
     <div className="fdTabs" role="tablist" aria-label="Разделы обратной связи" ref={list} onKeyDown={onKeyDown}>
       {TABS.map(([key, label, short]) => (
-        <button key={key} type="button" role="tab" id={`fd-tab-${key}`} aria-controls="fd-panel" aria-selected={tab === key} aria-label={counts[key] ? `${label} ${counts[key]}` : label}
-          tabIndex={tab === key ? 0 : -1} onClick={() => onTab(key)}>
+        <button key={key} type="button" role="tab" id={`fd-tab-${key}`} aria-controls="fd-panel" aria-selected={tab === key}
+          aria-label={counts[key] ? `${label} ${counts[key]}` : label} tabIndex={tab === key ? 0 : -1} onClick={() => onTab(key)}>
           <span className="fdWide">{label}</span><span className="fdShort">{short}</span>
           {counts[key] ? <span className={key === "waiting" ? "fdCount fdCountMain" : "fdCount"}>{counts[key]}</span> : null}
         </button>

@@ -198,7 +198,7 @@ export function EditTable({ edit }: { edit: EditDecision }) {
   const touched = edit.changes.filter((one) => one.admin_changed).map((one) => one.label);
   return (
     <>
-      <table className="fdEdit">
+      <table>
         <thead><tr><th>Поле</th><th>Сейчас</th><th>Станет</th></tr></thead>
         <tbody>{edit.changes.map((one) => (
           <tr key={one.field}>

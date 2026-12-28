@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createSignalFeedback,
   getSignalDictionaries,
@@ -168,6 +168,25 @@ describe("качество радара на экране (эксперт зак
 
     expect(await screen.findByText(scored.title_ru as string)).toBeInTheDocument();
     expect(lastListQuery().section).toBeUndefined();
+  });
+
+  describe("ссылка на карточку, которой в ленте уже нет", () => {
+    beforeEach(() => window.history.replaceState(null, "", "/?screen=signal-radar&q=%23601&hidden=1"));
+    afterEach(() => window.history.replaceState(null, "", "/"));
+
+    it("у админа открывает сразу «Отклонённые»", async () => {
+      renderRadar(true);
+
+      expect(await screen.findByText("SLB получила контракты Aramco")).toBeInTheDocument();
+      expect(lastListQuery().section).toBe("all");
+    });
+
+    it("у участника остаётся на ленте: «Отклонённых» у него нет", async () => {
+      renderRadar(false);
+
+      expect(await screen.findByText(scored.title_ru as string)).toBeInTheDocument();
+      expect(lastListQuery().section).toBeUndefined();
+    });
   });
 
   it("статья сбора на радаре — без пустых полей судьи «Почему сейчас» и «Переносимость» (#130)", async () => {

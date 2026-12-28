@@ -16,8 +16,9 @@ export const percent = (value: number) => `${String(Math.round(value * 10) / 10)
 const clock = (day: Date) => day.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: MSK });
 const weekday = (day: Date) => day.toLocaleDateString("ru-RU", { weekday: "long", timeZone: MSK });
 
-// «30 ноября»
-export const dayMonth = (iso: string) => new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: MSK });
+// «30 ноября», число и месяц не расходятся по строкам.
+export const dayMonth = (iso: string) =>
+  new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: MSK }).replace(" ", "\u00a0");
 
 // До какого дня: «понедельника, 4 января, 09:00».
 export function until(iso: string): string {

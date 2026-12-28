@@ -55,8 +55,9 @@
   color: var(--ot-text-primary);
 }
 
+/* Старые браузеры роли в подложку не передают: им запасное значение светлой темы. */
 .cdDrawer::backdrop {
-  background: rgba(4, 39, 70, 0.5);
+  background: var(--ot-overlay, rgba(4, 39, 70, 0.5));
 }
 
 .cdDrawer :is(h2, h3, h4, p) {
@@ -113,6 +114,7 @@
 
 .cdBody {
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .cdBody > * {
@@ -168,5 +170,5 @@
 
 .cdDrawer mark {
   background: var(--ot-support-warning-fill);
-  color: #1a2532;
+  color: var(--ot-text-on-warning-fill);
 }

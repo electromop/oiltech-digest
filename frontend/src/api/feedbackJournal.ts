@@ -178,8 +178,10 @@ export const keepRules = (alarmId: number) => post<{ status: string }>(`alarms/$
 export const rollbackRules = (alarmId: number) => post<{ status: string }>(`alarms/${alarmId}/rollback`, { confirm: true });
 export const closeSample = (id: number) => post<{ status: string }>(`tasks/${id}/close`);
 export const readReactions = (signalId: number, reactions: number[]) => post<{ ok: boolean }>(`reactions/${signalId}/seen`, { reactions });
-export const labelCard = (checkId: number, key: string, answer: DiscrepancyAnswer) =>
-  post<{ check_id: number }>(`checks/${checkId}/labels`, { labels: [{ key, answer }] });
+// keepalive: ответы дойдут, даже если вкладку закрыли сразу после последнего.
+export const labelCards = (checkId: number, answers: Map<string, DiscrepancyAnswer>) =>
+  apiFetch<{ check_id: number }>(`/api/feedback-journal/checks/${checkId}/labels`, { method: "POST", keepalive: true,
+    body: JSON.stringify({ labels: [...answers].map(([key, answer]) => ({ key, answer })) }) });
 
 // --- Уже применено ---------------------------------------------------------------------------------------------------
 

@@ -22,8 +22,8 @@ function gridStyle(size: number): CSSProperties {
   const [w, wa, wb, wc, wl] = WIDE[Math.min(8, Math.max(1, size))];
   const [, ha, hb, hc] = HUGE[Math.min(8, Math.max(1, size))];
   const [t, ta, tb, tc, tl] = TABLET[Math.min(8, Math.max(1, size))];
-  return { "--w": w, "--wa": wa, "--wb": wb, "--wc": wc, "--wl": wl, "--ha": ha, "--hb": hb, "--hc": hc, "--t": t, "--ta": ta, "--tb": tb, "--tc": tc, "--tl": tl,
-    "--pl": size % 2 ? 2 : 1 } as CSSProperties;
+  return { "--w": w, "--wa": wa, "--wb": wb, "--wc": wc, "--wl": wl, "--ha": ha, "--hb": hb, "--hc": hc,
+    "--t": t, "--ta": ta, "--tb": tb, "--tc": tc, "--tl": tl, "--pl": size % 2 ? 2 : 1 } as CSSProperties;
 }
 
 export function Overview<Key extends string>({ number, label, lead, note, strip, tiles, tilesLabel, value, onPick }: {
@@ -46,8 +46,8 @@ export function Overview<Key extends string>({ number, label, lead, note, strip,
       </div>
       <Toolbar label={tilesLabel} className="ovTiles">
         {tiles.map((one) => (
-          <button key={one.key} type="button" aria-pressed={value === one.key} className={`fdTone-${one.tone}`} disabled={!one.count && value !== one.key}
-            onClick={() => onPick(value === one.key ? null : one.key)}>
+          <button key={one.key} type="button" aria-pressed={value === one.key} className={`fdTone-${one.tone}`}
+            disabled={!one.count && value !== one.key} onClick={() => onPick(value === one.key ? null : one.key)}>
             <b>{one.count}<Icon name={one.icon} size={18} /></b><span>{one.title}</span>
           </button>
         ))}
@@ -62,7 +62,9 @@ export function Shares({ title, parts }: { title: string; parts: Array<{ key: st
     <>
       <span>{title}</span>
       <div className="ovShares" aria-hidden="true">
-        {parts.filter((one) => one.count).map((one) => <i key={one.key} className={`fdTone-${one.tone}${one.dim ? " ovDim" : ""}`} style={{ flexGrow: one.count }} />)}
+        {parts.filter((one) => one.count).map((one) => (
+          <i key={one.key} className={`fdTone-${one.tone}${one.dim ? " ovDim" : ""}`} style={{ flexGrow: one.count }} />
+        ))}
       </div>
     </>
   );

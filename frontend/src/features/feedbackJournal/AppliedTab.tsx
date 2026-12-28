@@ -48,7 +48,8 @@ const itemsOf = (row: AppliedRow): Item[] => [
     const [label, left] = refusedText(one.field, one.label);
     return { key: `${row.id}:r${index}`, kind: "refused", row, change: null, label, left, why: one.reason };
   }),
-  ...row.pending.map((one, index): Item => ({ key: `${row.id}:p${index}`, kind: "pending", row, change: null, label: PENDING[one.part] ?? one.label, why: null })),
+  ...row.pending.map((one, index): Item => (
+    { key: `${row.id}:p${index}`, kind: "pending", row, change: null, label: PENDING[one.part] ?? one.label, why: null })),
   ...row.changes.map((change): Item => ({ key: `${row.id}:${change.change}`, kind: change.group, row, change, label: change.label,
     why: change.quote || row.reason || row.comment?.replace(PREFIX, "") || null })),
 ];
@@ -59,7 +60,7 @@ function weekName(start: string): string {
   const last = new Date(`${start}T09:00:00Z`);
   last.setUTCDate(last.getUTCDate() + 6);
   const to = dayMonth(last.toISOString());
-  const [day, month] = from.split(" ");
+  const [day, month] = from.split("\u00a0");
   return to.endsWith(month) ? `${day}-${to}` : `${from} - ${to}`;
 }
 
@@ -142,9 +143,14 @@ export function AppliedTab({ onChanged, onError, showToast }: {
       <div className="fdFilters">
         <SearchField value={typed} onChange={setTyped} placeholder="Найти карточку по номеру или словам" label="Найти карточку" />
         <div className="fdFiltersEnd">
-          <select className="fdWeek" aria-label="Неделя" value={query ? "" : data.week ?? ""} disabled={Boolean(query)} onChange={(event) => setWeek(event.target.value)}>
+          <select className="fdWeek" aria-label="Неделя" value={query ? "" : data.week ?? ""} disabled={Boolean(query)}
+            onChange={(event) => setWeek(event.target.value)}>
             {query ? <option value="">Все недели</option> : null}
-            {data.weeks.map((one) => <option key={one.start} value={one.start}>{weekName(one.start)}, {count(one.changes, "изменение", "изменения", "изменений")}</option>)}
+            {data.weeks.map((one) => (
+              <option key={one.start} value={one.start}>
+                {weekName(one.start)}, {count(one.changes, "изменение", "изменения", "изменений")}
+              </option>
+            ))}
           </select>
           <ShowcaseSwitch value={showcase} onChange={setShowcase} short />
         </div>
@@ -155,7 +161,9 @@ export function AppliedTab({ onChanged, onError, showToast }: {
         return (
           <section key={one.key} className={`apGroup apGroup-${one.key}`} aria-label={one.title}>
             <header><h2>{one.title}</h2><span>{count(list.length, "изменение", "изменения", "изменений")}, {one.note}</span>
-              {shown.length < list.length ? <button type="button" className="fdLink" onClick={() => setAll(new Set(all).add(one.key))}>Показать все {list.length}</button> : null}
+              {shown.length < list.length ? (
+                <button type="button" className="fdLink" onClick={() => setAll(new Set(all).add(one.key))}>Показать все {list.length}</button>
+              ) : null}
             </header>
             <div className="apCards">
               {shown.map((item) => <ChangeCard key={item.key} item={item} query={query} onPress={() => void press(item)} />)}
@@ -163,7 +171,11 @@ export function AppliedTab({ onChanged, onError, showToast }: {
           </section>
         );
       })}
-      {items.length ? null : <p className="fdNone">{query ? `По словам «${query}» ничего нет. Попробуйте номер карточки.` : "В этой витрине за неделю ничего не менялось."}</p>}
+      {items.length ? null : (
+        <p className="fdNone">
+          {query ? `По словам «${query}» ничего нет. Попробуйте номер карточки.` : "В этой витрине за неделю ничего не менялось."}
+        </p>
+      )}
     </div>
   );
 }
@@ -171,19 +183,27 @@ export function AppliedTab({ onChanged, onError, showToast }: {
 function ChangeCard({ item, query, onPress }: { item: Item; query: string; onPress: () => void }) {
   const { row, change, kind, label, left, why } = item;
   const undone = Boolean(change?.undone);
+  const texts = kind === "text" ? change!.texts : [];
   return (
     <article className={undone ? "apCard apUndone" : "apCard"}>
       <p className="apMeta">
-        <span><CardNumber id={row.signal_id} mark={row.mark} quote={change?.quote} title="Отметка, по которой изменилась карточка" />, {dayMonth(row.at)}{row.participant ? ", правка участника" : ""}</span>
+        <span>
+          <CardNumber id={row.signal_id} mark={row.mark} quote={change?.quote} title="Отметка, по которой изменилась карточка" />
+          , {dayMonth(row.at)}{row.participant ? ", правка участника" : ""}
+        </span>
         {kind === "removed" ? change?.note ? <b>{change.note}</b> : null : <b>{label}</b>}
       </p>
-      {kind === "text" ? change!.texts.map((one) => <TextChange key={one.label} label={change!.texts.length > 1 ? one.label : null} before={one.before} after={one.after ?? ""} />) : null}
-      {kind === "field" ? <p className="apSwap"><s>{human(change!.before)}</s><Icon name="arrow" size={18} /><b>{human(change!.after)}</b></p> : null}
+      {texts.map((one) => <TextChange key={one.label} label={texts.length > 1 ? one.label : null} before={one.before} after={one.after ?? ""} />)}
+      {kind === "field" ? (
+        <p className="apSwap"><s>{human(change!.before)}</s><Icon name="arrow" size={18} /><b>{human(change!.after)}</b></p>
+      ) : null}
       {kind === "text" ? null : <p className="apTitle"><Marked text={row.signal_title ?? `Карточка №${row.signal_id}`} query={query} /></p>}
       {kind === "refused" ? <p className="apWhy"><b>{left}</b> {why ? `${why[0].toUpperCase()}${why.slice(1)}` : null}</p>
         : why ? <p className="apWhy"><Marked text={why} query={query} /></p> : null}
       {change && (change.can_undo || change.can_redo) ? (
-        <button type="button" className="fdLink" onClick={onPress}><Icon name={undone ? "check" : "back"} size={16} />{undone ? "Применить снова" : UNDO[change.group]}</button>
+        <button type="button" className="fdLink" onClick={onPress}>
+          <Icon name={undone ? "check" : "back"} size={16} />{undone ? "Применить снова" : UNDO[change.group]}
+        </button>
       ) : undone ? <p className="apState">Вернули прежнее</p> : null}
     </article>
   );

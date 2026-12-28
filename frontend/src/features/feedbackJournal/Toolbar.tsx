@@ -54,7 +54,9 @@ export function SearchField({ value, onChange, placeholder, label, autoFocus = f
       <Icon name="radar" size={20} />
       <input ref={field} value={value} placeholder={placeholder} aria-label={label} onChange={(event) => onChange(event.target.value)} />
       {value ? (
-        <button type="button" aria-label="Очистить поиск" onClick={() => { onChange(""); field.current?.focus(); }}><Icon name="cross" size={18} /></button>
+        <button type="button" aria-label="Очистить поиск" onClick={() => { onChange(""); field.current?.focus(); }}>
+          <Icon name="cross" size={18} />
+        </button>
       ) : null}
     </label>
   );

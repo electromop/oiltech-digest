@@ -30,8 +30,10 @@ const applied: Applied = {
     row(1, "Контракт на бурение", { changes: [change({ group: "text", label: "Заголовок", before: null, after: null,
       texts: [{ label: "Заголовок", before: "Компания взяла контракт", after: "Компания взяла контракт на 40 скважин" }] })] }),
     row(2, "Работы в Норвегии", { participant: true, reason: "Работы идут в Норвегии.", changes: [change({})] }),
-    row(3, "Семинар по бурению", { reason: "Реклама семинара.", changes: [change({ group: "removed", label: "Убрано из лент", before: null, after: null, note: "шум" })] }),
-    row(4, "Пилот буровой", { showcase: "technology", refused: [{ field: "title", label: "Заголовок", reason: "числа 55 нет ни в публикации, ни в тексте эксперта" }] }),
+    row(3, "Семинар по бурению", { reason: "Реклама семинара.",
+      changes: [change({ group: "removed", label: "Убрано из лент", before: null, after: null, note: "шум" })] }),
+    row(4, "Пилот буровой", { showcase: "technology",
+      refused: [{ field: "title", label: "Заголовок", reason: "числа 55 нет ни в публикации, ни в тексте эксперта" }] }),
   ],
 };
 
@@ -41,7 +43,7 @@ describe("«Уже применено»", () => {
 
     const groups = await screen.findAllByRole("region", { name: /Не применилось|Заголовки и суть|Поля карточки|Убрано из лент/ });
     expect(groups.map((one) => one.getAttribute("aria-label"))).toEqual(["Не применилось", "Заголовки и суть", "Поля карточки", "Убрано из лент"]);
-    expect(groups[0]).toHaveTextContent("Заголовок не меняется. Числа 55 нет ни в публикации, ни в тексте эксперта");
+    expect(groups[0]).toHaveTextContent("Заголовок остался прежним. Числа 55 нет ни в публикации, ни в тексте эксперта");
     expect(within(groups[1]).getByText("на 40 скважин", { selector: "ins" })).toBeInTheDocument();
     expect(groups[2]).toHaveTextContent("РоссияЕвропа");
     expect(groups[2]).toHaveTextContent("№502, 22 декабря, правка участника");
@@ -53,7 +55,8 @@ describe("«Уже применено»", () => {
     const server = feedbackServer({ applied });
     await open(server, "Уже применено");
     const fields = await screen.findByRole("region", { name: "Поля карточки" });
-    server.state.applied = { ...applied, rows: applied.rows.map((one) => (one.id === 2 ? { ...one, changes: [change({ undone: true, can_undo: false, can_redo: true })] } : one)) };
+    const undone = change({ undone: true, can_undo: false, can_redo: true });
+    server.state.applied = { ...applied, rows: applied.rows.map((one) => (one.id === 2 ? { ...one, changes: [undone] } : one)) };
 
     fireEvent.click(within(fields).getByRole("button", { name: "Вернуть прежнее" }));
 

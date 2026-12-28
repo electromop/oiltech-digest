@@ -124,18 +124,25 @@ export function LibraryTab({ onChanged, onError, showToast }: {
     <div className="fdStack">
       <Overview number={rules.length} label={plural(rules.length, "правило за всё время", "правила за всё время", "правил за всё время")}
         lead="Любое можно убрать или вернуть" note="Агент послушается сразу, прежние карточки не изменятся."
-        strip={<Shares title={`Действуют ${acting} из ${rules.length}`} parts={BUCKETS.map((one) => ({ ...one, count: size(one.key), dim: Boolean(status && status !== one.key) }))} />}
+        strip={<Shares title={`Действуют ${acting} из ${rules.length}`}
+          parts={BUCKETS.map((one) => ({ ...one, count: size(one.key), dim: Boolean(status && status !== one.key) }))} />}
         tilesLabel="Состояние правила" value={status} onPick={setStatus} tiles={BUCKETS.map((one) => ({ ...one, count: size(one.key) }))} />
       <div className="fdFilters">
         <SearchField value={query} onChange={setQuery} autoFocus placeholder="Найти правило по словам, например «бурение»" label="Найти правило" />
         <Toolbar label="Агент" className="fdSwitch ruAgents">
           <button type="button" aria-pressed={!agent} onClick={() => setAgent("")}>Все агенты</button>
           {agents.map(([key, one]) => (
-            <button key={key} type="button" aria-pressed={agent === key} onClick={() => setAgent(agent === key ? "" : key)}><Icon name={one.icon} size={16} />{one.name}</button>
+            <button key={key} type="button" aria-pressed={agent === key} onClick={() => setAgent(agent === key ? "" : key)}>
+              <Icon name={one.icon} size={16} />{one.name}
+            </button>
           ))}
         </Toolbar>
       </div>
-      {query.trim() ? <p className="fdFound" role="status">{plural(found.length, "Нашлось", "Нашлись", "Нашлось")} {count(found.length, "правило", "правила", "правил")}</p> : null}
+      {query.trim() ? (
+        <p className="fdFound" role="status">
+          {plural(found.length, "Нашлось", "Нашлись", "Нашлось")} {count(found.length, "правило", "правила", "правил")}
+        </p>
+      ) : null}
       <ul className="ruRows">
         {found.map((rule) => {
           const [state, since] = story(rule);

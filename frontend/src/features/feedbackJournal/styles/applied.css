@@ -160,6 +160,11 @@
   -webkit-line-clamp: 2;
 }
 
+.apState {
+  font-size: 0.8125rem;
+  font-weight: var(--ot-weight-bold);
+}
+
 .apUndone {
   background: var(--ot-layer-02);
 }

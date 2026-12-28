@@ -63,7 +63,7 @@
   gap: 0.375rem;
 }
 
-.fdReason span {
+.fdReason label {
   font-weight: var(--ot-weight-bold);
 }
 
@@ -83,9 +83,12 @@
   border-color: var(--ot-support-error);
 }
 
-.fdReason em {
+.fdReason p {
   color: var(--ot-text-error);
-  font-style: normal;
+}
+
+.fdReason p:empty {
+  display: none;
 }
 
 .fdFold {
@@ -272,13 +275,11 @@
   border-top: 1px solid var(--ot-border-subtle);
 }
 
-.fdSample a,
-.fdApplied a {
+.fdSample a {
   color: var(--ot-link);
 }
 
-.fdSample small,
-.fdApplied small {
+.fdSample small {
   display: block;
   color: var(--ot-text-secondary);
   font-size: 0.8125rem;
@@ -307,13 +308,49 @@
   font-variant-numeric: tabular-nums;
 }
 
+.fdProgress {
+  display: flex;
+  gap: 2px;
+}
+
+.fdProgress i {
+  flex: 1;
+  height: 0.375rem;
+  background: var(--ot-highlight);
+}
+
+.fdProgress .fdDone {
+  background: var(--ot-support-success);
+}
+
+.fdProgress .fdNow {
+  background: var(--ot-marker-current);
+}
+
 .fdStepper h4 {
   margin: 0;
   max-width: 75ch;
-  min-height: 2.7em;
   font-size: 1.125rem;
   line-height: 1.35;
   outline: none;
+}
+
+/* Место под заголовок и суть постоянное: кнопки ответа не прыгают от карточки к карточке. */
+.fdAbout {
+  display: grid;
+  align-content: start;
+  gap: var(--ot-space-03);
+  min-height: 10.5rem;
+}
+
+.fdSummary {
+  display: -webkit-box;
+  max-width: 75ch;
+  overflow: hidden;
+  color: var(--ot-text-secondary);
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
 }
 
 .fdNumber {
@@ -350,6 +387,7 @@
 
 .fdChoices3 button {
   min-height: 2.75rem;
+  padding-inline: var(--ot-space-03);
   background: var(--ot-layer-01);
 }
 
@@ -374,6 +412,11 @@
   color: var(--ot-text-secondary);
 }
 
+.fdStepperNav {
+  display: flex;
+  gap: var(--ot-space-05);
+}
+
 /* --- Большой экран: решение в три колонки, крупнее текст --- */
 @container fd (min-width: 94rem) {
   .fdQuote,
@@ -394,13 +437,26 @@
 
   .fdCompareTexts,
   .fdVerdict,
-  .fdPair,
   .fdChoices3 {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .fdPair p,
-  .fdStepper h4 {
+  .fdAbout {
     min-height: 0;
+  }
+}
+
+/* Совсем узко (320 px, масштаб 400%): ответы друг под другом. */
+@container fd (max-width: 21rem) {
+  .fdPair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Без клавиатуры подсказка о клавишах лишняя. */
+@media (hover: none) {
+  .fdChoices3 kbd {
+    display: none;
   }
 }

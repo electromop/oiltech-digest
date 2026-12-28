@@ -18,7 +18,7 @@
 
 .fdScreen mark {
   background: var(--ot-support-warning-fill);
-  color: #1a2532;
+  color: var(--ot-text-on-warning-fill);
 }
 
 .fdIcon {

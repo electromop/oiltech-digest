@@ -44,6 +44,8 @@ export function feedbackServer(start: Partial<State> = {}) {
   const posts: Array<{ path: string; body: unknown }> = [];
   // Отказ на следующую запись: статус и причина словами.
   let refusal: { status: number; detail: string } | null = null;
+  // Медленная связь: записи дошли, а ответа ещё нет.
+  let slow: Promise<void> | null = null;
 
   const settle = (id: number, kinds: string[], outcome: string | null, reason: string | null = null) => {
     state.decisions = state.decisions.map((one) => (one.id !== id || !kinds.includes(one.kind) ? one : {
@@ -90,6 +92,7 @@ export function feedbackServer(start: Partial<State> = {}) {
     if (init?.method === "POST") {
       const body = init.body ? JSON.parse(String(init.body)) : {};
       posts.push({ path, body });
+      if (slow) await slow;
       if (refusal) {
         const { status, detail } = refusal;
         refusal = null;
@@ -111,5 +114,10 @@ export function feedbackServer(start: Partial<State> = {}) {
     return json({ detail: "нет такого пути" }, 404);
   });
 
-  return { state, posts, fetchMock, refuse: (status: number, detail: string) => { refusal = { status, detail }; } };
+  const pause = () => {
+    let go = () => undefined as void;
+    slow = new Promise((resolve) => { go = () => { slow = null; resolve(); }; });
+    return () => go();
+  };
+  return { state, posts, fetchMock, pause, refuse: (status: number, detail: string) => { refusal = { status, detail }; } };
 }
