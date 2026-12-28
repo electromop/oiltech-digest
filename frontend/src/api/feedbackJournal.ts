@@ -203,6 +203,8 @@ export type AppliedRow = {
   signal_id: number;
   signal_title: string | null;
   showcase: Showcase;
+  // Изменение по принятой правке участника.
+  participant: boolean;
   mark: number | null;
   reason: string | null;
   comment: string | null;

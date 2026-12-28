@@ -17,7 +17,6 @@ from typing import Any
 LEVEL = Fraction(1, 10)
 MIN_SHIFTS = 4
 BETTER, WORSE, UNSEEN = "better", "worse", "unseen"
-LABELS = {BETTER: "лучше", WORSE: "хуже", UNSEEN: "эффект не виден"}
 # Ответ администратора на расхождение выборки потока: верно новое решение (к эталону), верно прежнее (от эталона),
 # оба неверны (не сдвиг: в тест не идёт).
 ANSWERS = ("new", "old", "neither")

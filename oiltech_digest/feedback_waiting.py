@@ -13,15 +13,15 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Any
 
 from oiltech_digest import (consumer_reactions_journal, expert_rules, feedback_cards, feedback_rule_library, feedback_rules,
-                            feedback_rules_view, feedback_slice, participant_edits, participant_edits_journal)
+                            feedback_settings, feedback_slice, participant_edits, participant_edits_journal, rule_check_verdict)
 from oiltech_digest.db import (expert_rules_store, feedback_journal_store, feedback_store, feedback_waiting_store,
                                rule_check_store)
 from oiltech_digest.db.feedback_store import (APPLIED_STATUS, APPROVED, DISMISSED, DONE, PARTICIPANT_EDIT, PENDING,
                                               RULE_PROPOSAL, SAMPLE_TASK, UNDONE, WATCH_ALARM)
 from oiltech_digest.feed_window import MSK
-from oiltech_digest.feedback_marks import NOT_NEEDED
 from oiltech_digest.feedback_journal_base import JournalNotFound, JournalRefused
 from oiltech_digest.feedback_journal_base import iso as _iso
+from oiltech_digest.feedback_marks import NOT_NEEDED
 
 RULE, ALARM, EDIT, SAMPLE, REACTION = "rule", "alarm", "edit", "sample", "reaction"
 # Решения: их число стоит на разделе. Выборка и отклики к сведению.
@@ -45,10 +45,9 @@ def overview(*, is_admin: bool, now: datetime | None = None) -> dict[str, Any]:
                  *_edits([row for row in rows if row["kind"] == PARTICIPANT_EDIT], is_admin),
                  *(_sample(row, is_admin) for row in rows if row["kind"] == SAMPLE_TASK),
                  *(_reactions(since) if is_admin else [])]
-    state = feedback_slice.overview(is_admin=is_admin, now=now)
     return {
-        "now": _iso(now), "next_slice_at": state["next_slice_at"],
-        "warnings": [one for one in (state["warning"], state["marks_warning"]) if one],
+        "now": _iso(now), "next_slice_at": feedback_slice.next_slice_at(now, feedback_settings.current()).isoformat(),
+        "warnings": feedback_slice.warnings(now) if is_admin else [],
         "counts": {"waiting": sum(1 for one in decisions if one["kind"] in DECISIONS and one["outcome"] is None),
                    "applied": next((count for _monday, count in feedback_journal_store.change_weeks(NOT_NEEDED)), 0),
                    "rules": len(feedback_rule_library.listing(is_admin=False)["rules"])},
@@ -101,13 +100,27 @@ def _outcome(row: dict[str, Any]) -> dict[str, Any] | None:
 
 def _rules(rows: list[dict[str, Any]], is_admin: bool) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
     checks = rule_check_store.for_proposals([row["id"] for row in rows])
+    shift_pct = feedback_rules.flow_shift_pct()
     sources = feedback_cards.basis([(row["event_ids"] or [], _quotes(row)) for row in rows])
-    built = [_rule(row, checks.get(int(row["id"])), basis, is_admin) for row, basis in zip(rows, sources)]
-    return built, {int(check["id"]): feedback_rules_view.check_view(check) for check in checks.values()}
+    built = [_rule(row, checks.get(int(row["id"])), basis, is_admin, shift_pct) for row, basis in zip(rows, sources)]
+    return built, {number: _check(check) for number, check in {int(one["id"]): one for one in checks.values()}.items()}
 
 
-def _rule(row: dict[str, Any], check: dict[str, Any] | None, basis: list[dict[str, Any]],
-          is_admin: bool) -> dict[str, Any]:
+def _check(check: dict[str, Any]) -> dict[str, Any]:
+    """Проверка набора для экрана: сдвиги к оценкам эксперта и от них (вместе с разметкой карточек, если её закончили),
+    итог и как часто такой перевес выходит случайно, образцы, прошлая неделя с новыми правилами и ответы на разметку."""
+    details = check.get("details") or {}
+    verdict = rule_check_verdict.of_check(check) or {}
+    marked = rule_check_verdict.labeled(check)
+    return {"id": int(check["id"]), "status": check["status"], "rows": int(check["row_count"]), "verdict": verdict.get("verdict"),
+            "p": verdict.get("p"), "toward_total": int(check["toward"]) + marked["new"],
+            "away_total": int(check["away"]) + marked["old"], "unchanged": int(check["unchanged"]),
+            "no_count": bool(details.get("no_count")), "samples": details.get("samples") or [], "flow": details.get("flow"),
+            "answers": rule_check_store.answers_of(check)}
+
+
+def _rule(row: dict[str, Any], check: dict[str, Any] | None, basis: list[dict[str, Any]], is_admin: bool,
+          shift_pct: float) -> dict[str, Any]:
     details = row["details"] or {}
     rule = details.get("rule") or {}
     base = _base(RULE, row, is_admin)
@@ -117,7 +130,7 @@ def _rule(row: dict[str, Any], check: dict[str, Any] | None, basis: list[dict[st
         "replaced": [{"id": one.get("id"), "name": one.get("name"), "text": one.get("text")}
                      for one in details.get("replaced") or []],
         "check_id": int(check["id"]) if check else None,
-        "approval": feedback_rules.approval(check) if base["outcome"] is None else None,
+        "approval": rule_check_verdict.admission(check, shift_pct=shift_pct) if base["outcome"] is None else None,
         "marks": len(row["event_ids"] or []),
         "cards": len(details.get("signals") or []) or len({one["signal_id"] for one in basis}),
         "basis": basis, "quotes": _quotes(row),
@@ -154,10 +167,7 @@ def _alarms(rows: list[dict[str, Any]], is_admin: bool) -> list[dict[str, Any]]:
 
 def _edits(rows: list[dict[str, Any]], is_admin: bool) -> list[dict[str, Any]]:
     built = {one["id"]: one for one in participant_edits_journal.by_ids([int(row["id"]) for row in rows], is_admin=is_admin)}
-    fields = ("author", "signal_id", "signal_title", "showcase", "event_id", "verdict", "changes", "refused", "details",
-              "result", "can_undo")
-    return [{**_base(EDIT, row, is_admin), "agent": None, **{key: built[int(row["id"])][key] for key in fields}}
-            for row in rows if int(row["id"]) in built]
+    return [{**_base(EDIT, row, is_admin), "agent": None, **built[int(row["id"])]} for row in rows if int(row["id"]) in built]
 
 
 def _sample(row: dict[str, Any], is_admin: bool) -> dict[str, Any]:

@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from oiltech_digest import admission, api
 from oiltech_digest.db import profile_store, repository
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
-from tests.os_journal_support import business, cards, journal, mark
+from tests.os_journal_support import business, cards, mark
 from tests.test_admission import _sql
 
 PASSWORD = "Kx7#pLm2qRt9"
@@ -170,13 +170,13 @@ def test_admin_screens_sign_with_the_name_and_the_email(member, admin):
     assert dict(rows) == {"member@example.test": "member@example.test", "chief@example.test": "Мария (chief@example.test)"}
 
 
-def test_feedback_journal_shows_the_name_with_the_email(issue):
+def test_the_mark_in_the_feedback_panel_is_signed_with_the_name_and_the_email(issue):
     colleague = issue["colleague"]
     feed = business(issue["a"]["hi"])
     assert colleague.put("/api/profile", json={"display_name": "Мария"}).status_code == 200
-    mark(colleague, feed, verdict="approved")
-    authors = {row.get("author") for row in journal(issue["admin"], week="all")}
-    assert "Мария (colleague@example.test)" in authors
+    event_id = mark(colleague, feed, verdict="approved")["event_id"]
+    panel = issue["admin"].get("/api/feedback-journal/cards", params={"marks": str(event_id)}).json()
+    assert [one["author"] for one in panel["marks"]] == ["Мария (colleague@example.test)"]
 
 
 def test_public_name_never_gives_an_email():

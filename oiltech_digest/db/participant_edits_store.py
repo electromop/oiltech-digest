@@ -1,5 +1,5 @@
-"""Хранилище правок участников (ОС v2): строки журнала ОС вида participant_edit и выборки для вкладки «Предложено
-пользователями».
+"""Хранилище правок участников (ОС v2): строки журнала ОС вида participant_edit, решения по ним и выборка по
+номерам.
 
 Правка участника: строка feedback_actions (вид participant_edit, номер отметки участника в event_ids, автор и учётка
 участника, агенты по полям), в details: items (что отметка поменяла бы: поле и что для него нужно), refused (значения,
@@ -21,7 +21,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
 from oiltech_digest.db import connection, feedback_store, profile_store
-from oiltech_digest.db.feedback_journal_store import _TITLE_SQL, SHOWCASE_SQL, _card_clauses
+from oiltech_digest.db.feedback_journal_store import SHOWCASE_SQL, TITLE_SQL
 from oiltech_digest.db.feedback_store import (APPLIED, DECISION, IMMEDIATE, PARTICIPANT_EDIT, PENDING, PROPOSAL,
                                               UNDO)
 
@@ -31,7 +31,7 @@ _MARK_COLUMNS = ("sfe.verdict, sfe.reason, sfe.comment, sfe.corrected_title, sfe
                  " sfe.duplicate_of_signal_id, sfe.attributes_json, sfe.created_at AS mark_at")
 
 _SELECT = f"""
-    SELECT fa.*, {_TITLE_SQL} AS signal_title, {SHOWCASE_SQL} AS showcase, u.role AS author_role,
+    SELECT fa.*, {TITLE_SQL} AS signal_title, {SHOWCASE_SQL} AS showcase, u.role AS author_role,
            {_AUTHOR_SQL} AS author_name, sfe.id AS mark_id, {_MARK_COLUMNS}
     FROM feedback_actions fa
     LEFT JOIN signals s ON s.id = fa.signal_id
@@ -86,54 +86,6 @@ def attach_applied(edit_id: int, action_id: int) -> None:
         conn.execute("UPDATE feedback_actions SET details = details || %s::jsonb, updated_at = now() WHERE id = %s",
                      (Json({"applied_action_id": int(action_id)}), int(edit_id)))
         conn.commit()
-
-
-def pending_count() -> int:
-    """Правок участников, ждущих решения: число на вкладке «Предложено пользователями»."""
-    with connection.get_connection() as conn:
-        row = conn.execute(f"SELECT count(*) FROM feedback_actions WHERE kind = '{PARTICIPANT_EDIT}'"
-                           f" AND status = '{PENDING}'").fetchone()
-    return int(row[0] or 0)
-
-
-def authors() -> list[str]:
-    """Авторы правок участников: варианты фильтра «Автор» вкладки."""
-    with connection.get_connection() as conn:
-        rows = conn.execute(
-            f"SELECT DISTINCT {_AUTHOR_SQL} FROM feedback_actions fa LEFT JOIN users u ON u.id = fa.user_id"
-            f" WHERE fa.kind = '{PARTICIPANT_EDIT}' AND {_AUTHOR_SQL} IS NOT NULL ORDER BY 1").fetchall()
-    return [str(row[0]) for row in rows]
-
-
-def rows(*, since: datetime | None, until: datetime | None, showcase: str | None, agent: str | None,
-         signal_id: int | None, q: str | None, status: str | None, author: str | None, limit: int,
-         offset: int = 0) -> list[dict[str, Any]]:
-    """Правки участников по фильтрам вкладки, новые сверху: с полями отметки и ролью автора. Ждущая решения правка видна
-    при любой неделе (её число стоит на вкладке, без решения она устареет), неделя отбирает решённые."""
-    params: dict[str, Any] = {"limit": int(limit), "offset": int(offset)}
-    clauses = [f"fa.kind = '{PARTICIPANT_EDIT}'",
-               *_card_clauses("fa.created_at", since=None, until=None, showcase=showcase, signal_id=signal_id, q=q,
-                              params=params, signal_column="fa.signal_id")]
-    if since is not None and until is not None:
-        clauses.append(f"(fa.status = '{PENDING}' OR (fa.created_at >= %(since)s AND fa.created_at < %(until)s))")
-        params.update(since=since, until=until)
-    if agent:
-        clauses.append("%(agent)s = ANY(fa.agents)")
-        params["agent"] = agent
-    if status:
-        clauses.append("fa.status = %(status)s")
-        params["status"] = status
-    if author:
-        clauses.append(f"{_AUTHOR_SQL} = %(author)s")
-        params["author"] = author
-    with connection.get_connection() as conn:
-        return conn.cursor(row_factory=dict_row).execute(
-            f"""
-            {_SELECT}
-            WHERE {' AND '.join(clauses)}
-            ORDER BY fa.created_at DESC, fa.id DESC
-            LIMIT %(limit)s OFFSET %(offset)s
-            """, params).fetchall()
 
 
 def by_ids(edit_ids: Sequence[int]) -> list[dict[str, Any]]:

@@ -174,7 +174,7 @@ function ChangeCard({ item, query, onPress }: { item: Item; query: string; onPre
   return (
     <article className={undone ? "apCard apUndone" : "apCard"}>
       <p className="apMeta">
-        <span><CardNumber id={row.signal_id} mark={row.mark} quote={change?.quote} title="Отметка, по которой изменилась карточка" />, {dayMonth(row.at)}</span>
+        <span><CardNumber id={row.signal_id} mark={row.mark} quote={change?.quote} title="Отметка, по которой изменилась карточка" />, {dayMonth(row.at)}{row.participant ? ", правка участника" : ""}</span>
         {kind === "removed" ? change?.note ? <b>{change.note}</b> : null : <b>{label}</b>}
       </p>
       {kind === "text" ? change!.texts.map((one) => <TextChange key={one.label} label={change!.texts.length > 1 ? one.label : null} before={one.before} after={one.after ?? ""} />) : null}

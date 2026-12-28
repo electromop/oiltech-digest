@@ -23,13 +23,13 @@ afterEach(() => vi.unstubAllGlobals());
 const change = (fields: Partial<CardChange>): CardChange => ({ change: 0, group: "field", label: "Регион", before: "Россия", after: "Европа",
   note: null, texts: [], quote: null, undone: false, can_undo: true, can_redo: false, ...fields });
 const row = (id: number, title: string, fields: Partial<AppliedRow>): AppliedRow => ({ id, at: "2026-12-22T09:00:00+00:00", signal_id: 500 + id,
-  signal_title: title, showcase: "business", mark: 11, reason: null, comment: null, changes: [], refused: [], pending: [], ...fields });
+  signal_title: title, showcase: "business", participant: false, mark: 11, reason: null, comment: null, changes: [], refused: [], pending: [], ...fields });
 const applied: Applied = {
   week: "2026-12-21", weeks: [{ start: "2026-12-21", changes: 4 }, { start: "2026-11-30", changes: 2 }],
   rows: [
     row(1, "Контракт на бурение", { changes: [change({ group: "text", label: "Заголовок", before: null, after: null,
       texts: [{ label: "Заголовок", before: "Компания взяла контракт", after: "Компания взяла контракт на 40 скважин" }] })] }),
-    row(2, "Работы в Норвегии", { reason: "Работы идут в Норвегии.", changes: [change({})] }),
+    row(2, "Работы в Норвегии", { participant: true, reason: "Работы идут в Норвегии.", changes: [change({})] }),
     row(3, "Семинар по бурению", { reason: "Реклама семинара.", changes: [change({ group: "removed", label: "Убрано из лент", before: null, after: null, note: "шум" })] }),
     row(4, "Пилот буровой", { showcase: "technology", refused: [{ field: "title", label: "Заголовок", reason: "числа 55 нет ни в публикации, ни в тексте эксперта" }] }),
   ],
@@ -44,6 +44,7 @@ describe("«Уже применено»", () => {
     expect(groups[0]).toHaveTextContent("Заголовок не меняется. Числа 55 нет ни в публикации, ни в тексте эксперта");
     expect(within(groups[1]).getByText("на 40 скважин", { selector: "ins" })).toBeInTheDocument();
     expect(groups[2]).toHaveTextContent("РоссияЕвропа");
+    expect(groups[2]).toHaveTextContent("№502, 22 декабря, правка участника");
     expect(groups[3]).toHaveTextContent("Реклама семинара.");
     expect(screen.getByRole("region", { name: "Статистика раздела" })).toHaveTextContent("Неделя 21-27 декабря");
   });

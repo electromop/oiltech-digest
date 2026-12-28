@@ -1,6 +1,5 @@
-"""Общее журнала ОС без зависимостей от его модулей: отказ и «нет такого» для ответа API, статусы словами и шаг пути
-строки. Модули действий журнала (правила агентов, сторож, отмена, правки участников) берут их отсюда, а не из
-feedback_journal, который сам их собирает в строки."""
+"""Общее журнала ОС без зависимостей от его модулей: отказ и «нет такого» для ответа API, статусы словами и время для
+ответа."""
 
 from __future__ import annotations
 
@@ -18,11 +17,6 @@ class JournalRefused(Exception):
 
 class JournalNotFound(Exception):
     pass
-
-
-def step(label: str, at: Any, author: str | None) -> dict[str, Any]:
-    """Шаг пути строки журнала: что произошло, когда и кто."""
-    return {"label": label, "at": iso(at), "author": author}
 
 
 def iso(value: Any) -> str | None:

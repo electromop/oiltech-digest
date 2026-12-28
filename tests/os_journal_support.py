@@ -1,5 +1,5 @@
-"""Общее для тестов журнала ОС: отметки людей, карточки обеих витрин, журнал, настройки контура и прежнее предложение
-по карточке из «Истории». Сами тесты: test_os_journal_api.py (HTTP API на тестовой базе) и test_os_journal_slice.py
+"""Общее для тестов журнала ОС: отметки людей, карточки обеих витрин, разделы экрана «Обратная связь», настройки контура
+и прежнее предложение по карточке. Сами тесты: test_os_journal_api.py (HTTP API на тестовой базе) и test_os_journal_slice.py
 (срез командой feedback-slice и прежние предложения).
 """
 
@@ -30,15 +30,36 @@ def business(article_id: int, **fields) -> int:
     return card(feed_signal(article_id), **fields)
 
 
-def journal(person, **params) -> list[dict]:
-    response = person.get("/api/feedback-journal", params={"limit": 200, **params})
+def waiting(person) -> dict:
+    """Раздел «Ждут решения»: всё, что ждёт, и решённое с последнего списка правил."""
+    response = person.get("/api/feedback-journal/waiting")
     assert response.status_code == 200, response.text
-    return response.json()["entries"]
+    return response.json()
 
 
-def entry(person, key: str) -> dict:
-    [found] = [one for one in journal(person) if one["key"] == key]
+def decision(person, key: str) -> dict:
+    """Решение раздела «Ждут решения» по ключу: «rule:12», «alarm:3», «edit:7»."""
+    [found] = [one for one in waiting(person)["decisions"] if one["key"] == key]
     return found
+
+
+def outcomes(person) -> dict[str, str | None]:
+    """Чем кончилось каждое решение раздела; ещё ждёт: None."""
+    return {one["key"]: one["outcome"] and one["outcome"]["id"] for one in waiting(person)["decisions"]}
+
+
+def applied(person, **params) -> list[dict]:
+    """Строки раздела «Уже применено»: последняя неделя с изменениями или поиск (q)."""
+    response = person.get("/api/feedback-journal/applied", params=params)
+    assert response.status_code == 200, response.text
+    return response.json()["rows"]
+
+
+def applied_to(person, signal_id: int) -> dict:
+    """Последняя строка «Уже применено» по карточке."""
+    rows = applied(person, q=f"№{signal_id}")
+    assert rows, f"в «Уже применено» нет строки по карточке №{signal_id}"
+    return rows[0]
 
 
 def cards(person, showcase: str = "business") -> dict[int, dict]:
@@ -62,7 +83,7 @@ def today_settings(person) -> dict:
 
 def old_proposal(signal_id: int, field: str, value: dict, event_ids: list[int], quote: str, *, slice_id=None,
                  status: str = "applied", refused: str | None = None, author: str = "admin@example.test") -> int:
-    """Прежнее предложение по карточке из «Истории», записанное так, как его оставили недельный разбор ОС и решение
+    """Прежнее предложение по карточке, записанное так, как его оставили недельный разбор ОС и решение
     администратора; номер. status: applied (согласовано и легло на карточку), approved (согласовано, но не применено:
     refused, причина), stale (решения не было, срок вышел) или pending (решения так и нет). value: колонки поля
     карточки."""

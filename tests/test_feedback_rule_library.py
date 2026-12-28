@@ -13,7 +13,7 @@ from oiltech_digest import cli, expert_rules
 from oiltech_digest.db import connection, feedback_store
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.expert_rules_support import agent_rules, alarm, approve, checked, decide, proposal
-from tests.os_journal_support import journal
+from tests.os_journal_support import waiting
 
 STAGE = "PoC не промышленное внедрение."
 STAGE_WIDER = "PoC, пилот и опытная партия не промышленное внедрение."
@@ -55,13 +55,13 @@ def rule_id(admin, text: str) -> int:
 def test_every_rule_is_listed_once_with_its_present_state(issue):
     admin, colleague = issue["admin"], issue["colleague"]
     accepted(admin, "maturity", STAGE)
-    [first] = agent_rules(admin, "card")["rules"]
+    [first] = agent_rules("card")["rules"]
     accepted(admin, "maturity", STAGE_WIDER, kind="refine", replaces=(int(first["id"]),))
     rejected = proposal("card", "region", REGION)
     checked(rejected)
     assert decide(admin, rejected, "dismiss").status_code == 200
     undecided(THEME)
-    waiting = proposal("card", "theme", "Ещё ждёт решения.")
+    pending = proposal("card", "theme", "Ещё ждёт решения.")
 
     rules = library(admin)
 
@@ -77,7 +77,7 @@ def test_every_rule_is_listed_once_with_its_present_state(issue):
         (True, False, False), (False, True, False), (False, False, True), (False, False, True)]
     # Участник историю видит, менять не может; ждущее решения предложение в истории не стоит.
     assert not any(row["can_remove"] or row["can_restore"] or row["can_offer"] for row in library(colleague).values())
-    assert waiting not in {row["proposal_id"] for row in rules.values()}
+    assert pending not in {row["proposal_id"] for row in rules.values()}
 
 
 def remove(person, number: int):
@@ -88,9 +88,9 @@ def restore(person, number: int, **body):
     return person.post(f"/api/feedback-journal/library/{number}/restore", json=body)
 
 
-def card_rules(person) -> tuple[int, list[str]]:
+def card_rules() -> tuple[int, list[str]]:
     """Версия набора «Карточки» и тексты действующих правил."""
-    found = agent_rules(person, "card")
+    found = agent_rules("card")
     return found["version"], [rule["text"] for rule in found["rules"]]
 
 
@@ -106,7 +106,7 @@ def test_an_acting_rule_is_removed_and_returned_at_once(issue):
     response = remove(admin, number)
 
     assert response.status_code == 200, response.text
-    assert card_rules(admin) == (3, [THEME])
+    assert card_rules() == (3, [THEME])
     removed = library(admin)[STAGE]
     assert (removed["status"], removed["by"], removed["can_restore"]) == ("removed", f"user{admin.id}@example.test", True)
     assert removed["since"] < removed["until"]
@@ -115,7 +115,7 @@ def test_an_acting_rule_is_removed_and_returned_at_once(issue):
     response = restore(admin, number)
 
     assert response.status_code == 200, response.text
-    assert card_rules(admin) == (4, [THEME, STAGE])
+    assert card_rules() == (4, [THEME, STAGE])
     returned = library(admin)[STAGE]
     assert (returned["status"], returned["rule_id"], returned["until"]) == ("acting", number, None)
     assert returned["since"] > removed["until"]
@@ -134,9 +134,9 @@ def test_a_replaced_rule_returns_instead_of_the_one_that_replaced_it(issue):
     assert (refused.status_code, refused.json()["detail"]) == (
         409, f"вместо этого правила сейчас действует «{STAGE_WIDER}», подтвердите замену")
     assert restore(admin, old, instead_of=[old]).status_code == 409
-    assert card_rules(admin)[1] == [STAGE_WIDER]
+    assert card_rules()[1] == [STAGE_WIDER]
     assert restore(admin, old, instead_of=[new]).status_code == 200
-    assert card_rules(admin)[1] == [STAGE]
+    assert card_rules()[1] == [STAGE]
     assert {text: row["status"] for text, row in library(admin).items()} == {STAGE: "acting", STAGE_WIDER: "removed"}
 
 
@@ -151,7 +151,7 @@ def test_a_merged_pair_returns_together(issue):
 
     assert restore(admin, rule_id(admin, STAGE), instead_of=[rule_id(admin, both)]).status_code == 200
 
-    assert sorted(card_rules(admin)[1]) == sorted([STAGE, THEME])
+    assert sorted(card_rules()[1]) == sorted([STAGE, THEME])
 
 
 def test_a_rule_returns_only_under_the_limit_of_twenty(issue):
@@ -187,10 +187,10 @@ def test_a_rule_that_was_never_approved_returns_to_the_proposals_and_waits_for_a
     assert [response.status_code for response in offered] == [200, 200], [response.text for response in offered]
     # В истории их больше нет: оба ждут решения. Проверки у них ещё нет, согласовать сразу нельзя.
     assert set(library(admin)) == {STAGE}
-    waiting = {row["rule"]["text"]: row for row in journal(admin, tab="rules", week="all") if row["status"] == "pending"}
-    assert set(waiting) == {REGION, THEME}
-    assert not any(row["approval"]["allowed"] for row in waiting.values())
-    assert decide(admin, waiting[THEME]["id"]).status_code == 409
+    rows = {row["rule"]["text"]: row for row in waiting(admin)["decisions"] if row["outcome"] is None}
+    assert set(rows) == {REGION, THEME}
+    assert not any(row["approval"]["allowed"] for row in rows.values())
+    assert decide(admin, rows[THEME]["id"]).status_code == 409
     assert offer(admin, rejected).status_code == 409 and offer(admin, missed).status_code == 409
 
 
@@ -242,9 +242,9 @@ def test_a_chain_of_refinements_names_the_rule_that_acts_now(issue):
 
     assert restore(admin, first, instead_of=[third]).status_code == 200
 
-    assert card_rules(admin)[1] == [STAGE]
+    assert card_rules()[1] == [STAGE]
     # Обратный путь: третье выросло из первого, вместе они не действуют.
     assert [one["text"] for one in library(admin)[last]["displaces"]] == [STAGE]
     assert restore(admin, third).status_code == 409
     assert restore(admin, third, instead_of=[first]).status_code == 200
-    assert card_rules(admin)[1] == [last]
+    assert card_rules()[1] == [last]

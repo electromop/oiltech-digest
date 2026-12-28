@@ -23,7 +23,7 @@ from tests.os_journal_support import old_proposal
 from tests.otbor_radar_support import SearchModel, event
 from tests.otbor_support import answer, api_request, api_send, article, decide, reject
 from tests.rule_check_support import (RULE, SEED, CheckModel, DedupJudge, decided_long_ago, list_check, mark,
-                                      set_check, settings, signal_of, usage)
+                                      monthly_checks, rule_decision, set_check, settings, signal_of, usage)
 from tests.card_pipeline_support import pipeline  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 from tests.signal_card_support import DRILLING, admin, run_worker, tag, user  # noqa: F401: фикстуры
@@ -59,10 +59,10 @@ def test_list_check_counts_shifts_on_the_reference_without_its_basis_and_gives_t
     assert sorted(call["input"].splitlines()[0] for call in model.calls) == sorted(
         f"Заголовок: {title}" for title in (a, b, c, d, e))
     assert all(call["with"] for call in model.calls)
-    check = set_check(admin, action_id)["check"]
+    check = set_check(action_id)
     assert (check["status"], check["rows"], check["toward"], check["away"], check["unchanged"]) == (
         "done", 5, 4, 0, 1)
-    assert (check["verdict"], check["verdict_label"], check["p"]) == ("better", "лучше", 0.0625)
+    assert (check["verdict"], check["p"]) == ("better", 0.0625)
     assert check["baseline"] == {"accepted": 5, "computed": 0}
     assert {row[0] for row in usage("rule_check")} == {signals[title] for title in (a, b, c, d, e)}
 
@@ -71,7 +71,7 @@ def test_list_check_counts_shifts_on_the_reference_without_its_basis_and_gives_t
     model = CheckModel(answers)
     list_check(monkeypatch, model, "otbor", action_id)
     assert len(model.calls) == 10
-    assert set_check(admin, action_id)["check"]["baseline"] == {"accepted": 0, "computed": 5}
+    assert set_check(action_id)["baseline"] == {"accepted": 0, "computed": 5}
 
 
 def test_dedup_check_on_fewer_than_four_shifts_shows_no_visible_effect_and_approval_needs_a_reason(
@@ -92,7 +92,7 @@ def test_dedup_check_on_fewer_than_four_shifts_shows_no_visible_effect_and_appro
                         titles[2]: {False: False, True: True}, titles[3]: {False: False, True: True}}, rule)
     list_check(monkeypatch, judge, "dedup", action_id)
 
-    check = set_check(admin, action_id)["check"]
+    check = set_check(action_id)
     assert (check["rows"], check["toward"], check["away"], check["verdict"], check["p"]) == (2, 1, 1, "unseen", None)
     assert sorted(judge.calls) == [False, False, True, True]
     refused = api_request("POST", f"/api/feedback-journal/proposals/{action_id}/decision", admin,
@@ -123,7 +123,7 @@ def test_a_check_whose_runs_did_not_answer_at_least_half_of_the_rows_is_not_done
 
     # Нули сдвигов без единого ответа не «эффект не виден»: замера нет.
     assert len(model.calls) == 3
-    check = set_check(admin, action_id)["check"]
+    check = set_check(action_id)
     assert (check["status"], check["verdict"], check["errors"], check["note"]) == (
         "failed", None, 3, "прогоны не ответили на 3 из 3 строк: замера нет")
     refused = api_request("POST", f"/api/feedback-journal/proposals/{action_id}/decision", admin,
@@ -170,7 +170,7 @@ def test_search_check_repeats_the_search_for_every_topic_of_the_list_with_hints_
 
     # Набор агента целиком: повторный поиск по каждой теме предложений списка, с подсказками и без.
     assert len(search.calls) == 4
-    check = set_check(admin, drilling)["check"]
+    check = set_check(drilling)
     assert (check["rows"], check["toward"], check["away"], check["unchanged"]) == (3, 2, 1, 0)
     assert check["verdict"] == "unseen"
     assert {(one["label"], one["with"], one["without"]) for one in check["samples"]} == {
@@ -187,19 +187,19 @@ def test_ceiling_postpones_checks_until_next_month_and_the_admin_sees_a_warning(
     action_id = proposal("card", "maturity", "PoC не промышленное внедрение.")
 
     assert rule_check.check_list("card", [action_id], slice_id=None)["status"] == "postponed"
-    check = set_check(admin, action_id)["check"]
+    check = set_check(action_id)
     assert check["status"] == "postponed" and "потолок расходов контура" in check["note"]
-    [pending] = [row for row in api_send("GET", "/api/feedback-journal?tab=rules&week=all", admin, None)["entries"]
-                 if row["key"] == f"action:{action_id}"]
-    assert pending["approval"]["hint"] == "Проверка набора отложена потолком расходов контура: ждёт следующего месяца"
-    assert "Потолок расходов контура ОС" in api_send("GET", "/api/feedback-journal/overview", admin, None)["warning"]
+    assert rule_decision(admin, action_id)["approval"]["hint"] == (
+        "Проверка набора отложена потолком расходов контура: ждёт следующего месяца")
+    [warning] = api_send("GET", "/api/feedback-journal/waiting", admin, None)["warnings"]
+    assert warning.startswith("Потолок расходов на обратную связь: $2.00 из $1.00")
 
     # Тот же месяц: проверка ждёт; следующий месяц: шаг планировщика ставит её снова, пока предложение ждёт решения.
     assert rule_check.scheduler_step(datetime.now(MSK), monthly=False)["lists"] == []
     next_month = (datetime.now(MSK).replace(day=1) + timedelta(days=32)).replace(day=15)
     [requeued] = rule_check.scheduler_step(next_month, monthly=False)["lists"]
     assert requeued["status"] in ("queued", "done")
-    assert set_check(admin, action_id)["check"]["status"] in ("queued", "done")
+    assert set_check(action_id)["status"] in ("queued", "done")
 
 
 def test_first_monday_checks_the_whole_rule_set_of_each_agent_against_the_bare_instruction(user, admin, contour,
@@ -221,11 +221,9 @@ def test_first_monday_checks_the_whole_rule_set_of_each_agent_against_the_bare_i
     monkeypatch.setattr(rule_check, "make_client", lambda: judge)
     run_worker("external-ai")
 
-    rows = api_send("GET", "/api/feedback-journal?limit=200&kind=set_check", admin, None)["entries"]
-    [row] = rows
-    assert (row["status"], row["set_agent"], row["version"]) == ("done", "dedup", 1)
-    assert (row["check"]["mode"], row["check"]["rows"], row["check"]["toward"]) == ("set", 1, 1)
-    assert row["check"]["verdict"] == "unseen"
+    [check] = monthly_checks()
+    assert (check["status"], check["agent"], check["rows"], check["toward"], check["verdict"]) == (
+        "done", "dedup", 1, 1, "unseen")
 
 
 def test_monthly_set_check_leaves_out_the_cards_of_the_rule_that_an_acting_rule_refined(user, admin, contour,
@@ -256,8 +254,8 @@ def test_monthly_set_check_leaves_out_the_cards_of_the_rule_that_an_acting_rule_
 
     # Действующее правило выведено из своей отметки и из отметки правила, которое оно уточнило: обе карточки в
     # проверку набора не идут, меряется одна третья.
-    [row] = api_send("GET", "/api/feedback-journal?limit=200&kind=set_check", admin, None)["entries"]
-    assert (row["status"], row["set_agent"], row["check"]["mode"], row["check"]["rows"]) == ("done", "otbor", "set", 1)
+    [check] = monthly_checks()
+    assert (check["status"], check["agent"], check["rows"]) == ("done", "otbor", 1)
 
 
 def test_a_leftover_check_of_a_single_proposal_is_refused_with_a_reason_instead_of_a_wrong_count(user, admin, contour,
@@ -290,11 +288,9 @@ def test_a_proposal_outside_a_weekly_list_waits_for_the_next_list_and_the_schedu
         conn.autocommit = True
         conn.execute(SEED.read_text())
         conn.execute(SEED.read_text())
-    rows = api_send("GET", "/api/feedback-journal?limit=200&kind=rule_proposal", admin, None)["entries"]
-    [seed] = rows
-    assert (seed["rule"]["agent"], seed["rule"]["step"], seed["status"]) == ("card", "maturity", "pending")
+    [seed] = api_send("GET", "/api/feedback-journal/waiting", admin, None)["decisions"]
+    assert (seed["rule"]["agent"], seed["rule"]["step"], seed["outcome"]) == ("card", "maturity", None)
     assert seed["rule"]["text"].startswith("«expected to contribute» значит ожидаемый, не подтверждённый эффект")
-    assert seed["seed"].startswith("три подсказки толкования")
     assert seed["approval"]["hint"] == ("Проверки набора нет: предложение пойдёт во вход следующего недельного "
                                         "сведения; согласовать можно, если сведение его повторит")
 
@@ -316,7 +312,7 @@ def test_otbor_check_compares_the_reject_reason_named_in_the_noisemark(user, adm
     model = CheckModel({title: (answer(), reject("corporate_promo"))})
     list_check(monkeypatch, model, "otbor", action_id)
 
-    check = set_check(admin, action_id)["check"]
+    check = set_check(action_id)
     assert (check["rows"], check["toward"], check["away"]) == (1, 1, 0)
     [sample] = check["samples"]
     assert (sample["expected"], sample["before"], sample["after"]) == (
@@ -351,7 +347,7 @@ def test_search_run_that_failed_is_not_counted_as_not_found(user, admin, contour
     list_check(monkeypatch, None, "search", action_id)
 
     # Тема, где упал хоть один из двух поисков, в счёт не идёт; других тем нет: замера нет, проверка не выполнена.
-    check = set_check(admin, action_id)["check"]
+    check = set_check(action_id)
     assert (check["status"], check["rows"], check["errors"], check["verdict"]) == ("failed", 0, 1, None)
     assert check["note"].startswith("прогоны не ответили на 1 из 1 строк: замера нет; ")
     assert "поиск не ответил (AIClientError: поиск недоступен)" in check["note"]
@@ -378,7 +374,7 @@ def test_card_and_scores_checks_measure_the_field_and_the_band_against_accepted_
 
     monkeypatch.setattr(signal_card, "make_client", lambda: card_model)
     list_check(monkeypatch, card_model, "card", stage_rule)
-    check = set_check(admin, stage_rule)["check"]
+    check = set_check(stage_rule)
     assert (check["rows"], check["toward"], check["away"], check["baseline"]) == (
         1, 1, 0, {"accepted": 1, "computed": 0})
 
@@ -388,7 +384,7 @@ def test_card_and_scores_checks_measure_the_field_and_the_band_against_accepted_
     scores_model = CheckModel({title: (scores(even("business", 70)), scores(even("business", 96)))},
                               rule="сотни скважин")
     list_check(monkeypatch, scores_model, "scores", band_rule)
-    check = set_check(admin, band_rule)["check"]
+    check = set_check(band_rule)
     assert (check["rows"], check["toward"], check["away"]) == (1, 1, 0)
     [sample] = check["samples"]
     assert (sample["expected"], sample["before"], sample["after"]) == ("strong", "useful", "strong")

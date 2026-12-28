@@ -1,38 +1,23 @@
-"""Вкладка «Предложено пользователями» журнала ОС (ОС v2): правки участников, которые ждут решения администратора, и
-решённые.
+"""Правки участников для раздела «Ждут решения» экрана «Обратная связь».
 
-Строка: заголовок карточки, кто (роль и имя участника) и когда, витрина; одна строка итога: что правка предлагает рядом
-с тем, что на карточке сейчас («Регион: Россия → Европа», «Пересчитать баллы: оценка завышена (сейчас 81, сильный)»),
-у решённой: что вышло («Принято: Убрано (шум)»); у поля пометка «поле уже менял администратор», если после отметки
-участника администратор менял это поле (своей отметкой, принятой правкой, согласованным улучшением, отменой,
-«Вернуть»). Обоснование и рекомендации свёрнуты. Статус: ждёт администратора, принято, отклонено, устарело. Кнопки
-«Принять» и «Отклонить» только у ждущей и только администратору. Путь (предложено, решение, итог) только где шагов
-больше двух.
+Правка: карточка, кто и почему, что предлагает рядом с тем, что на карточке сейчас («Регион: Россия → Европа»), у
+решённой что вышло («Принято: Убрано (шум)»). У поля пометка, если после отметки участника его менял администратор
+(своей отметкой, принятой правкой, отменой, «Вернуть»).
 """
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
 from oiltech_digest import feedback_attributes, feedback_describe, feedback_journal_applied
 from oiltech_digest.db import feedback_store, participant_edits_store
-from oiltech_digest.db.feedback_store import APPROVED, DECISION, DISMISSED, IMMEDIATE, PARTICIPANT_EDIT, PENDING, STALE
+from oiltech_digest.db.feedback_store import APPROVED, DISMISSED, IMMEDIATE, PENDING, STALE
 from oiltech_digest.feedback_attributes import ATTRIBUTES
 from oiltech_digest.feedback_changes import FIELDS
-from oiltech_digest.participant_edits import STATUS_LABELS
 from oiltech_digest.signal_scoring import BAND_LABELS
 
 _TEXT_PREVIEW = 120
 _RESULT_ITEMS = 2
-
-
-def entries(*, is_admin: bool, since: datetime | None, until: datetime | None, showcase: str | None,
-            agent: str | None, signal_id: int | None, q: str | None, status: str | None, author: str | None,
-            limit: int, offset: int) -> list[dict[str, Any]]:
-    rows = participant_edits_store.rows(since=since, until=until, showcase=showcase, agent=agent, signal_id=signal_id,
-                                        q=q, status=status, author=author, limit=limit, offset=offset)
-    return _built(rows, is_admin=is_admin)
 
 
 def by_ids(edit_ids: list[int], *, is_admin: bool) -> list[dict[str, Any]]:
@@ -57,18 +42,10 @@ def entry(row: dict[str, Any], *, card: dict[str, Any] | None, touched: set[str]
     items = [_item(item, card if status == PENDING else None, ctx, touched) for item in details.get("items") or []]
     # Решение могли взять назад и принять снова: действует последнее.
     applied = next((step for step in reversed(steps) if step["kind"] == IMMEDIATE), None) if status == APPROVED else None
-    decision = next((step for step in reversed(steps) if step["kind"] == DECISION), None)
     return {
-        "key": f"action:{row['id']}", "kind": PARTICIPANT_EDIT, "tab": "proposed", "id": int(row["id"]),
-        "at": feedback_journal_applied.iso(row["created_at"]), "author": row["author_name"],
-        "role": row.get("author_role"), "role_label": feedback_describe.role_label(row.get("author_role") or "user"),
-        "signal_id": row["signal_id"], "signal_title": row["signal_title"], "showcase": row["showcase"],
-        "agents": list(row["agents"] or []), "event_id": row.get("mark_id"), "verdict": row.get("verdict"),
-        "status": status, "status_label": STATUS_LABELS.get(status, status),
-        "result": _result(status, items, applied, details), "changes": items,
-        "refused": list(details.get("refused") or []), "details": feedback_journal_applied.mark_texts(row),
-        "path": _path(row, decision, applied), "action_id": int(applied["id"]) if applied else None,
-        "can_decide": is_admin and status == PENDING,
+        "id": int(row["id"]), "author": row["author_name"], "signal_id": row["signal_id"], "signal_title": row["signal_title"],
+        "showcase": row["showcase"], "event_id": row.get("mark_id"), "result": _result(status, items, applied, details),
+        "changes": items, "refused": list(details.get("refused") or []), "details": feedback_journal_applied.mark_texts(row),
         "can_undo": is_admin and (status == DISMISSED or status == APPROVED and _undoable(applied)),
     }
 
@@ -161,17 +138,6 @@ def _result(status: str, items: list[dict[str, Any]], applied: dict[str, Any] | 
     return proposed
 
 
-def _path(row: dict[str, Any], decision: dict[str, Any] | None, applied: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """Путь правки: предложено, решение администратора, итог; показывается, где шагов больше двух."""
-    path = [_step(f"Предложено отметкой участника №{row.get('mark_id')}", row["created_at"], row["author_name"])]
-    if decision is not None:
-        path.append(_step(STATUS_LABELS.get(decision["status"], decision["status"]).capitalize() + " администратором",
-                          decision["created_at"], decision["author"]))
-    if applied is not None:
-        path.append(_step("Итог: " + feedback_journal_applied.outcome(applied)[1], applied["created_at"], None))
-    return path if len(path) > 2 else []
-
-
 def admin_touched(rows: list[dict[str, Any]]) -> dict[int, set[str]]:
     """Поля, которые администратор менял после отметки участника, по правкам: изменения, отмены и ждущие модели части
     строк «сразу», применения улучшений."""
@@ -196,6 +162,3 @@ def _cut(text: str) -> str:
     plain = " ".join(text.split())
     return plain if len(plain) <= _TEXT_PREVIEW else plain[:_TEXT_PREVIEW - 1].rstrip() + "…"
 
-
-def _step(label: str, at: Any, author: str | None) -> dict[str, Any]:
-    return {"label": label, "at": feedback_journal_applied.iso(at), "author": author}

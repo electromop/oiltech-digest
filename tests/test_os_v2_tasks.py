@@ -18,8 +18,8 @@ from oiltech_digest.db import connection, repository
 from tests.card_pipeline_support import even, profile_names, scores
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk
-from tests.os_journal_support import business, cards, journal, settings
-from tests.os_v2_support import (BULK, Models, applied_entry, attribute, finish, fitted, jobs, mark,
+from tests.os_journal_support import applied, applied_to, business, cards, settings, waiting
+from tests.os_v2_support import (BULK, Models, attribute, finish, fitted, jobs, mark,
                                  marks_contour, run_marks)  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 from tests.signal_card_support import worker
@@ -34,7 +34,7 @@ def _stages() -> dict[str, int]:
     return {row[0]: int(row[1]) for row in rows}
 
 
-def test_admin_title_and_summary_go_to_the_summary_agent_and_land_fitted_with_three_layers_in_the_journal(
+def test_admin_title_and_summary_go_to_the_summary_agent_and_land_fitted_with_the_text_before_and_after(
         issue, marks_contour, monkeypatch):
     admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
     signal_id = business(a["hi"])
@@ -57,10 +57,11 @@ def test_admin_title_and_summary_go_to_the_summary_agent_and_land_fitted_with_th
     [title_call] = [call for call in models.calls if "Заголовок эксперта:" in call["input"]]
     assert f"Заголовок эксперта: {HUMAN_TITLE}" in title_call["input"]
     assert "Правила заголовка:" in title_call["instructions"] and title_call["model"] == "gpt-6.1-terra"
-    row = applied_entry(admin, signal_id)
-    assert (row["status"], row["result"]) == ("applied", "Заголовок и суть подогнаны")
-    assert row["changes"][0]["layers"]["title"] == {
-        "human": HUMAN_TITLE, "fitted": "Контракт на ремонт 40 скважин в Западной Сибири", "before": "Материал hi"}
+    row = applied_to(admin, signal_id)
+    assert row["changes"][0]["texts"] == [
+        {"label": "Заголовок", "before": "Материал hi", "after": "Контракт на ремонт 40 скважин в Западной Сибири"},
+        {"label": "Суть", "before": "Суть материала hi.",
+         "after": "Сервисная компания подписала контракт на ремонт 40 скважин."}]
     assert _stages()["text_fit"] == 1
 
     undo = admin.post(f"/api/feedback-journal/actions/{row['id']}/undo", json={"change": 0})
@@ -76,7 +77,7 @@ def test_fitted_text_of_a_card_in_a_closed_issue_is_not_undone(issue, marks_cont
     analyst.mark(a["hi"])
     mark(admin, signal_id, corrected_title=HUMAN_TITLE)
     run_marks(monkeypatch, Models(fit={"title": fitted("Контракт на ремонт 40 скважин в Западной Сибири")}))
-    row = applied_entry(admin, signal_id)
+    row = applied_to(admin, signal_id)
     monkeypatch.setattr(feed_window, "_now", lambda: msk(2026, 10, 12, 12, 0))
 
     undo = admin.post(f"/api/feedback-journal/actions/{row['id']}/undo", json={"change": 0})
@@ -96,8 +97,8 @@ def test_fit_refuses_numbers_and_names_from_nowhere_and_a_text_not_about_the_pub
 
     run_marks(monkeypatch, models)
 
-    row = applied_entry(admin, signal_id)
-    assert row["status"] == "refused"
+    row = applied_to(admin, signal_id)
+    assert row["changes"] == []
     assert [(one["label"], one["reason"]) for one in row["refused"]] == [
         ("Заголовок", "числа 55 нет ни в публикации, ни в тексте эксперта"),
         ("Суть", "текст не о публикации: служебная пометка")]
@@ -137,7 +138,7 @@ def test_fit_takes_names_the_card_already_has_in_russian_for_an_english_publicat
 
     shown_cards = cards(analyst)
     assert (shown_cards[shown]["summary"], shown_cards[corrected]["summary"]) == (FITTED_RISERS, FITTED_RISERS)
-    assert applied_entry(admin, nowhere)["refused"][0]["reason"] == (
+    assert applied_to(admin, nowhere)["refused"][0]["reason"] == (
         "имён Мексиканском нет ни в публикации, ни в карточке, ни в тексте эксперта")
 
 
@@ -152,7 +153,7 @@ def test_fit_does_not_take_numbers_from_the_card(issue, marks_contour, monkeypat
     run_marks(monkeypatch, Models(fit={"summary": fitted(
         "Nordmar установила райзеры на проекте Polaris стоимостью 55 млн долларов судном Nord Ray.")}))
 
-    assert applied_entry(admin, signal_id)["refused"][0]["reason"] == (
+    assert applied_to(admin, signal_id)["refused"][0]["reason"] == (
         "числа 55 нет ни в публикации, ни в тексте эксперта")
     assert cards(analyst)[signal_id]["summary"] == "Nordmar получила контракт на 55 млн долларов в Мексиканском заливе."
 
@@ -169,8 +170,8 @@ def test_one_task_per_card_until_the_previous_is_done_and_it_takes_every_waiting
     run_marks(monkeypatch, models)
 
     assert len([call for call in models.calls if call["name"] == "text_fit"]) == 1
-    rows = {row["event_id"]: row for row in journal(admin, tab="applied", week="all")}
-    assert rows[second["event_id"]]["result"] == "Заголовок подогнан"
+    rows = {row["mark"]: row for row in applied(admin)}
+    assert rows[second["event_id"]]["changes"][0]["label"] == "Заголовок"
     assert rows[first["event_id"]]["refused"][0]["reason"] == (
         f"подогнан текст более поздней отметки №{second['event_id']}")
 
@@ -202,8 +203,9 @@ def test_overrated_rescores_with_the_human_rating_in_the_input_and_never_writes_
     shown = cards(analyst)
     assert shown[lowered]["score"] < 81
     assert (shown[kept]["score"], shown[kept]["score_band"]) == (70, "useful")
-    assert applied_entry(admin, lowered)["result"].startswith("Баллы: 81 → ")
-    refused = applied_entry(admin, kept)
+    [change] = applied_to(admin, lowered)["changes"]
+    assert (change["label"], change["before"]) == ("Баллы", "81")
+    refused = applied_to(admin, kept)
     assert refused["refused"][0]["reason"] == (
         "агент не согласился: новая ступень «сильный» выше прежней «полезный», баллы прежние")
     enum = rescores[0]["schema"]["schema"]["properties"]["scores"]["items"]["properties"]["criterion"]["enum"]
@@ -237,7 +239,7 @@ def test_undo_of_a_rescore_after_the_score_bounds_moved_brings_the_score_with_th
     assert cards(analyst)[signal_id]["score_band"] == "weak"
     monkeypatch.setattr(config, "SIGNAL_SCORE_BANDS", bounds)
 
-    row = applied_entry(admin, signal_id)
+    row = applied_to(admin, signal_id)
     undo = admin.post(f"/api/feedback-journal/actions/{row['id']}/undo", json={"change": 0})
 
     assert undo.status_code == 200, undo.text
@@ -267,10 +269,9 @@ def test_os_agent_moves_attributes_named_in_the_recommendations_and_the_form_fie
     assert (shown["region"], shown["card_set_by"]["region"]) == ("Ближний Восток", "human")
     assert (shown["event_date"], shown["event_date_precision"]) == ("2025-04-01", "month")
     assert shown["technology_class"] == "неприменимо"
-    row = applied_entry(admin, signal_id)
+    row = applied_to(admin, signal_id)
     region = next(one for one in row["changes"] if one["field"] == "region")
-    assert (region["source"], region["quote"], region["text"]) == (
-        "agent", "Регион: Ближний Восток", "Регион: Россия → Ближний Восток")
+    assert (region["quote"], region["before"], region["after"]) == ("Регион: Ближний Восток", "Россия", "Ближний Восток")
     assert sorted((one["field"], one["reason"]) for one in row["refused"]) == [
         ("event_date", "поле уже задано в «Атрибутах сигнала» этой отметки: оно главнее"),
         ("event_type", "номер отметки не из этой карточки"),
@@ -316,17 +317,18 @@ def test_safety_cap_holds_tasks_by_mark_above_the_daily_limit_and_the_admin_sees
     mark(admin, second, comment="Регион: Европа")
 
     assert [job["payload"]["signal_ids"] for job in jobs("feedback_mark")] == [[first]]
-    warning = admin.get("/api/feedback-journal/overview").json()["marks_warning"]
+    [warning] = waiting(admin)["warnings"]
     assert warning.startswith("Предохранитель задач по отметкам: за сутки 1 из 1")
-    assert applied_entry(admin, second)["status"] == "pending"
+    # О расходах и предохранителе знает только администратор.
+    assert waiting(issue["colleague"])["warnings"] == []
+    assert [one["part"] for one in applied_to(admin, second)["pending"]] == ["agent"]
     settings(admin, mark_calls_per_day=500)
     cli.main(["feedback-marks"])
     assert [job["payload"]["signal_ids"] for job in jobs("feedback_mark")] == [[first], [second]]
 
 
-def test_admin_mark_that_changed_nothing_stays_in_the_history_as_recorded(issue, marks_contour, monkeypatch):
-    """Отметка администратора, по которой ничего не легло (агент ОС не нашёл атрибутов в рекомендациях): строки
-    «Применено автоматически» у неё нет, и она остаётся в «Истории» со статусом «записано», а не пропадает."""
+def test_an_admin_mark_that_changed_nothing_is_not_among_the_applied(issue, marks_contour, monkeypatch):
+    """Агент ОС не нашёл в рекомендациях, что перенести: менять было нечего, в «Уже применено» такой отметки нет."""
     admin, a = issue["admin"], issue["a"]
     signal_id = business(a["hi"])
     saved = mark(admin, signal_id, verdict="approved", comment="Хороший пример для выпуска")
@@ -334,10 +336,7 @@ def test_admin_mark_that_changed_nothing_stays_in_the_history_as_recorded(issue,
 
     run_marks(monkeypatch, Models(agent={signal_id: []}))
 
-    assert [row for row in journal(admin, tab="applied", week="all") if row.get("signal_id") == signal_id] == []
-    [row] = [row for row in journal(admin, tab="history", week="all") if row.get("signal_id") == signal_id]
-    assert (row["id"], row["status_label"], row["result"], row["role_label"]) == (
-        saved["event_id"], "записано", "Записано", "администратор")
+    assert applied(admin) == []
 
 
 def test_rescore_by_a_mark_that_lands_after_the_month_closed_does_not_touch_a_closed_issue(
@@ -357,7 +356,7 @@ def test_rescore_by_a_mark_that_lands_after_the_month_closed_does_not_touch_a_cl
     finish(monkeypatch, Models(scores={"Материал hi": scores(even("business", 50))}), client, claimed)
 
     assert cards(analyst)[signal_id]["score"] == 81
-    assert applied_entry(admin, signal_id)["refused"][0]["reason"] == (
+    assert applied_to(admin, signal_id)["refused"][0]["reason"] == (
         "карточка в выпуске закрытого месяца: закрытый выпуск только на просмотр")
 
 
@@ -366,21 +365,21 @@ def test_parts_waiting_on_a_card_whose_month_closed_are_refused_without_a_task(i
     (вызов модели не оплачивается), часть закрыта отказом с причиной."""
     admin, analyst, a = issue["admin"], issue["analyst"], issue["a"]
     settings(admin, mark_calls_per_day=1)
-    first, waiting = business(a["hi"]), business(a["mid"])
+    first, second = business(a["hi"]), business(a["mid"])
     analyst.mark(a["mid"])
     mark(admin, first, comment="Регион: Европа")
-    mark(admin, waiting, comment="Регион: Европа")
-    assert applied_entry(admin, waiting)["status"] == "pending"
+    mark(admin, second, comment="Регион: Европа")
+    assert [one["part"] for one in applied_to(admin, second)["pending"]] == ["agent"]
     settings(admin, mark_calls_per_day=500)
     monkeypatch.setattr(feed_window, "_now", lambda: msk(2026, 10, 12, 12, 0))
 
     cli.main(["feedback-marks"])
 
     # Перенос атрибутов закрыт отказом без модели; разметка сигнала для правил карточку не меняет и идёт.
-    assert [job["payload"]["signal_ids"] for job in jobs("feedback_mark")] == [[first], [waiting]]
-    row = applied_entry(admin, waiting)
-    assert (row["status"], row["refused"][0]["reason"]) == (
-        "refused", "карточка в выпуске закрытого месяца: закрытый выпуск только на просмотр")
+    assert [job["payload"]["signal_ids"] for job in jobs("feedback_mark")] == [[first], [second]]
+    row = applied_to(admin, second)
+    assert (row["pending"], row["refused"][0]["reason"]) == (
+        [], "карточка в выпуске закрытого месяца: закрытый выпуск только на просмотр")
 
 
 def test_undoing_everything_while_the_agent_still_works_cancels_its_part(issue, marks_contour, monkeypatch):
@@ -398,9 +397,8 @@ def test_undoing_everything_while_the_agent_still_works_cancels_its_part(issue, 
 
     shown = cards(analyst)[signal_id]
     assert (shown["region"], shown["technology_class"]) == ("Россия", "неприменимо")
-    row = [one for one in journal(admin, tab="applied", week="all", undone="true")
-           if one.get("signal_id") == signal_id][0]
-    assert row["status"] == "undone" and row["pending"] == []
+    row = applied_to(admin, signal_id)
+    assert [one["undone"] for one in row["changes"]] == [True] and row["pending"] == []
     assert row["refused"][-1]["reason"] == "отменено вместе со строкой: поздний итог модели на карточку не ляжет"
 
 

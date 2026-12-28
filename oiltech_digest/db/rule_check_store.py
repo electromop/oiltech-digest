@@ -98,22 +98,6 @@ def answers_of(check: dict[str, Any]) -> dict[str, str]:
     return {key: one.get("answer") for key, one in (details.get("labels_draft") or details.get("labels") or {}).items()}
 
 
-def latest(action_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
-    """Последний прогон по предложению (и набору): у задачи, которая упала, статус «не выполнен» (только чтение)."""
-    ids = sorted({int(one) for one in action_ids})
-    if not ids:
-        return {}
-    with connection.get_connection() as conn:
-        rows = conn.cursor(row_factory=dict_row).execute(
-            f"""
-            SELECT DISTINCT ON (c.action_id) c.*, {_SHOWN_SQL}
-            FROM rule_checks c LEFT JOIN background_jobs j ON j.id = c.job_id
-            WHERE c.action_id = ANY(%(ids)s)
-            ORDER BY c.action_id, c.id DESC
-            """, {"lost": _LOST, "ids": ids}).fetchall()
-    return {int(row["action_id"]): {**row, "status": row["shown"], "note": row["shown_note"]} for row in rows}
-
-
 def for_proposals(proposal_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
     """Последняя проверка набора, которая мерила предложение: её строка журнала называет его в details.proposals
     (только чтение; у задачи, которая упала, статус «не выполнен»)."""

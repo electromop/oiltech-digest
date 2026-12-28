@@ -5,8 +5,7 @@
 Отклик относится к корню склейки своего сигнала. Снятый отклик гасит поставленный раньше того же вида на той же
 карточке (автора у отклика нет, пару находит вид): в счёт идут только те, что стоят. Читатели: вход разметки сигнала
 агентом ОС (отклик рядом с отметками людей платформы, без автора, с ролью «сотрудник потребителя»; цитатой служит
-подпись кнопки), основание прежних предложений по карточке в журнале ОС (их писал прежний недельный разбор) и вкладка
-«Предложено потребителями (RAG)» (consumer_reactions_journal). Карточку отклик сам не меняет. В эталон ОС отклики не
+подпись кнопки) и «Ждут решения» экрана «Обратная связь» (consumer_reactions_journal). Карточку отклик сам не меняет. В эталон ОС отклики не
 входят: он строится из журнала отметок ОС.
 """
 
@@ -58,11 +57,3 @@ def payload(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 def label(row: dict[str, Any]) -> str:
     """Подпись кнопки отклика: текст, из которого берётся цитата."""
     return LABELS.get(str(row.get("reaction") or ""), "")
-
-
-def basis(reaction_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
-    """Отклики по номерам для журнала ОС: основание предложения отдельным списком рядом с отметками."""
-    with connection.get_connection() as conn:
-        rows = exchange_reactions_store.by_id(conn, reaction_ids)
-    return {one: {"id": one, "role": ROLE, "reaction": LABELS.get(row["reaction"], row["reaction"]),
-                  "day": str(row["day"]), "signal_id": int(row["signal_id"])} for one, row in rows.items()}

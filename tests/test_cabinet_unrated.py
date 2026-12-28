@@ -4,7 +4,7 @@
 с сайта (форма ОС, POST /api/signals/feedback), и лежит в журнале обратной связи."""
 
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
-from tests.os_journal_support import business, journal, mark
+from tests.os_journal_support import business, cards, mark
 
 
 def _unrated(person, **params):
@@ -30,8 +30,8 @@ def test_my_mark_takes_the_card_out_of_my_unrated_and_not_out_of_a_colleagues(is
     assert set(_unrated(analyst)) == {hi, mid, low}
     assert _summary(colleague)["unrated"] == 2
     assert _summary(colleague, unrated="true")["matching"] == 2
-    # Отметка легла тем же путём, что с сайта: она в журнале обратной связи.
-    assert any(entry.get("signal_id") == hi for entry in journal(issue["admin"], week="all"))
+    # Отметка легла тем же путём, что с сайта: она на карточке.
+    assert [one["comment"] for one in cards(issue["admin"])[hi]["feedback_blocks"]] == ["по делу"]
 
 
 def test_digest_mark_is_not_a_rating(issue):

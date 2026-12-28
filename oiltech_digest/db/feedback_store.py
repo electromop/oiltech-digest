@@ -35,35 +35,17 @@ LIST_CHECK, WATCH_ALARM = "list_check", "watch_alarm"
 RULE_REMOVED, RULE_RESTORED = "rule_removed", "rule_restored"
 # Администратор прочитал отрицательные отклики потребителя на карточке (details.reaction_ids): в «Ждут решения» их нет.
 REACTIONS_SEEN = "reactions_seen"
-# Правка участника (ОС v2): что отметка участника поменяла бы в карточке; ждёт решения администратора. Живёт в своей
-# вкладке «Предложено пользователями», в прежний общий вид журнала не идёт.
+# Правка участника (ОС v2): что отметка участника поменяла бы в карточке; ждёт решения администратора.
 PARTICIPANT_EDIT = "participant_edit"
-# Строки журнала верхнего уровня: отметки (из журнала отметок), предложения, задачи выборки и явные действия
-# администратора без отметки («Вернуть» в «Отклонённых»); «сразу» по отметке идёт в её строке.
-TOP_KINDS = (PROPOSAL, SAMPLE_TASK, IMMEDIATE, RULE_PROPOSAL, SET_CHECK, LIST_CHECK, WATCH_ALARM)
 # Статусы.
 DONE, PENDING, APPROVED, DISMISSED, APPLIED_STATUS, UNDONE, STALE = (
     "done", "pending", "approved", "dismissed", "applied", "undone", "stale")
-STATUSES = (DONE, PENDING, APPROVED, DISMISSED, APPLIED_STATUS, UNDONE, STALE)
-# Агенты, к которым относится отметка или действие (фильтр журнала); поиск радара: правила эксперта (#190).
-AGENTS = ("otbor", "summary", "card", "scores", "dedup", "search")
-# Оценки шкалы, которые говорят о балле карточки: их расхождение с баллом платформы идёт в срез (решение 6 гриля).
-RATING_VERDICTS = ("strong_signal", "approved", "watch_later", "background_material", "reject", "overrated",
-                   "needs_better_source", "bad_translation", "too_generic")
 
 _HAS_CORRECTION_SQL = ("(btrim(COALESCE(sfe.corrected_title, '')) <> ''"
                        " OR btrim(COALESCE(sfe.corrected_thesis, '')) <> '')")
 # Отметка в журнале ОС: запись блока ОС или применённая правка заголовка и сути.
 JOURNAL_MARK_SQL = (f"({_FEEDBACK_IS_BLOCK_SQL} OR (sfe.event_type = 'comment_added' AND sfe.applied"
                     f" AND {_HAS_CORRECTION_SQL}))")
-# Агенты отметки: по оценке и правкам.
-MARK_AGENTS_SQL = (
-    "array_remove(ARRAY["
-    "CASE WHEN sfe.verdict IN ('wrong_block', 'wrong_domain') THEN 'otbor' END, "
-    "CASE WHEN sfe.verdict = 'merge_duplicate' THEN 'dedup' END, "
-    f"CASE WHEN sfe.verdict IN ({', '.join(repr(one) for one in RATING_VERDICTS)}) THEN 'scores' END, "
-    f"CASE WHEN {_HAS_CORRECTION_SQL} THEN 'summary' END]::text[], NULL)"
-)
 # Автор отметки в журнале (вкладка администратора): «Имя (почта)», без имени почта, без учётки имя автора
 # материала в Telegram.
 _AUTHOR_SQL = profile_store.admin_author_sql("u", "sfe.author")
@@ -142,23 +124,6 @@ def children(parent_ids: Sequence[int]) -> dict[int, list[dict[str, Any]]]:
             "SELECT * FROM feedback_actions WHERE parent_id = ANY(%s) ORDER BY created_at, id", (ids,)).fetchall()
     for row in rows:
         found[int(row["parent_id"])].append(row)
-    return found
-
-
-def proposals_for_events(event_ids: Sequence[int]) -> dict[int, list[dict[str, Any]]]:
-    """Предложения, основанные на отметках: номер отметки → предложения (номер и статус)."""
-    ids = sorted({int(one) for one in event_ids})
-    found: dict[int, list[dict[str, Any]]] = {}
-    if not ids:
-        return found
-    with connection.get_connection() as conn:
-        rows = conn.cursor(row_factory=dict_row).execute(
-            f"SELECT id, status, event_ids, created_at FROM feedback_actions WHERE kind = '{PROPOSAL}'"
-            " AND event_ids && %s::bigint[] ORDER BY id", (ids,)).fetchall()
-    for row in rows:
-        for event_id in row["event_ids"]:
-            if int(event_id) in ids:
-                found.setdefault(int(event_id), []).append({"id": int(row["id"]), "status": row["status"]})
     return found
 
 

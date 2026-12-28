@@ -1,9 +1,8 @@
-"""Изменения карточки контура ОС словами (#189, ОС v2): строка журнала и итог отметки, кнопка отмены с объектом.
+"""Изменения карточки контура ОС словами: итог отметки одной строкой и «было, стало» для экрана.
 
 Запись изменения (change) лежит в действии журнала ОС (feedback_changes): что поменяно и каким было до него. Здесь из
 неё делается текст для человека: «Убрано (шум)», «Склеено: №12 → №7», «Баллы: 81 → 64», «Регион: Россия → Ближний
-Восток», и подпись отмены, которая называет, что вернётся: «Отменить склейку», «Вернуть категорию», «Вернуть текст
-модели».
+Восток» (describe), и то же частями для раздела «Уже применено» (before_after).
 """
 
 from __future__ import annotations
@@ -18,14 +17,6 @@ CATEGORY_RU = {"business": "бизнес", "technology": "технология",
 VERDICT_RU = {code: short for code, short, _full in VERDICTS}
 REMOVAL_CAUSE_RU = {cause: label.lower() for cause, label in CAUSE_LABELS.items()}
 ROLE_RU = {"admin": "администратор", "user": "участник"}
-_UNDO_LABELS = {
-    "correction": "Вернуть текст модели",
-    "signal_category": "Вернуть категорию",
-    "duplicate_of": "Отменить склейку",
-    "removed": "Вернуть в витрину",
-    "returned": "Отменить возврат",
-    "scores": "Вернуть баллы",
-}
 
 
 def describe(change: dict[str, Any]) -> str:
@@ -103,17 +94,6 @@ def before_after(change: dict[str, Any]) -> dict[str, Any]:
     return {**shown, "label": FIELDS[field].label if field in FIELDS else field,
             "before": None if before_columns is None else display_value(field, before_columns),
             "after": display_value(field, (change.get("after") or {}).get("columns") or {})}
-
-
-def undo_label(change: dict[str, Any]) -> str:
-    """Кнопка отмены одного изменения: что вернётся."""
-    from oiltech_digest.feedback_changes import FIELDS
-
-    field = str(change.get("field") or "")
-    if field in _UNDO_LABELS:
-        return _UNDO_LABELS[field]
-    spec = FIELDS.get(field)
-    return f"Вернуть: {spec.label.lower()}" if spec else "Отменить"
 
 
 def display_value(field: str, columns: dict[str, Any]) -> str:

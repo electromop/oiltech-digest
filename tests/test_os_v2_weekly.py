@@ -15,12 +15,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from oiltech_digest import cli, feedback_slice
-from oiltech_digest.db import connection
+from oiltech_digest.db import connection, feedback_store
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import add_signal, utc
 from tests.expert_rules_support import agent_rules, approve, approved, checked, decide
-from tests.os_journal_support import business, card, journal, settings, today_settings
+from tests.os_journal_support import business, card, settings, today_settings, waiting
 from tests.os_v2_support import BULK, Models, error, mark, marks_contour, run_marks  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 from tests.signal_card_support import DRILLING, tag, worker
@@ -61,13 +61,18 @@ def _week(monkeypatch, models: Models, *, weeks_later: int = 0) -> Models:
 
 
 def _pending(person) -> dict[str, dict]:
-    return {row["rule"]["text"]: row for row in journal(person, tab="rules", status="pending", week="all")}
+    """Предложения правил, которые ждут решения: текст → предложение."""
+    return {row["rule"]["text"]: row for row in waiting(person)["decisions"] if row["kind"] == "rule" and not row["outcome"]}
 
 
-def _overview(person) -> dict:
-    response = person.get("/api/feedback-journal/overview")
-    assert response.status_code == 200, response.text
-    return response.json()
+def _candidates() -> list[dict]:
+    """Кандидаты последнего списка, которых агент ОС или код в него не взяли, с причиной."""
+    return feedback_store.last_list_slice()["details"]["rejected"]
+
+
+def _dropped_marks(row: dict) -> int:
+    """Сколько номеров отметок не из разметок этой ошибки отброшено у предложения."""
+    return feedback_store.get_action(row["id"])["details"]["dropped_marks"]
 
 
 def _checks() -> int:
@@ -111,9 +116,9 @@ def test_weekly_list_keeps_rules_on_three_cards_with_a_new_markup_and_rejects_th
     pending = _pending(admin)
     assert sorted(pending) == sorted([RULE, "Переводить workover как капитальный ремонт скважины."])
     first = pending[RULE]
-    assert (first["rule_kind"], first["cards"], first["marks"], first["status_label"]) == ("new", 3, 3, "ждёт решения")
-    assert first["quotes"][0] == ROUTINE and first["path"] == [] and first["can_decide"] is True
-    rejected = _overview(admin)["rule_list"]["rejected"]
+    assert (first["rule_kind"], first["cards"], first["marks"], first["can_decide"]) == ("new", 3, 3, True)
+    assert first["quotes"][0] == ROUTINE and {one["signal_id"] for one in first["basis"]} == {hi, mid, low}
+    rejected = _candidates()
     assert sorted((one["source"], one["reason"]) for one in rejected) == sorted([
         ("code", "то же предложение в списке дважды"),
         ("code", "разных карточек 2, нужно не меньше 3"),
@@ -152,8 +157,8 @@ def test_a_foreign_mark_number_is_dropped_and_does_not_sink_a_rule_that_stands_o
     _week(monkeypatch, Models(weekly=weekly))
 
     rule = _pending(admin)[RULE]
-    assert (rule["cards"], rule["marks"], rule["dropped_marks"]) == (3, 3, 1)
-    rejected = _overview(admin)["rule_list"]["rejected"]
+    assert (rule["cards"], rule["marks"], _dropped_marks(rule)) == (3, 3, 1)
+    rejected = _candidates()
     assert [(one["source"], one["reason"]) for one in rejected] == [
         ("code", "номера отметок не из разметок с этой ошибкой")]
 
@@ -200,7 +205,7 @@ def test_cards_of_named_marks_count_toward_the_threshold_and_the_basis_covers_ev
     _week(monkeypatch, Models(weekly=weekly))
 
     pending = _pending(admin)
-    assert {text: (row["cards"], row["marks"], row["dropped_marks"]) for text, row in pending.items()} == {
+    assert {text: (row["cards"], row["marks"], _dropped_marks(row)) for text, row in pending.items()} == {
         RULE: (3, 3, 0), unnamed_card: (3, 3, 0)}
 
 
@@ -216,12 +221,10 @@ def test_the_list_is_checked_once_per_agent_over_its_whole_set_and_not_per_propo
         proposal("otbor", "decision", RULE, cards, marks, ROUTINE),
         proposal("otbor", "decision", "Подборки новостей не брать.", cards, marks, ROUTINE)], "rejected": []}))
 
-    pending = _pending(admin)
-    rows = journal(admin, tab="rules", week="all")
-    [check] = [row for row in rows if row["kind"] == "list_check"]
-    assert (check["set_agent"], check["set_agent_label"]) == ("otbor", "«Отбор»")
-    assert sorted(check["checked_proposals"]) == sorted(one["id"] for one in pending.values())
-    assert check["check"]["status"] == "done"
+    found = waiting(admin)
+    [check] = found["checks"].values()
+    assert {row["check_id"] for row in found["decisions"] if row["kind"] == "rule"} == {check["id"]}
+    assert check["status"] == "done"
     with connection.get_connection() as conn:
         assert conn.execute("SELECT count(*) FROM rule_checks").fetchone()[0] == 1
 
@@ -239,7 +242,6 @@ def test_new_list_replaces_the_previous_dismissed_meaning_is_never_proposed_agai
     first = _pending(admin)
     dismissed = decide(admin, first["Подборки новостей не брать."]["id"], "dismiss")
     assert dismissed.status_code == 200, dismissed.text
-    assert decide(admin, first[RULE]["id"], "approve", text="Иначе").status_code == 409
 
     # Неделя без новых разметок: модель не зовём, прошлый список стоит.
     quiet = _week(monkeypatch, Models(), weeks_later=1)
@@ -257,27 +259,23 @@ def test_new_list_replaces_the_previous_dismissed_meaning_is_never_proposed_agai
     assert "Отклонённые смыслы (не предлагать):\n- otbor [decision] Подборки новостей не брать." in call["input"]
     assert f"№{first[RULE]['id']} otbor [decision] (добавить) {RULE}" in call["input"]
     assert sorted(_pending(admin)) == [RULE + " Даже у оператора."]
-    [carried] = [row for row in journal(admin, tab="history", week="all") if row["id"] == first[RULE]["id"]]
-    assert (carried["status"], carried["result"]) == ("stale", RULE)
-    assert carried["status_label"].startswith("перенесено в список среза №")
-    rejected = _overview(admin)["rule_list"]["rejected"]
+    carried = feedback_store.get_action(first[RULE]["id"])
+    assert carried["status"] == "stale" and carried["details"]["stale_reason"].startswith("перенесено в список среза №")
+    rejected = _candidates()
     assert [(one["text"], one["reason"]) for one in rejected] == [
         ("Подборки новостей не брать.", "этот смысл администратор уже отклонил")]
 
-    week = admin.get("/api/feedback-journal/week", params={"week": "all"}).json()
-    [meaning] = week["meanings"]
-    assert (meaning["rule"]["text"], meaning["can_return"], week["decisions"]["dismissed"]) == (
-        "Подборки новостей не брать.", True, 1)
-    assert colleague.post(f"/api/feedback-journal/meanings/{meaning['id']}/return").status_code == 403
+    # Отклонённое лежит в истории правил, оттуда его возвращают в предложения.
+    dismissed_id = first["Подборки новостей не брать."]["id"]
+    path = f"/api/feedback-journal/library/proposals/{dismissed_id}/offer"
+    assert colleague.post(path).status_code == 403
     checks_before = _checks()
-    returned = admin.post(f"/api/feedback-journal/meanings/{meaning['id']}/return")
+    returned = admin.post(path)
     assert returned.status_code == 200, returned.text
-    assert "Подборки новостей не брать." in _pending(admin)
     # После сборки списка модели не зовутся: возвращённое ждёт проверки набора в следующем недельном списке.
     assert _checks() == checks_before
     assert _pending(admin)["Подборки новостей не брать."]["approval"]["allowed"] is False
-    again = admin.post(f"/api/feedback-journal/meanings/{meaning['id']}/return")
-    assert again.status_code == 409
+    assert admin.post(path).status_code == 409
 
 
 def test_remove_needs_contradicting_marks_and_its_approval_drops_the_rule_from_a_new_set_version(
@@ -285,7 +283,7 @@ def test_remove_needs_contradicting_marks_and_its_approval_drops_the_rule_from_a
     admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
     today_settings(admin)
     approved("otbor", "decision", "Контракты на ремонт скважин не брать.")
-    [rule] = agent_rules(admin, "otbor")["rules"]
+    [rule] = agent_rules("otbor")["rules"]
     cards = [business(a["hi"]), business(a["mid"]), business(a["low"])]
     events = _marked_up(colleague, monkeypatch, {one: ("otbor", "decision") for one in cards},
                         text="Ремонт скважин нужен в выпуске")
@@ -297,12 +295,12 @@ def test_remove_needs_contradicting_marks_and_its_approval_drops_the_rule_from_a
         proposal("otbor", "decision", "снять без отметок", [], [], "Ремонт скважин", kind="remove",
                  replaces=[rule["id"]]),
     ], "rejected": []}))
-    assert [one["reason"] for one in _overview(admin)["rule_list"]["rejected"]] == [
+    assert [one["reason"] for one in _candidates()] == [
         "снять можно только с номерами отметок, которые правилу противоречат"]
 
     [removal] = _pending(admin).values()
-    assert (removal["rule_kind"], removal["rule"]["text"], removal["against"]) == (
-        "remove", "Контракты на ремонт скважин не брать.", marks)
+    assert (removal["rule_kind"], removal["rule"]["text"], sorted(one["mark"] for one in removal["basis"])) == (
+        "remove", "Контракты на ремонт скважин не брать.", sorted(marks))
     # Отклонённое снятие агент ОС больше не предлагает: код отбрасывает его и в следующем списке.
     assert decide(admin, removal["id"], "dismiss").status_code == 200
     events.update(_marked_up(colleague, monkeypatch, {_fourth(): ("otbor", "decision")},
@@ -311,14 +309,13 @@ def test_remove_needs_contradicting_marks_and_its_approval_drops_the_rule_from_a
                      replaces=[rule["id"]], against=list(events.values()))
     _week(monkeypatch, Models(weekly={"proposals": [again], "rejected": []}), weeks_later=1)
     assert _pending(admin) == {}
-    assert [one["reason"] for one in _overview(admin)["rule_list"]["rejected"]] == [
+    assert [one["reason"] for one in _candidates()] == [
         "этот смысл администратор уже отклонил"]
-    returned = admin.get("/api/feedback-journal/week", params={"week": "all"}).json()["meanings"]
-    assert admin.post(f"/api/feedback-journal/meanings/{returned[0]['id']}/return").status_code == 200
+    assert admin.post(f"/api/feedback-journal/library/proposals/{removal['id']}/offer").status_code == 200
     [removal] = _pending(admin).values()
     checked(removal["id"], "otbor")
     approve(admin, removal["id"])
-    after = agent_rules(admin, "otbor")
+    after = agent_rules("otbor")
     assert (after["version"], after["rules"]) == (2, [])
 
 
@@ -331,10 +328,10 @@ def test_cost_ceiling_postpones_the_weekly_list_and_the_admin_sees_a_warning(iss
     models = _week(monkeypatch, Models())
 
     assert [one for one in models.calls if one["name"] == "feedback_weekly"] == []
-    overview = _overview(admin)
-    assert overview["slices"][0]["status"] == "postponed"
-    assert "Недельное сведение и автопроверка ждут следующего месяца" in overview["warning"]
-    assert _overview(colleague)["warning"] is None
+    assert feedback_store.slices(limit=1)[0]["status"] == "postponed"
+    [warning] = waiting(admin)["warnings"]
+    assert "Еженедельный разбор отметок и проверка правил ждут следующего месяца" in warning
+    assert waiting(colleague)["warnings"] == []
     assert admin.post("/api/feedback-journal/slices").status_code in (404, 405)
 
 
@@ -348,7 +345,7 @@ def test_weekly_task_is_not_given_to_an_older_worker_build(issue, marks_contour,
 
     assert worker(BULK, contract_number=16).claim() is None
 
-    [failed] = _overview(admin)["slices"]
+    [failed] = feedback_store.slices()
     assert failed["status"] == "failed" and "нужен контракт 17" in failed["note"]
 
 
@@ -358,7 +355,7 @@ def test_an_agent_with_twenty_rules_gets_no_new_rule_but_a_merge_and_the_slice_r
     today_settings(admin)
     for number in range(20):
         approved("card", "theme", f"Правило темы номер {number}.")
-    rules = [rule["id"] for rule in agent_rules(admin, "card")["rules"]]
+    rules = [rule["id"] for rule in agent_rules("card")["rules"]]
     cards = [business(a["hi"]), business(a["mid"]), business(a["low"])]
     events = _marked_up(colleague, monkeypatch, {one: ("card", "theme") for one in cards})
     marks = [events[one] for one in cards]
@@ -371,10 +368,10 @@ def test_an_agent_with_twenty_rules_gets_no_new_rule_but_a_merge_and_the_slice_r
     again = _week(monkeypatch, Models())
 
     assert [row["rule_kind"] for row in _pending(admin).values()] == ["merge"]
-    assert [one["reason"] for one in _overview(admin)["rule_list"]["rejected"]] == [
+    assert [one["reason"] for one in _candidates()] == [
         "у агента стало бы больше 20 правил: нужно свести похожие"]
     assert [one for one in again.calls if one["name"] == "feedback_weekly"] == []
-    slices = _overview(admin)["slices"]
+    slices = feedback_store.slices()
     assert [(one["trigger"], one["status"]) for one in slices] == [("schedule", "done")]
 
 
@@ -386,7 +383,7 @@ def test_an_old_error_on_a_re_marked_card_is_not_new_and_removal_needs_marks_on_
     admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
     settings(admin, slice_weekday=str(datetime.now(MSK).isoweekday()), slice_time="00:00")
     approved("otbor", "decision", "Контракты на ремонт скважин не брать.")
-    [rule] = agent_rules(admin, "otbor")["rules"]
+    [rule] = agent_rules("otbor")["rules"]
     cards = [business(a["hi"]), business(a["mid"]), business(a["low"])]
     events = _marked_up(colleague, monkeypatch, {one: ("otbor", "decision") for one in cards})
     marks = [events[one] for one in cards]
@@ -407,6 +404,6 @@ def test_an_old_error_on_a_re_marked_card_is_not_new_and_removal_needs_marks_on_
                  against=list(fresh.values()))], "rejected": []}), weeks_later=1)
 
     assert _pending(admin) == {}
-    assert sorted(one["reason"] for one in _overview(admin)["rule_list"]["rejected"]) == [
+    assert sorted(one["reason"] for one in _candidates()) == [
         "ни одной новой отметки с этой ошибкой с прошлого среза",
         "снять можно только с номерами отметок, которые правилу противоречат"]

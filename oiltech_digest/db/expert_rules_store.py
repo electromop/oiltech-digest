@@ -98,15 +98,6 @@ def known_version(agent: str, value: Any) -> int | None:
     return number if row else None
 
 
-def history(agent: str, *, limit: int = 20) -> list[dict[str, Any]]:
-    """Версии набора агента, новые сверху: номер, состав, кто и когда, какое предложение, действует ли."""
-    with connection.get_connection() as conn:
-        return conn.cursor(row_factory=dict_row).execute(
-            "SELECT s.*, p.version AS previous_version FROM expert_rule_sets s"
-            " LEFT JOIN expert_rule_sets p ON p.id = s.previous_id"
-            " WHERE s.agent = %s ORDER BY s.version DESC LIMIT %s", (agent, int(limit))).fetchall()
-
-
 def set_by_id(set_id: int) -> dict[str, Any] | None:
     with connection.get_connection() as conn:
         return conn.cursor(row_factory=dict_row).execute("SELECT * FROM expert_rule_sets WHERE id = %s",

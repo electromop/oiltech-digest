@@ -2,7 +2,7 @@
 
 «Отклонить» у предложения правила запоминает его смысл навсегда: агент, шаг, категория, тема поиска, текст, вид
 предложения и основание (отметки, карточки, цитата). Недельное сведение получает действующие отклонённые смыслы как «не
-предлагать» и отбрасывает кодом предложение с тем же текстом у того же агента. «Вернуть в предложения» (из «Истории»)
+предлагать» и отбрасывает кодом предложение с тем же текстом у того же агента. «В предложения» (из «Истории правил»)
 снимает смысл: он больше не мешает, а предложение по нему заводится снова.
 
 ВНИМАНИЕ про тесты: соединение: `connection.get_connection()` атрибутом модуля: изоляция тестов держится на подмене
@@ -37,13 +37,6 @@ def active() -> list[dict[str, Any]]:
     with connection.get_connection() as conn:
         return conn.cursor(row_factory=dict_row).execute(
             "SELECT * FROM rejected_rule_meanings WHERE returned_at IS NULL ORDER BY id").fetchall()
-
-
-def listing(limit: int = 200) -> list[dict[str, Any]]:
-    """Все отклонённые смыслы для «Истории», новые сверху, и возвращённые тоже."""
-    with connection.get_connection() as conn:
-        return conn.cursor(row_factory=dict_row).execute(
-            "SELECT * FROM rejected_rule_meanings ORDER BY id DESC LIMIT %s", (int(limit),)).fetchall()
 
 
 def get(meaning_id: int, *, for_update: bool = False, conn) -> dict[str, Any] | None:

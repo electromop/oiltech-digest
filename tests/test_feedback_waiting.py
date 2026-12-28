@@ -13,25 +13,14 @@ from tests.digest_user_path_support import SEPT
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.exchange_consumer import reactions
 from tests.exchange_support import HEADERS, exchange, point  # noqa: F401: фикстура
-from tests.expert_rules_support import agent_rules, alarm, approve, approved, checked, decide, proposal
-from tests.os_journal_support import business, cards, settings
+from tests.expert_rules_support import acting, agent_rules, alarm, approve, approved, checked, decide, proposal, take_back
+from tests.os_journal_support import business, cards, decision, outcomes, settings, waiting
 from tests.os_v2_support import mark, marks_contour  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 
 ROUTINE = "Рядовой контракт на сервис без новизны: не брать."
 DIGESTS = "Подборки новостей не брать."
 DAY = "2026-10-06"
-
-
-def waiting(person) -> dict:
-    response = person.get("/api/feedback-journal/waiting")
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-def decision(person, key: str) -> dict:
-    [found] = [one for one in waiting(person)["decisions"] if one["key"] == key]
-    return found
 
 
 def react(exchange, number: int, items) -> None:
@@ -85,18 +74,6 @@ def test_everything_that_waits_for_the_admin_comes_in_one_answer(exchange, marks
     assert colleague.get("/api/feedback-journal/waiting").status_code == 403
 
 
-def take_back(person, action_id: int):
-    return person.post(f"/api/feedback-journal/proposals/{action_id}/undo")
-
-
-def outcomes(person) -> dict[str, str | None]:
-    return {one["key"]: one["outcome"] and one["outcome"]["id"] for one in waiting(person)["decisions"]}
-
-
-def acting(person, agent: str) -> list[str]:
-    return [rule["text"] for rule in agent_rules(person, agent)["rules"]]
-
-
 def new_list() -> None:
     """Пришёл следующий список правил: еженедельный разбор закончился."""
     from datetime import datetime, timezone
@@ -121,11 +98,11 @@ def test_a_decision_stays_with_its_outcome_and_can_be_taken_back(issue):
     assert [response.status_code for response in taken] == [200, 200], [response.text for response in taken]
     # Оба снова ждут с той же проверкой: правило не действует, отклонённый смысл не запомнен.
     assert outcomes(admin) == {f"rule:{first}": None, f"rule:{second}": None}
-    assert acting(admin, "otbor") == []
+    assert acting("otbor") == []
     assert take_back(admin, first).status_code == 409
     approve(admin, second)
     approve(admin, first)
-    assert acting(admin, "otbor") == [DIGESTS, ROUTINE]
+    assert acting("otbor") == [DIGESTS, ROUTINE]
 
 
 def test_taking_back_an_earlier_approval_keeps_what_was_approved_after_it(issue):
@@ -133,18 +110,18 @@ def test_taking_back_an_earlier_approval_keeps_what_was_approved_after_it(issue)
     возвращается."""
     admin = issue["admin"]
     approved("otbor", "decision", DIGESTS)
-    [old] = agent_rules(admin, "otbor")["rules"]
+    [old] = agent_rules("otbor")["rules"]
     wider, other = "Подборки и дайджесты новостей не брать.", ROUTINE
     first = proposal("otbor", "decision", wider, kind="refine", replaces=(int(old["id"]),))
     second = proposal("otbor", "decision", other)
     checked(first, "otbor", also=(second,))
     approve(admin, first)
     approve(admin, second)
-    assert acting(admin, "otbor") == [wider, other]
+    assert acting("otbor") == [wider, other]
 
     assert take_back(admin, first).status_code == 200
 
-    assert sorted(acting(admin, "otbor")) == sorted([DIGESTS, other])
+    assert sorted(acting("otbor")) == sorted([DIGESTS, other])
     assert decision(admin, f"rule:{first}")["approval"]["allowed"] is True
 
 
@@ -160,7 +137,7 @@ def test_only_a_decision_on_the_current_list_can_be_taken_back(issue):
 
     assert (refused.status_code, refused.json()["detail"]) == (
         409, "решение по прошлому списку: убрать или вернуть правило можно в «Истории правил»")
-    assert outcomes(admin) == {} and acting(admin, "otbor") == [ROUTINE]
+    assert outcomes(admin) == {} and acting("otbor") == [ROUTINE]
 
 
 def test_a_decided_edit_can_be_taken_back_and_waits_again(issue, marks_contour):
@@ -196,7 +173,7 @@ def test_an_alarm_is_closed_by_keeping_the_rules_or_by_rolling_them_back(issue):
 
     assert outcomes(admin) == {**outcomes(admin), f"alarm:{kept}": "keep", f"alarm:{rolled}": "rollback"}
     assert decision(admin, f"alarm:{kept}")["outcome"]["by"] == f"user{admin.id}@example.test"
-    assert (acting(admin, "otbor"), acting(admin, "card")) == ([ROUTINE], [])
+    assert (acting("otbor"), acting("card")) == ([ROUTINE], [])
     assert waiting(admin)["counts"]["waiting"] == 0
     assert admin.post(path.format(kept, "keep")).status_code == 409
 

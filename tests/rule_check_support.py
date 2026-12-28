@@ -1,6 +1,6 @@
 """Общее для тестов автопроверки правил эксперта (задача проверки через настоящий клиент воркера NL с подставной
 моделью): подставные модели агента и судьи «Дедупа», проверка набора, как её ставит сборка недельного
-списка, строка журнала «Проверка набора», решения старше недели и расход своей стадией. Сами тесты: test_rule_check.py
+списка, её запись, решения старше недели и расход своей стадией. Сами тесты: test_rule_check.py
 (эталон ОС, итог, потолок, месячная проверка), test_rule_check_flow.py (выборка потока) и test_rule_check_summary.py
 (эталон «Сути и перевода»)."""
 
@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from oiltech_digest import rule_check
-from oiltech_digest.db import connection
+from oiltech_digest import rule_check, rule_check_verdict
+from oiltech_digest.db import connection, rule_check_store
 from oiltech_digest.processing.openai_client import AIResponse
 from tests.otbor_support import api_send
 from tests.signal_card_support import run_worker
@@ -74,10 +74,26 @@ def decided_long_ago() -> None:
         conn.commit()
 
 
-def set_check(admin, action_id: int) -> dict:
-    """Строка журнала «Проверка набора», которая мерила предложение (последняя)."""
-    rows = api_send("GET", "/api/feedback-journal?limit=200&tab=rules&week=all", admin, None)["entries"]
-    return next(row for row in rows if row["kind"] == "list_check" and action_id in row["checked_proposals"])
+def set_check(action_id: int) -> dict:
+    """Проверка набора, которая мерила предложение (последняя): что записано и итог по её сдвигам."""
+    return _recorded(rule_check_store.for_proposals([action_id])[action_id])
+
+
+def monthly_checks() -> list[dict]:
+    """Ежемесячные проверки наборов агентов против голой инструкции."""
+    rows = connection.select_rows("SELECT id FROM rule_checks WHERE mode = 'set' ORDER BY id", {})
+    return [_recorded(rule_check_store.get(row["id"])) for row in rows]
+
+
+def _recorded(check: dict) -> dict:
+    return {**check["details"], **{key: check[key] for key in ("status", "note", "mode", "agent", "toward", "away", "unchanged")},
+            "rows": check["row_count"], "verdict": None, **(rule_check_verdict.of_check(check) or {})}
+
+
+def rule_decision(admin, action_id: int) -> dict:
+    """Предложение правила в «Ждут решения»."""
+    rows = api_send("GET", "/api/feedback-journal/waiting", admin, None)["decisions"]
+    return next(row for row in rows if row["key"] == f"rule:{action_id}")
 
 
 def usage(stage: str) -> list[tuple]:

@@ -49,10 +49,10 @@ def test_flow_sample_takes_last_week_otbor_decisions_evenly_by_category_and_pays
 
     assert sorted(call["input"].splitlines()[0] for call in model.calls) == sorted(f"Заголовок: {t}" for t in fresh)
     assert all(call["with"] for call in model.calls)
-    flow = set_check(admin, action_id)["check"]["flow"]
+    flow = set_check(action_id)["flow"]
     assert (flow["total"], flow["changed"], flow["sample_pct"], flow["pct"]) == (6, 1, 16.7, 16.7)
     assert flow["moves"] == [{"before": "брать, технология", "after": "не брать", "count": 1}]
-    assert [(one["label"], one["before"], one["after"]) for one in flow["examples"]] == [
+    assert [(one["label"], one["before"], one["after"]) for one in flow["discrepancies"]] == [
         ("Пилот Сервис-Альфа по интеллектуальному заканчиванию", "брать, технология", "не брать")]
 
     # Выборка меньше потока: поровну по категориям (бизнес, технология, «другое», «не брать»).
@@ -64,7 +64,7 @@ def test_flow_sample_takes_last_week_otbor_decisions_evenly_by_category_and_pays
     assert {"Пилот Сервис-Альфа по интеллектуальному заканчиванию", "Обзор рынка нефтесервиса Омана",
             "Котировки нефти на бирже"} < set(called)
     # Доля сдвига по потоку, а не по выборке: в выборке 1 из 4 (25%), а в потоке за неделю технология одна из шести.
-    flow = set_check(admin, action_id)["check"]["flow"]
+    flow = set_check(action_id)["flow"]
     assert (flow["total"], flow["changed"], flow["sample_pct"], flow["pct"]) == (4, 1, 25.0, 16.7)
 
 
@@ -116,7 +116,7 @@ def test_flow_sample_of_card_and_scores_measures_last_week_cards_and_bands_only_
     list_check(monkeypatch, card_model, "card", stage_rule)
 
     assert sorted(call["with"] for call in card_model.calls) == [True, True]
-    flow = set_check(admin, stage_rule)["check"]["flow"]
+    flow = set_check(stage_rule)["flow"]
     assert (flow["total"], flow["changed"], flow["pct"]) == (2, 1, 50.0)
     assert flow["moves"] == [{"before": "Стадия (зрелость): прототип", "after": "Стадия (зрелость): пилот/ОПИ",
                               "count": 1}]
@@ -127,7 +127,7 @@ def test_flow_sample_of_card_and_scores_measures_last_week_cards_and_bands_only_
     list_check(monkeypatch, scores_model, "scores", band_rule)
 
     assert sorted(call["with"] for call in scores_model.calls) == [True, True]
-    flow = set_check(admin, band_rule)["check"]["flow"]
+    flow = set_check(band_rule)["flow"]
     assert (flow["total"], flow["changed"]) == (2, 1)
     assert flow["moves"] == [{"before": "полезный", "after": "сильный", "count": 1}]
 
@@ -148,7 +148,7 @@ def test_card_without_a_theme_is_not_a_shift_when_the_run_finds_no_theme_either(
                        rule="по предмету услуги")
     list_check(monkeypatch, model, "card", rule)
 
-    flow = set_check(admin, rule)["check"]["flow"]
+    flow = set_check(rule)["flow"]
     assert (flow["total"], flow["changed"]) == (2, 1)
     assert flow["moves"] == [{"before": "Тема: не определено", "after": f"Тема: {DRILLING}", "count": 1}]
 
@@ -170,7 +170,7 @@ def test_flow_sample_of_summary_shows_the_latest_texts_before_and_after_without_
     list_check(monkeypatch, model, "summary", action_id)
 
     assert [call["with"] for call in model.calls] == [True, True]
-    flow = set_check(admin, action_id)["check"]["flow"]
+    flow = set_check(action_id)["flow"]
     assert flow["no_count"] is True and "changed" not in flow
     assert sorted((one["before"], one["after"]) for one in flow["texts"]) == sorted(
         (before[title], f"Стало: {title}") for title in texts)
@@ -207,10 +207,10 @@ def test_flow_sample_of_dedup_takes_the_pairs_of_the_latest_reprint_runs(user, a
     # «С» считает тот же судья перепечаток, что дал записанный ответ «без»: на статьях пары.
     assert judge.calls == [True, True]
     assert all(one.startswith("[A] id: ") for one in judge.inputs)
-    flow = set_check(admin, action_id)["check"]["flow"]
+    flow = set_check(action_id)["flow"]
     assert (flow["total"], flow["changed"]) == (2, 1)
     assert flow["moves"] == [{"before": "разные события", "after": "одно событие", "count": 1}]
-    assert [one["label"] for one in flow["examples"]] == [titles[0]]
+    assert [one["label"] for one in flow["discrepancies"]] == [titles[0]]
 
 
 def test_a_check_with_reprint_pairs_is_not_given_to_an_older_worker_build(user, admin, contour, monkeypatch):
@@ -220,5 +220,5 @@ def test_a_check_with_reprint_pairs_is_not_given_to_an_older_worker_build(user, 
 
     # Сборка 17 спросила бы судью радара по статьям пары и молча ответила неверно: задачу ей не выдают.
     assert worker("external-ai", contract_number=17).claim() is None
-    check = set_check(admin, action_id)["check"]
+    check = set_check(action_id)
     assert check["status"] == "failed" and "нужен контракт 18" in check["note"]

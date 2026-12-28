@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from oiltech_digest import expert_rules, feedback_rules
+from oiltech_digest import expert_rules, feedback_rules, feedback_weekly
 from oiltech_digest.db import connection, expert_rules_store, feedback_store, rule_check_store
 
 
@@ -18,7 +18,7 @@ def proposal(agent: str, step: str, text: str, *, category: str | None = None, t
     with connection.get_connection() as conn:
         action_id = feedback_rules.create_proposal(rule, rule_kind=kind, replaces=list(replaces),
                                                    event_ids=list(event_ids), quote=quote, slice_id=None,
-                                                   author=feedback_rules.WEEKLY_AUTHOR, conn=conn)
+                                                   author=feedback_weekly.AUTHOR, conn=conn)
         conn.commit()
     return action_id
 
@@ -58,16 +58,19 @@ def approve(person, action_id: int, **body) -> dict:
     return response.json()
 
 
-def rollback(person, action_id: int, *, confirm: bool = True):
-    """Откат версии набора правил: с ОС v2 только с подтверждением (экран его спрашивает)."""
-    return person.post(f"/api/feedback-journal/proposals/{action_id}/rollback", json={"confirm": confirm})
+def take_back(person, action_id: int):
+    """Взять назад решение по предложению правила или правке участника."""
+    return person.post(f"/api/feedback-journal/proposals/{action_id}/undo")
 
 
-def agent_rules(person, agent: str) -> dict:
-    response = person.get("/api/feedback-journal/rules")
-    assert response.status_code == 200, response.text
-    [found] = [one for one in response.json()["agents"] if one["agent"] == agent]
-    return found
+def agent_rules(agent: str) -> dict:
+    """Набор правил, который агент получает со следующей задачей: версия и правила."""
+    return expert_rules_store.payload_block(agent)
+
+
+def acting(agent: str) -> list[str]:
+    """Тексты действующих правил агента."""
+    return [rule["text"] for rule in agent_rules(agent)["rules"]]
 
 
 def approved(agent: str, step: str, text: str, *, category: str | None = None, topic: str | None = None) -> int:

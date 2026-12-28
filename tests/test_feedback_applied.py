@@ -16,7 +16,7 @@ from tests.os_v2_support import Models, fitted, mark, marks_contour, run_marks  
 from tests.otbor_support import contour  # noqa: F401: фикстура
 
 
-def applied(person, **params) -> dict:
+def listing(person, **params) -> dict:
     response = person.get("/api/feedback-journal/applied", params=params)
     assert response.status_code == 200, response.text
     return response.json()
@@ -24,7 +24,7 @@ def applied(person, **params) -> dict:
 
 def changes(person, **params) -> dict[int, list[dict]]:
     """Изменения по карточкам."""
-    return {row["signal_id"]: row["changes"] for row in applied(person, **params)["rows"]}
+    return {row["signal_id"]: row["changes"] for row in listing(person, **params)["rows"]}
 
 
 def press(person, action_id: int, what: str, change: int = 0):
@@ -48,12 +48,12 @@ def test_a_change_shows_what_was_and_what_became_with_the_words_of_the_expert(is
     found = changes(admin)
 
     [title], [region], [removed] = found[text], found[field], found[noise]
-    assert [row["refused"] for row in applied(admin)["rows"]] == [[], [], []] and applied(admin)["weeks"][0]["changes"] == 3
+    assert [row["refused"] for row in listing(admin)["rows"]] == [[], [], []] and listing(admin)["weeks"][0]["changes"] == 3
     assert (title["group"], title["texts"]) == ("text", [
         {"label": "Заголовок", "before": "Материал hi", "after": "Контракт на ремонт 40 скважин в Западной Сибири"}])
     assert (region["group"], region["label"], region["before"], region["after"]) == ("field", "Регион", "Россия", "Европа")
     assert (removed["group"], removed["label"], removed["note"]) == ("removed", "Убрано из лент", "шум")
-    row = next(one for one in applied(admin)["rows"] if one["signal_id"] == field)
+    row = next(one for one in listing(admin)["rows"] if one["signal_id"] == field)
     assert (row["mark"], row["reason"], row["showcase"]) == (saved["event_id"], "Работы идут в Норвегии.", "business")
     assert region["can_undo"] is True
     assert not any(one["can_undo"] for rows in changes(issue["colleague"]).values() for one in rows)
@@ -63,12 +63,12 @@ def test_what_did_not_apply_says_why(issue, marks_contour, monkeypatch):
     admin = issue["admin"]
     signal_id = business(issue["a"]["hi"])
     mark(admin, signal_id, corrected_title="Сервисная компания взяла контракт на ремонт 40 скважин в Западной Сибири")
-    [waits] = [row["pending"] for row in applied(admin)["rows"]]
+    [waits] = [row["pending"] for row in listing(admin)["rows"]]
     assert [one["label"] for one in waits] == ["подгонка текста «Сутью и переводом»"]
 
     run_marks(monkeypatch, Models(fit={"title": fitted("Контракт на ремонт 55 скважин у Примернефти")}))
 
-    [row] = applied(admin)["rows"]
+    [row] = listing(admin)["rows"]
     assert (row["pending"], row["changes"]) == ([], [])
     assert row["refused"] == [
         {"field": "title", "label": "Заголовок", "reason": "числа 55 нет ни в публикации, ни в тексте эксперта"}]
@@ -76,7 +76,7 @@ def test_what_did_not_apply_says_why(issue, marks_contour, monkeypatch):
 
 def test_the_last_week_with_changes_opens_and_search_looks_through_all_weeks(issue):
     admin, a = issue["admin"], issue["a"]
-    assert applied(admin) == {"week": None, "weeks": [], "rows": []}
+    assert listing(admin) == {"week": None, "weeks": [], "rows": []}
     old, older = business(a["hi"]), business(a["mid"])
     for signal_id in (old, older):
         mark(admin, signal_id, attributes={"region": "Европа"})
@@ -87,7 +87,7 @@ def test_the_last_week_with_changes_opens_and_search_looks_through_all_weeks(iss
                          (weeks, signal_id))
         conn.commit()
 
-    found = applied(admin)
+    found = listing(admin)
 
     assert found["week"] == monday(2) and [row["signal_id"] for row in found["rows"]] == [old]
     # Число недели считает и то, что не применилось.
@@ -141,7 +141,7 @@ def test_a_change_from_the_earlier_weekly_proposals_is_here_too(issue):
     event = mark(admin, signal_id, reason="Работы в Норвегии.")["event_id"]
     action_id = old_proposal(signal_id, "region", {"region": "Европа"}, [event], "Работы в Норвегии")
 
-    [row] = applied(admin)["rows"]
+    [row] = listing(admin)["rows"]
 
     [change] = row["changes"]
     assert (row["id"], row["mark"], change["before"], change["after"], change["quote"]) == (

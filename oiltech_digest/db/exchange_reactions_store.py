@@ -105,13 +105,3 @@ def accepted_between(conn, kinds: Sequence[str], since: datetime, until: datetim
     for row in rows:
         row["root"] = roots.get(int(row["signal_id"]), int(row["signal_id"]))
     return rows
-
-
-def by_id(conn, reaction_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
-    ids = sorted({int(one) for one in reaction_ids})
-    if not ids:
-        return {}
-    rows = conn.cursor(row_factory=dict_row).execute(
-        "SELECT id, signal_id, reaction, placed, day, source, accepted_at FROM exchange_reactions WHERE id = ANY(%s)",
-        (ids,)).fetchall()
-    return {int(row["id"]): row for row in rows}
