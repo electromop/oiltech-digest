@@ -320,6 +320,7 @@ def test_safety_cap_holds_tasks_by_mark_above_the_daily_limit_and_the_admin_sees
     [warning] = waiting(admin)["warnings"]
     assert warning.startswith("Предохранитель задач по отметкам: за сутки 1 из 1")
     # О расходах и предохранителе знает только администратор.
+    settings(admin, tab_visible_to="all")
     assert waiting(issue["colleague"])["warnings"] == []
     assert [one["part"] for one in applied_to(admin, second)["pending"]] == ["agent"]
     settings(admin, mark_calls_per_day=500)

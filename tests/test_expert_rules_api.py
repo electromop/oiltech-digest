@@ -12,7 +12,7 @@ from __future__ import annotations
 from oiltech_digest.db import connection, rejected_meanings_store
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.expert_rules_support import acting, agent_rules, approve, checked, decide, proposal, take_back
-from tests.os_journal_support import business, cards, decision, outcomes, waiting
+from tests.os_journal_support import business, cards, decision, outcomes, settings, waiting
 
 STAGE_HINTS = ("«expected to contribute» значит ожидаемый, не подтверждённый эффект; «evaluate feasibility» значит "
                "применимость ещё оценивается; «PoC» не промышленное внедрение.")
@@ -30,6 +30,7 @@ def test_approval_issues_a_new_rule_set_version_and_taking_it_back_makes_the_pre
     checked(first)
     checked(second)
 
+    settings(admin, tab_visible_to="all")
     pending = decision(colleague, f"rule:{first}")
     assert (pending["outcome"], pending["can_decide"], pending["agent"]) == (None, False, "card")
     assert (pending["rule"]["step_label"], pending["rule"]["text"]) == ("стадия", STAGE_HINTS)

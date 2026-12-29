@@ -33,6 +33,8 @@ export function attributesText(values: Record<string, string> | [string, string]
     .join("; ");
 }
 const UNDEFINED = "не определено";
+// Пределы длины полей, те же у сервера (SignalFeedbackCreate): вставленная целиком статья раздула бы «Обратную связь».
+export const LIMITS = { text: 5000, title: 1000, field: 1000 };
 
 export type FeedbackDraft = {
   verdict: NonNullable<SignalFeedbackPayload["verdict"]> | "";
@@ -256,7 +258,7 @@ function AttributesField({ signal, draft, dictionaries, onChange }: {
               <div className="field signalAttributeRow" key={field}>
                 <label htmlFor={id}>{label}</label>
                 {TEXT_ATTRIBUTES.has(field) ? (
-                  <input id={id} value={values[field] ?? ""} aria-describedby={`${id}-hint ${id}-now`}
+                  <input id={id} value={values[field] ?? ""} maxLength={LIMITS.field} aria-describedby={`${id}-hint ${id}-now`}
                     list={field === "event_date" ? undefined : `${id}-hints`}
                     onChange={(event) => set(field, event.target.value)} />
                 ) : (
@@ -317,6 +319,7 @@ export function SignalFeedbackForm({ signal, draft, saving, dictionaries, onChan
           <span>Обоснование оценки</span>
           <input
             value={draft.reason}
+            maxLength={LIMITS.text}
             onChange={(event) => onChange({ reason: event.target.value })}
             placeholder="чем обоснована оценка"
           />
@@ -325,6 +328,7 @@ export function SignalFeedbackForm({ signal, draft, saving, dictionaries, onChan
           <span>Рекомендуемый заголовок</span>
           <input
             value={draft.correctedTitle}
+            maxLength={LIMITS.title}
             onChange={(event) => onChange({ correctedTitle: event.target.value })}
             placeholder="если нужно переименовать карточку"
           />
@@ -333,6 +337,7 @@ export function SignalFeedbackForm({ signal, draft, saving, dictionaries, onChan
           <span>Рекомендуемая формулировка сути</span>
           <textarea
             value={draft.correctedThesis}
+            maxLength={LIMITS.text}
             onChange={(event) => onChange({ correctedThesis: event.target.value })}
             placeholder="эталонная формулировка сути сигнала"
           />
@@ -341,6 +346,7 @@ export function SignalFeedbackForm({ signal, draft, saving, dictionaries, onChan
           <span>Рекомендации AI-агенту</span>
           <textarea
             value={draft.comment}
+            maxLength={LIMITS.text}
             onChange={(event) => onChange({ comment: event.target.value })}
             placeholder="термины, поисковый угол, сильный источник..."
           />

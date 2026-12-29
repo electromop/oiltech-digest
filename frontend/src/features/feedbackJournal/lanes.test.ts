@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Check, RuleDecision } from "../../api/feedbackJournal";
-import { check, rule } from "./feedbackTestServer";
+import { check, edit, rule } from "./feedbackTestServer";
 import { buildLanes, verdict } from "./lanes";
 
 // Слова о проверке: числа согласованы с существительными, иначе вывод читается как ошибка.
@@ -8,13 +8,18 @@ const say = (approval: Partial<NonNullable<RuleDecision["approval"]>>, fields: P
   const decisions = Array.from({ length: rules }, (_, index) => rule(index + 1, `Правило ${index + 1}`, decided
     ? { approval: null, outcome: { id: "dismiss", at: null, by: null, reason: null } }
     : { approval: { verdict: "unseen", allowed: true, needs_reason: false, labels_needed: 0, ...approval } }));
-  const [lane] = buildLanes({ checks: { 5: check(5, fields) }, decisions });
+  const [lane] = buildLanes({ checks: { 5: check(5, fields) }, decisions, edits_later: 0 });
   const { label, text } = verdict(lane);
   return `${label}. ${text}`;
 };
 const answered = (total: number, answers: Record<string, "new" | "old" | "neither">): Partial<Check> => ({ answers,
   flow: { total: 38, changed: 12, discrepancies: Array.from({ length: total }, (_, index) => (
     { key: `flow:${index}`, signal_id: index, label: "", before: "брать", after: "не брать" })) } });
+
+it("правок больше, чем пришло за раз: лента говорит, сколько придёт следом", () => {
+  const note = (later: number) => buildLanes({ checks: {}, decisions: [edit(7)], edits_later: later })[0].note;
+  expect([note(0), note(3)]).toEqual(["изменят карточку, если принять", "ещё 3 правки следом за этими"]);
+});
 
 describe("что показала проверка", () => {
   it("за и против", () => {

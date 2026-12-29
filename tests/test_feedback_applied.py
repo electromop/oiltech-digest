@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from oiltech_digest import feed_window
-from oiltech_digest.db import connection
+import pytest
+
+from oiltech_digest import feed_window, feedback_changes, feedback_undo
+from oiltech_digest.db import connection, feedback_store
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk
-from tests.os_journal_support import business, cards, old_proposal
+from tests.os_journal_support import business, cards, old_proposal, settings
 from tests.os_v2_support import Models, fitted, mark, marks_contour, run_marks  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 
@@ -58,6 +60,7 @@ def test_a_change_shows_what_was_and_what_became_with_the_words_of_the_expert(is
     row = next(one for one in listing(admin)["rows"] if one["signal_id"] == field)
     assert (row["mark"], row["reason"], row["showcase"]) == (saved["event_id"], "Работы идут в Норвегии.", "business")
     assert region["can_undo"] is True
+    settings(admin, tab_visible_to="all")
     assert not any(one["can_undo"] for rows in changes(issue["colleague"]).values() for one in rows)
 
 
@@ -99,7 +102,8 @@ def test_the_last_week_with_changes_opens_and_search_looks_through_all_weeks(iss
     # Номер карточки, слова заголовка и слова самого изменения.
     for query, wanted in ((f"№{older}", {older}), ("материал mid", {older}), ("европа", {old, older}), ("буровая", set())):
         assert set(changes(admin, q=query)) == wanted
-    assert admin.get("/api/feedback-journal/applied", params={"week": "вчера"}).status_code == 422
+    for wrong in ({"week": "вчера"}, {"week": "9999-12-31"}, {"q": "нулевой символ \x00"}):
+        assert admin.get("/api/feedback-journal/applied", params=wrong).status_code == 422, wrong
 
 
 def test_an_undone_change_can_be_applied_again(issue):
@@ -134,6 +138,74 @@ def test_a_field_changed_since_the_undo_is_not_overwritten(issue):
 
     assert (refused.status_code, refused.json()["detail"]) == (409, "поле «Регион» с тех пор поменяли")
     assert cards(admin)[signal_id]["region"] == "Ближний Восток"
+
+
+def test_a_text_changed_since_the_undo_is_not_called_applied_again(issue):
+    """На карточке лежит последняя правка: прежняя, применённая снова, осталась бы под ней, а экран сказал бы «готово»."""
+    admin = issue["admin"]
+    signal_id = business(issue["a"]["hi"])
+    issue["analyst"].mark(issue["a"]["hi"])
+
+    def write(title: str) -> int:
+        response = admin.patch(f"/api/signals/{signal_id}/issue-material", json={"title": title})
+        assert response.status_code == 200, response.text
+        return next(row["id"] for row in listing(admin)["rows"] if any(not one["undone"] for one in row["changes"]))
+
+    first = write("Первая правка заголовка")
+    assert press(admin, first, "undo").status_code == 200
+    second = write("Вторая правка заголовка")
+
+    refused = press(admin, first, "redo")
+
+    assert (refused.status_code, refused.json()["detail"]) == (409, "заголовок с тех пор поменяли")
+    assert cards(admin)[signal_id]["title_ru"] == "Вторая правка заголовка"
+    assert press(admin, second, "undo").status_code == 200 and press(admin, first, "redo").status_code == 200
+    assert cards(admin)[signal_id]["title_ru"] == "Первая правка заголовка"
+
+
+def test_a_step_cut_off_in_the_middle_is_finished_by_pressing_again(issue, monkeypatch):
+    """Приложение перезапустили между карточкой и журналом: значение уже на карточке, строка ещё «отменено». Второе
+    нажатие закрывает строку, а не говорит «поле поменяли»."""
+    admin, a = issue["admin"], issue["a"]
+    region, noise = business(a["hi"], region="Россия"), business(a["mid"])
+    rows = [mark(admin, region, attributes={"region": "Европа"})["action_id"],
+            mark(admin, noise, verdict="reject", reason="Реклама семинара.")["action_id"]]
+    assert [press(admin, one, "undo").status_code for one in rows] == [200, 200]
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("соединение оборвалось")
+
+    with monkeypatch.context() as cut:
+        cut.setattr(feedback_undo, "_mark", broken)
+        for one in rows:
+            with pytest.raises(RuntimeError):
+                press(admin, one, "redo")
+    assert cards(admin)[region]["region"] == "Европа" and noise not in cards(admin)
+    assert all(one["can_redo"] for found in changes(admin).values() for one in found)
+
+    assert [press(admin, one, "redo").status_code for one in rows] == [200, 200]
+
+    assert all(one["can_undo"] for found in changes(admin).values() for one in found)
+    assert [press(admin, one, "undo").status_code for one in rows] == [200, 200]
+    assert cards(admin)[region]["region"] == "Россия" and noise in cards(admin)
+
+
+def test_an_undo_that_failed_leaves_the_change_in_force(issue, monkeypatch):
+    admin = issue["admin"]
+    signal_id = business(issue["a"]["hi"], region="Россия")
+    action_id = mark(admin, signal_id, attributes={"region": "Европа"})["action_id"]
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("соединение оборвалось")
+
+    with monkeypatch.context() as cut:
+        cut.setattr(feedback_changes, "undo_change", broken)
+        with pytest.raises(RuntimeError):
+            press(admin, action_id, "undo")
+
+    [change] = changes(admin)[signal_id]
+    assert (cards(admin)[signal_id]["region"], change["undone"], change["can_undo"]) == ("Европа", False, True)
+    assert press(admin, action_id, "undo").status_code == 200
 
 
 def test_a_change_is_not_applied_again_to_a_card_of_a_closed_issue(issue, monkeypatch):

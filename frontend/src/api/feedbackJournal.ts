@@ -160,6 +160,8 @@ export type Waiting = {
   next_slice_at: string;
   // Сколько дней ждёт правка участника, потом устаревает.
   edit_days: number;
+  // Ждущие правки сверх первых двухсот: придут, когда решат эти.
+  edits_later: number;
   warnings: string[];
   counts: { waiting: number; applied: number; rules: number };
   checks: Record<string, Check>;
@@ -290,9 +292,16 @@ export type CardInfo = {
   merged_into: number | null;
 };
 
-export function getCards(marks: number[], signals: number[]) {
-  const params = new URLSearchParams();
-  if (marks.length) params.set("marks", marks.join(","));
-  if (signals.length) params.set("signals", signals.join(","));
-  return apiFetch<{ marks: CardMark[]; cards: CardInfo[] }>(`/api/feedback-journal/cards?${params.toString()}`);
+// Столько номеров сервер берёт за раз; у правила отметок бывает больше.
+const PART = 60;
+
+export async function getCards(marks: number[], signals: number[]): Promise<{ marks: CardMark[]; cards: CardInfo[] }> {
+  const parts = Array.from({ length: Math.max(1, Math.ceil(marks.length / PART)) }, (_, at) => marks.slice(at * PART, (at + 1) * PART));
+  const found = await Promise.all(parts.map((part, at) => {
+    const params = new URLSearchParams();
+    if (part.length) params.set("marks", part.join(","));
+    if (!at && signals.length) params.set("signals", signals.join(","));
+    return apiFetch<{ marks: CardMark[]; cards: CardInfo[] }>(`/api/feedback-journal/cards?${params.toString()}`);
+  }));
+  return { marks: found.flatMap((one) => one.marks), cards: found.flatMap((one) => one.cards) };
 }

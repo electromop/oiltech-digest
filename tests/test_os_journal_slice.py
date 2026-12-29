@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from oiltech_digest import cli, feed_window, feedback_slice
-from oiltech_digest.db import repository
+from oiltech_digest.db import connection, repository
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk, set_card
@@ -19,10 +19,11 @@ from tests.otbor_support import contour  # noqa: F401: фикстура
 from tests.signal_card_support import tag
 
 
-def test_tab_closed_to_participants_takes_away_their_menu_item_but_not_the_admins(issue, contour, monkeypatch):
-    """Решение владельца 16.11: вкладку «Обратная связь» видит только администратор: у участника уходит пункт меню
-    (флаг сессии feedback_tab). Значок «ждёт решения» на карточке с ОС v2 только у администратора и только при ждущей
-    правке участника (test_os_v2_participant_edits.py): прежнее предложение разбора ОС его не даёт."""
+def test_the_tab_is_closed_to_participants_until_the_setting_opens_it(issue, contour, monkeypatch):
+    """Решение владельца 16.11: вкладку «Обратная связь» видит только администратор, у участника нет пункта меню (флаг
+    сессии feedback_tab). Настройки нет, значит раздел закрыт. Значок «ждёт решения» на карточке с ОС v2 только у
+    администратора и только при ждущей правке участника (test_os_v2_participant_edits.py): прежнее предложение разбора ОС
+    его не даёт."""
     admin, colleague = issue["admin"], issue["colleague"]
     signal_id = business(issue["a"]["hi"], technology_maturity="прототип")
     ids = [mark(colleague, signal_id, comment="Это уже пилот у оператора, не прототип")["event_id"]]
@@ -35,9 +36,10 @@ def test_tab_closed_to_participants_takes_away_their_menu_item_but_not_the_admin
         assert response.status_code == 200, response.text
         return response.json()["user"]["feedback_tab"], cards(person)[signal_id]["feedback_pending"]
 
-    assert seen(colleague) == (True, None)
-    settings(admin, tab_visible_to="admin")
     assert (seen(colleague), seen(admin)) == ((False, None), (True, None))
+    assert colleague.get("/api/feedback-journal/waiting").status_code == 403
+    settings(admin, tab_visible_to="all")
+    assert (seen(colleague), seen(admin)) == ((True, None), (True, None))
 
 
 def _refused(person, proposal_id: int) -> str:
@@ -115,7 +117,16 @@ def test_first_monday_of_the_month_puts_20_rejected_publications_on_review(
     assert (task["kind"], task["outcome"], task["month"], len(task["publications"])) == ("sample", None, "2026-12", 20)
     assert sorted({one["theme"] for one in task["publications"]}) == sorted(themes)
     assert {sum(one["theme"] == name for one in task["publications"]) for name in themes} == {5}
-    # Выборка к сведению: в число решений не входит.
+    # Ссылка публикации открывается, только если ведёт на сайт: адрес приходит из чужой ленты.
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE feedback_actions SET details = jsonb_set(jsonb_set(details, '{publications,0,url}',"
+                     " '\"javascript:alert(1)\"'), '{publications,1,url}', '\"https://example.test/a\"') WHERE id = %s",
+                     (task["id"],))
+        conn.commit()
+    assert [one["url"] for one in waiting(admin)["decisions"][0]["publications"][:2]] == [None, "https://example.test/a"]
+    # Выборка к сведению: в число решений не входит, участнику её нет, даже когда раздел ему открыт.
+    settings(admin, tab_visible_to="all")
+    assert waiting(colleague)["decisions"] == []
     assert waiting(admin)["counts"]["waiting"] == 0
     assert colleague.post(f"/api/feedback-journal/tasks/{task['id']}/close").status_code == 403
     closed = admin.post(f"/api/feedback-journal/tasks/{task['id']}/close")

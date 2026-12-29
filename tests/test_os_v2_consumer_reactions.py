@@ -14,7 +14,7 @@ from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.exchange_consumer import reactions
 from tests.exchange_support import exchange  # noqa: F401: фикстура обмена
 from tests.exchange_support import HEADERS, point
-from tests.os_journal_support import business, cards, waiting
+from tests.os_journal_support import business, cards, settings, waiting
 from tests.otbor_support import contour  # noqa: F401: фикстура
 
 DAY = "2026-10-06"
@@ -45,6 +45,7 @@ def test_negative_consumer_reactions_show_per_card_for_the_admin_and_change_noth
     after = cards(admin)
     assert {one: (after[one]["title_ru"], after[one]["summary"]) for one in (quiet, other)} == {
         one: (before[one]["title_ru"], before[one]["summary"]) for one in (quiet, other)}
+    settings(admin, tab_visible_to="all")
     assert waiting(colleague)["decisions"] == []
     with connection.get_connection() as conn:
         assert conn.execute("SELECT count(*) FROM feedback_actions").fetchone()[0] == 0

@@ -153,6 +153,17 @@ describe("одна форма ОС в обеих витринах (#188)", () =>
   });
 });
 
+it("поля формы не берут больше, чем примет сервер", async () => {
+  serve({ business: [contract] });
+  renderShowcase("business");
+
+  const { box } = openForm(await cardOf(contract.title_ru as string));
+
+  const limit = (label: string) => within(box).getByLabelText(label).getAttribute("maxlength");
+  expect(["Обоснование оценки", "Рекомендуемый заголовок", "Рекомендуемая формулировка сути", "Рекомендации AI-агенту"].map(limit))
+    .toEqual(["5000", "1000", "5000", "5000"]);
+});
+
 describe("«Дубль»: главная номером или выбором по словам заголовка (#188)", () => {
   it("номер уходит в отметку числом", async () => {
     serve({ business: [contract] });

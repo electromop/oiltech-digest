@@ -7,8 +7,8 @@
 
 from __future__ import annotations
 
-from oiltech_digest import exchange_packages
-from oiltech_digest.db import feedback_store
+from oiltech_digest import config, exchange_packages, feedback_waiting
+from oiltech_digest.db import connection, feedback_store
 from tests.digest_user_path_support import SEPT
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.exchange_consumer import reactions
@@ -65,11 +65,17 @@ def test_everything_that_waits_for_the_admin_comes_in_one_answer(exchange, marks
     # Числа на разделах: отклики к сведению и в решения не входят; «Оценка завышена» не применилась (баллов ещё нет), это
     # тоже строка «Уже применено»; правило в истории одно.
     assert found["counts"] == {"waiting": 3, "applied": 1, "rules": 1}
-    assert found["next_slice_at"] > found["now"]
+    assert found["next_slice_at"] > found["now"] and (found["edit_days"], found["edits_later"]) == (30, 0)
 
-    # Участник видит, что ждёт, но не решает, и откликов потребителя не видит.
+    # Участник видит, что ждёт, но не решает, и откликов потребителя не видит. Автор правки ему подписан, как под отметкой
+    # на карточке: именем, без почты.
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE users SET display_name = 'Участник группы' WHERE id = %s", (colleague.id,))
+        conn.commit()
     seen = [one for one in waiting(colleague)["decisions"] if one["outcome"] is None]
     assert [one["kind"] for one in seen] == ["rule", "alarm", "edit"] and not any(one["can_decide"] for one in seen)
+    assert (seen[-1]["author"], decision(admin, seen[-1]["key"])["author"]) == (
+        "Участник группы", "Участник группы (colleague@example.test)")
     # Итог решения участник видит, а почту решившего нет: ни в разделе, ни в истории правил.
     approve(admin, rule)
     decided, of_admin = (next(one["outcome"] for one in waiting(person)["decisions"] if one["key"] == first["key"])
@@ -79,6 +85,39 @@ def test_everything_that_waits_for_the_admin_comes_in_one_answer(exchange, marks
     assert {row["by"] for row in history[colleague]} == {None} and all("@" in row["by"] for row in history[admin])
     settings(admin, tab_visible_to="admin")
     assert colleague.get("/api/feedback-journal/waiting").status_code == 403
+
+
+def test_a_mark_longer_than_the_form_takes_is_refused(issue, marks_contour):
+    """Вставленная в поле статья целиком раздула бы раздел администратора: её не берут, а не режут молча."""
+    colleague = issue["colleague"]
+    signal_id = business(issue["a"]["hi"])
+    for field, size in (("reason", 5000), ("comment", 5000), ("corrected_thesis", 5000), ("corrected_title", 1000)):
+        for length, status in ((size, 200), (size + 1, 422)):
+            response = colleague.post("/api/signals/feedback", json={"signal_id": signal_id, field: "а" * length})
+            assert response.status_code == status, (field, length, response.text[:200])
+    for wrong in ({"attributes": {"region": "а" * 1001}}, {"reason": "нулевой символ \x00"}):
+        assert colleague.post("/api/signals/feedback", json={"signal_id": signal_id, **wrong}).status_code == 422
+    # Пределы формы те же: лишнего экран не даст ввести.
+    form = config.REPO_ROOT / "frontend/src/features/signals/SignalFeedbackForm.tsx"
+    assert "LIMITS = { text: 5000, title: 1000, field: 1000 }" in form.read_text(encoding="utf-8")
+
+
+def test_a_long_queue_of_edits_comes_in_parts_and_is_counted_whole(issue, marks_contour, monkeypatch):
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    numbers = [business(a[key], region="Россия") for key in ("hi", "mid", "low")]
+    for signal_id in numbers:
+        mark(colleague, signal_id, attributes={"region": "Европа"})
+    monkeypatch.setattr(feedback_waiting, "EDITS", 2)
+
+    found = waiting(admin)
+
+    assert [one["signal_id"] for one in found["decisions"]] == numbers[:2]
+    assert (found["edits_later"], found["counts"]["waiting"]) == (1, 3)
+    assert decide(admin, found["decisions"][0]["id"], "dismiss").status_code == 200
+    # Решённая место не занимает: следующая встаёт на экран.
+    after = waiting(admin)
+    assert [one["signal_id"] for one in after["decisions"]] == numbers
+    assert (after["edits_later"], after["counts"]["waiting"]) == (0, 2)
 
 
 def new_list() -> None:

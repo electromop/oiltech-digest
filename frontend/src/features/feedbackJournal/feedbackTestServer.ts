@@ -76,7 +76,8 @@ export function feedbackServer(start: Partial<State> = {}) {
 
   function waiting(): Waiting {
     const open = state.decisions.filter((one) => !one.outcome && one.kind !== "sample" && one.kind !== "reaction");
-    return { now: "2026-12-28T09:00:00+00:00", next_slice_at: "2027-01-04T06:00:00+00:00", edit_days: 30, warnings: state.warnings,
+    return { now: "2026-12-28T09:00:00+00:00", next_slice_at: "2027-01-04T06:00:00+00:00", edit_days: 30, edits_later: 0,
+      warnings: state.warnings,
       counts: { waiting: open.length, applied: state.applied.weeks[0]?.changes ?? 0, rules: state.library.length },
       checks: Object.fromEntries(state.checks.map((one) => [String(one.id), one])), decisions: state.decisions };
   }

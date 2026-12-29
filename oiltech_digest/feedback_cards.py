@@ -23,11 +23,15 @@ _TEXTS = ("reason", "comment", "corrected_title", "corrected_thesis")
 
 
 def panel(event_ids: Sequence[int], signal_ids: Sequence[int], *, is_admin: bool) -> dict[str, Any]:
-    """Отметки по номерам и карточки: этих отметок и названные отдельно."""
+    """Отметки по номерам и карточки: этих отметок и названные отдельно. Участнику только то, что он видит в лентах:
+    ни убранных и отклонённых карточек, ни отметок на них."""
     marks = feedback_store.marks_by_id(event_ids)
-    found = [_mark(marks[int(one)], is_admin) for one in dict.fromkeys(event_ids) if int(one) in marks]
-    wanted = [*(one["signal_id"] for one in found if one["signal_id"]), *signal_ids]
-    return {"marks": found, "cards": list(cards(wanted).values())}
+    found = cards([*(one["signal_id"] for one in marks.values() if one["signal_id"]), *signal_ids])
+    if not is_admin:
+        found = {number: card for number, card in found.items() if card["place"] == SHOWN}
+    return {"marks": [_mark(marks[int(one)], is_admin) for one in dict.fromkeys(event_ids)
+                      if int(one) in marks and (is_admin or marks[int(one)]["signal_id"] in found)],
+            "cards": list(found.values())}
 
 
 def _mark(row: dict[str, Any], is_admin: bool) -> dict[str, Any]:
@@ -59,12 +63,17 @@ def _card(row: dict[str, Any], in_business: bool | None, in_radar: bool | None) 
             "merged_into": row["merged_into_signal_id"], "band_label": BAND_LABELS.get(row["score_band"] or "")}
 
 
-def basis(rules: Sequence[tuple[Sequence[int], Sequence[str]]]) -> list[list[dict[str, Any]]]:
+def basis(rules: Sequence[tuple[Sequence[int], Sequence[str]]], *, is_admin: bool) -> list[list[dict[str, Any]]]:
     """Источники правил, списком на каждое: rules это номера отметок правила и слова эксперта, на которых оно стоит.
-    Отметки и заголовки карточек читаются один раз на все правила."""
+    Отметки и заголовки карточек читаются один раз на все правила. Участнику только карточки, видные в лентах."""
     marks = feedback_store.marks_by_id([one for event_ids, _quotes in rules for one in event_ids])
     with connection.get_connection() as conn:
-        titles = showcase_cards.titles(conn, [row["signal_id"] for row in marks.values() if row["signal_id"]])
+        ids = sorted({int(row["signal_id"]) for row in marks.values() if row["signal_id"]})
+        if not is_admin:
+            shown = f"({_BUSINESS_VISIBLE_SQL}) OR ({_RADAR_VISIBLE_SQL})"
+            ids = [int(row[0]) for row in conn.execute(
+                f"SELECT s.id FROM signals s WHERE s.id = ANY(%s) AND ({shown})", (ids,)).fetchall()]
+        titles = showcase_cards.titles(conn, ids)
     return [_sources([marks[int(one)] for one in event_ids if int(one) in marks], quotes, titles)
             for event_ids, quotes in rules]
 

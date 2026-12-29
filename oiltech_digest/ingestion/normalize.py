@@ -111,6 +111,12 @@ def absolute_url(base: str, href: str) -> str | None:
     return None if is_broken_url(url) else url
 
 
+def web_url(value: object) -> str | None:
+    """Ссылка для показа человеку: только http и https. Чужой вид адреса (javascript:, tg:) открыл бы не страницу."""
+    url = str(value or "").strip()
+    return url if url.lower().startswith(("https://", "http://")) else None
+
+
 def _normalize_url(url: str) -> str:
     """host+path в нижнем регистре, без схемы, query (utm и пр.) и хвостового слэша."""
     try:

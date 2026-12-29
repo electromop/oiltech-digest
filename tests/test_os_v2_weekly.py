@@ -323,7 +323,7 @@ def test_cost_ceiling_postpones_the_weekly_list_and_the_admin_sees_a_warning(iss
     admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
     today_settings(admin)
     _marked_up(colleague, monkeypatch, {business(a["hi"]): ("otbor", "decision")})
-    settings(admin, monthly_ceiling_usd=0)
+    settings(admin, monthly_ceiling_usd=0, tab_visible_to="all")
 
     models = _week(monkeypatch, Models())
 

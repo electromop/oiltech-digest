@@ -101,7 +101,7 @@ export function CardDrawer({ what, onClose, onUnauthorized }: { what: Opened; on
           {card ? <CardView card={card} heading={heading} /> : (
             <section>
               <h2 id="cd-title" ref={heading} tabIndex={-1}>
-                {failed ? "Карточка не загрузилась" : loaded ? "Карточки больше нет" : "Загружаем карточку"}
+                {failed ? "Карточка не загрузилась" : loaded ? "Карточки больше нет в лентах" : "Загружаем карточку"}
               </h2>
               {failed ? <button type="button" className="ghostButton" onClick={() => void load()}>Повторить</button> : null}
             </section>

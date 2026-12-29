@@ -64,7 +64,7 @@ function stateOf(rules: RuleDecision[]): LaneState {
 export const watchedAgents = (decisions: Decision[]) =>
   new Set(decisions.flatMap((one) => (one.kind === "alarm" && !one.outcome ? [one.agent] : [])));
 
-export function buildLanes({ decisions, checks }: Pick<Waiting, "decisions" | "checks">): Lane[] {
+export function buildLanes({ decisions, checks, edits_later: later }: Pick<Waiting, "decisions" | "checks" | "edits_later">): Lane[] {
   const lanes = new Map<string, Lane>();
   const watched = watchedAgents(decisions);
   for (const one of decisions) {
@@ -75,6 +75,7 @@ export function buildLanes({ decisions, checks }: Pick<Waiting, "decisions" | "c
       lane = { key, kind: one.kind, state: null, check: null, decisions: [], watched: one.kind === "rule" && watched.has(one.agent),
         ...(agent ? { title: agent.name, note: agent.job, icon: agent.icon } : OTHERS[one.kind as keyof typeof OTHERS]) };
       if (one.kind === "rule") lane.check = checks[String(one.check_id)] ?? null;
+      if (one.kind === "edit" && later) lane.note = `ещё ${count(later, "правка", "правки", "правок")} следом за этими`;
       lanes.set(key, lane);
     }
     lane.decisions.push(one);

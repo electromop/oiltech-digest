@@ -43,8 +43,9 @@ def entry(row: dict[str, Any], *, card: dict[str, Any] | None, touched: set[str]
     # Решение могли взять назад и принять снова: действует последнее.
     applied = next((step for step in reversed(steps) if step["kind"] == IMMEDIATE), None) if status == APPROVED else None
     return {
-        "id": int(row["id"]), "author": row["author_name"], "signal_id": row["signal_id"],
-        "signal_title": row["signal_title"], "showcase": row["showcase"], "event_id": row.get("mark_id"),
+        "id": int(row["id"]), "author": row["author_name" if is_admin else "shown_author"],
+        "signal_id": row["signal_id"], "signal_title": row["signal_title"], "showcase": row["showcase"],
+        "event_id": row.get("mark_id"),
         "result": _result(status, items, applied, details), "changes": items,
         "refused": list(details.get("refused") or []), "details": feedback_journal_applied.mark_texts(row),
         "can_undo": is_admin and (status == DISMISSED or status == APPROVED and _undoable(applied)),
@@ -141,7 +142,7 @@ def _result(status: str, items: list[dict[str, Any]], applied: dict[str, Any] | 
 
 def admin_touched(rows: list[dict[str, Any]]) -> dict[int, set[str]]:
     """Поля, которые администратор менял после отметки участника, по правкам: изменения, отмены и ждущие модели части
-    строк «сразу», применения улучшений."""
+    строк «сразу», применения улучшений. Принятие самой правки, взятое назад, не в счёт."""
     found: dict[int, set[str]] = {int(row["id"]): set() for row in rows}
     if not rows:
         return found
@@ -149,8 +150,10 @@ def admin_touched(rows: list[dict[str, Any]]) -> dict[int, set[str]]:
     actions = participant_edits_store.admin_actions_after([row["signal_id"] for row in rows if row["signal_id"]], since)
     for row in rows:
         moment = row["mark_at"] or row["created_at"]
+        own = {int(row["id"]), *(int(one["id"]) for one in actions if one["parent_id"] == row["id"])}
         for action in actions:
-            if action["signal_id"] == row["signal_id"] and action["created_at"] > moment:
+            if (action["signal_id"] == row["signal_id"] and action["created_at"] > moment
+                    and action["parent_id"] not in own):
                 found[int(row["id"])] |= feedback_journal_applied.touched_fields(action["details"] or {})
     return found
 

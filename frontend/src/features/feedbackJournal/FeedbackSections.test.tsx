@@ -194,6 +194,19 @@ describe("«История правил»", () => {
     expect(server.posts).toHaveLength(1);
   });
 
+  it("отметок у правила больше, чем сервер отдаёт за раз: панель собирает их частями", async () => {
+    const marks = Array.from({ length: 70 }, (_, index) => 100 + index);
+    const server = feedbackServer({ library: [libraryRule(1, "Рядовые контракты", { event_ids: marks })] });
+    await open(server, "История правил");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Откуда правило, 70 отметок" }));
+
+    const panel = await screen.findByRole("dialog", { name: "Карточка 590" });
+    expect(panel).toHaveTextContent("1 из 70");
+    const parts = asked(server, "cards").map((url) => decodeURIComponent(url).split("marks=")[1].split(",").length);
+    expect(parts).toEqual([60, 10]);
+  });
+
   it("убирая правило, говорит, что ждущее предупреждение об этом агенте закроется", async () => {
     await open(feedbackServer({ library: rules, decisions: [alarm(9)] }), "История правил");
 

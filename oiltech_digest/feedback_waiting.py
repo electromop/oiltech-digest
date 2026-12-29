@@ -2,7 +2,7 @@
 
 Пять видов: предложения правил агентам (с проверкой набора, которая их мерила, и отметками, на которых они стоят),
 предупреждения сторожа о действующей версии набора, правки участников, ежемесячная выборка отклонённого «Отбором» на
-просмотр и отрицательные отклики потребителя выпуска (только администратору). Выборка и отклики к сведению: в число
+просмотр и отрицательные отклики потребителя выпуска (обе только администратору). Выборка и отклики к сведению: в число
 решений не входят. Решённое остаётся в ответе с итогом (outcome), пока не придёт следующий список правил: видно, сколько
 сделано, и решение можно взять назад (undo). Решают и читают отклики только администраторы: проверка прав в API.
 """
@@ -16,17 +16,20 @@ from oiltech_digest import (consumer_reactions_journal, expert_rules, feedback_c
                             feedback_rules, feedback_settings, feedback_slice, participant_edits,
                             participant_edits_journal, rule_check_verdict)
 from oiltech_digest.db import (expert_rules_store, feedback_journal_store, feedback_store, feedback_waiting_store,
-                               rule_check_store)
+                               rejected_meanings_store, rule_check_store)
 from oiltech_digest.db.feedback_store import (APPLIED_STATUS, APPROVED, DISMISSED, DONE, PARTICIPANT_EDIT, PENDING,
                                               RULE_PROPOSAL, SAMPLE_TASK, UNDONE, WATCH_ALARM)
 from oiltech_digest.feed_window import MSK
 from oiltech_digest.feedback_journal_base import JournalNotFound, JournalRefused
 from oiltech_digest.feedback_journal_base import iso as _iso
 from oiltech_digest.feedback_marks import NOT_NEEDED
+from oiltech_digest.ingestion.normalize import web_url
 
 RULE, ALARM, EDIT, SAMPLE, REACTION = "rule", "alarm", "edit", "sample", "reaction"
 # Решения: их число стоит на разделе. Выборка и отклики к сведению.
 DECISIONS = (RULE, ALARM, EDIT)
+# Столько ждущих правок участников отдаём сразу, старые первыми: остальные откроются следом за решёнными.
+EDITS = 200
 # Чем кончилось решение, по статусу строки журнала.
 _OUTCOMES = {
     RULE_PROPOSAL: {APPLIED_STATUS: "approve", DISMISSED: "dismiss", UNDONE: "removed"},
@@ -43,17 +46,23 @@ def overview(*, is_admin: bool, now: datetime | None = None) -> dict[str, Any]:
     rows = feedback_waiting_store.rows(since)
     rules, checks = _rules([row for row in rows if row["kind"] == RULE_PROPOSAL], is_admin,
                            float(settings["flow_shift_pct"]))
+    edits = [row for row in rows if row["kind"] == PARTICIPANT_EDIT]
+    later = {row["id"] for row in [one for one in edits if one["status"] == PENDING][EDITS:]}
     decisions = [*rules, *_alarms([row for row in rows if row["kind"] == WATCH_ALARM], is_admin),
-                 *_edits([row for row in rows if row["kind"] == PARTICIPANT_EDIT], is_admin),
-                 *(_sample(row, is_admin) for row in rows if row["kind"] == SAMPLE_TASK),
-                 *(_reactions(since) if is_admin else [])]
+                 *_edits([row for row in edits if row["id"] not in later], is_admin)]
+    if is_admin:
+        # Отклонённые публикации и отклики потребителя видит только администратор.
+        decisions += [*(_sample(row) for row in rows if row["kind"] == SAMPLE_TASK), *_reactions(since)]
     return {
         "now": _iso(now), "next_slice_at": feedback_slice.next_slice_at(now, settings).isoformat(),
         "warnings": feedback_slice.warnings(now, settings) if is_admin else [],
-        "counts": {"waiting": sum(1 for one in decisions if one["kind"] in DECISIONS and one["outcome"] is None),
+        "edit_days": int(settings["participant_edit_days"]),
+        "edits_later": len(later),
+        "counts": {"waiting": len(later) + sum(1 for one in decisions
+                                               if one["kind"] in DECISIONS and one["outcome"] is None),
                    "applied": next((count for _monday, count in feedback_journal_store.change_weeks(NOT_NEEDED)), 0),
                    "rules": len(feedback_rule_library.listing(is_admin=False)["rules"])},
-        "checks": {str(number): view for number, view in checks.items()}, "decisions": decisions,
+        "checks": {str(number): _check(check, is_admin) for number, check in checks.items()}, "decisions": decisions,
     }
 
 
@@ -93,7 +102,7 @@ def _outcome(row: dict[str, Any], is_admin: bool) -> dict[str, Any] | None:
         return None
     found = _OUTCOMES.get(row["kind"], {}).get(row["status"])
     if row["kind"] == WATCH_ALARM:
-        found = "keep" if (row["details"] or {}).get("kept") else "rollback"
+        found = "rollback" if (row["details"] or {}).get("rolled_back") else "keep"
     return {"id": found, "at": _iso(row["decided_at"]), "by": row["decided_by"] if is_admin else None,
             "reason": (row["decision_details"] or {}).get("reason")}
 
@@ -104,26 +113,33 @@ def _outcome(row: dict[str, Any], is_admin: bool) -> dict[str, Any] | None:
 def _rules(rows: list[dict[str, Any]], is_admin: bool,
            shift_pct: float) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]]]:
     checks = rule_check_store.for_proposals([row["id"] for row in rows])
-    sources = feedback_cards.basis([(row["event_ids"] or [], _quotes(row)) for row in rows])
-    built = [_rule(row, checks.get(int(row["id"])), basis, is_admin, shift_pct) for row, basis in zip(rows, sources)]
-    return built, {number: _check(check) for number, check in {int(one["id"]): one for one in checks.values()}.items()}
+    sources = feedback_cards.basis([(row["event_ids"] or [], _quotes(row)) for row in rows], is_admin=is_admin)
+    meanings = rejected_meanings_store.of_proposals([row["id"] for row in rows if row["status"] == DISMISSED])
+    # Отклонённое уже вернули в предложения из истории правил: оно ждёт новой строкой, второй раз его не вернуть.
+    offered = {number for number, one in meanings.items() if one["returned_at"] is not None}
+    built = [_rule(row, checks.get(int(row["id"])), basis, is_admin and int(row["id"]) not in offered, is_admin,
+                   shift_pct) for row, basis in zip(rows, sources)]
+    return built, {int(one["id"]): one for one in checks.values()}
 
 
-def _check(check: dict[str, Any]) -> dict[str, Any]:
+def _check(check: dict[str, Any], is_admin: bool) -> dict[str, Any]:
     """Проверка набора для экрана: сдвиги к оценкам эксперта и от них (вместе с разметкой карточек, если её закончили),
-    итог и как часто такой перевес выходит случайно, образцы, прошлая неделя с новыми правилами и ответы на разметку."""
+    итог и как часто такой перевес выходит случайно, образцы, прошлая неделя с новыми правилами и ответы на разметку.
+    Образцы и расхождения называют и отклонённые публикации, поэтому участнику их нет."""
     details = check.get("details") or {}
+    flow = details.get("flow")
     verdict = rule_check_verdict.of_check(check) or {}
     marked = rule_check_verdict.labeled(check)
     return {"id": int(check["id"]), "status": check["status"], "rows": int(check["row_count"]),
             "verdict": verdict.get("verdict"), "p": verdict.get("p"), "toward_total": int(check["toward"]) + marked["new"],
             "away_total": int(check["away"]) + marked["old"], "unchanged": int(check["unchanged"]),
-            "no_count": bool(details.get("no_count")), "samples": details.get("samples") or [],
-            "flow": details.get("flow"), "answers": rule_check_store.answers_of(check)}
+            "no_count": bool(details.get("no_count")), "samples": (details.get("samples") or []) if is_admin else [],
+            "flow": flow if is_admin or not flow else {**flow, "discrepancies": [], "texts": []},
+            "answers": rule_check_store.answers_of(check)}
 
 
-def _rule(row: dict[str, Any], check: dict[str, Any] | None, basis: list[dict[str, Any]], is_admin: bool,
-          shift_pct: float) -> dict[str, Any]:
+def _rule(row: dict[str, Any], check: dict[str, Any] | None, basis: list[dict[str, Any]], undoable: bool,
+          is_admin: bool, shift_pct: float) -> dict[str, Any]:
     details = row["details"] or {}
     rule = details.get("rule") or {}
     base = _base(RULE, row, is_admin)
@@ -137,7 +153,7 @@ def _rule(row: dict[str, Any], check: dict[str, Any] | None, basis: list[dict[st
         "marks": len(row["event_ids"] or []),
         "cards": len(details.get("signals") or []) or len({one["signal_id"] for one in basis}),
         "basis": basis, "quotes": _quotes(row),
-        "can_undo": is_admin and (base["outcome"] or {}).get("id") in ("approve", "dismiss"),
+        "can_undo": undoable and (base["outcome"] or {}).get("id") in ("approve", "dismiss"),
     }
 
 
@@ -175,10 +191,10 @@ def _edits(rows: list[dict[str, Any]], is_admin: bool) -> list[dict[str, Any]]:
             for row in rows if int(row["id"]) in built]
 
 
-def _sample(row: dict[str, Any], is_admin: bool) -> dict[str, Any]:
+def _sample(row: dict[str, Any]) -> dict[str, Any]:
     details = row["details"] or {}
-    return {**_base(SAMPLE, row, is_admin), "agent": "otbor", "month": details.get("month"),
-            "publications": details.get("publications") or [], "can_undo": False}
+    return {**_base(SAMPLE, row, True), "agent": "otbor", "month": details.get("month"), "can_undo": False,
+            "publications": [{**one, "url": web_url(one.get("url"))} for one in details.get("publications") or []]}
 
 
 # --- Отклики потребителя -------------------------------------------------------------------------

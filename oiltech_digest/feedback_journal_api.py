@@ -1,6 +1,6 @@
 """HTTP API экрана «Обратная связь»: «Ждут решения», «Уже применено», «История правил» и карточка в боковой панели.
 
-Читает любая допущенная учётка, если настройка «кто видит вкладку» не закрыла её участникам. Решает, отменяет,
+Читает администратор, а участник, только если раздел ему открыла настройка «кто видит вкладку». Решает, отменяет,
 размечает, убирает и возвращает правила только администратор, остальным 403. Настроек контура и «собрать сейчас» в API
 нет: настройки меняет команда на сервере, разбор отметок идёт по расписанию. Роутер подключает api.py.
 """
@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from oiltech_digest import (agent_watch, feedback_cards, feedback_journal, feedback_journal_applied,
                             feedback_rule_library, feedback_rules, feedback_settings, feedback_undo, feedback_waiting,
-                            rule_check_count, rule_check_verdict)
+                            request_guard, rule_check_count, rule_check_verdict)
 from oiltech_digest.api_access import require_admin, require_user
 from oiltech_digest.feedback_journal_base import JournalNotFound, JournalRefused
 
@@ -24,15 +24,15 @@ router = APIRouter()
 
 
 def _reader(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
-    """Раздел видят все допущенные; настройка контура может закрыть его участникам."""
+    """Раздел видит администратор; участникам его открывает настройка контура."""
     if not tab_open_to(user):
         raise HTTPException(status_code=403, detail="Раздел «Обратная связь» открыт только администратору")
     return user
 
 
 def tab_open_to(user: dict[str, Any]) -> bool:
-    """Открыт ли учётке раздел «Обратная связь»: администратору всегда, участнику, пока его не закрыла настройка
-    контура «Кто видит вкладку»."""
+    """Открыт ли учётке раздел «Обратная связь»: администратору всегда, участнику, если настройка контура «Кто видит
+    вкладку» открыла его всем."""
     if _is_admin(user):
         return True
     return feedback_settings.current()["tab_visible_to"] != "admin"
@@ -71,7 +71,7 @@ def waiting(user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
 class ProposalDecision(BaseModel):
     decision: str = Field(pattern="^(approve|dismiss)$")
     # Почему согласовать правило, когда проверка набора агента не дала ответа.
-    reason: str | None = Field(None, max_length=1000)
+    reason: str | None = Field(None, max_length=1000, pattern=request_guard.STORABLE)
 
 
 @router.post("/api/feedback-journal/proposals/{proposal_id}/decision")
@@ -157,7 +157,8 @@ def close_task(action_id: int, user: dict[str, Any] = Depends(require_admin)) ->
 
 
 @router.get("/api/feedback-journal/applied")
-def applied(week: str | None = Query(None, max_length=10), q: str | None = Query(None, max_length=200),
+def applied(week: str | None = Query(None, max_length=10),
+            q: str | None = Query(None, max_length=200, pattern=request_guard.STORABLE),
             user: dict[str, Any] = Depends(_reader)) -> dict[str, Any]:
     """«Уже применено»: что отметки поменяли в карточках, было и стало. week: неделя (любой её день), пусто: последняя
     с изменениями; q: номер карточки или слова, ищет по всем неделям."""
@@ -166,7 +167,7 @@ def applied(week: str | None = Query(None, max_length=10), q: str | None = Query
     try:
         return feedback_journal_applied.listing(week=week, signal_id=int(number) if number.isdecimal() else None,
                                                 q=None if number.isdecimal() else words or None, is_admin=_is_admin(user))
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         raise HTTPException(status_code=422, detail="Неделя: день ГГГГ-ММ-ДД") from exc
 
 
@@ -233,7 +234,7 @@ def rule_offer(proposal_id: int, user: dict[str, Any] = Depends(require_admin)) 
 
 # --- Карточка и отметка в боковой панели ---------------------------------------------------------
 
-# Номера через запятую, не больше 60: у самого длинного правила отметок втрое меньше.
+# Номера через запятую, не больше 60: длинный список экран спрашивает частями.
 _NUMBERS = r"^\d{1,18}(,\d{1,18}){0,59}$"
 
 
