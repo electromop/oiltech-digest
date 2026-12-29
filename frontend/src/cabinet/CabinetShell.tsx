@@ -45,7 +45,7 @@ const screenLabel = (id: ScreenId) => screens.find((screen) => screen.id === id)
 // Имя раздела «Обратная связь» в пятую вкладку узкого экрана не помещается: вкладка названа по делу, которое там ждёт.
 const TABS: Array<{ id: CabinetTab; label: string; adminOnly?: boolean }> = [
   { id: "feed", label: "Лента" },
-  { id: "materials", label: "Материалы" },
+  { id: "materials", label: screenLabel("my-materials") },
   { id: "mine", label: screenLabel("mine") },
   { id: "issues", label: "Выпуски" },
   { id: "decisions", label: "Решения", adminOnly: true },

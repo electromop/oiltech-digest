@@ -262,7 +262,7 @@
    ставит NavIcon). Сначала контур прорисовывается, потом своё движение значка; около 1-1,5 с. При загрузке страницы и
    при наведении значок не играет. Выбранный раздел и без движения видно по метке и цвету значка. Части значка
    размечены в icons.tsx. --- */
-.screenIcon :is(.ip-pop, .ip-land, .ip-drop, .ip-grow, .ip-bubble, .ip-star, .ip-join, .ip-swap-l, .ip-swap-r, .ip-blip) {
+.screenIcon :is(.ip-pop, .ip-land, .ip-drop, .ip-grow, .ip-bubble, .ip-star, .ip-join, .ip-fly, .ip-swap-l, .ip-swap-r, .ip-blip) {
   transform-box: fill-box;
   transform-origin: center;
 }
@@ -335,6 +335,10 @@
 
   .iconPlay .screenIcon .ip-swing {
     animation: otIconSwing 1400ms ease-out both;
+  }
+
+  .iconPlay .screenIcon .ip-fly {
+    animation: otIconFly 1200ms var(--ip-out) both;
   }
 
   .iconPlay .screenIcon .ip-swap-r {
@@ -492,6 +496,24 @@
   }
   100% {
     transform: rotate(0);
+  }
+}
+
+@keyframes otIconFly {
+  0% {
+    transform: none;
+  }
+  35% {
+    opacity: 0;
+    transform: translate(9px, -9px) scale(0.6);
+  }
+  36% {
+    opacity: 0;
+    transform: translate(-9px, 9px) scale(0.6);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
   }
 }
 

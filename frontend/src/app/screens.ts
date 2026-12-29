@@ -3,7 +3,7 @@
 export type ScreenId =
   | "business-feed" | "signal-radar" | "digest" | "documents" | "colleague-materials" | "sources" | "scoring" | "tags" | "users" | "jobs"
   | "maintenance" | "company-parents" | "company-description" | "statistics" | "feedback-journal" | "exchange-journal"
-  | "mine" | "societies";
+  | "mine" | "my-materials" | "societies";
 
 // Экраны только для администратора (настройка источников/скоринга/тегов, пользователи, операции).
 export const ADMIN_SCREENS = new Set<ScreenId>([
@@ -94,9 +94,10 @@ export const screens: ScreenDef[] = [
     id: "statistics",
     label: "Статистика",
   },
-  // Из разделов кабинета на сайте остался профиль: учётка и связка с Telegram. Свои материалы и выпуски закрытых месяцев
-  // живут в кабинете, на сайте их заменяют «Материалы» и архив «Месячного дайджеста».
+  // Разделы кабинета на сайте: профиль (учётка и связка с Telegram) и свои материалы с формой отправки. Выпуски закрытых
+  // месяцев живут только в кабинете, на сайте их заменяет архив «Месячного дайджеста».
   { id: "mine", label: "Профиль" },
+  { id: "my-materials", label: "Материалы" },
   { id: "societies", label: "Общества" },
 ];
 
@@ -107,7 +108,7 @@ export const navGroups: NavGroup[] = [
   },
   {
     label: "Telegram-аккаунт",
-    screens: ["mine"],
+    screens: ["mine", "my-materials"],
   },
   {
     // Списки для людей и фильтров («Группы компаний», «Общества») живут здесь же, отдельной группы у них нет: агенты
@@ -127,7 +128,7 @@ export const navGroups: NavGroup[] = [
 // нет: при выключенном разделе гипотезы экрана нет совсем.
 export const URL_ADDRESSABLE: ScreenId[] = ["jobs", "maintenance", "sources", "signal-radar", "business-feed", "digest", "colleague-materials",
   // Значок «Правка участника ждёт решения» на карточке ведёт сюда: ?screen=feedback-journal&action=….
-  "feedback-journal", "exchange-journal", "mine",
+  "feedback-journal", "exchange-journal", "mine", "my-materials",
   "scoring", "tags", "company-parents", "societies", "users", "statistics"];
 
 // Первый экран: «Бизнес-лента».
@@ -137,7 +138,7 @@ export const DEFAULT_SCREEN: ScreenId = "business-feed";
 function screenFromUrl(): ScreenId | null {
   const value = new URLSearchParams(window.location.search).get("screen");
   // Прежние «Материалы» (загрузка документов): теперь часть общего раздела «Материалы».
-  if (value === "documents" || value === "my-materials") return "colleague-materials";
+  if (value === "documents") return "colleague-materials";
   // Ссылка из бота на вкладку кабинета «Выпуски», открытая на компьютере: архив выпусков в дайджесте.
   if (value === "issues") return "digest";
   return URL_ADDRESSABLE.find((id) => id === value) ?? null;

@@ -958,12 +958,9 @@ describe("App smoke", () => {
     expect(askedJournal()).toBe(false);
   });
 
-  it.each([
-    ["my-materials", "Материалы"],
-    ["issues", "Месячный дайджест"],
-  ])("ссылка на вкладку кабинета %s на компьютере открывает «%s»", async (tab, heading) => {
-    await enterAs({}, `/?screen=${tab}`);
-    expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
+  it("ссылка из бота на вкладку кабинета «Выпуски» на компьютере открывает «Месячный дайджест»", async () => {
+    await enterAs({}, "/?screen=issues");
+    expect(await screen.findByRole("heading", { level: 1, name: "Месячный дайджест" })).toBeInTheDocument();
   });
 
   // Боковое меню администратора по группам; hypothesisEnabled: включён ли раздел «Гипотеза для Компании».
@@ -996,11 +993,12 @@ describe("App smoke", () => {
     expect(menu.all).not.toContain("Описание Компании");
   });
 
-  it("в группе «Telegram-аккаунт» на сайте только «Профиль», пункт «Материалы» один, в «Работе»", async () => {
+  it("группа «Telegram-аккаунт» на сайте: «Профиль» и «Материалы», «Выпусков» нет", async () => {
     const menu = await adminSidebar();
-    expect(menu.telegram).toEqual(["Профиль"]);
-    expect(menu.all.filter((label) => label === "Материалы")).toHaveLength(1);
+    expect(menu.telegram).toEqual(["Профиль", "Материалы"]);
     expect(menu.all).not.toContain("Выпуски");
+    const navs = screen.getAllByRole("navigation", { name: "Telegram-аккаунт" });
+    expect(within(navs[0]).getByRole("button", { name: "Материалы" })).toBeInTheDocument();
   });
 
   it("значок раздела играет при нажатии на раздел и при повторном нажатии; при загрузке и наведении нет", async () => {
