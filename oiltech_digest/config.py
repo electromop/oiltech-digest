@@ -418,6 +418,10 @@ EXCHANGE_CONSUMER_SIGNING_KEYS = os.environ.get("EXCHANGE_CONSUMER_SIGNING_KEYS"
 # знает только потребитель). Адреса нет: точка закрыта всем.
 EXCHANGE_CONSUMER_IPS = os.environ.get("EXCHANGE_CONSUMER_IPS", "").strip()
 EXCHANGE_TOKEN_HASH = os.environ.get("EXCHANGE_TOKEN_HASH", "").strip().lower()
+# Кому открыт раздел «Журнал обмена»: номера учёток администраторов через запятую. Остальным, и другим администраторам,
+# сервер отказывает. Пусто: закрыт всем, состояние обмена показывает команда exchange-status.
+EXCHANGE_JOURNAL_USER_IDS = frozenset(
+    int(item) for item in os.environ.get("EXCHANGE_JOURNAL_USER_IDS", "").replace(" ", "").split(",") if item.isdigit())
 
 # --- Здоровье источников: «Требуют внимания» (вердикт stale) ---
 # Источник требует внимания, если последний материал собран столько и больше календарных

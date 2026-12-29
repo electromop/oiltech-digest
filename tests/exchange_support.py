@@ -90,6 +90,7 @@ def exchange(issue, monkeypatch):
     monkeypatch.setattr(config, "EXCHANGE_CONSUMER_KEYS", b64(consumer.public_key))
     monkeypatch.setattr(config, "EXCHANGE_CONSUMER_SIGNING_KEYS", b64(consumer.signing_public))
     monkeypatch.setattr(config, "EXCHANGE_CONSUMER_IPS", CONSUMER_IP)
+    monkeypatch.setattr(config, "EXCHANGE_JOURNAL_USER_IDS", frozenset({issue["admin"].id}))
     monkeypatch.setattr(config, "EXCHANGE_TOKEN_HASH", hashlib.sha256(TOKEN.encode()).hexdigest())
     return SimpleNamespace(**issue, consumer=consumer, take=lambda: consumer.take(point(), HEADERS),
                            after_close=msk(2026, 10, 6, 9, 0))

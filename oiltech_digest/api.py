@@ -72,7 +72,8 @@ FRONTEND_DIST_DIR = REPO_ROOT / "frontend" / "dist"
 setup_logging("api")
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="OilTech Digest API")
+# Описание API (/docs, /redoc, /openapi.json) не публикуем: оно отвечало без входа и называло все точки сервера.
+app = FastAPI(title="OilTech Digest API", docs_url=None, redoc_url=None, openapi_url=None)
 # Ворота тела (защита входа 16.11.2026, request_guard.py): предел размера и вход до чтения тела. Добавлены раньше журнала
 # запросов: последний добавленный слой внешний, поэтому журнал видит и отказы ворот (413, 401).
 app.add_middleware(request_guard.RequestGuard)
@@ -82,6 +83,7 @@ app.add_middleware(security_headers.SecurityHeaders)
 app.include_router(feedback_journal_api.router)
 # Точка обмена с потребителем выпуска и вкладка «Журнал обмена» (#198): маршруты в своём модуле.
 app.include_router(exchange_api.router)
+app.include_router(exchange_api.journal_router)
 # Кабинет: вход из Telegram по подписи и связка с учёткой, профиль и общества (cabinet_api.py).
 app.include_router(cabinet_api.router)
 app.include_router(profile_api.router)
@@ -615,6 +617,9 @@ def update_user_endpoint(
     target = repository.get_user_by_id(user_id)
     if target is None:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
+    if payload.password is not None and int(user["id"]) != user_id and user_id in config.EXCHANGE_JOURNAL_USER_IDS:
+        # Сменить чужой пароль значит войти под чужой учёткой, а этой открыт «Журнал обмена».
+        raise HTTPException(status_code=403, detail="Пароль этой учётки меняет только её владелец")
     # Пароль проверяется до любых изменений: отказ по паролю не должен оставить сменённую роль.
     problem = (auth.password_problem(payload.password, str(target.get("email") or ""))
                if payload.password is not None else None)

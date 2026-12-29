@@ -1,5 +1,4 @@
 import type { Profile } from "../api/cabinet";
-import { IssuesTab } from "../cabinet/IssuesTab";
 import { MaterialsTab } from "../cabinet/MaterialsTab";
 import { MineTab } from "../cabinet/MineTab";
 import { CompanyDescriptionPage } from "../features/companies/CompanyDescriptionPage";
@@ -105,8 +104,6 @@ export function ScreenContent(props: Props) {
       );
     case "my-materials":
       return <MaterialsTab {...common} isAdmin={isAdmin} />;
-    case "issues":
-      return <IssuesTab {...common} />;
     case "societies":
       return <SocietiesPage {...common} />;
   }

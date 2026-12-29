@@ -4,7 +4,7 @@
 отмечает первую и последнюю выдачу; квитанция потребителя на пакет и пакет откликов (#200). Пускает только адрес
 потребителя и только с его токеном: проверка в Caddy (Caddyfile), в воротах тела до чтения тела (request_guard) и здесь,
 зависимостью маршрутов (api_access.exchange_point_refusal). Отказ точки (квитанция, пакет откликов) ложится в журнал
-обмена событием с причиной. Вкладка «Журнал обмена»: только администратору (остальным 403), пакеты, дозагрузка,
+обмена событием с причиной. Вкладка «Журнал обмена»: только учёткам из EXCHANGE_JOURNAL_USER_IDS (остальным 403), пакеты, дозагрузка,
 готовность выпуска месяца и «Отправить как есть» (#199), «Собрать обновление сейчас» и пакеты откликов (#200). Роутер
 подключает api.py.
 """
@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from oiltech_digest import exchange_envelope, exchange_packages, exchange_reactions, exchange_updates
 from oiltech_digest.exchange_journal import journal as journal_state
-from oiltech_digest.api_access import exchange_point_refusal, require_admin
+from oiltech_digest.api_access import exchange_point_refusal, require_exchange_journal
 from oiltech_digest.db import connection, exchange_store
 
 POINT = "/api/exchange/v1"
@@ -29,6 +29,8 @@ _MAX_NUMBER = 2**63 - 1
 _RECEIPT_CHARS = 20_000
 _RECEIPT_FIELDS = ("number", "outcome", "message")
 router = APIRouter()
+# Проверка доступа стоит на всём журнале сразу: новая его точка откроется тем же учёткам, а не всем администраторам.
+journal_router = APIRouter(prefix="/api/exchange-journal", dependencies=[Depends(require_exchange_journal)])
 
 
 def _consumer(request: Request) -> None:
@@ -132,9 +134,8 @@ async def point_receipt(number: Annotated[int, Path(ge=1, le=_MAX_NUMBER)], requ
     return _json(status, answer)
 
 
-@router.get("/api/exchange-journal")
-def exchange_journal(limit: int = Query(200, ge=1, le=1000),
-                     user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+@journal_router.get("")
+def exchange_journal(limit: int = Query(200, ge=1, le=1000)) -> dict[str, Any]:
     """Пакеты для потребителя (вид, номер, месяц, состав, когда собран и забран) и настройки обмена без ключей."""
     return journal_state(limit=limit)
 
@@ -142,9 +143,8 @@ def exchange_journal(limit: int = Query(200, ge=1, le=1000),
 _MONTH = r"^[0-9]{4}-(0[1-9]|1[0-2])$"
 
 
-@router.get("/api/exchange-journal/readiness")
-def exchange_readiness(month: str | None = Query(None, pattern=_MONTH),
-                       user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+@journal_router.get("/readiness")
+def exchange_readiness(month: str | None = Query(None, pattern=_MONTH)) -> dict[str, Any]:
     """Готовность выпуска месяца (#199): сколько готово, неготовые с тем, чего им не хватает, можно ли отправить выпуск
     как есть. Без месяца: первый закрытый, чей выпуск ждёт, иначе первый открытый."""
     return exchange_packages.readiness(month)
@@ -154,8 +154,9 @@ class ReleaseRequest(BaseModel):
     month: str = Field(pattern=_MONTH)
 
 
-@router.post("/api/exchange-journal/releases")
-def exchange_release_as_is(payload: ReleaseRequest, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+@journal_router.post("/releases")
+def exchange_release_as_is(payload: ReleaseRequest,
+                           user: dict[str, Any] = Depends(require_exchange_journal)) -> dict[str, Any]:
     """«Отправить как есть» (#199): пакет выпуска закрытого месяца сразу, с тем, что есть; какие материалы были не
     готовы и чего им не хватало, ложится в журнал обмена. Открытый месяц, уже собранный выпуск, статья без сигнала
     ленты, ключей нет: отказ 409 с причиной."""
@@ -167,8 +168,8 @@ def exchange_release_as_is(payload: ReleaseRequest, user: dict[str, Any] = Depen
             "not_ready": built.details.get("not_ready") or [], "message": _sentence(built.report())}
 
 
-@router.post("/api/exchange-journal/updates")
-def exchange_update_now(user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+@journal_router.post("/updates")
+def exchange_update_now(user: dict[str, Any] = Depends(require_exchange_journal)) -> dict[str, Any]:
     """«Собрать обновление сейчас» (#200): изменённые карточки, склейки, снятия и возвраты отправленных сигналов, если
     на платформе что-то изменилось; пустое обновление не выкладывается. Ключей нет: 409 с причиной."""
     try:
@@ -185,8 +186,9 @@ class AdditionRequest(BaseModel):
     numbers: list[Annotated[int, Field(ge=1, le=_MAX_NUMBER)]] = Field(min_length=1, max_length=1000)
 
 
-@router.post("/api/exchange-journal/additions")
-def exchange_addition(payload: AdditionRequest, user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+@journal_router.post("/additions")
+def exchange_addition(payload: AdditionRequest,
+                      user: dict[str, Any] = Depends(require_exchange_journal)) -> dict[str, Any]:
     """Дозагрузка по номерам с месяцем выпуска: что ушло (пакет и номера), что пропущено (уже отправлено), какие дубли
     ушли корнем склейки; несуществующий или не действующий номер: отказ 409 со списком."""
     try:

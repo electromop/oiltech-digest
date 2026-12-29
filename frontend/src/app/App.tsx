@@ -16,7 +16,7 @@ import { applyMotion, applyTheme, storedPreference, watchSystemTheme } from "../
 import { ScreenIcon, MenuIcon, UtilityIcon } from "./icons";
 import { NavIcon } from "./NavIcon";
 import type { NavIconHandle } from "./NavIcon";
-import { ADMIN_SCREENS, initialScreenFromUrl, navGroups, screens, URL_ADDRESSABLE, type ScreenId } from "./screens";
+import { ADMIN_SCREENS, DEFAULT_SCREEN, initialScreenFromUrl, navGroups, screens, URL_ADDRESSABLE, type ScreenId } from "./screens";
 import { AuthScreen } from "./AuthScreen";
 import { ScreenContent } from "./ScreenContent";
 import { ToastRegion } from "./ToastRegion";
@@ -51,13 +51,16 @@ export function App() {
   // Телефонная раскладка: в Telegram всегда, в браузере на узком экране.
   const narrowScreen = useNarrowScreen();
   const phone = inTelegram() || narrowScreen;
-  const active = screens.find((screen) => screen.id === activeScreen) ?? screens[0];
   const isAdmin = (user?.role ?? "user") === "admin";
   // Раздел «Гипотеза для Компании» (сессия, hypothesis_enabled): выключен решением владельца 22.11, тогда нет ни экрана
   // «Описание Компании» (текст нужен только агенту гипотезы), ни гипотезы на карточке и в «Дайджесте».
   const hypothesisEnabled = user?.hypothesis_enabled === true;
-  // Экран включён: одна проверка и для меню, и для показа.
-  const screenEnabled = (screenId: ScreenId) => screenId !== "company-description" || hypothesisEnabled;
+  // Экран включён: одна проверка и для меню, и для показа. «Журнал обмена» есть только у учётки, которой его открыл сервер.
+  const screenEnabled = (screenId: ScreenId) => (screenId !== "company-description" || hypothesisEnabled)
+    && (screenId !== "exchange-journal" || user?.exchange_journal === true);
+  // Закрытый раздел по прямой ссылке ведёт себя как незнакомый адрес: первый экран, имени раздела нет нигде.
+  const shownScreen = screenEnabled(activeScreen) ? activeScreen : DEFAULT_SCREEN;
+  const active = screens.find((screen) => screen.id === shownScreen) ?? screens[0];
   // Пункт меню виден, если экран включён и роль пускает; «Обратную связь» участнику может закрыть настройка контура
   // ОС (16.11).
   const screenInMenu = (screenId: ScreenId) => screenEnabled(screenId) && (isAdmin
@@ -116,7 +119,7 @@ export function App() {
   }, [mobileNavOpen]);
 
   const currentScreen = (
-    <ScreenContent screen={activeScreen} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
+    <ScreenContent screen={shownScreen} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
       userId={Number(user?.id ?? 0)} onUnauthorized={resetSession} onLogout={() => void handleLogout()}
       showToast={showToast} botUsername={user?.bot_username ?? null} channelUrl={user?.signal_channel_url ?? null}
       onProfile={(profile) => setUser((current) => withProfile(current, profile))}
@@ -326,10 +329,10 @@ export function App() {
                     <button
                       key={screen.id}
                       type="button"
-                      className={screen.id === activeScreen ? "navButton active" : "navButton"}
+                      className={screen.id === shownScreen ? "navButton active" : "navButton"}
                       onClick={() => switchScreen(screen.id)}
                       title={sidebarCollapsed ? screen.label : undefined}
-                      aria-current={screen.id === activeScreen ? "page" : undefined}
+                      aria-current={screen.id === shownScreen ? "page" : undefined}
                     >
                       <span className="navButtonIcon" aria-hidden="true">
                         <NavIcon ref={(handle) => { iconRefs.current[screen.id] = handle; }} screenId={screen.id} />
@@ -378,9 +381,9 @@ export function App() {
                   <button
                     key={screen.id}
                     type="button"
-                    className={screen.id === activeScreen ? "mobileNavButton active" : "mobileNavButton"}
+                    className={screen.id === shownScreen ? "mobileNavButton active" : "mobileNavButton"}
                     onClick={() => switchScreen(screen.id)}
-                    aria-current={screen.id === activeScreen ? "page" : undefined}
+                    aria-current={screen.id === shownScreen ? "page" : undefined}
                   >
                     <span className="mobileNavIcon" aria-hidden="true">
                       <ScreenIcon screenId={screen.id} />
