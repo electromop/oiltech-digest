@@ -148,7 +148,9 @@ def apply_rule(rule: dict[str, Any], *, replaces: Sequence[int], action_id: int 
 
 def _issue(agent: str, current: dict[str, Any] | None, rule_ids: Sequence[int], *, action_id: int | None,
            author: str | None, user_id: int | None, conn) -> dict[str, Any]:
-    """Новая версия набора агента поверх действующей, под замком агента."""
+    """Новая версия набора агента поверх действующей, под замком агента. Правила об одном вместе не действуют: версия,
+    где добавленное правило спорит с другим, не выпускается, какой бы путь к ней ни привёл."""
+    _refuse_clash(agent, (current or {}).get("rule_ids") or [], rule_ids, conn=conn)
     number = int(conn.execute("SELECT COALESCE(max(version), 0) + 1 FROM expert_rule_sets WHERE agent = %s",
                               (agent,)).fetchone()[0])
     if current is not None:
@@ -159,6 +161,28 @@ def _issue(agent: str, current: dict[str, Any] | None, rule_ids: Sequence[int], 
         (agent, number, [int(one) for one in rule_ids], (current or {}).get("id"), action_id, author,
          user_id)).fetchone()[0])
     return {"set_id": set_id, "version": number, "previous_version": int(current["version"]) if current else 0}
+
+
+def _refuse_clash(agent: str, before: Sequence[int], after: Sequence[int], *, conn) -> None:
+    from oiltech_digest.expert_rule_kin import Kin
+
+    added = [int(one) for one in after if int(one) not in {int(value) for value in before}]
+    if not added:
+        return
+    cur = conn.cursor(row_factory=dict_row)
+    rules = {int(row["id"]): row for row in cur.execute(
+        f"SELECT {', '.join(_RULE_FIELDS)} FROM expert_rules WHERE agent = %s", (agent,)).fetchall()}
+    carries = {int(row["id"]): row["carries"] for row in cur.execute(
+        "SELECT id, details->'carries' AS carries FROM feedback_actions WHERE kind = 'rule_proposal'"
+        " AND jsonb_typeof(details->'carries') = 'array'").fetchall()}
+    kin = Kin(rules.values(), carries)
+    for one in added:
+        for other in (int(value) for value in after if int(value) != one):
+            if kin.is_same(one, other):
+                raise RulesRefused(f"такое же правило уже действует: «{rules[other]['text']}»")
+            if kin.clash(one, other):
+                raise RulesRefused(f"об этом же уже действует «{rules[other]['text']}»: сначала уберите его в «Истории "
+                                   "правил»")
 
 
 def reissue(agent: str, *, drop: Sequence[int], add: Sequence[int], action_id: int | None, author: str | None,
@@ -196,13 +220,14 @@ def remove_rules(agent: str, rule_ids: Sequence[int], *, action_id: int | None, 
 
 def settle_proposals(before: Sequence[int], after: Sequence[int], *, conn) -> None:
     """Статус предложений вслед за их правилами, когда состав набора сменило не согласование: правило вышло из набора
-    (было среди before, нет среди after), предложение «отменено»; вернулось, снова «применено». Внутри транзакции
-    вызывающего."""
+    (было среди before, нет среди after), предложение «отменено»; вернулось, «применено», даже если согласование до того
+    брали назад (откат вернул набор, где оно было). Внутри транзакции вызывающего."""
     was, now = {int(one) for one in before}, {int(one) for one in after}
-    for rule_ids, old, new in ((was - now, "applied", "undone"), (now - was, "undone", "applied")):
-        conn.execute("UPDATE feedback_actions SET status = %s, updated_at = now() WHERE kind = 'rule_proposal'"
-                     " AND status = %s AND id IN (SELECT action_id FROM expert_rules WHERE id = ANY(%s))",
-                     (new, old, sorted(rule_ids)))
+    steps = ((was - now, "status = 'applied'", "undone"), (now - was, "status <> 'applied'", "applied"))
+    for rule_ids, wanted, new in steps:
+        conn.execute(f"UPDATE feedback_actions SET status = %s, updated_at = now() WHERE kind = 'rule_proposal'"
+                     f" AND {wanted} AND id IN (SELECT action_id FROM expert_rules WHERE id = ANY(%s))",
+                     (new, sorted(rule_ids)))
 
 
 def lineage(set_id: int, *, conn=None) -> list[dict[str, Any]]:

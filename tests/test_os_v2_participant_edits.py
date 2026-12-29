@@ -77,6 +77,53 @@ def test_accepting_an_edit_applies_it_the_admin_way_and_the_change_shows_in_appl
     assert cards(admin, "technology")[signal_id]["region"] == "Россия"
 
 
+def test_an_accepted_edit_taken_back_waits_as_if_it_had_never_been_accepted(issue, marks_contour):
+    """Её же принятие и отмена не делают поле «уже меняли», а снова применить её можно только решением."""
+    admin, colleague = issue["admin"], issue["colleague"]
+    signal_id = business(issue["a"]["hi"], region="Россия")
+    mark(colleague, signal_id, attributes={"region": "Европа"})
+    [edit] = _proposed(admin)
+    assert _decide(admin, edit["id"], "approve").status_code == 200
+    assert take_back(admin, edit["id"]).status_code == 200
+
+    [again] = _proposed(admin)
+    row = applied_to(admin, signal_id)
+    refused = admin.post(f"/api/feedback-journal/actions/{row['id']}/redo", json={"change": 0})
+
+    assert again["outcome"] is None and [one["admin_changed"] for one in again["changes"]] == [False]
+    assert (row["changes"][0]["undone"], row["changes"][0]["can_redo"]) == (True, False)
+    assert (refused.status_code, "примите её в «Ждут решения»" in refused.json()["detail"]) == (409, True)
+    assert cards(admin)[signal_id]["region"] == "Россия"
+    assert _decide(admin, edit["id"], "dismiss").status_code == 200
+    refused = admin.post(f"/api/feedback-journal/actions/{row['id']}/redo", json={"change": 0})
+    assert (refused.status_code, "отклонили" in refused.json()["detail"]) == (409, True)
+
+
+def test_a_failed_accept_keeps_the_earlier_decisions_of_the_edit(issue, marks_contour, monkeypatch):
+    """Решение, взятое назад, остаётся в пути правки: сбой второго «Принять» стирает только свою строку."""
+    from oiltech_digest import feedback_marks
+
+    admin, colleague = issue["admin"], issue["colleague"]
+    signal_id = business(issue["a"]["hi"], region="Россия")
+    mark(colleague, signal_id, attributes={"region": "Европа"})
+    [edit] = _proposed(admin)
+    assert _decide(admin, edit["id"], "approve").status_code == 200 and take_back(admin, edit["id"]).status_code == 200
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("база недоступна")
+
+    with monkeypatch.context() as cut:
+        cut.setattr(feedback_marks, "apply", broken)
+        assert _decide(admin, edit["id"], "approve").status_code == 409
+
+    with connection.get_connection() as conn:
+        steps = conn.execute("SELECT kind, status FROM feedback_actions WHERE parent_id = %s AND kind <> 'immediate'"
+                             " ORDER BY id", (edit["id"],)).fetchall()
+    assert steps == [("decision", "approved"), ("undo", "done")]
+    [again] = _proposed(admin)
+    assert again["outcome"] is None
+
+
 def test_dismissed_edit_changes_nothing_stays_in_the_journal_and_cannot_be_decided_again(issue, marks_contour):
     admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
     signal_id = business(a["hi"], region="Россия")

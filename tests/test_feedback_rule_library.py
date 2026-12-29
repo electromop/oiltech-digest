@@ -12,8 +12,8 @@ import json
 from oiltech_digest import cli, expert_rules
 from oiltech_digest.db import connection, feedback_store
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
-from tests.expert_rules_support import agent_rules, alarm, approve, checked, decide, proposal
-from tests.os_journal_support import waiting
+from tests.expert_rules_support import agent_rules, alarm, approve, checked, decide, proposal, take_back
+from tests.os_journal_support import settings, waiting
 
 STAGE = "PoC не промышленное внедрение."
 STAGE_WIDER = "PoC, пилот и опытная партия не промышленное внедрение."
@@ -75,7 +75,8 @@ def test_every_rule_is_listed_once_with_its_present_state(issue):
     assert [(row["can_remove"], row["can_restore"], row["can_offer"]) for row in (
         acting, replaced, rules[REGION], rules[THEME])] == [
         (True, False, False), (False, True, False), (False, False, True), (False, False, True)]
-    # Участник историю видит, менять не может; ждущее решения предложение в истории не стоит.
+    # Участник историю видит, если раздел ему открыли, менять не может; ждущее решения предложение в истории не стоит.
+    settings(admin, tab_visible_to="all")
     assert not any(row["can_remove"] or row["can_restore"] or row["can_offer"] for row in library(colleague).values())
     assert pending not in {row["proposal_id"] for row in rules.values()}
 
@@ -248,3 +249,204 @@ def test_a_chain_of_refinements_names_the_rule_that_acts_now(issue):
     assert restore(admin, third).status_code == 409
     assert restore(admin, third, instead_of=[first]).status_code == 200
     assert card_rules()[1] == [last]
+
+
+def removal(admin, text: str) -> int:
+    """Предложение «Снять правило» с готовой проверкой; его номер."""
+    action_id = proposal("card", "maturity", text, kind="remove", replaces=(rule_id(admin, text),))
+    checked(action_id)
+    return action_id
+
+
+def test_a_rule_whose_approval_was_taken_back_and_rejected_is_offered_not_returned(issue):
+    """Согласовали, взяли назад, отклонили: последнее слово «нет». Включить такое правило сразу нельзя, только в
+    предложения."""
+    admin = issue["admin"]
+    number = accepted(admin, "maturity", STAGE)
+    issued = rule_id(admin, STAGE)
+    assert take_back(admin, number).status_code == 200
+    assert STAGE not in library(admin)
+    waits = restore(admin, issued)
+    assert (waits.status_code, "ждёт в «Ждут решения»" in waits.json()["detail"]) == (409, True)
+
+    assert decide(admin, number, "dismiss").status_code == 200
+
+    row = library(admin)[STAGE]
+    assert (row["status"], row["can_restore"], row["can_offer"]) == ("rejected", False, True)
+    refused = restore(admin, issued)
+    assert (refused.status_code, "верните его в предложения" in refused.json()["detail"]) == (409, True)
+    assert card_rules()[1] == []
+    assert offer(admin, number).status_code == 200
+    # Прежнее предложение уже вернулось новой строкой: второй раз то же правило в «Ждут решения» не встаёт.
+    assert take_back(admin, number).status_code == 409
+    [again] = [row for row in waiting(admin)["decisions"] if row["outcome"] is None]
+    assert again["rule"]["text"] == STAGE
+    assert not next(row for row in waiting(admin)["decisions"] if row["id"] == number)["can_undo"]
+
+
+def test_a_rule_taken_back_and_left_undecided_is_offered_not_returned(issue):
+    admin = issue["admin"]
+    number = accepted(admin, "maturity", STAGE)
+    issued = rule_id(admin, STAGE)
+    assert take_back(admin, number).status_code == 200
+    with connection.get_connection() as conn:
+        feedback_store.set_status(number, feedback_store.STALE, conn=conn)
+        conn.commit()
+
+    row = library(admin)[STAGE]
+
+    assert (row["status"], row["can_restore"], row["can_offer"]) == ("missed", False, True)
+    assert restore(admin, issued).status_code == 409
+
+
+def test_the_same_rule_never_acts_twice(issue):
+    """Правило сняли откатом, список предложил его снова, а его тем временем вернули в истории: второе согласование
+    отказывает, иначе «Убрать» сняло бы только одно из двух."""
+    admin = issue["admin"]
+    accepted(admin, "maturity", STAGE)
+    number = rule_id(admin, STAGE)
+    assert admin.post(f"/api/feedback-journal/alarms/{alarm('card')}/rollback", json={"confirm": True}).status_code == 200
+    again = proposal("card", "maturity", STAGE)
+    checked(again)
+    assert restore(admin, number).status_code == 200
+
+    refused = decide(admin, again)
+
+    assert (refused.status_code, refused.json()["detail"]) == (409, f"такое же правило уже действует: «{STAGE}»")
+    assert card_rules()[1] == [STAGE]
+    assert remove(admin, number).status_code == 200 and card_rules()[1] == []
+    assert decide(admin, again).status_code == 200
+    assert restore(admin, number).status_code == 409 and card_rules()[1] == [STAGE]
+
+
+def test_two_refinements_of_one_rule_do_not_act_together(issue):
+    """Правило уточнили, вернули прежним и уточнили снова другими словами: оба уточнения об одном."""
+    admin = issue["admin"]
+    other = "Опытная партия и макет не промышленное внедрение."
+    accepted(admin, "maturity", STAGE)
+    first = rule_id(admin, STAGE)
+    accepted(admin, "maturity", STAGE_WIDER, kind="refine", replaces=(first,))
+    assert restore(admin, first, instead_of=[rule_id(admin, STAGE_WIDER)]).status_code == 200
+    accepted(admin, "maturity", other, kind="refine", replaces=(first,))
+    wider = library(admin)[STAGE_WIDER]
+    assert [one["text"] for one in wider["displaces"]] == [other]
+
+    refused = restore(admin, wider["rule_id"])
+
+    assert (refused.status_code, other in refused.json()["detail"]) == (409, True)
+    assert restore(admin, wider["rule_id"], instead_of=[rule_id(admin, other)]).status_code == 200
+    assert card_rules()[1] == [STAGE_WIDER]
+
+
+def test_a_removal_taken_back_does_not_put_the_old_rule_next_to_the_one_that_grew_from_it(issue):
+    admin = issue["admin"]
+    accepted(admin, "maturity", STAGE)
+    first = rule_id(admin, STAGE)
+    accepted(admin, "maturity", STAGE_WIDER, kind="refine", replaces=(first,))
+    assert restore(admin, first, instead_of=[rule_id(admin, STAGE_WIDER)]).status_code == 200
+    removed = removal(admin, STAGE)
+    assert decide(admin, removed).status_code == 200
+    assert restore(admin, rule_id(admin, STAGE_WIDER)).status_code == 200
+
+    refused = take_back(admin, removed)
+
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409, f"об этом же уже действует «{STAGE_WIDER}»: сначала уберите его в «Истории правил»")
+    assert card_rules()[1] == [STAGE_WIDER]
+
+
+def test_an_old_rule_returns_together_with_the_one_merged_into_the_same_later(issue):
+    """Правило уточнили, потом свели с другим. Возвращается первое: другое остаётся, иначе его смысл пропал бы молча."""
+    admin = issue["admin"]
+    both = "Стадию и тему ставить по предмету работ."
+    accepted(admin, "maturity", STAGE)
+    first = rule_id(admin, STAGE)
+    accepted(admin, "maturity", STAGE_WIDER, kind="refine", replaces=(first,))
+    accepted(admin, "theme", THEME)
+    accepted(admin, "maturity", both, kind="merge", replaces=(rule_id(admin, STAGE_WIDER), rule_id(admin, THEME)))
+    assert [one["text"] for one in library(admin)[STAGE]["returns_with"]] == [THEME]
+
+    assert restore(admin, first, instead_of=[rule_id(admin, both)]).status_code == 200
+
+    assert sorted(card_rules()[1]) == sorted([STAGE, THEME])
+
+
+def test_an_acting_rule_stays_in_the_history_while_its_removal_waits(issue):
+    admin = issue["admin"]
+    accepted(admin, "maturity", STAGE)
+    waits = removal(admin, STAGE)
+
+    row = library(admin)[STAGE]
+
+    assert (row["status"], row["can_remove"]) == ("acting", True)
+    assert decide(admin, waits, "dismiss").status_code == 200
+    assert library(admin)[STAGE]["status"] == "acting"
+
+
+def test_the_history_tells_the_step_that_really_removed_the_rule(issue):
+    """Между согласованием и заменой было чужое решение, которое взяли назад: правило заменено новым, а не убрано."""
+    admin = issue["admin"]
+    accepted(admin, "maturity", STAGE)
+    first = rule_id(admin, STAGE)
+    beside = accepted(admin, "theme", THEME)
+    assert take_back(admin, beside).status_code == 200
+    accepted(admin, "maturity", STAGE_WIDER, kind="refine", replaces=(first,))
+
+    rules = library(admin)
+
+    assert rules[STAGE]["status"] == "replaced"
+    assert rules[STAGE]["until"] == rules[STAGE_WIDER]["since"]
+
+
+def test_a_later_rollback_does_not_move_the_day_a_rule_was_removed(issue):
+    """Правило убрали, потом откат снял и версию, где его ещё не было, и версию, где оно было: день прежний."""
+    admin = issue["admin"]
+    accepted(admin, "theme", THEME)
+    accepted(admin, "maturity", STAGE)
+    number, since = rule_id(admin, STAGE), agent_rules("card")["version"]
+    assert remove(admin, number).status_code == 200
+    before = library(admin)[STAGE]
+    warning = alarm("card", since_version=since)
+
+    assert admin.post(f"/api/feedback-journal/alarms/{warning}/rollback", json={"confirm": True}).status_code == 200
+
+    after = library(admin)[STAGE]
+    assert card_rules()[1] == [THEME]
+    assert (after["status"], after["until"], after["since"]) == ("removed", before["until"], before["since"])
+
+
+def test_a_rollback_of_a_taken_back_decision_leaves_its_day_in_the_history(issue):
+    """Последней версией набора бывает согласование, взятое назад: у неё нет своей строки в журнале, а у отката должна
+    быть."""
+    admin = issue["admin"]
+    first = accepted(admin, "maturity", STAGE)
+    second = accepted(admin, "theme", THEME)
+    assert take_back(admin, first).status_code == 200
+    assert card_rules()[1] == [THEME]
+
+    assert admin.post(f"/api/feedback-journal/alarms/{alarm('card')}/rollback", json={"confirm": True}).status_code == 200
+
+    row = library(admin)[STAGE]
+    assert sorted(card_rules()[1]) == sorted([STAGE, THEME])
+    assert (row["status"], row["by"]) == ("acting", f"user{admin.id}@example.test") and row["since"]
+    # Правило снова действует: его предложение согласовано, а не ждёт решения второй раз.
+    assert {row["id"]: row["outcome"]["id"] for row in waiting(admin)["decisions"] if row["kind"] == "rule"} == {
+        first: "approve", second: "approve"}
+
+
+def test_a_missed_rule_offered_again_and_carried_on_leaves_no_dead_button(issue):
+    """Не решённое в срок вернули в предложения, а следующий список продолжил его другими словами: прежняя строка с
+    кнопкой, которая всегда отказывает, в истории не остаётся."""
+    admin = issue["admin"]
+    missed = undecided(THEME)
+    assert offer(admin, missed).status_code == 200
+    [copy] = [row["id"] for row in waiting(admin)["decisions"] if row["outcome"] is None]
+    with connection.get_connection() as conn:
+        feedback_store.set_status(copy, feedback_store.STALE, conn=conn)
+        conn.commit()
+    carried = proposal("card", "theme", "Обзор рынка идёт в тему рынка.")
+    with connection.get_connection() as conn:
+        feedback_store.set_status(carried, feedback_store.PENDING, details={"carries": [copy]}, conn=conn)
+        conn.commit()
+
+    assert library(admin) == {}

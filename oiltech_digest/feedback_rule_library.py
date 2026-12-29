@@ -1,10 +1,10 @@
 """История правил экрана «Обратная связь»: каждое правило один раз и что с ним сейчас.
 
 Действует, убрано, заменено новым, отклонено или не решено в срок. Состояние согласованного правила выводится из версий
-наборов агента (expert_rule_sets): правило действует, если входит в действующую версию; когда и чем оно вышло, говорит
-версия, в которой его уже нет, или откат. Отклонённое лежит отклонённым смыслом, не решённое в срок: предложением
-прошлого списка, которое следующий список не повторил. Ждущее решения предложение в истории не стоит: его место в
-разделе «Ждут решения».
+наборов агента (expert_rule_sets) по времени: правило действует, если входит в действующую версию; когда и чем оно
+снято, говорит последняя версия или откат, после которых его не стало. Отклонённое лежит отклонённым смыслом, не
+решённое в срок: предложением прошлого списка, которое следующий список не повторил. Ждущее решения предложение в
+истории не стоит: его место в разделе «Ждут решения».
 
 «Убрать» и «Вернуть» выпускают новую версию набора с автором: агент слушается со следующего вызова, прошлые решения не
 пересчитываются. Прежнее правило, которое заменили новым, возвращается вместо нового: два правила об одном вместе не
@@ -18,35 +18,45 @@ from typing import Any
 from oiltech_digest import expert_rules
 from oiltech_digest.db import connection, expert_rules_store, feedback_store, rejected_meanings_store
 from oiltech_digest.db.expert_rules_store import RulesRefused
-from oiltech_digest.db.feedback_store import DONE, RULE_REMOVED, RULE_RESTORED
-from oiltech_digest.feedback_describe import plain
+from oiltech_digest.db.feedback_store import (APPLIED_STATUS, DISMISSED, DONE, PENDING, RULE_REMOVED, RULE_RESTORED,
+                                              STALE, UNDONE)
+from oiltech_digest.expert_rule_kin import Kin, same
 from oiltech_digest.feedback_journal_base import JournalNotFound, JournalRefused
 from oiltech_digest.feedback_journal_base import iso as _iso
 
 ACTING, REMOVED, REPLACED, REJECTED, MISSED = "acting", "removed", "replaced", "rejected", "missed"
 _ORDER = {ACTING: 0, REMOVED: 1, REPLACED: 1, REJECTED: 2, MISSED: 3}
 # Предложения правил в любом статусе.
-_ANY = ("pending", "applied", "dismissed", "stale", "undone")
+_ANY = (PENDING, APPLIED_STATUS, DISMISSED, STALE, UNDONE)
+# Согласование правила в силе или снято откатом и «Убрать»: такое правило возвращается сразу. Согласование взяли назад:
+# место правила в истории по его предложению (ждёт, отклонено, не решено в срок). None: предложения не было.
+_APPROVED = (APPLIED_STATUS, UNDONE, None)
 
 
 def listing(*, is_admin: bool) -> dict[str, Any]:
     """Все правила: действующие, затем убранные и заменённые, отклонённые, не решённые в срок; внутри новые сверху."""
     proposals = expert_rules_store.proposals(*_ANY)
     rules = {int(row["id"]): row for row in expert_rules_store.issued_rules()}
-    chains = expert_rules_store.set_chains()
-    pending = {(row["rule"].get("agent"), plain(row["rule"].get("text")))
-               for row in proposals if row["status"] == "pending"}
+    chains, kin = expert_rules_store.set_chains(), _kin(rules, proposals)
     carried = {int(one) for row in proposals for one in row["carries"]}
-    rows = [*_issued(rules, chains), *_rejected([row for row in proposals if row["status"] == "dismissed"]),
-            *_missed([row for row in proposals if row["status"] == "stale" and int(row["id"]) not in carried])]
-    swaps = _swaps(rules, chains)
-    found: dict[tuple[str, str], dict[str, Any]] = {}
-    for row in sorted(rows, key=lambda one: (_ORDER[one["status"]], -_moment(one), -(one["proposal_id"] or 0))):
-        # Тот же текст у того же агента (отклонили, а потом согласовали снова): в истории последнее состояние.
-        key = (row["agent"], plain(row["text"]))
-        if key not in pending:
-            found.setdefault(key, {**row, **swaps.get(row["rule_id"], {"displaces": [], "returns_with": []})})
-    return {"limit": expert_rules.LIMIT, "rules": [_shown(row, is_admin) for row in found.values()]}
+    rows = [*_issued(rules, chains, kin), *_rejected([row for row in proposals if row["status"] == DISMISSED]),
+            *_missed([row for row in proposals if row["status"] == STALE and int(row["id"]) not in carried])]
+    # «Снять правило» ждёт решения, а само правило действует и из истории не пропадает.
+    seen = {same(row["rule"]) for row in proposals
+            if row["status"] == PENDING and row["rule_kind"] != "remove" and row["rule"].get("text")}
+    found = []
+    # Один и тот же текст (отклонили, а потом согласовали снова) стоит один раз, последним состоянием; действующее стоит
+    # всегда.
+    for row in sorted(rows, key=lambda one: (one["status"] != ACTING, -_moment(one), -(one["proposal_id"] or 0))):
+        if row["status"] == ACTING or same(row) not in seen:
+            seen.add(same(row))
+            found.append({**row, **_swap(row, rules, chains, kin)})
+    found.sort(key=lambda one: (_ORDER[one["status"]], -_moment(one), -(one["proposal_id"] or 0)))
+    return {"limit": expert_rules.LIMIT, "rules": [_shown(row, is_admin) for row in found]}
+
+
+def _kin(rules: dict[int, dict[str, Any]], proposals: list[dict[str, Any]]) -> Kin:
+    return Kin(rules.values(), {int(row["id"]): row["carries"] for row in proposals})
 
 
 def _moment(row: dict[str, Any]) -> float:
@@ -78,48 +88,54 @@ def _row(rule: dict[str, Any], *, status: str, rule_id: int | None = None, propo
 # --- Согласованные правила -----------------------------------------------------------------------
 
 
-def _issued(rules: dict[int, dict[str, Any]], chains: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    """Правила, которые хоть раз вошли в набор. Решение отменили, и предложение снова ждёт: не в истории."""
-    latest: dict[int, int] = {}
-    for rule_id, row in rules.items():
-        if row["action_id"] is not None:
-            latest[int(row["action_id"])] = max(rule_id, latest.get(int(row["action_id"]), 0))
+def _issued(rules: dict[int, dict[str, Any]], chains: dict[str, list[dict[str, Any]]],
+            kin: Kin) -> list[dict[str, Any]]:
+    """Правила, которые хоть раз вошли в набор. Согласование взяли назад, и правило не действует: оно не здесь."""
+    moments = {agent: _moments(chain) for agent, chain in chains.items()}
     found = []
     for rule_id, row in rules.items():
-        action_id = row["action_id"]
-        if row["proposal_status"] == "pending" or (action_id is not None and latest[int(action_id)] != rule_id):
-            continue
-        state = _state(rule_id, rules, chains.get(row["agent"]) or [])
-        found.append(_row(row, rule_id=rule_id, proposal_id=action_id, name=row["name"], event_ids=row["event_ids"],
-                          quotes=row["quotes"] or [row["quote"]], proposed_at=row["proposed_at"] or row["created_at"],
-                          reason=row["reason"], **state))
+        state = _state(rule_id, moments.get(row["agent"]) or [], kin)
+        if state["status"] == ACTING or row["proposal_status"] in _APPROVED:
+            found.append(_row(row, rule_id=rule_id, proposal_id=row["action_id"], name=row["name"],
+                              reason=row["reason"], event_ids=row["event_ids"], quotes=row["quotes"] or [row["quote"]],
+                              proposed_at=row["proposed_at"] or row["created_at"], **state))
     return found
 
 
-def _state(rule_id: int, rules: dict[int, dict[str, Any]], chain: list[dict[str, Any]]) -> dict[str, Any]:
-    """Действует ли правило, с какого дня, а если нет, когда и чем вышло: последней версией, где его уже нет, или
-    откатом последней версии, где оно было."""
-    by_id = {int(one["id"]): one for one in chain}
-    held = [one for one in chain if rule_id in one["rule_ids"]]
-    if not held:
-        return {"status": REMOVED}
-    current = next((one for one in held if one["current"]), None)
-    last = current or held[-1]
-    first = last
-    while first["previous_id"] and rule_id in by_id.get(int(first["previous_id"]), {}).get("rule_ids", []):
-        first = by_id[int(first["previous_id"])]
-    if current is not None:
-        return {"status": ACTING, "since": first["created_at"], "by": first["author"]}
-    left = [one for one in chain if one["previous_id"] == last["id"] and rule_id not in one["rule_ids"]]
-    exit_ = max(left, key=lambda one: one["created_at"], default=None)
-    if last["undone_at"] is not None and (exit_ is None or last["undone_at"] > exit_["created_at"]):
-        return {"status": REMOVED, "since": first["created_at"], "until": last["undone_at"], "by": last["undone_by"]}
-    if exit_ is None:
-        return {"status": REMOVED, "since": first["created_at"]}
-    state = {"since": first["created_at"], "until": exit_["created_at"], "by": exit_["author"]}
-    replaced = any(rule_id in [int(old) for old in rules[one]["replaces"] or []]
-                   for one in exit_["rule_ids"] if one not in last["rule_ids"] and one in rules)
-    return {"status": REPLACED if replaced else REMOVED, **state}
+def _moments(chain: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Что действовало у агента по времени: после каждого выпуска версии и после каждого отката, когда и кем."""
+    by_id = {one["id"]: one for one in chain}
+    found = [{"at": one["created_at"], "by": one["author"], "rule_ids": one["rule_ids"]} for one in chain]
+    for one in chain:
+        if one["undone_at"] is None:
+            continue
+        # Откат из предупреждения снимает несколько версий сразу: действует первая, которую он не снял.
+        left = by_id.get(one["previous_id"])
+        while left is not None and left["undone_at"] is not None and left["undone_at"] <= one["undone_at"]:
+            left = by_id.get(left["previous_id"])
+        found.append({"at": one["undone_at"], "by": one["undone_by"], "rule_ids": left["rule_ids"] if left else []})
+    found.sort(key=lambda one: one["at"])
+    now = next((one["rule_ids"] for one in chain if one["current"]), [])
+    if not found or set(found[-1]["rule_ids"]) != set(now):
+        # Откат без следа в журнале: день неизвестен, но действует то, что действует.
+        found.append({"at": None, "by": None, "rule_ids": now})
+    return found
+
+
+def _state(rule_id: int, moments: list[dict[str, Any]], kin: Kin) -> dict[str, Any]:
+    """Действует ли правило и с какого дня, а если нет, когда, кем и чем снято: последним, что его сняло."""
+    state: dict[str, Any] = {"status": REMOVED}
+    before: list[int] = []
+    for one in moments:
+        now = one["rule_ids"]
+        if rule_id in now and rule_id not in before:
+            state = {"status": ACTING, "since": one["at"], "by": one["by"]}
+        elif rule_id in before and rule_id not in now:
+            replaced = any(kin.grew_from(new, rule_id) for new in now if new not in before)
+            state = {"status": REPLACED if replaced else REMOVED, "since": state.get("since"), "until": one["at"],
+                     "by": one["by"]}
+        before = now
+    return state
 
 
 # --- Ни разу не согласованные --------------------------------------------------------------------
@@ -140,11 +156,12 @@ def _rejected(dismissed: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _missed(stale: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Предложения, которые не решили до следующего списка."""
+    """Предложения, которые не решили до следующего списка. Возвращённое в предложения стоит своей новой строкой."""
     return [_row(row["rule"], status=MISSED, proposal_id=int(row["id"]), until=row["updated_at"],
                  name=row["rule"].get("name"), proposed_at=row["created_at"], event_ids=row["event_ids"],
                  quotes=row["quotes"] or [row["quote"]])
-            for row in stale if row["rule_kind"] != "remove" and row["rule"].get("text")]
+            for row in stale if row["rule_kind"] != "remove" and row["rule"].get("text")
+            and not row["details"].get("offered_as")]
 
 
 def give_names(names: dict[int, str], *, apply: bool) -> dict[str, Any]:
@@ -169,17 +186,21 @@ def remove(rule_id: int, *, author: str | None, user_id: int | None) -> dict[str
 
 
 def restore(rule_id: int, *, instead_of: list[int], author: str | None, user_id: int | None) -> dict[str, Any]:
-    """Вернуть прежнее правило. Правила об одном вместе не действуют: действующие, которые заменили это или которые это
-    заменило, уступят место. instead_of должен назвать их все, иначе отказ с их текстом (экран их показывает и
-    спрашивает)."""
+    """Вернуть прежнее правило. Правила об одном вместе не действуют (expert_rule_kin): действующие уступят место, а
+    соседние прежние, смысл которых ушёл бы с ними, вернутся. instead_of должен назвать всех, кто уйдёт, иначе отказ с
+    их текстом (экран их показывает и спрашивает)."""
     rules = {int(row["id"]): row for row in expert_rules_store.issued_rules()}
-    if int(rule_id) not in rules:
+    rule = rules.get(int(rule_id))
+    if rule is None:
         raise JournalNotFound(f"правила №{int(rule_id)} нет")
-    current = expert_rules_store.current_set(rules[int(rule_id)]["agent"]) or {}
+    current = expert_rules_store.current_set(rule["agent"]) or {}
     acting = [int(one["id"]) for one in current.get("rules") or []]
     if int(rule_id) in acting:
         raise JournalRefused("правило и так действует")
-    drop, add = _swap(int(rule_id), acting, rules)
+    if rule["proposal_status"] not in _APPROVED:
+        raise JournalRefused("согласование этого правила взяли назад: " + (
+            "оно ждёт в «Ждут решения»" if rule["proposal_status"] == PENDING else "верните его в предложения"))
+    drop, add = _kin(rules, expert_rules_store.proposals(*_ANY)).swap(int(rule_id), acting)
     if set(instead_of) != set(drop):
         named = ", ".join(f"«{rules[one]['text']}»" for one in drop)
         raise JournalRefused(f"вместо этого правила сейчас действует {named}, подтвердите замену" if drop
@@ -187,45 +208,19 @@ def restore(rule_id: int, *, instead_of: list[int], author: str | None, user_id:
     return _change(rule_id, RULE_RESTORED, drop=drop, add=add, author=author, user_id=user_id)
 
 
-def _swap(rule_id: int, acting: list[int], rules: dict[int, dict[str, Any]]) -> tuple[list[int], list[int]]:
-    """Что сделает «Вернуть»: какие действующие правила уйдут и какие прежние вернутся. Новое, которое свело несколько
-    прежних, уступает место им всем: иначе смысл остальных пропал бы вместе с ним."""
-    newer = [one for one in acting if rule_id in _replaced(one, rules)]
-    if not newer:
-        return [one for one in acting if one in _replaced(rule_id, rules)], [rule_id]
-    direct = [int(one) for one in rules[newer[0]]["replaces"] or []]
-    return newer, direct if rule_id in direct else [rule_id]
-
-
-def _swaps(rules: dict[int, dict[str, Any]], chains: dict[str, list[dict[str, Any]]]) -> dict[int, dict[str, Any]]:
-    """Для правил, которые сейчас не действуют: какие действующие уступят место, если правило вернуть, и какие прежние
-    вернутся вместе с ним."""
-    acting = {agent: [int(one) for one in version["rule_ids"]]
-              for agent, chain in chains.items() for version in chain if version["current"]}
-    found = {}
-    for number, row in rules.items():
-        now = acting.get(row["agent"]) or []
-        if number not in now:
-            drop, add = _swap(number, now, rules)
-            found[number] = {"displaces": [_short(rules[one]) for one in drop],
-                             "returns_with": [_short(rules[one]) for one in add if one != number]}
-    return found
+def _swap(row: dict[str, Any], rules: dict[int, dict[str, Any]], chains: dict[str, list[dict[str, Any]]],
+          kin: Kin) -> dict[str, Any]:
+    """Какие действующие правила уступят место, если вернуть это, и какие прежние вернутся вместе с ним."""
+    if row["rule_id"] is None or row["status"] == ACTING:
+        return {"displaces": [], "returns_with": []}
+    acting = next((one["rule_ids"] for one in chains.get(row["agent"]) or [] if one["current"]), [])
+    drop, add = kin.swap(row["rule_id"], [one for one in acting if one in rules])
+    return {"displaces": [_short(rules[one]) for one in drop],
+            "returns_with": [_short(rules[one]) for one in add if one != row["rule_id"]]}
 
 
 def _short(rule: dict[str, Any]) -> dict[str, Any]:
     return {"rule_id": int(rule["id"]), "name": rule["name"], "text": rule["text"]}
-
-
-def _replaced(rule_id: int, rules: dict[int, dict[str, Any]]) -> set[int]:
-    """Правила, которые это заменило, по цепочке уточнений и сведений."""
-    found: set[int] = set()
-    waiting = [int(one) for one in (rules.get(rule_id) or {}).get("replaces") or []]
-    while waiting:
-        one = waiting.pop()
-        if one not in found:
-            found.add(one)
-            waiting += [int(old) for old in (rules.get(one) or {}).get("replaces") or []]
-    return found
 
 
 def _change(rule_id: int, kind: str, *, drop: list[int], add: list[int], author: str | None,

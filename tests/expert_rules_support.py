@@ -37,13 +37,14 @@ def checked(action_id: int, agent: str = "card", *, rows: int = 40, toward: int 
     return check_id
 
 
-def alarm(agent: str) -> int:
-    """Тревога сторожа о действующей версии набора агента, как её пишет суточный шаг; номер."""
+def alarm(agent: str, *, since_version: int | None = None) -> int:
+    """Тревога сторожа о действующей версии набора агента, как её пишет суточный шаг; since_version: с какой версии он
+    сравнивал вместе. Номер."""
     found = expert_rules_store.current_set(agent)
     return feedback_store.create_action(
         "watch_alarm", "pending", agents=[agent], author="Сторож решений",
         details={"agent": agent, "set_id": int(found["id"]), "version": int(found["version"]), "days": 14,
-                 "windows": {"before": 400, "after": 380},
+                 "windows": {"before": 400, "after": 380}, **({"since_version": since_version} if since_version else {}),
                  "shifts": [{"key": "technology", "label": "принято «технология»", "before": 25.0, "after": 5.0,
                              "before_count": 100, "after_count": 19, "unit": "%"}]})
 

@@ -25,14 +25,15 @@ from oiltech_digest.db.feedback_journal_store import SHOWCASE_SQL, TITLE_SQL
 from oiltech_digest.db.feedback_store import (APPLIED, DECISION, IMMEDIATE, PARTICIPANT_EDIT, PENDING, PROPOSAL,
                                               UNDO)
 
-# Автор правки: «Имя (почта)» учётки участника, без имени почта, как у отметок в журнале.
+# Автор правки: администратору «Имя (почта)», остальным та же подпись, что под отметкой на карточке.
 _AUTHOR_SQL = profile_store.admin_author_sql("u", "fa.author")
+_SHOWN_AUTHOR_SQL = profile_store.author_sql("u", "fa.author")
 _MARK_COLUMNS = ("sfe.verdict, sfe.reason, sfe.comment, sfe.corrected_title, sfe.corrected_thesis,"
                  " sfe.duplicate_of_signal_id, sfe.attributes_json, sfe.created_at AS mark_at")
 
 _SELECT = f"""
     SELECT fa.*, {TITLE_SQL} AS signal_title, {SHOWCASE_SQL} AS showcase, u.role AS author_role,
-           {_AUTHOR_SQL} AS author_name, sfe.id AS mark_id, {_MARK_COLUMNS}
+           {_AUTHOR_SQL} AS author_name, {_SHOWN_AUTHOR_SQL} AS shown_author, sfe.id AS mark_id, {_MARK_COLUMNS}
     FROM feedback_actions fa
     LEFT JOIN signals s ON s.id = fa.signal_id
     LEFT JOIN signal_feedback_events sfe ON sfe.id = fa.event_ids[1]
@@ -41,8 +42,8 @@ _SELECT = f"""
 
 def record_decision(edit_id: int, status: str, *, author: str | None,
                     user_id: int | None) -> dict[str, Any] | None:
-    """Решение администратора: правка из «ждёт» в новый статус и строка решения под ней, одной транзакцией. None:
-    правки нет или она уже не ждёт (второе нажатие не решает дважды)."""
+    """Решение администратора: правка из «ждёт» в новый статус и строка решения под ней (decision_id), одной
+    транзакцией. None: правки нет или она уже не ждёт (второе нажатие не решает дважды)."""
     with connection.get_connection() as conn:
         row = conn.cursor(row_factory=dict_row).execute(
             f"UPDATE feedback_actions SET status = %s, updated_at = now() WHERE id = %s AND kind = '{PARTICIPANT_EDIT}'"
@@ -50,16 +51,17 @@ def record_decision(edit_id: int, status: str, *, author: str | None,
         if row is None:
             conn.rollback()
             return None
-        feedback_store.create_action(DECISION, status, signal_id=row["signal_id"], parent_id=row["id"], author=author,
-                                     user_id=user_id, conn=conn)
+        decision_id = feedback_store.create_action(DECISION, status, signal_id=row["signal_id"], parent_id=row["id"],
+                                                   author=author, user_id=user_id, conn=conn)
         conn.commit()
-    return row
+    return {**row, "decision_id": decision_id}
 
 
-def reopen(edit_id: int) -> None:
-    """Применить принятую правку не вышло (сбой): правка снова ждёт решения, строка решения снята."""
+def reopen(edit_id: int, decision_id: int) -> None:
+    """Применить принятую правку не вышло (сбой): правка снова ждёт, строка этого решения снята, прежние остаются."""
     with connection.get_connection() as conn:
-        conn.execute(f"DELETE FROM feedback_actions WHERE parent_id = %s AND kind = '{DECISION}'", (int(edit_id),))
+        conn.execute(f"DELETE FROM feedback_actions WHERE id = %s AND parent_id = %s AND kind = '{DECISION}'",
+                     (int(decision_id), int(edit_id)))
         conn.execute(f"UPDATE feedback_actions SET status = '{PENDING}', updated_at = now() WHERE id = %s",
                      (int(edit_id),))
         conn.commit()

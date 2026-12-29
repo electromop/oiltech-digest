@@ -12,7 +12,7 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from oiltech_digest.db import connection
-from oiltech_digest.db.feedback_store import APPLIED, IMMEDIATE, PROPOSAL
+from oiltech_digest.db.feedback_store import APPLIED, IMMEDIATE, PARTICIPANT_EDIT, PROPOSAL
 from oiltech_digest.db.repository import _like_contains
 
 # Витрина карточки так, как её видят экраны: находка поиска без категории живёт на радаре (_radar_quality_sql).
@@ -22,10 +22,12 @@ TITLE_SQL = "COALESCE(s.title_ru, s.title)"
 _PARTS_SQL = ("(COALESCE(fa.details->'changes', '[]'::jsonb) || COALESCE(fa.details->'refused', '[]'::jsonb)"
               " || COALESCE(fa.details->'pending', '[]'::jsonb))")
 # Строка журнала с изменениями карточки: «сразу» по отметке и применение согласованного предложения прежнего разбора
-# (его номер, отметки и цитата у самого предложения, p: отменяют по нему). Пустая (агент ничего не нашёл) не идёт.
+# (его номер, отметки и цитата у самого предложения, p: отменяют по нему). У принятой правки участника pe: сама правка,
+# решение по ней могли взять назад. Пустая (агент ничего не нашёл) не идёт.
 _FROM = f"""
     feedback_actions fa
     LEFT JOIN feedback_actions p ON p.id = fa.parent_id AND p.kind = '{PROPOSAL}' AND fa.kind = '{APPLIED}'
+    LEFT JOIN feedback_actions pe ON pe.id = fa.parent_id AND pe.kind = '{PARTICIPANT_EDIT}'
     LEFT JOIN signals s ON s.id = fa.signal_id
     LEFT JOIN signal_feedback_events sfe ON sfe.id = (COALESCE(p.event_ids, fa.event_ids))[1]"""
 _CHANGED_SQL = (f"((fa.kind = '{IMMEDIATE}' AND jsonb_array_length({_PARTS_SQL}) > 0) OR (p.id IS NOT NULL"
@@ -50,7 +52,7 @@ def changes(*, since: datetime | None, until: datetime | None, signal_id: int | 
             f"""
             SELECT COALESCE(p.id, fa.id) AS id, fa.status, fa.details, fa.created_at, fa.author, fa.signal_id,
                    COALESCE(p.quote, fa.quote) AS quote, {TITLE_SQL} AS signal_title, {SHOWCASE_SQL} AS showcase,
-                   sfe.id AS mark_id, sfe.reason, sfe.comment
+                   sfe.id AS mark_id, sfe.reason, sfe.comment, pe.status AS edit_status
             FROM {_FROM}
             WHERE {' AND '.join(clauses)}
             ORDER BY fa.created_at DESC, fa.id DESC

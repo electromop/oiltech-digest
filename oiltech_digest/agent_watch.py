@@ -264,12 +264,13 @@ def _pending(alarm: dict[str, Any] | None, alarm_id: int) -> None:
 def rollback(alarm_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
     """«Откатить» из тревоги: сдвиг дал набор целиком, поэтому снимаются все версии, которые сторож сравнивал вместе, и
     всё согласованное подряд из того же недельного списка; действующей снова становится версия до них."""
-    alarm = feedback_store.get_action(alarm_id)
-    _pending(alarm, alarm_id)
-    details = alarm["details"] or {}
-    done = feedback_rules.rollback_set(int(details.get("set_id") or 0), author=author, user_id=user_id,
-                                       whole_list=True, since=details.get("since_version"))
     with connection.get_connection() as conn:
+        # Предупреждение под замком, пока набор откатывается: другой администратор не закроет его «Оставить правила».
+        alarm = feedback_store.get_action(alarm_id, for_update=True, conn=conn)
+        _pending(alarm, alarm_id)
+        details = alarm["details"] or {}
+        done = feedback_rules.rollback_set(int(details.get("set_id") or 0), author=author, user_id=user_id,
+                                           whole_list=True, since=details.get("since_version"))
         feedback_store.set_status(int(alarm["id"]), DONE, conn=conn, details={"rolled_back": done, "by": author})
         feedback_store.create_action(DECISION, DONE, parent_id=int(alarm["id"]), agents=alarm["agents"], author=author,
                                      user_id=user_id, details={"rolled_back": True}, conn=conn)

@@ -112,7 +112,7 @@ def decide(edit_id: int, decision: str, *, author: str | None, user_id: int | No
         outcome = _apply(edit, author=author, user_id=user_id)
     except Exception as exc:  # noqa: BLE001 - правка не теряется: снова ждёт решения
         logger.exception("participant_edit_apply_failed edit=%s", edit_id)
-        participant_edits_store.reopen(edit_id)
+        participant_edits_store.reopen(edit_id, edit["decision_id"])
         raise JournalRefused(f"применить правку не вышло, она снова ждёт решения: {str(exc)[:200]}") from exc
     return {"status": APPROVED, **outcome}
 

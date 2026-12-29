@@ -130,10 +130,10 @@ def approval(check: dict[str, Any] | None) -> dict[str, Any]:
 
 def label_discrepancies(check_id: int, labels: list[dict[str, Any]], *, author: str | None) -> dict[str, Any]:
     """Разметка расхождений выборки потока администратором: у расхождения ответ «верно новое», «верно прежнее» или «оба
-    неверны». Ответы приходят по одному или пачкой и сохраняются сразу, разметку можно прервать; в тест как строки эталона они идут,
-    когда ответ есть у всех показанных расхождений, итог пересчитывает код, модели не зовутся. Только у проверки списка,
-    где разметка нужна (по прогонам «эффект не виден», сдвиг потока больше порога), пока её предложения ждут решения;
-    ответ можно поправить и после."""
+    неверны». Ответы приходят по одному или пачкой и сохраняются сразу, разметку можно прервать; в тест как строки
+    эталона они идут, когда ответ есть у всех показанных расхождений, итог пересчитывает код, модели не зовутся. Только у
+    проверки списка, где разметка нужна (по прогонам «эффект не виден», сдвиг потока больше порога), пока её предложения
+    ждут решения; ответ можно поправить и после."""
     check = rule_check_store.get(check_id)
     if check is None or check["mode"] != rule_check_store.LIST:
         raise JournalNotFound(f"проверки набора №{int(check_id)} нет")
@@ -223,7 +223,9 @@ def take_back(proposal_id: int, *, author: str | None, user_id: int | None) -> d
         step: dict[str, Any] = {}
         if proposal["status"] == DISMISSED:
             meaning = rejected_meanings_store.of_proposals([proposal["id"]]).get(int(proposal["id"]))
-            if meaning is not None and meaning["returned_at"] is None:
+            if meaning is not None and meaning["returned_at"] is not None:
+                raise JournalRefused("правило уже возвращено в предложения")
+            if meaning is not None:
                 rejected_meanings_store.mark_returned(meaning["id"], proposal_id=proposal["id"], author=author,
                                                       conn=conn)
         elif proposal["status"] == APPLIED_STATUS:
@@ -269,15 +271,15 @@ def rollback_set(set_id: int, *, author: str | None, user_id: int | None,
         except RulesRefused as exc:
             raise JournalRefused(str(exc)) from exc
         for version in done["undone"]:
-            # Версию выпустило согласование предложения или «Убрать» и «Вернуть» в истории правил.
+            # Версию выпустило согласование предложения, «Убрать» и «Вернуть» в истории правил или согласование, взятое
+            # назад: у последнего своей строки нет, а когда и кем снята версия, история правил берёт отсюда.
             source = (feedback_store.get_action(int(version["action_id"]), for_update=True, conn=conn)
                       if version["action_id"] else None)
-            if source is None:
-                continue
-            if source["kind"] == RULE_PROPOSAL and source["status"] == APPLIED_STATUS:
+            if source is not None and source["kind"] == RULE_PROPOSAL and source["status"] == APPLIED_STATUS:
                 feedback_store.set_status(source["id"], UNDONE, conn=conn)
-            feedback_store.create_action(UNDO, APPLIED_STATUS, parent_id=source["id"], agents=source["agents"],
-                                         author=author, user_id=user_id, details={"rollback": done}, conn=conn)
+            feedback_store.create_action(UNDO, APPLIED_STATUS, parent_id=source["id"] if source else None,
+                                         agents=[done["agent"]], author=author, user_id=user_id,
+                                         details={"rollback": done}, conn=conn)
         now = expert_rules_store.current_set(done["agent"], conn=conn) or {}
         expert_rules_store.settle_proposals(applied["rule_ids"], now.get("rule_ids") or [], conn=conn)
         conn.commit()

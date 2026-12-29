@@ -93,3 +93,21 @@ def test_undone_fitted_text_of_an_accepted_edit_leaves_the_os_reference(issue, m
 
     assert undone.status_code == 200, undone.text
     assert rule_check_rows.summary_rows(["title"], None, 100) == []
+
+
+def test_text_of_an_edit_accepted_the_second_time_is_in_the_os_reference_again(issue, marks_contour, monkeypatch):
+    """Принятие взяли назад и приняли снова: эталон смотрит на последнее применение, а не на отменённое первое."""
+    from oiltech_digest.db import rule_check_rows
+
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    mark(colleague, business(a["hi"]), corrected_title=HUMAN_TITLE)
+    edit_id = _edit(admin)["id"]
+    texts = []
+    for _ in range(2):
+        _accept(admin, edit_id)
+        run_marks(monkeypatch, Models(fit={"title": fitted("Контракт на ремонт 40 скважин в Западной Сибири")}))
+        texts.append([row["expected"] for row in rule_check_rows.summary_rows(["title"], None, 100)])
+        assert admin.post(f"/api/feedback-journal/proposals/{edit_id}/undo").status_code == 200
+        texts.append(rule_check_rows.summary_rows(["title"], None, 100))
+
+    assert texts == [[HUMAN_TITLE], [], [HUMAN_TITLE], []]

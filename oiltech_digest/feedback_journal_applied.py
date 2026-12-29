@@ -14,7 +14,7 @@ from typing import Any
 from oiltech_digest import feedback_changes, feedback_describe
 from oiltech_digest.db import feedback_journal_store
 from oiltech_digest.db.feedback_marks_store import PART_LABELS
-from oiltech_digest.db.feedback_store import APPLIED_STATUS, DONE, UNDONE
+from oiltech_digest.db.feedback_store import APPLIED_STATUS, APPROVED, DONE, UNDONE
 from oiltech_digest.feed_window import MSK
 from oiltech_digest.feedback_marks import NOT_NEEDED
 
@@ -50,13 +50,15 @@ def _shown_row(row: dict[str, Any], is_admin: bool) -> dict[str, Any]:
     _shown, refused, pending = _parts(details)
     refused = [one for one in refused if one.get("reason") != NOT_NEEDED]
     live = row["status"] in (DONE, APPLIED_STATUS)
+    # Правка участника, решение по которой взяли назад: применяет её только новое решение.
+    stands = row["edit_status"] in (None, APPROVED)
     changes = []
     for index, change in enumerate(details.get("changes") or []):
         undone = bool(change.get("undone_at"))
         changes.append({
             "change": index, "field": change.get("field"), **feedback_describe.before_after(change),
             "quote": change.get("quote") or row["quote"], "undone": undone, "can_undo": is_admin and live and not undone,
-            "can_redo": is_admin and undone and feedback_changes.redoable(change)})
+            "can_redo": is_admin and undone and stands and feedback_changes.redoable(change)})
     return {"id": int(row["id"]), "at": iso(row["created_at"]), "by": row["author"] if is_admin else None,
             "signal_id": row["signal_id"], "signal_title": row["signal_title"], "showcase": row["showcase"],
             "participant": bool((details.get("origin") or {}).get("edit_id")), "mark": row["mark_id"],

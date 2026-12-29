@@ -5,15 +5,18 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 
 from oiltech_digest import agent_watch, api, cli, config
 from oiltech_digest.db import agent_watch_store, connection, feedback_store, repository
 from oiltech_digest.feed_window import MSK
+from oiltech_digest.feedback_journal_base import JournalRefused
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
-from tests.expert_rules_support import agent_rules, approve, approved, checked, proposal
+from tests.expert_rules_support import agent_rules, alarm, approve, approved, checked, proposal
 from tests.os_journal_support import outcomes, settings, waiting
 
 RULE = "Рядовой контракт на сервис без новизны: не брать."
@@ -307,6 +310,25 @@ def test_rollback_from_an_alarm_takes_back_everything_approved_in_a_row_from_the
     assert [rule["text"] for rule in agent_rules("otbor")["rules"]] == [earlier_text]
     # Оба предложения списка отменены; согласованное раньше списка действует.
     assert [outcomes(admin)[f"rule:{one}"] for one in (first, second)] == ["removed", "removed"]
+
+
+def test_a_rollback_waits_for_the_other_admin_and_refuses_once_the_rules_are_kept(issue):
+    """Два администратора на одном предупреждении: один оставил правила, второй в тот же миг откатывает. Действует
+    первое решение, второе отказывает, и набор прежний."""
+    approved("otbor", "decision", RULE)
+    warning = alarm("otbor")
+
+    with connection.get_connection() as first, ThreadPoolExecutor(max_workers=1) as pool:
+        feedback_store.get_action(warning, for_update=True, conn=first)
+        second = pool.submit(agent_watch.rollback, warning, author="второй администратор", user_id=None)
+        with pytest.raises(TimeoutError):
+            second.result(timeout=1)
+        feedback_store.set_status(warning, feedback_store.DONE, details={"kept": True}, conn=first)
+        first.commit()
+        with pytest.raises(JournalRefused, match="уже не ждёт решения"):
+            second.result(timeout=20)
+
+    assert [rule["text"] for rule in agent_rules("otbor")["rules"]] == [RULE]
 
 
 def test_an_alarm_whose_version_changed_past_it_leaves_and_the_next_watch_marks_it_stale(issue):
