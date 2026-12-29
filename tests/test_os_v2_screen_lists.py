@@ -44,7 +44,7 @@ def test_every_agent_and_card_step_has_its_words_on_the_screen():
 def test_every_outcome_of_a_decision_has_its_words_on_the_screen():
     outcomes = {code for found in feedback_waiting._OUTCOMES.values() for code in found.values()} | {"keep", "rollback"}
 
-    assert _keys("features/feedbackJournal/lanes.ts", "export const OUTCOME: Record<OutcomeId, { done: string; short: string; undo: string }> =") == outcomes
+    assert _keys("features/feedbackJournal/lanes.ts", "const OUTCOME: Record<OutcomeId, Words> =") == outcomes
 
 
 def test_what_did_not_apply_is_named_by_known_fields_and_every_model_part_has_words():

@@ -92,8 +92,10 @@ export function LibraryTab({ watched, onChanged, onError, showToast }: {
     const closed = watched.has(rule.agent) ? ". Предупреждение о его сдвиге закрыто" : "";
     if (rule.can_restore && rule.displaces.length) {
       const names = (list: ShortRule[]) => list.map((one) => `«${one.name ?? one.text}»`).join(", ");
-      const ok = await askConfirm(`Вместо него сейчас действует ${names(rule.displaces)}, это правило перестанет действовать.${
-        rule.returns_with.length ? ` Вместе с прежним вернётся ${names(rule.returns_with)}.` : ""} Передумать можно здесь же.`,
+      const leave = rule.displaces.length > 1 ? ["действуют", "эти правила перестанут"] : ["действует", "это правило перестанет"];
+      const ok = await askConfirm(`Вместо него сейчас ${leave[0]} ${names(rule.displaces)}, ${leave[1]} действовать.${
+        rule.returns_with.length ? ` Вместе с прежним ${rule.returns_with.length > 1 ? "вернутся" : "вернётся"} ${names(rule.returns_with)}.`
+          : ""} Передумать можно здесь же.`,
         { title: "Вернуть прежнее правило?", confirm: "Вернуть" });
       if (!ok) return;
     }

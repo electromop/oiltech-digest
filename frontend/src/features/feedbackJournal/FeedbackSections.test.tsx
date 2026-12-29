@@ -175,6 +175,20 @@ describe("«История правил»", () => {
     expect(confirm.mock.calls[0][0]).toContain("Вместо него сейчас действует «Рядовые контракты»");
   });
 
+  it("уступают место два правила и возвращаются два: вопрос называет всех", async () => {
+    const short = (rule_id: number, name: string) => ({ rule_id, name, text: `${name}.` });
+    const server = feedbackServer({ library: [libraryRule(5, "Сведённое правило", { status: "replaced", can_remove: false, can_restore: true,
+      displaces: [short(1, "Первое"), short(2, "Второе")], returns_with: [short(3, "Третье"), short(4, "Четвёртое")] })] });
+    await open(server, "История правил");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Вернуть правило «Сведённое правило»/ }));
+
+    await waitFor(() => expect(server.posts).toEqual([{ path: "library/5/restore", body: { instead_of: [1, 2] } }]));
+    expect(confirm.mock.calls[0][0]).toContain("Вместо него сейчас действуют «Первое», «Второе», эти правила перестанут действовать. "
+      + "Вместе с прежним вернутся «Третье», «Четвёртое».");
+  });
+
   it("отклонённое возвращает в предложения и оставляет строку под рукой", async () => {
     const server = feedbackServer({ library: rules });
     await open(server, "История правил");

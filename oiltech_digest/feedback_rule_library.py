@@ -203,8 +203,8 @@ def restore(rule_id: int, *, instead_of: list[int], author: str | None, user_id:
     drop, add = _kin(rules, expert_rules_store.proposals(*_ANY)).swap(int(rule_id), acting)
     if set(instead_of) != set(drop):
         named = ", ".join(f"«{rules[one]['text']}»" for one in drop)
-        raise JournalRefused(f"вместо этого правила сейчас действует {named}, подтвердите замену" if drop
-                             else "набор правил сменился, обновите экран")
+        raise JournalRefused(f"вместо этого правила сейчас действу{'ю' if len(drop) > 1 else 'е'}т {named}, подтвердите "
+                             "замену" if drop else "набор правил сменился, обновите экран")
     return _change(rule_id, RULE_RESTORED, drop=drop, add=add, author=author, user_id=user_id)
 
 
