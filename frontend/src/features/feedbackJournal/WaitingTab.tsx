@@ -63,7 +63,9 @@ export function WaitingTab({ waiting, start, actions, onHistory }: {
   const [stat, setStat] = useState<{ key: StatKey; keys: Set<string> } | null>(null);
   const [showcase, setShowcase] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set(first.current ? [first.current.key] : []));
-  const [focusOn, setFocusOn] = useState<{ key: string; at: number } | null>(first.current && { key: first.current.key, at: 1 });
+  // Лента, которую только что раскрыл человек: она заберёт фокус один раз. Вернётся после фильтра, фокус останется в поиске.
+  const [focusOn, setFocusOn] = useState<string | null>(first.current?.key ?? null);
+  const search = useRef<HTMLInputElement>(null);
   const words = query.trim().replace(/[#№]/g, "");
   const decisions = all.filter(({ one }) => isDecision(one));
   const left = decisions.filter(({ one }) => !one.outcome);
@@ -81,7 +83,7 @@ export function WaitingTab({ waiting, start, actions, onHistory }: {
       else next.delete(key);
       return next;
     });
-    if (on) setFocusOn({ key, at: Date.now() });
+    if (on) setFocusOn(key);
   }
 
   function reset() {
@@ -105,14 +107,16 @@ export function WaitingTab({ waiting, start, actions, onHistory }: {
           <Overview number={left.length} label={plural(left.length, "решение ждёт вас", "решения ждут вас", "решений ждут вас")}
             lead={rulesWait ? `Новые правила решите до ${until(waiting.next_slice_at)}` : "Новых правил сейчас нет"}
             note={rulesWait ? `${timeLeft(waiting.now, waiting.next_slice_at)}. Нерешённое уйдёт в историю, придёт новый список.`
-              : "У остального срока нет, решайте, когда удобно."}
+              : left.some(({ one }) => one.kind === "edit") ? `Правка участника ждёт ${count(waiting.edit_days, "день", "дня", "дней")}, у предупреждений срока нет.`
+                : "У предупреждений срока нет, решайте, когда удобно."}
             strip={<><span>Решено {decisions.length - left.length} из {decisions.length}</span><TotalStrip lanes={lanes} /></>}
             tilesLabel="Что ждёт решения" value={stat?.key ?? null}
             tiles={STATS.map((one) => ({ ...one, count: all.filter((each) => each.stat === one.key).length }))
               .filter((one) => one.count || one.key === "done")}
             onPick={(key) => setStat(key && { key, keys: new Set(all.filter((one) => one.stat === key).map(({ one }) => one.key)) })} />
           <div className="fdFilters">
-            <SearchField value={query} onChange={setQuery} placeholder="Найти решение по словам, агенту или номеру карточки" label="Найти решение" />
+            <SearchField value={query} onChange={setQuery} field={search} label="Найти решение"
+              placeholder="Найти решение по словам, агенту или номеру карточки" />
             <div className="fdFiltersEnd">
               <ShowcaseSwitch value={showcase} onChange={setShowcase} />
               <button type="button" className="ghostButton"
@@ -124,13 +128,13 @@ export function WaitingTab({ waiting, start, actions, onHistory }: {
           {words || stat || showcase ? (
             <p className="fdFound" role="status">
               {found ? `Показано ${found} из ${all.length}` : "По этим словам и фильтрам решений нет"}
-              <button type="button" className="fdLink" onClick={reset}>Сбросить</button></p>
+              <button type="button" className="fdLink" onClick={() => { reset(); search.current?.focus(); }}>Сбросить</button></p>
           ) : null}
           <div className="lnRows">
             {visible.map(({ lane, shown }) => (
               <DecisionLane key={lane.key} lane={lane} shown={shown} query={words} collapsed={!open.has(lane.key)} actions={actions}
                 start={lane.key === first.current?.key ? `edit:${start}` : null} following={following(lane.key)}
-                onToggle={() => toggle(lane.key, !open.has(lane.key))} focusOn={focusOn?.key === lane.key ? focusOn.at : 0}
+                onToggle={() => toggle(lane.key, !open.has(lane.key))} focusOn={focusOn === lane.key} onFocused={() => setFocusOn(null)}
                 onNext={(key) => {
                   if (!visible.some((one) => one.lane.key === key)) reset();
                   toggle(lane.key, false);

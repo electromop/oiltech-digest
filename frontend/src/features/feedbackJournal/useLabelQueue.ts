@@ -1,14 +1,15 @@
 import { useEffect, useRef } from "react";
-import { ApiError } from "../../api/client";
 import { labelCards, type DiscrepancyAnswer } from "../../api/feedbackJournal";
+import { isOffline } from "../shared/ScreenState";
 
 // Ответы разметки уходят на сервер сразу. Пока идёт запись, новые копятся и уходят одной пачкой: двадцать карточек
-// медленная связь не держит. Закрыли вкладку: остаток уходит вслед. Связи нет: ответы ждут следующего.
+// медленная связь не держит. Связи нет или ядро перезапускают: ответы ждут следующего. Ушли с экрана или закрыли
+// вкладку: остаток уходит вслед.
 
 type Answers = Map<string, DiscrepancyAnswer>;
 
 export function useLabelQueue(onError: (error: unknown) => Promise<void>) {
-  // Номер проверки → ещё не отправленные ответы.
+  // Номер проверки → ещё не записанные ответы.
   const unsent = useRef(new Map<number, Answers>());
   const running = useRef<Promise<void> | null>(null);
   const failed = useRef(onError);
@@ -21,12 +22,12 @@ export function useLabelQueue(onError: (error: unknown) => Promise<void>) {
       try {
         await labelCards(checkId, answers);
       } catch (error) {
-        const offline = !(error instanceof ApiError);
-        // Отказ сервера: эту разметку он больше не ждёт, экран перечитает своё.
-        if (offline) unsent.current.set(checkId, new Map([...answers, ...(unsent.current.get(checkId) ?? [])]));
+        const wait = isOffline(error);
+        // Отказ по делу: эту разметку сервер больше не ждёт, экран перечитает своё.
+        if (wait) unsent.current.set(checkId, new Map([...answers, ...(unsent.current.get(checkId) ?? [])]));
         else unsent.current.delete(checkId);
         await failed.current(error);
-        if (offline) return;
+        if (wait) return;
       }
     }
   }
@@ -39,7 +40,10 @@ export function useLabelQueue(onError: (error: unknown) => Promise<void>) {
       unsent.current.clear();
     };
     window.addEventListener("pagehide", leave);
-    return () => window.removeEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
   }, []);
 
   return {
@@ -47,7 +51,10 @@ export function useLabelQueue(onError: (error: unknown) => Promise<void>) {
       unsent.current.set(checkId, new Map(unsent.current.get(checkId)).set(key, answer));
       void start();
     },
-    // Всё, что ответили к этому моменту, записано или не записалось, и об этом сказано.
-    saved: () => (running.current || unsent.current.size ? start() : Promise.resolve()),
+    // Дописать всё, что ответили. Нет: связи не было, ответы ещё здесь.
+    save: async () => {
+      if (running.current || unsent.current.size) await start();
+      return !unsent.current.size;
+    },
   };
 }

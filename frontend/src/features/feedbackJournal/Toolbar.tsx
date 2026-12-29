@@ -1,7 +1,7 @@
 // Группа кнопок-фильтров: клавишей Tab в неё один заход, дальше стрелками. Без этого до первого решения пришлось бы пройти
 // каждую плашку.
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Icon } from "./icons";
 
 export function Toolbar({ label, className, children }: { label: string; className: string; children: ReactNode }) {
@@ -40,15 +40,18 @@ export function ShowcaseSwitch({ value, onChange, short = false }: { value: stri
   );
 }
 
-export function SearchField({ value, onChange, placeholder, label, autoFocus = false }: {
+export function SearchField({ value, onChange, placeholder, label, autoFocus = false, field: given }: {
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
   label: string;
   autoFocus?: boolean;
+  // Поле нужно снаружи: «Сбросить» возвращает в него фокус.
+  field?: RefObject<HTMLInputElement>;
 }) {
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (autoFocus) field.current?.focus({ preventScroll: true }); }, [autoFocus]);
+  const own = useRef<HTMLInputElement>(null);
+  const field = given ?? own;
+  useEffect(() => { if (autoFocus) field.current?.focus({ preventScroll: true }); }, [autoFocus, field]);
   return (
     <label className="fdSearch">
       <Icon name="radar" size={20} />

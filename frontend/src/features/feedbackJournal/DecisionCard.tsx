@@ -1,14 +1,14 @@
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import type { Decision, DiscrepancyAnswer, OutcomeId, RuleDecision } from "../../api/feedbackJournal";
+import type { AlarmDecision, Decision, DiscrepancyAnswer, EditDecision, OutcomeId, RuleDecision } from "../../api/feedbackJournal";
 import { CardNumber } from "./cards";
 import {
   AlarmBars, AlarmFew, AlarmReason, AllShifts, CheckedRules, EditTable, Examples, Moves, Replaced, RuleEvidence, SampleList,
 } from "./decisionParts";
 import { Icon, type IconName } from "./icons";
 import { LabelStepper } from "./LabelStepper";
-import { OUTCOME, RULE_KIND, effect, labelled, titleOf, together, verdict, weekEffect, where, type Lane } from "./lanes";
+import { RULE_KIND, effect, labelled, outcomeOf, titleOf, together, verdict, weekEffect, where, type Lane } from "./lanes";
 import { Marked } from "./textSearch";
-import { count } from "./wording";
+import { count, plural } from "./wording";
 
 // Одно решение внутри раскрытой ленты: слева вопрос и правило, справа основания, ниже три плитки (что показала проверка,
 // кого коснётся, что было бы за прошлую неделю) и две большие кнопки с последствием внутри.
@@ -22,22 +22,38 @@ const KICKER: Record<Exclude<Decision["kind"], "rule">, string> = {
 
 type Action = { id: OutcomeId; label: string; hint: string; tone: "main" | "plain" | "danger" };
 
+// Эти поля правки кладёт на карточку агент, остальные ложатся сразу.
+const BY_AGENT = new Set(["title", "summary", "scores"]);
+
+function acceptHint(one: EditDecision): string {
+  const slow = one.changes.filter((change) => BY_AGENT.has(change.field)).length;
+  if (!slow) return "Карточка изменится сразу, отменить можно в «Уже применено»";
+  return slow === one.changes.length ? "Карточку поправит агент, итог будет в «Уже применено»"
+    : "Поля изменятся сразу, текст и баллы поправит агент";
+}
+
+function rollbackHint({ rollback }: AlarmDecision): string {
+  const stops = rollback?.stops.length ?? 0;
+  if (stops) return `${stops > 1 ? "Правила перестанут" : "Правило перестанет"} действовать, вернуть можно в «Истории правил»`;
+  return (rollback?.returns.length ?? 0) > 1 ? "Прежние правила снова начнут действовать" : "Прежнее правило снова начнёт действовать";
+}
+
 function actionsFor(one: Decision, lane: Lane): Action[] {
   switch (one.kind) {
     case "rule": {
       const removing = one.rule_kind === "remove";
-      const refuse: Action = { id: "dismiss", label: removing ? "Оставить правило" : "Отклонить",
-        hint: "Больше не предложит, вернуть можно в «Истории правил»", tone: lane.state === "blocked" ? "main" : "plain" };
+      const refuse: Action = { id: "dismiss", label: removing ? "Оставить правило" : "Отклонить", tone: lane.state === "blocked" ? "main" : "plain",
+        hint: removing ? "Снять его больше не предложат, убрать можно в «Истории правил»" : "Больше не предложит, вернуть можно в «Истории правил»" };
       if (lane.state !== "ready" && lane.state !== "reason") return [refuse];
-      return [{ id: "approve", label: removing ? "Снять правило" : "Согласовать правило",
-        hint: removing ? "Перестанет действовать сразу, для новых карточек" : "Начнёт действовать сразу, для новых карточек", tone: "main" }, refuse];
+      const start = removing ? "Перестанет действовать сразу, для новых карточек" : "Начнёт действовать сразу, для новых карточек";
+      return [{ id: "approve", label: removing ? "Снять правило" : "Согласовать правило", tone: "main",
+        hint: lane.watched ? `${start}. Предупреждение о сдвиге агента закроется` : start }, refuse];
     }
     case "alarm":
       return [{ id: "keep", label: "Оставить правила", hint: "Сдвиг ожидаемый, предупреждение закроется", tone: "main" },
-        { id: "rollback", label: "Откатить к прежним", tone: "danger",
-          hint: `${(one.rollback?.stops.length ?? 1) > 1 ? "Правила перестанут" : "Правило перестанет"} действовать, вернуть можно в «Истории правил»` }];
+        { id: "rollback", label: "Откатить к прежним", tone: "danger", hint: rollbackHint(one) }];
     case "edit":
-      return [{ id: "accept", label: "Принять правку", hint: "Карточка изменится сразу, отменить можно в «Уже применено»", tone: "main" },
+      return [{ id: "accept", label: "Принять правку", hint: acceptHint(one), tone: "main" },
         { id: "reject", label: "Отклонить", hint: "Карточка останется как есть, участник увидит отказ", tone: "plain" }];
     case "sample":
       return [{ id: "seen", label: "Просмотрено", hint: "Задача закроется, следующая придёт через месяц", tone: "main" }];
@@ -133,7 +149,7 @@ export function DecisionCard({ one, lane, room, query, heading, busy, onAct, onL
                 <Choice key={action.id} tone={action.tone} busy={busy} onClick={() => press(action.id)}
                   icon={action.tone === "danger" ? "back" : action.id === "dismiss" || action.id === "reject" ? "cross" : "check"}
                   label={asking && action.id === "approve" ? "Согласовать с причиной" : action.label}
-                  hint={action.id === "approve" && lane.state === "reason" && !asking ? "Спросит причину и начнёт действовать" : action.hint} />
+                  hint={action.id === "approve" && lane.state === "reason" && !asking && !lane.watched ? "Спросит причину и начнёт действовать" : action.hint} />
               ))}
             </div>
           )}
@@ -155,10 +171,10 @@ export function DecisionCard({ one, lane, room, query, heading, busy, onAct, onL
 }
 
 function Result({ one, onTakeBack }: { one: Decision; onTakeBack: () => void }) {
-  const outcome = OUTCOME[one.outcome!.id];
+  const outcome = outcomeOf(one);
   return (
     <p className="lnResult">
-      <b><Icon name="check" />{one.kind === "edit" ? one.result : outcome.done}</b>
+      <b><Icon name="check" />{outcome.done}</b>
       {one.can_undo ? <button type="button" className="ghostButton" onClick={onTakeBack}>{outcome.undo}</button> : null}
     </p>
   );
@@ -206,12 +222,14 @@ export function LabelsCard({ lane, open, heading, onAnswer, onFinish }: {
   open: boolean;
   heading: Heading;
   onAnswer: (key: string, answer: DiscrepancyAnswer) => void;
-  onFinish: () => Promise<void>;
+  onFinish: () => Promise<boolean>;
 }) {
   const [again, setAgain] = useState(false);
   const check = lane.check!;
   const rules = lane.decisions.length;
   const canLabel = lane.decisions.some((one) => one.can_decide);
+  const { done, total } = labelled(check);
+  const found = verdict(lane);
   const question = (
     <>
       <p className="lnKicker">
@@ -224,13 +242,13 @@ export function LabelsCard({ lane, open, heading, onAnswer, onFinish }: {
     <div className="lnBody lnKind-labels">
       <div className="lnMain">
         {(open || again) && canLabel ? (
-          <LabelStepper check={check} onAnswer={onAnswer} onFinish={onFinish}>{question}</LabelStepper>
+          <LabelStepper check={check} again={again} onAnswer={onAnswer} onFinish={onFinish}>{question}</LabelStepper>
         ) : (
           <>
             {question}
             <p className="lnRule">
               {open ? "Размечает администратор."
-                : `Размечено ${count(labelled(check).total, "карточка", "карточки", "карточек")}. ${verdict(lane).label}. ${verdict(lane).text}`}
+                : `Размечено ${done} ${done === total ? plural(done, "карточка", "карточки", "карточек") : `из ${total}`}. ${found.label}. ${found.text}`}
             </p>
             {canLabel ? <button type="button" className="ghostButton" onClick={() => setAgain(true)}>Изменить ответы</button> : null}
           </>

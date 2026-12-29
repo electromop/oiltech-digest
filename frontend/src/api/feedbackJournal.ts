@@ -158,6 +158,8 @@ export type Decision = RuleDecision | AlarmDecision | EditDecision | SampleDecis
 export type Waiting = {
   now: string;
   next_slice_at: string;
+  // Сколько дней ждёт правка участника, потом устаревает.
+  edit_days: number;
   warnings: string[];
   counts: { waiting: number; applied: number; rules: number };
   checks: Record<string, Check>;
@@ -169,9 +171,11 @@ const post = <T>(path: string, body?: unknown) =>
 
 export const getWaiting = () => apiFetch<Waiting>("/api/feedback-journal/waiting");
 
+// Что стало с принятой правкой: не легло (refused) и ушло агенту (pending: fit текст, scores баллы).
+export type EditAnswer = { status: string; pending?: string[]; refused?: Refusal[] };
 // Правило агента или правка участника; reason: почему согласовать, когда проверка не дала ответа.
 export const decideProposal = (id: number, decision: "approve" | "dismiss", reason?: string) =>
-  post<{ status: string; pending?: string[]; refused?: Refusal[] }>(`proposals/${id}/decision`,
+  post<EditAnswer>(`proposals/${id}/decision`,
     { decision, ...(reason ? { reason } : {}) });
 export const takeBack = (id: number) => post<{ status: string }>(`proposals/${id}/undo`);
 export const keepRules = (alarmId: number) => post<{ status: string }>(`alarms/${alarmId}/keep`);

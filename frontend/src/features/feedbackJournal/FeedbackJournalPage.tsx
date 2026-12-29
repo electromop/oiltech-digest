@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError } from "../../api/client";
-import { closeSample, decideProposal, getWaiting, keepRules, readReactions, rollbackRules, takeBack, type Decision,
-  type DiscrepancyAnswer, type OutcomeId, type Waiting } from "../../api/feedbackJournal";
+import {
+  closeSample, decideProposal, getWaiting, keepRules, readReactions, rollbackRules, takeBack, type Decision, type DiscrepancyAnswer,
+  type EditAnswer, type EditDecision, type OutcomeId, type Waiting,
+} from "../../api/feedbackJournal";
 import { askConfirm } from "../shared/confirm";
-import { ErrorState, LoadingState, failureOf } from "../shared/ScreenState";
+import { ErrorState, LoadingState, failureOf, isOffline } from "../shared/ScreenState";
 import { AppliedTab } from "./AppliedTab";
 import { CardsProvider } from "./cards";
 import type { Actions } from "./DecisionLane";
+import { watchedAgents } from "./lanes";
 import { LibraryTab } from "./LibraryTab";
+import { Stale } from "./Stale";
 import { useLabelQueue } from "./useLabelQueue";
 import { WaitingTab } from "./WaitingTab";
 import { count } from "./wording";
@@ -34,7 +38,17 @@ type TabKey = (typeof TABS)[number][0];
 
 const startAction = () => Number(new URLSearchParams(window.location.search).get("action")) || null;
 
-const errorText = (error: unknown) => (error instanceof Error && error.message ? error.message : "Не вышло, попробуйте ещё раз");
+const errorText = (error: unknown) => (isOffline(error) ? "Нет связи с платформой, попробуйте ещё раз"
+  : error instanceof Error && error.message ? error.message : "Не вышло, попробуйте ещё раз");
+const sentence = (text: string) => `${text[0].toUpperCase()}${text.slice(1)}`;
+
+// Принятую правку сервер мог положить на карточку не всю или отдать агенту. Легла целиком: сказать нечего.
+function editNote(one: EditDecision, { refused = [], pending = [] }: EditAnswer): string | null {
+  if (refused.length) {
+    return `${refused.length < one.changes.length ? "Правка принята, но легла не вся" : "Правка принята, но карточка прежняя"}. ${sentence(refused[0].reason)}`;
+  }
+  return pending.length ? `Правка принята. ${pending.includes("scores") ? "Баллы пересчитывает" : "Текст переписывает"} агент, карточка изменится, когда он закончит` : null;
+}
 
 // Запись решения на сервер по его виду.
 function send(one: Decision, id: OutcomeId, reason?: string): Promise<unknown> {
@@ -109,12 +123,17 @@ export function FeedbackJournalPage({ onUnauthorized, showToast }: Props) {
       if (one.kind === "alarm" && id === "rollback") {
         const stops = one.rollback?.stops.length ?? 0;
         const returns = one.rollback?.returns.length ?? 0;
-        const ok = await askConfirm(`${count(stops, "правило перестанет", "правила перестанут", "правил перестанут")} действовать сразу${
-          returns ? `, ${count(returns, "прежнее вернётся", "прежних вернутся", "прежних вернутся")}` : ""}. Вернуть можно в «Истории правил».`,
+        const what = [stops ? `${count(stops, "правило перестанет", "правила перестанут", "правил перестанут")} действовать сразу` : null,
+          returns ? count(returns, "прежнее правило вернётся", "прежних правила вернутся", "прежних правил вернутся") : null];
+        const ok = await askConfirm(`${what.filter(Boolean).join(", ")}. Передумать можно в «Истории правил».`,
           { title: "Откатить к прежним правилам?", confirm: "Откатить" });
-        if (!ok) return false;
+        if (!ok) return null;
       }
-      return act(() => send(one, id, reason));
+      return act(async () => {
+        const answer = await send(one, id, reason);
+        const note = one.kind === "edit" && id === "accept" ? editNote(one, answer as EditAnswer) : null;
+        if (note) outer.current.showToast(note, (answer as EditAnswer).refused?.length ? "error" : "default");
+      });
     },
     takeBack: (one) => act(() => takeBack(one.id)),
     // Ответ виден сразу, запись идёт следом.
@@ -126,8 +145,9 @@ export function FeedbackJournalPage({ onUnauthorized, showToast }: Props) {
       labels.push(checkId, key, answer);
     },
     finishLabels: async () => {
-      await labels.saved();
-      await load();
+      const saved = await labels.save();
+      if (saved) await load();
+      return saved;
     },
   };
 
@@ -147,12 +167,13 @@ export function FeedbackJournalPage({ onUnauthorized, showToast }: Props) {
     <CardsProvider onUnauthorized={onUnauthorized}>
       <section className="screenStack fdScreen">
         {title}
+        {failure ? <Stale what="решения" onRetry={() => void load()} /> : null}
         {waiting.warnings.map((one) => <p className="fdNotice" role="status" key={one}>{one}</p>)}
         <Tabs tab={tab} onTab={setTab} counts={waiting.counts} />
         <div role="tabpanel" id="fd-panel" aria-labelledby={`fd-tab-${tab}`}>
           {tab === "waiting" ? <WaitingTab waiting={waiting} start={start} actions={actions} onHistory={() => setTab("rules")} />
             : tab === "applied" ? <AppliedTab onChanged={load} onError={fail} showToast={showToast} />
-              : <LibraryTab onChanged={load} onError={fail} showToast={showToast} />}
+              : <LibraryTab watched={watchedAgents(waiting.decisions)} onChanged={load} onError={fail} showToast={showToast} />}
         </div>
       </section>
     </CardsProvider>

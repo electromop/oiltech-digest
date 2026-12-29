@@ -9,24 +9,34 @@ import { labelled } from "./lanes";
 
 // Порядок кнопок как у ответов над ними: слева прежний, справа новый.
 const CHOICES: Array<[DiscrepancyAnswer, string]> = [["old", "Верно прежнее"], ["new", "Верно новое"], ["neither", "Оба неверны"]];
+const FOOT = {
+  answering: "Ответы сохраняются сразу, можно прерваться и продолжить позже.",
+  counting: "Все карточки размечены, пересчитываем проверку.",
+  unsaved: "Нет связи, ответы ещё не записаны.",
+};
 
 // Клавиши 1, 2, 3 работают во всём шаге разметки, вместе с вопросом над ним (children): фокус приходит на вопрос.
-export function LabelStepper({ check, onAnswer, onFinish, children }: {
+export function LabelStepper({ check, again, onAnswer, onFinish, children }: {
   check: Check;
+  // Меняют готовые ответы: карточки листают сколько нужно и заканчивают кнопкой «Готово».
+  again: boolean;
   onAnswer: (key: string, answer: DiscrepancyAnswer) => void;
-  // Ответ дан на все карточки: ответы записываются, проверка пересчитывается.
-  onFinish: () => Promise<void>;
+  // Ответы дописываются, проверка пересчитывается. Нет: связи не было, ответы не записаны.
+  onFinish: () => Promise<boolean>;
   children: ReactNode;
 }) {
   const rows = check.flow?.discrepancies ?? [];
   const { answers } = check;
   const [index, setIndex] = useState(Math.max(0, rows.findIndex((one) => !answers[one.key])));
   const [cards, setCards] = useState<Map<number, CardInfo>>(new Map());
-  const [counting, setCounting] = useState(false);
+  const [state, setState] = useState<keyof typeof FOOT>("answering");
+  // Сколько раз карточку сменили: после каждого фокус на заголовке новой, клавиши и чтение с экрана идут от него.
+  const [turn, setTurn] = useState(again ? 1 : 0);
   const head = useRef<HTMLHeadingElement>(null);
   const hint = useId();
   const one = rows[Math.min(index, rows.length - 1)];
   const { done } = labelled(check);
+  const counting = state === "counting";
 
   // Судить ответ агента по одному заголовку нельзя: показываем суть. Не пришла: вопрос остаётся, карточка открывается по номеру.
   useEffect(() => {
@@ -37,24 +47,35 @@ export function LabelStepper({ check, onAnswer, onFinish, children }: {
     return () => { left = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [check.id]);
+  useEffect(() => { if (turn) head.current?.focus({ preventScroll: true }); }, [turn]);
+
+  function go(next: number) {
+    setIndex(next);
+    setTurn((now) => now + 1);
+  }
+
+  async function finish() {
+    setState("counting");
+    setState(await onFinish() ? "answering" : "unsaved");
+  }
 
   function choose(answer: DiscrepancyAnswer) {
     if (!one || counting) return;
     onAnswer(one.key, answer);
+    if (again) {
+      if (index < rows.length - 1) go(index + 1);
+      return;
+    }
     const open = (row: { key: string }) => row.key !== one.key && !answers[row.key];
     const ahead = rows.findIndex((row, at) => at > index && open(row));
     const next = ahead >= 0 ? ahead : rows.findIndex(open);
-    if (next < 0) {
-      setCounting(true);
-      void onFinish().finally(() => setCounting(false));
-    } else {
-      setIndex(next);
-      head.current?.focus({ preventScroll: true });
-    }
+    if (next < 0) void finish();
+    else go(next);
   }
 
   function onKey(event: KeyboardEvent) {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    // Клавишу держат: повторы разметили бы карточки, которых человек не видел.
+    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     const at = ["1", "2", "3"].indexOf(event.key);
     if (at < 0) return;
     event.preventDefault();
@@ -76,7 +97,7 @@ export function LabelStepper({ check, onAnswer, onFinish, children }: {
           <span>размечено {done}</span>
         </div>
         <div className="fdAbout">
-          <h4 ref={head} tabIndex={-1}>
+          <h4 key={one.key} ref={head} tabIndex={-1}>
             <span className="fdNumber"><CardNumber id={one.signal_id} title="Карточка на разметку" /></span> {card?.title ?? one.label}
           </h4>
           <p className="fdSummary">{card?.summary}</p>
@@ -94,12 +115,14 @@ export function LabelStepper({ check, onAnswer, onFinish, children }: {
         </div>
         <p className="fdStepperFoot" id={hint}>
           <span className="fdStepperNav">
-            <button type="button" className="fdLink" disabled={index === 0} onClick={() => setIndex(index - 1)}>Предыдущая</button>
-            <button type="button" className="fdLink" disabled={index >= rows.length - 1} onClick={() => setIndex(index + 1)}>Следующая</button>
+            <button type="button" className="fdLink" disabled={index === 0} onClick={() => go(index - 1)}>Предыдущая</button>
+            <button type="button" className="fdLink" disabled={index >= rows.length - 1} onClick={() => go(index + 1)}>Следующая</button>
           </span>
-          <span role="status">
-            {counting ? "Все карточки размечены, пересчитываем проверку." : "Ответы сохраняются сразу, можно прерваться и продолжить позже."}
-          </span>
+          <span role="status">{FOOT[state]}</span>
+          {again || state === "unsaved" ? (
+            <button type="button" className="ghostButton compactButton" aria-disabled={counting || undefined}
+              onClick={() => { if (!counting) void finish(); }}>{state === "unsaved" ? "Записать ещё раз" : "Готово"}</button>
+          ) : null}
         </p>
       </div>
     </div>

@@ -19,6 +19,8 @@ export const agentOf = (key: string | null | undefined) => AGENTS[key ?? ""] ?? 
 type LaneState = "ready" | "reason" | "labels" | "blocked" | "waiting";
 export type Lane = {
   key: string;
+  // Об этом же агенте ждёт предупреждение сторожа: новое решение по его правилам закроет предупреждение.
+  watched: boolean;
   kind: Decision["kind"];
   title: string;
   note: string;
@@ -58,14 +60,19 @@ function stateOf(rules: RuleDecision[]): LaneState {
   return approval.needs_reason ? "reason" : "ready";
 }
 
+// Агенты, о сдвиге которых ждёт решения предупреждение.
+export const watchedAgents = (decisions: Decision[]) =>
+  new Set(decisions.flatMap((one) => (one.kind === "alarm" && !one.outcome ? [one.agent] : [])));
+
 export function buildLanes({ decisions, checks }: Pick<Waiting, "decisions" | "checks">): Lane[] {
   const lanes = new Map<string, Lane>();
+  const watched = watchedAgents(decisions);
   for (const one of decisions) {
     const key = one.kind === "rule" ? `rule:${one.agent}:${one.check_id ?? "none"}` : one.kind;
     let lane = lanes.get(key);
     if (!lane) {
       const agent = one.kind === "rule" ? agentOf(one.agent) : null;
-      lane = { key, kind: one.kind, state: null, check: null, decisions: [],
+      lane = { key, kind: one.kind, state: null, check: null, decisions: [], watched: one.kind === "rule" && watched.has(one.agent),
         ...(agent ? { title: agent.name, note: agent.job, icon: agent.icon } : OTHERS[one.kind as keyof typeof OTHERS]) };
       if (one.kind === "rule") lane.check = checks[String(one.check_id)] ?? null;
       lanes.set(key, lane);
@@ -87,35 +94,40 @@ export function labelled(check: Check | null) {
 
 export type Verdict = { tone: Tone; icon: IconName; label: string; text: string };
 
+// Итог проверки словами. Проверка меряет все новые правила агента вместе, поэтому и сказано так.
 export function verdict(lane: Lane): Verdict {
   const { check } = lane;
-  const state = lane.state ?? "waiting";
-  if (!check || state === "waiting") return { tone: "muted", icon: "clock", ...noCheck(check) };
-  const { toward_total: toward, away_total: away, rows } = check;
-  const shift = `${count(toward, "ответ стал", "ответа стали", "ответов стали")} ближе к эксперту, ${away} дальше`;
-  const outOf = `Из ${count(rows, "ответа", "ответов", "ответов")}`;
-  if (state === "ready") {
-    return { tone: "ok", icon: "check", label: "Проверка за",
-      text: rows ? `${outOf} ${toward} ${plural(toward, "стал", "стали", "стали")} ближе к эксперту, ${away} дальше.` : `${shift}.` };
-  }
-  if (state === "blocked") return { tone: "bad", icon: "stop", label: "Проверка против", text: `С этим правилом ${shift}.` };
-  if (state === "labels") {
-    const changed = check.flow?.changed ?? 0;
-    return { tone: "info", icon: "list", label: "Сначала разметка",
-      text: `За неделю ${plural(changed, "поменялось бы", "поменялись бы", "поменялись бы")} `
-        + `${count(changed, "решение", "решения", "решений")} из ${check.flow?.total}, а оценок эксперта для вывода мало. `
-        + `Посмотрите ${count(labelled(check).total, "карточку", "карточки", "карточек")}, и проверка пересчитается.` };
-  }
+  if (!check?.verdict) return { tone: "muted", icon: "clock", ...noCheck(check) };
   if (check.no_count) {
     return { tone: "info", icon: "pen", label: "Решать по текстам",
       text: "Качество текста числом не измерить. Сравните, как агент писал и как напишет." };
   }
+  const { toward_total: toward, away_total: away } = check;
+  const { total, done } = labelled(check);
+  if (lane.state === "labels") {
+    const changed = check.flow?.changed ?? 0;
+    return { tone: "info", icon: "list", label: "Сначала разметка",
+      text: `За неделю ${plural(changed, "поменялось бы", "поменялись бы", "поменялись бы")} `
+        + `${count(changed, "решение", "решения", "решений")} из ${check.flow?.total}, а оценок эксперта для вывода мало. `
+        + `Посмотрите ${count(total, "карточку", "карточки", "карточек")}, и проверка пересчитается.` };
+  }
+  // Разметка входит в счёт, когда ответ есть на все карточки.
+  const rows = check.rows + (total && done === total ? total : 0);
+  const became = plural(toward, "стал", "стали", "стали");
+  if (check.verdict !== "unseen") {
+    const rules = lane.decisions.length;
+    const who = rules > 1 ? `Со всеми ${rules} ${plural(rules, "новым правилом", "новыми правилами", "новыми правилами")} сразу` : "С этим правилом";
+    const text = `${who} ближе к эксперту ${became} ${count(toward, "ответ", "ответа", "ответов")} из ${rows}, дальше ${away}.`;
+    if (check.verdict === "better") return { tone: "ok", icon: "check", label: "Проверка за", text };
+    return { tone: "bad", icon: "stop", label: "Проверка против",
+      text: rules > 1 ? `${text} Отклоните лишние, остальные подождут следующего разбора.` : text };
+  }
   if (toward + away >= 4) {
-    return { tone: "warn", icon: "alert", label: "Проверка не дала ответа", text: `${shift}. Такой перевес бывает и случайно.` };
+    return { tone: "warn", icon: "alert", label: "Проверка не дала ответа",
+      text: `Ближе к эксперту ${became} ${count(toward, "ответ", "ответа", "ответов")} из ${rows}, дальше ${away}. Такой перевес бывает и случайно.` };
   }
   return { tone: "warn", icon: "alert", label: "Проверка не дала ответа",
-    text: rows
-      ? `${outOf} ближе к эксперту ${plural(toward, "стал", "стали", "стали")} ${toward}, дальше ${away}. Для вывода этого мало.`
+    text: rows ? `Ближе к эксперту ${became} ${count(toward, "ответ", "ответа", "ответов")} из ${rows}, дальше ${away}. Для вывода этого мало.`
       : "Оценок эксперта по этому шагу нет, сравнить не с чем." };
 }
 
@@ -127,7 +139,7 @@ function noCheck(check: Check | null): Pick<Verdict, "label" | "text"> {
     return { label: "Проверка отложена", text: "Месячный лимит расходов на проверки исчерпан. Она пойдёт сама в начале следующего месяца." };
   }
   return { label: check ? "Проверка не выполнена" : "Проверки ещё нет",
-    text: "Правило попадёт в следующий еженедельный разбор. Согласовать можно будет после проверки." };
+    text: "Следующий еженедельный разбор проверит правило, если появятся новые отметки с той же ошибкой. Без них оно уйдёт в историю." };
 }
 
 // --- Правило ---------------------------------------------------------------------------------------------------------
@@ -215,7 +227,8 @@ export function titleOf(one: Decision): string {
 }
 
 // Чем кончилось: строка итога, коротко для списка, подпись кнопки «взять назад».
-export const OUTCOME: Record<OutcomeId, { done: string; short: string; undo: string }> = {
+type Words = { done: string; short: string; undo: string };
+const OUTCOME: Record<OutcomeId, Words> = {
   approve: { done: "Правило согласовано и уже действует", short: "Согласовано", undo: "Отменить" },
   dismiss: { done: "Правило отклонено, агент его больше не предложит", short: "Отклонено", undo: "Вернуть" },
   removed: { done: "Правило согласовали, а потом убрали", short: "Согласовано, потом убрано", undo: "" },
@@ -225,4 +238,15 @@ export const OUTCOME: Record<OutcomeId, { done: string; short: string; undo: str
   reject: { done: "Правка отклонена, карточка прежняя", short: "Отклонено", undo: "Вернуть" },
   seen: { done: "Просмотрено", short: "Просмотрено", undo: "" },
 };
+// «Снять правило»: согласие его убирает, отказ оставляет.
+const REMOVAL: Partial<Record<OutcomeId, Words>> = {
+  approve: { done: "Правило снято, агент его больше не применяет", short: "Снято", undo: "Отменить" },
+  dismiss: { done: "Правило осталось, снять его больше не предложат", short: "Оставлено", undo: "Вернуть" },
+};
+export function outcomeOf(one: Decision): Words {
+  const { id } = one.outcome!;
+  if (one.kind === "rule" && one.rule_kind === "remove") return REMOVAL[id] ?? OUTCOME[id];
+  // Принятая правка могла лечь не вся: что вышло, говорит сервер.
+  return one.kind === "edit" ? { ...OUTCOME[id], done: one.result, short: one.result } : OUTCOME[id];
+}
 export const GOOD = new Set<OutcomeId>(["approve", "keep", "accept", "seen"]);

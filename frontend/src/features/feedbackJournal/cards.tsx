@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import type { Source } from "../../api/feedbackJournal";
 import { CardDrawer, type Opened } from "./CardDrawer";
+import { useRevealed } from "./useRevealed";
 import { count, dayMonth } from "./wording";
 
 // Номер карточки в любом разделе открывает её и отметку эксперта в боковой панели, не уводя с экрана: видно, есть ли за
@@ -40,11 +41,12 @@ const PREFIX = /^Что исправить \/ проверить: /;
 export function Basis({ items, limit, title }: { items: Source[]; limit: number; title: string }) {
   const open = useCardDrawer();
   const [all, setAll] = useState(false);
+  const { box, focusFrom } = useRevealed<HTMLOListElement>(".cdSource");
   const links = useMemo(() => items.map((one) => ({ card: one.signal_id, mark: one.mark, quote: one.quote })), [items]);
   if (!items.length) return <p className="cdMissing">Отметок за этим правилом не осталось.</p>;
   return (
     <>
-      <ol className="fdQuotes">
+      <ol className="fdQuotes" ref={box}>
         {(all ? items : items.slice(0, limit)).map((one, index) => (
           <li className="fdQuote" key={one.mark}>
             <p>{one.quote ?? one.opening.replace(PREFIX, "")}</p>
@@ -56,7 +58,7 @@ export function Basis({ items, limit, title }: { items: Source[]; limit: number;
         ))}
       </ol>
       {items.length > limit && !all ? (
-        <button type="button" className="fdLink" onClick={() => setAll(true)}>
+        <button type="button" className="fdLink" onClick={() => { setAll(true); focusFrom(limit); }}>
           Ещё {count(items.length - limit, "отметка", "отметки", "отметок")}
         </button>
       ) : null}

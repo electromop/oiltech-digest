@@ -8,6 +8,7 @@ import { Icon, type IconName } from "./icons";
 import { AGENTS, agentOf } from "./lanes";
 import { Overview, Shares } from "./Overview";
 import { Marked, matches } from "./textSearch";
+import { Stale } from "./Stale";
 import { SearchField, Toolbar } from "./Toolbar";
 import { count, dayMonth, plural } from "./wording";
 
@@ -28,7 +29,7 @@ const keyOf = (rule: LibraryRule) => `${rule.agent}:${rule.text}`;
 const day = (iso: string | null) => (iso ? dayMonth(iso) : "");
 
 function story(rule: Row): [string, string] {
-  if (rule.offered) return ["Снова в предложениях", "следующий разбор его проверит"];
+  if (rule.offered) return ["Снова в предложениях", "проверим, если будут новые отметки с той же ошибкой"];
   const acted = rule.since ? `, действовало с ${day(rule.since)}` : "";
   switch (rule.status) {
     case "acting": return ["Действует", `с ${day(rule.since)}`];
@@ -39,7 +40,9 @@ function story(rule: Row): [string, string] {
   }
 }
 
-export function LibraryTab({ onChanged, onError, showToast }: {
+export function LibraryTab({ watched, onChanged, onError, showToast }: {
+  // Агенты, о сдвиге которых ждёт предупреждение: новая версия их правил его закроет.
+  watched: Set<string>;
   // Правило убрали, вернули или предложили снова: числа и ленты перечитать.
   onChanged: () => Promise<void>;
   onError: (error: unknown) => void;
@@ -84,8 +87,9 @@ export function LibraryTab({ onChanged, onError, showToast }: {
   const size = (key: Bucket) => byAgent.filter((rule) => !rule.offered && bucket(rule) === key).length;
 
   async function press(rule: Row) {
-    if (busy) return;
+    if (busy || rule.offered) return;
     const { name } = agentOf(rule.agent);
+    const closed = watched.has(rule.agent) ? ". Предупреждение о его сдвиге закрыто" : "";
     if (rule.can_restore && rule.displaces.length) {
       const names = (list: ShortRule[]) => list.map((one) => `«${one.name ?? one.text}»`).join(", ");
       const ok = await askConfirm(`Вместо него сейчас действует ${names(rule.displaces)}, это правило перестанет действовать.${
@@ -97,13 +101,13 @@ export function LibraryTab({ onChanged, onError, showToast }: {
     try {
       if (rule.can_remove) {
         await removeRule(rule.rule_id!);
-        showToast(`Правило убрано, агент ${name} его больше не применяет`);
+        showToast(`Правило убрано, агент ${name} его больше не применяет${closed}`);
       } else if (rule.can_restore) {
         await restoreRule(rule.rule_id!, rule.displaces.map((one) => one.rule_id));
-        showToast(`Правило вернулось, агент ${name} снова его применяет`);
+        showToast(`Правило вернулось, агент ${name} снова его применяет${closed}`);
       } else {
         await offerRule(rule.proposal_id!);
-        showToast("Правило снова в предложениях, следующий разбор его проверит");
+        showToast("Правило снова в предложениях. Разбор проверит его, если появятся новые отметки с той же ошибкой");
       }
       setTouched((now) => new Set(now).add(keyOf(rule)));
     } catch (error) {
@@ -122,6 +126,7 @@ export function LibraryTab({ onChanged, onError, showToast }: {
   const agents = Object.entries(AGENTS).filter(([key]) => rules.some((rule) => rule.agent === key));
   return (
     <div className="fdStack">
+      {failed ? <Stale what="правила" onRetry={() => void load()} /> : null}
       <Overview number={rules.length} label={plural(rules.length, "правило за всё время", "правила за всё время", "правил за всё время")}
         lead="Любое можно убрать или вернуть" note="Агент послушается сразу, прежние карточки не изменятся."
         strip={<Shares title={`Действуют ${acting} из ${rules.length}`}
@@ -159,7 +164,7 @@ export function LibraryTab({ onChanged, onError, showToast }: {
               </div>
               <p className="ruState"><b>{state}</b><span>{since}</span></p>
               {label ? (
-                <button type="button" disabled={rule.offered} aria-disabled={busy || undefined} aria-label={`${label} правило «${rule.name ?? rule.text}»`}
+                <button type="button" aria-disabled={busy || rule.offered || undefined} aria-label={`${label} правило «${rule.name ?? rule.text}»`}
                   className={`ghostButton${rule.can_remove ? " dangerButton" : ""}`} onClick={() => void press(rule)}>{label}</button>
               ) : null}
             </li>

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Applied, AppliedRow, CardChange } from "../../api/feedbackJournal";
-import { feedbackServer, json, libraryRule } from "./feedbackTestServer";
+import { alarm, feedbackServer, json, libraryRule } from "./feedbackTestServer";
 import { FeedbackJournalPage } from "./FeedbackJournalPage";
 
 const toast = vi.fn();
@@ -85,6 +85,47 @@ describe("«Уже применено»", () => {
     expect(screen.getByRole("region", { name: "Статистика раздела" })).toHaveTextContent("Неделя 21-27 декабря");
   });
 
+  it("поиск очистили: снова неделя, а пока ответа нет, на экране найденное под своими словами", async () => {
+    const server = feedbackServer({ applied });
+    await open(server, "Уже применено");
+    const search = await screen.findByRole("textbox", { name: "Найти карточку" });
+    fireEvent.change(search, { target: { value: "скважин" } });
+    const panel = screen.getByRole("region", { name: "Статистика раздела" });
+    await waitFor(() => expect(panel).toHaveTextContent("Нашлось по словам «скважин»"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Очистить поиск" }));
+
+    expect(search).toHaveValue("");
+    await waitFor(() => expect(panel).toHaveTextContent("Неделя 21-27 декабря"));
+  });
+
+  it("связь пропала: строки прежние под прежним заголовком, «Повторить» загружает то, что просили", async () => {
+    const server = feedbackServer({ applied });
+    await open(server, "Уже применено");
+    const weeks = await screen.findByRole("combobox", { name: "Неделя" });
+    server.lose();
+    fireEvent.change(weeks, { target: { value: "2026-11-30" } });
+
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("Не удалось обновить изменения, на экране прежние.");
+    expect(screen.getByRole("region", { name: "Статистика раздела" })).toHaveTextContent("Неделя 21-27 декабря");
+    server.restore();
+    server.state.applied = { ...applied, week: "2026-11-30" };
+    fireEvent.click(within(notice).getByRole("button", { name: "Повторить" }));
+
+    await waitFor(() => expect(screen.getByRole("region", { name: "Статистика раздела" })).toHaveTextContent("Неделя 30 ноября - 6 декабря"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("«Показать все» раскрывает группу и ставит фокус на первое новое", async () => {
+    const many = Array.from({ length: 10 }, (_, index) => row(20 + index, `Регион ${index}`, { changes: [change({})] }));
+    await open(feedbackServer({ applied: { ...applied, rows: many } }), "Уже применено");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Показать все 10" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "№528" })).toHaveFocus());
+  });
+
   it("ищет по всем неделям на сервере, а неделю выбирают из тех, где что-то менялось", async () => {
     const server = feedbackServer({ applied });
     await open(server, "Уже применено");
@@ -139,12 +180,27 @@ describe("«История правил»", () => {
     await open(server, "История правил");
     const button = await screen.findByRole("button", { name: /^В предложения правило «Обзор рынка»/ });
     server.state.library = rules.slice(0, 2);
+    button.focus();
 
     fireEvent.click(button);
 
+    // Проверка будет, только если ошибка повторится: обещать её заранее нельзя.
     expect(await screen.findByText("Снова в предложениях")).toBeInTheDocument();
+    expect(screen.getByText("проверим, если будут новые отметки с той же ошибкой")).toBeInTheDocument();
     expect(server.posts).toEqual([{ path: "library/proposals/103/offer", body: {} }]);
     expect(screen.getByRole("heading", { name: "Обзор рынка" })).toBeInTheDocument();
+    expect(button).toHaveFocus();
+    fireEvent.click(button);
+    expect(server.posts).toHaveLength(1);
+  });
+
+  it("убирая правило, говорит, что ждущее предупреждение об этом агенте закроется", async () => {
+    await open(feedbackServer({ library: rules, decisions: [alarm(9)] }), "История правил");
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Убрать правило «Рядовые контракты»/ }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      "Правило убрано, агент «Отбор» его больше не применяет. Предупреждение о его сдвиге закрыто"));
   });
 
   it("поздний ответ прежнего раздела не попадает в открытый", async () => {

@@ -3,7 +3,7 @@ import type { Decision, DiscrepancyAnswer, OutcomeId } from "../../api/feedbackJ
 import { Chip } from "./Chip";
 import { DecisionCard, LabelsCard, type Room } from "./DecisionCard";
 import { Icon } from "./icons";
-import { GOOD, OUTCOME, STATE, labelled, titleOf, type Lane } from "./lanes";
+import { GOOD, STATE, labelled, outcomeOf, titleOf, type Lane } from "./lanes";
 import { Marked, snippet } from "./textSearch";
 import { plural } from "./wording";
 
@@ -12,12 +12,12 @@ import { plural } from "./wording";
 
 export type Actions = {
   busy: boolean;
-  // Да: решение записано, экран обновлён.
-  decide: (one: Decision, id: OutcomeId, reason?: string) => Promise<boolean>;
+  // Да: решение записано. Нет: не вышло, причину экран показал. null: передумали в окне подтверждения.
+  decide: (one: Decision, id: OutcomeId, reason?: string) => Promise<boolean | null>;
   takeBack: (one: Decision) => Promise<boolean>;
   answer: (checkId: number, key: string, answer: DiscrepancyAnswer) => void;
-  // Разметка закончена: ответы сохранены, проверка пересчитана.
-  finishLabels: () => Promise<void>;
+  // Разметка закончена: ответы сохранены, проверка пересчитана. Нет: связи не было, ответы не записаны.
+  finishLabels: () => Promise<boolean>;
 };
 
 type Step = { key: string; decision: Decision | null };
@@ -54,7 +54,7 @@ function reveal(box: HTMLElement | null) {
   if (by) window.scrollBy({ top: by });
 }
 
-export function DecisionLane({ lane, shown, query, collapsed, start, following, focusOn, actions, onToggle, onNext }: {
+export function DecisionLane({ lane, shown, query, collapsed, start, following, focusOn, actions, onFocused, onToggle, onNext }: {
   lane: Lane;
   shown: Decision[];
   query: string;
@@ -62,8 +62,10 @@ export function DecisionLane({ lane, shown, query, collapsed, start, following, 
   // Решение, на котором лента открывается (ссылка с карточки).
   start: string | null;
   following: Lane | null;
-  focusOn: number;
+  // Ленту раскрыл человек: фокус на её вопрос, один раз (onFocused).
+  focusOn: boolean;
   actions: Actions;
+  onFocused: () => void;
   onToggle: () => void;
   onNext: (key: string) => void;
 }) {
@@ -74,7 +76,8 @@ export function DecisionLane({ lane, shown, query, collapsed, start, following, 
   const [room, setRoom] = useState<Room>({ width: 0, height: 0 });
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const moved = useRef(false);
+  // Сколько раз шаг сменили: после каждого фокус на вопросе, даже если это тот же шаг (решение взяли назад).
+  const [turn, setTurn] = useState(0);
   const bodyId = useId();
   const waiting = steps.filter(isOpen);
   const current = steps.find((step) => step.key === picked) ?? waiting[0] ?? null;
@@ -94,21 +97,21 @@ export function DecisionLane({ lane, shown, query, collapsed, start, following, 
       window.removeEventListener("resize", measure);
     };
   }, []);
-  useEffect(() => {
-    if (!moved.current) return;
-    moved.current = false;
+  function land() {
     heading.current?.focus({ preventScroll: true });
     reveal(box.current);
-  }, [current?.key]);
+  }
+  useEffect(() => { if (turn) land(); }, [turn]);
   useEffect(() => {
     if (!focusOn || collapsed) return;
-    heading.current?.focus({ preventScroll: true });
-    reveal(box.current);
+    land();
+    onFocused();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusOn, collapsed]);
 
   function go(key: string | null) {
-    moved.current = true;
     setPicked(key);
+    setTurn((now) => now + 1);
   }
 
   function next(after: string) {
@@ -119,9 +122,12 @@ export function DecisionLane({ lane, shown, query, collapsed, start, following, 
 
   async function decide(one: Decision, id: OutcomeId, reason?: string) {
     setPicked(one.key);
-    if (!(await actions.decide(one, id, reason))) return;
-    setLastKey(one.key);
-    next(one.key);
+    const done = await actions.decide(one, id, reason);
+    if (done === null) return;
+    if (done) {
+      setLastKey(one.key);
+      next(one.key);
+    } else go(one.key);
   }
 
   async function takeBack(one: Decision) {
@@ -173,7 +179,7 @@ export function DecisionLane({ lane, shown, query, collapsed, start, following, 
           <div className="lnStep">
             {last ? (
               <button type="button" className="fdLink" onClick={() => void takeBack(last)}>
-                <Icon name="back" size={16} />{OUTCOME[last.outcome!.id].undo} последнее
+                <Icon name="back" size={16} />{outcomeOf(last).undo} последнее
               </button>
             ) : null}
             {current && steps.length > 1 ? (
@@ -204,7 +210,11 @@ export function DecisionLane({ lane, shown, query, collapsed, start, following, 
         ) : (
           <LabelsCard lane={lane} open={isOpen(current)} heading={heading}
             onAnswer={(key, answer) => actions.answer(lane.check!.id, key, answer)}
-            onFinish={() => actions.finishLabels().then(() => next(current.key))} />
+            onFinish={async () => {
+              const saved = await actions.finishLabels();
+              if (saved) next(current.key);
+              return saved;
+            }} />
         )}
       </div>
     </section>
@@ -225,13 +235,14 @@ function Done({ lane, shown, following, heading, onTakeBack, onNext }: {
       <ul>
         {shown.map((one) => {
           const outcome = one.outcome!;
+          const words = outcomeOf(one);
           return (
             <li key={one.key} className={tick(one)}>
               <Icon name={GOOD.has(outcome.id) ? "check" : "cross"} size={20} />
               <b>{titleOf(one)}</b>
-              <span>{OUTCOME[outcome.id].short}{outcome.reason ? `, причина «${outcome.reason}»` : ""}</span>
+              <span>{words.short}{outcome.reason ? `, причина «${outcome.reason}»` : ""}</span>
               {one.can_undo ? (
-                <button type="button" className="ghostButton compactButton" onClick={() => onTakeBack(one)}>{OUTCOME[outcome.id].undo}</button>
+                <button type="button" className="ghostButton compactButton" onClick={() => onTakeBack(one)}>{words.undo}</button>
               ) : null}
             </li>
           );

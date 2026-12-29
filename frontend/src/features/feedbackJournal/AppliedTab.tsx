@@ -6,7 +6,9 @@ import type { Tone } from "./Chip";
 import { Icon, type IconName } from "./icons";
 import { Overview, Shares } from "./Overview";
 import { Marked, wordDiff } from "./textSearch";
+import { Stale } from "./Stale";
 import { SearchField, ShowcaseSwitch } from "./Toolbar";
+import { useRevealed } from "./useRevealed";
 import { count, dayMonth, plural } from "./wording";
 
 // «Уже применено»: что отметки поменяли в карточках за неделю. Порядок по пользе: что не легло, что ждёт агента, тексты
@@ -39,13 +41,15 @@ const REFUSED: Record<string, [string, string]> = {
   agent: ["Рекомендации", "Поля карточки остались прежними."], removed: ["Уборка из ленты", "Карточка осталась в ленте."],
   signal_category: ["Лента", "Карточка осталась в своей ленте."], duplicate_of: ["Повтор", "Карточки не склеились."],
 };
-const refusedText = (field: string, label: string) => REFUSED[field] ?? [label, `Поле «${label}» осталось прежним.`];
+const refusedText = (field: string, label: string, reason: string) => (
+  field === "removed" && /уже в «Убрано людьми»/.test(reason) ? [REFUSED.removed[0], "Карточку убрали раньше."]
+    : REFUSED[field] ?? [label, `Поле «${label}» осталось прежним.`]);
 const PENDING: Record<string, string> = { fit: "Текст", scores: "Баллы", agent: "Рекомендации" };
 
 const PREFIX = /^Что исправить \/ проверить: /;
 const itemsOf = (row: AppliedRow): Item[] => [
   ...row.refused.map((one, index): Item => {
-    const [label, left] = refusedText(one.field, one.label);
+    const [label, left] = refusedText(one.field, one.label, one.reason);
     return { key: `${row.id}:r${index}`, kind: "refused", row, change: null, label, left, why: one.reason };
   }),
   ...row.pending.map((one, index): Item => (
@@ -70,35 +74,35 @@ export function AppliedTab({ onChanged, onError, showToast }: {
   onError: (error: unknown) => void;
   showToast: (text: string) => void;
 }) {
-  const [data, setData] = useState<Applied | null>(null);
+  // Ответ вместе со словами, по которым его искали: пока новый в пути, экран не спутает найденное с неделей.
+  const [data, setData] = useState<(Applied & { query: string }) | null>(null);
   const [failed, setFailed] = useState<{ offline: boolean } | null>(null);
   const [week, setWeek] = useState("");
   const [typed, setTyped] = useState("");
-  const [query, setQuery] = useState("");
+  const [asked, setAsked] = useState("");
   const [kind, setKind] = useState<Kind | null>(null);
   const [showcase, setShowcase] = useState("");
-  const [all, setAll] = useState<Set<Kind>>(new Set());
   const [busy, setBusy] = useState(false);
   const request = useRef(0);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setQuery(typed.trim()), typed.trim() ? 250 : 0);
+    const timer = window.setTimeout(() => setAsked(typed.trim()), typed.trim() ? 250 : 0);
     return () => window.clearTimeout(timer);
   }, [typed]);
 
   const load = useCallback(async () => {
     const number = ++request.current;
     try {
-      const found = await getApplied({ week: query ? undefined : week || undefined, q: query || undefined });
+      const found = await getApplied({ week: asked ? undefined : week || undefined, q: asked || undefined });
       if (number !== request.current) return;
-      setData(found);
+      setData({ ...found, query: asked });
       setFailed(null);
     } catch (error) {
       if (number !== request.current) return;
       setFailed({ offline: failureOf(error) === "offline" });
       onError(error);
     }
-  }, [week, query, onError]);
+  }, [week, asked, onError]);
   useEffect(() => { void load(); }, [load]);
   // Ушли с раздела: поздний ответ никому не нужен.
   useEffect(() => () => { request.current += 1; }, []);
@@ -130,10 +134,12 @@ export function AppliedTab({ onChanged, onError, showToast }: {
       : <LoadingState label="Загружаем изменения" onRetry={() => void load()} />;
   }
   if (!data.weeks.length) return <p className="fdNone">Отметки ещё ничего не меняли в карточках. Изменения появятся здесь сразу после отметки.</p>;
+  const { query } = data;
   const undone = items.filter((one) => one.change?.undone).length;
   const present = KINDS.filter((one) => one.key !== "pending" || of("pending").length);
   return (
     <div className="fdStack">
+      {failed ? <Stale what="изменения" onRetry={() => void load()} /> : null}
       <Overview number={items.length} label={plural(items.length, "изменение по отметкам", "изменения по отметкам", "изменений по отметкам")}
         lead={query ? `Нашлось по словам «${query}»` : `Неделя ${weekName(data.week!)}`}
         note={query ? "Поиск идёт по всем неделям." : "Любое изменение можно отменить, карточка сразу станет прежней."}
@@ -144,7 +150,7 @@ export function AppliedTab({ onChanged, onError, showToast }: {
         <SearchField value={typed} onChange={setTyped} placeholder="Найти карточку по номеру или словам" label="Найти карточку" />
         <div className="fdFiltersEnd">
           <select className="fdWeek" aria-label="Неделя" value={query ? "" : data.week ?? ""} disabled={Boolean(query)}
-            onChange={(event) => setWeek(event.target.value)}>
+            onChange={(event) => (event.target.value === week ? void load() : setWeek(event.target.value))}>
             {query ? <option value="">Все недели</option> : null}
             {data.weeks.map((one) => (
               <option key={one.start} value={one.start}>
@@ -155,28 +161,42 @@ export function AppliedTab({ onChanged, onError, showToast }: {
           <ShowcaseSwitch value={showcase} onChange={setShowcase} short />
         </div>
       </div>
-      {present.filter((one) => (!kind || kind === one.key) && of(one.key).length).map((one) => {
-        const list = of(one.key);
-        const shown = all.has(one.key) || kind === one.key || query ? list : list.slice(0, one.first);
-        return (
-          <section key={one.key} className={`apGroup apGroup-${one.key}`} aria-label={one.title}>
-            <header><h2>{one.title}</h2><span>{count(list.length, "изменение", "изменения", "изменений")}, {one.note}</span>
-              {shown.length < list.length ? (
-                <button type="button" className="fdLink" onClick={() => setAll(new Set(all).add(one.key))}>Показать все {list.length}</button>
-              ) : null}
-            </header>
-            <div className="apCards">
-              {shown.map((item) => <ChangeCard key={item.key} item={item} query={query} onPress={() => void press(item)} />)}
-            </div>
-          </section>
-        );
-      })}
+      {present.filter((one) => (!kind || kind === one.key) && of(one.key).length).map((one) => (
+        <ChangeGroup key={one.key} group={one} items={of(one.key)} open={kind === one.key || Boolean(query)} query={query}
+          onPress={(item) => void press(item)} />
+      ))}
       {items.length ? null : (
         <p className="fdNone">
           {query ? `По словам «${query}» ничего нет. Попробуйте номер карточки.` : "В этой витрине за неделю ничего не менялось."}
         </p>
       )}
     </div>
+  );
+}
+
+function ChangeGroup({ group, items, open, query, onPress }: {
+  group: (typeof KINDS)[number];
+  items: Item[];
+  // Группу выбрали плашкой или нашли поиском: показывается целиком.
+  open: boolean;
+  query: string;
+  onPress: (item: Item) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const { box, focusFrom } = useRevealed<HTMLDivElement>(".apCard .cdNumber");
+  const shown = open || all ? items : items.slice(0, group.first);
+  return (
+    <section className={`apGroup apGroup-${group.key}`} aria-label={group.title}>
+      <header>
+        <h2>{group.title}</h2><span>{count(items.length, "изменение", "изменения", "изменений")}, {group.note}</span>
+        {shown.length < items.length ? (
+          <button type="button" className="fdLink" onClick={() => { setAll(true); focusFrom(group.first); }}>Показать все {items.length}</button>
+        ) : null}
+      </header>
+      <div className="apCards" ref={box}>
+        {shown.map((item) => <ChangeCard key={item.key} item={item} query={query} onPress={() => onPress(item)} />)}
+      </div>
+    </section>
   );
 }
 

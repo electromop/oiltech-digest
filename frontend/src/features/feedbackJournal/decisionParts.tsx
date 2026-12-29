@@ -3,6 +3,7 @@ import type { AlarmDecision, Check, EditDecision, RuleDecision, SampleDecision }
 import { Basis, BasisLink, CardNumber } from "./cards";
 import { Icon } from "./icons";
 import { strongest, type Lane } from "./lanes";
+import { useRevealed } from "./useRevealed";
 import { count, percent } from "./wording";
 
 // Содержание решения по частям: прежний текст, основания, как писал и как напишет, проверка, сдвиги, правка, выборка.
@@ -132,32 +133,41 @@ export function AlarmBars({ alarm }: { alarm: AlarmDecision }) {
   const { windows } = alarm;
   const top = Math.max(main.before, main.after) * 1.05 || 1;
   const value = (number: number) => (main.unit ? percent(number) : String(number).replace(".", ","));
-  const row = (label: string, share: number, given: number, of: number, tone: string, note: string) => (
+  // У поиска доля это новости за прогон, у остальных агентов решения из всех.
+  const search = alarm.agent === "search";
+  const row = (label: string, share: number, given: number, of: number, tone: string, when: string) => (
     <div className={`fdBar ${tone}`}>
       <span>{label}</span>
       <i><i style={{ width: `${(share / top) * 100}%` }} /></i>
       <b>{value(share)}</b>
-      <small>{given.toLocaleString("ru-RU")} из {of.toLocaleString("ru-RU")} {note}</small>
+      <small>
+        {search ? `${count(given, "новость", "новости", "новостей")}, ${count(of, "прогон", "прогона", "прогонов")}`
+          : `${given.toLocaleString("ru-RU")} из ${count(of, "решения", "решений", "решений")}`} {when}
+      </small>
     </div>
   );
   return (
     <div className="fdBars">
       <div>
         {alarm.shifts.length > 3 ? <p className="fdBarTitle">Сильнее всего сдвинулся {main.label}, всего сдвигов {alarm.shifts.length}</p> : null}
-        {row("Было", main.before, main.before_count, windows.before ?? 0, "fdBarBefore", `решений за ${windows.days ?? 14} дней до правил`)}
-        {row("Стало", main.after, main.after_count, windows.after ?? 0, "fdBarAfter", "решений после них")}
+        {row("Было", main.before, main.before_count, windows.before ?? 0, "fdBarBefore", `за ${windows.days ?? 14} дней до правил`)}
+        {row("Стало", main.after, main.after_count, windows.after ?? 0, "fdBarAfter", "после них")}
       </div>
     </div>
   );
 }
 
 export function AlarmReason({ alarm }: { alarm: AlarmDecision }) {
-  const stops = alarm.rollback?.stops ?? [];
-  if (!stops.length) return null;
+  const { stops = [], returns = [] } = alarm.rollback ?? {};
+  // Новых правил нет: сдвиг начался после того, как прежнее убрали.
+  const rules = stops.length ? stops : returns;
+  if (!rules.length) return null;
+  const many = rules.length > 1;
   return (
     <div className="fdCause">
-      <h4>{stops.length > 1 ? "Правила, после которых начался сдвиг" : "Правило, после которого начался сдвиг"}</h4>
-      {stops.map((rule) => (
+      <h4>{stops.length ? (many ? "Правила, после которых начался сдвиг" : "Правило, после которого начался сдвиг")
+        : many ? "Правила, которые убрали перед сдвигом" : "Правило, которое убрали перед сдвигом"}</h4>
+      {rules.map((rule) => (
         <div className="fdQuote" key={rule.id}>
           <p>{rule.text}</p>
           <BasisLink marks={rule.event_ids} quotes={rule.quotes} title={`Откуда правило «${rule.name ?? rule.text}»`} />
@@ -173,7 +183,7 @@ export function AlarmFew({ alarm }: { alarm: AlarmDecision }) {
   return (
     <div className="fdVerdict fdTone-warn">
       <b><Icon name="alert" />Мало решений</b>
-      <p>После новых правил агент решил {count(after, "раз", "раза", "раз")}. Разница может быть случайной.</p>
+      <p>После новых правил агент {alarm.agent === "search" ? "искал" : "решил"} всего {count(after, "раз", "раза", "раз")}.</p>
     </div>
   );
 }
@@ -195,7 +205,8 @@ export function AllShifts({ alarm, open }: { alarm: AlarmDecision; open: boolean
 // --- Правка участника и выборка --------------------------------------------------------------------------------------
 
 export function EditTable({ edit }: { edit: EditDecision }) {
-  const touched = edit.changes.filter((one) => one.admin_changed).map((one) => one.label);
+  const touched = edit.changes.filter((one) => one.admin_changed && one.field !== "removed").map((one) => `«${one.label}»`);
+  const judged = edit.changes.some((one) => one.admin_changed && one.field === "removed");
   return (
     <>
       <table>
@@ -206,7 +217,12 @@ export function EditTable({ edit }: { edit: EditDecision }) {
           </tr>
         ))}</tbody>
       </table>
-      {touched.length ? <p className="lnNote">После отметки участника администратор уже менял {touched.join(", ").toLowerCase()}.</p> : null}
+      {touched.length ? (
+        <p className="lnNote">
+          После отметки участника администратор уже менял {touched.length > 1 ? "поля" : "поле"} {touched.join(", ")}.
+        </p>
+      ) : null}
+      {judged ? <p className="lnNote">После отметки участника администратор уже решал, убирать ли карточку.</p> : null}
       {edit.refused.map((one) => <p className="lnNote" key={one.field}>{one.label} не изменится, {one.reason}.</p>)}
     </>
   );
@@ -215,9 +231,10 @@ export function EditTable({ edit }: { edit: EditDecision }) {
 export function SampleList({ sample, limit }: { sample: SampleDecision; limit: number }) {
   const rows = sample.publications;
   const [all, setAll] = useState(false);
+  const { box, focusFrom } = useRevealed<HTMLOListElement>("li small button");
   return (
     <>
-      <ol className="fdSample">
+      <ol className="fdSample" ref={box}>
         {(all ? rows : rows.slice(0, limit)).map((one) => (
           <li key={one.signal_id}>
             {one.url ? <a href={one.url} target="_blank" rel="noopener noreferrer">{one.title}</a> : one.title}
@@ -226,7 +243,7 @@ export function SampleList({ sample, limit }: { sample: SampleDecision; limit: n
         ))}
       </ol>
       {!all && rows.length > limit ? (
-        <button type="button" className="fdLink" onClick={() => setAll(true)}>Показать все {rows.length}</button>
+        <button type="button" className="fdLink" onClick={() => { setAll(true); focusFrom(limit); }}>Показать все {rows.length}</button>
       ) : null}
     </>
   );

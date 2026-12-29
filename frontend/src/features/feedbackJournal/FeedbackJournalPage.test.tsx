@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AlarmDecision, ReactionDecision } from "../../api/feedbackJournal";
-import { check, edit, feedbackServer, json, rule } from "./feedbackTestServer";
+import type { ReactionDecision } from "../../api/feedbackJournal";
+import { alarm, check, edit, feedbackServer, json, rule } from "./feedbackTestServer";
 import { FeedbackJournalPage } from "./FeedbackJournalPage";
 
 const toast = vi.fn();
@@ -170,15 +170,130 @@ describe("«Ждут решения»", () => {
     resume();
   });
 
-  const alarm: AlarmDecision = {
-    key: "alarm:9", id: 9, kind: "alarm", at: "2026-12-24T06:00:00+00:00", outcome: null, can_decide: true, can_undo: false, agent: "otbor",
-    agent_label: "«Отбор»", windows: { before: 400, after: 380, days: 14 },
-    shifts: [{ key: "technology", label: "принято «технология»", before: 25, after: 5, before_count: 100, after_count: 19, unit: "%" }],
-    rollback: { stops: [{ id: 3, name: "Подборки новостей", text: "Подборки новостей не брать.", event_ids: [11, 12], quotes: [] }], returns: [] },
-  };
+  // Разметка трёх карточек, вопрос раскрыт.
+  async function labelling(answers: Record<string, "new" | "old" | "neither"> = {}) {
+    const discrepancies = [101, 102, 103].map((id) => (
+      { key: `flow:${id}`, signal_id: id, label: `Contract ${id}`, before: "брать", after: "не брать" }));
+    const left = discrepancies.filter((one) => !answers[one.key]).length;
+    const server = feedbackServer({
+      checks: [check(5, { verdict: "unseen", answers, flow: { total: 100, changed: 12, pct: 12, sample_pct: 12, discrepancies } })],
+      decisions: [rule(1, "Рядовые контракты", { approval: { verdict: "unseen", allowed: !left, needs_reason: !left, labels_needed: left } })],
+    });
+    const view = open(server);
+    const otbor = await unfold("«Отбор»");
+    const sent = () => server.posts.map((one) => (one.body as { labels: Array<{ key: string; answer: string }> }).labels
+      .map((label) => `${label.key}=${label.answer}`));
+    return { server, view, otbor, sent, press: (key: string, fields = {}) =>
+      fireEvent.keyDown(within(otbor).getByRole("heading", { name: "Чей ответ верный?" }), { key, ...fields }) };
+  }
+
+  it("ядро перезапускают посреди разметки: ответы ждут и уходят, когда оно вернулось", async () => {
+    const { server, otbor, sent, press } = await labelling();
+    server.lose("gateway");
+    press("1");
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Нет связи с платформой, попробуйте ещё раз", "error"));
+    press("2");
+    press("3");
+    expect(await within(otbor).findByText("Нет связи, ответы ещё не записаны.")).toBeInTheDocument();
+    server.restore();
+
+    fireEvent.click(within(otbor).getByRole("button", { name: "Записать ещё раз" }));
+
+    expect(await within(otbor).findByRole("button", { name: /^Согласовать правило/ })).toBeInTheDocument();
+    expect(sent()).toEqual([["flow:101=old", "flow:102=new", "flow:103=neither"]]);
+  });
+
+  it("ушли в другой раздел платформы: неотправленный ответ досылается", async () => {
+    const { server, view, sent, press } = await labelling();
+    server.pause();
+    press("1");
+    press("2");
+    expect(sent()).toEqual([["flow:101=old"]]);
+
+    view.unmount();
+
+    expect(sent()).toEqual([["flow:101=old"], ["flow:102=new"]]);
+  });
+
+  it("удержанная клавиша отвечает один раз", async () => {
+    const { otbor, press } = await labelling();
+
+    press("1");
+    for (let times = 0; times < 5; times += 1) press("1", { repeat: true });
+
+    expect(within(otbor).getByRole("progressbar", { name: "Размечено карточек" })).toHaveAttribute("aria-valuenow", "1");
+  });
+
+  it("готовые ответы меняют подряд и заканчивают кнопкой «Готово»", async () => {
+    const { otbor, sent } = await labelling({ "flow:101": "new", "flow:102": "new", "flow:103": "new" });
+    fireEvent.click(within(otbor).getByRole("button", { name: "Предыдущее" }));
+    expect(within(otbor).getByText(/^Размечено 3 карточки\. Проверка не дала ответа\./)).toBeInTheDocument();
+    fireEvent.click(within(otbor).getByRole("button", { name: "Изменить ответы" }));
+    const card = (id: number) => within(otbor).findByRole("heading", { level: 4, name: new RegExp(String(id)) });
+    await waitFor(async () => expect(await card(101)).toHaveFocus());
+
+    fireEvent.keyDown(await card(101), { key: "1" });
+    await waitFor(async () => expect(await card(102)).toHaveFocus());
+    fireEvent.click(within(otbor).getByRole("button", { name: "Следующая" }));
+    await waitFor(async () => expect(await card(103)).toHaveFocus());
+    fireEvent.keyDown(await card(103), { key: "3" });
+    fireEvent.click(within(otbor).getByRole("button", { name: "Готово" }));
+
+    expect(await within(otbor).findByRole("heading", { level: 3, name: "Рядовые контракты" })).toHaveFocus();
+    expect(sent().flat()).toEqual(["flow:101=old", "flow:103=neither"]);
+  });
+
+  it("решение записалось, а экран не обновился: говорит об этом и даёт повторить", async () => {
+    const server = feedbackServer({ decisions: [rule(1, "Рядовые контракты"), rule(2, "Подборки новостей")] });
+    open(server);
+    const otbor = await unfold("«Отбор»");
+    const serve = server.fetchMock.getMockImplementation()!;
+    server.fetchMock.mockImplementation((input, init) => (init?.method === "POST" ? serve(input, init) : Promise.reject(new TypeError("Failed to fetch"))));
+
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать правило/ }));
+
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("Не удалось обновить решения, на экране прежние.");
+    server.fetchMock.mockImplementation(serve);
+    fireEvent.click(within(notice).getByRole("button", { name: "Повторить" }));
+    expect(await screen.findByRole("tab", { name: /Ждут решения\s*1/ })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("поиск не теряет фокус, когда раскрытая лента возвращается, «Сбросить» ставит его обратно в поле", async () => {
+    open(feedbackServer({ decisions: [rule(1, "Рядовые контракты"), edit(7)] }));
+    await unfold("«Отбор»");
+    const search = screen.getByRole("textbox", { name: "Найти решение" });
+    search.focus();
+    fireEvent.change(search, { target: { value: "буровой" } });
+    expect(screen.queryByRole("region", { name: "«Отбор»" })).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "" } });
+
+    expect(await lane("«Отбор»")).toBeInTheDocument();
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: "буровой" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сбросить" }));
+    expect(search).toHaveFocus();
+  });
+
+  it("решение взяли назад на его же шаге: фокус на вопросе", async () => {
+    open(feedbackServer({ decisions: [rule(1, "Рядовые контракты"), rule(2, "Подборки новостей")] }));
+    const otbor = await unfold("«Отбор»");
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать правило/ }));
+    await within(otbor).findByRole("heading", { level: 3, name: "Подборки новостей" });
+    fireEvent.click(within(otbor).getByRole("button", { name: "Предыдущее" }));
+
+    const back = await within(otbor).findByRole("button", { name: "Отменить" });
+    back.focus();
+    fireEvent.click(back);
+
+    expect(await within(otbor).findByRole("button", { name: /^Согласовать правило/ })).toBeInTheDocument();
+    await waitFor(() => expect(within(otbor).getByRole("heading", { level: 3, name: "Рядовые контракты" })).toHaveFocus());
+  });
 
   it("о сдвиге решений говорит словами: правила оставляют или откатывают с подтверждением", async () => {
-    const server = feedbackServer({ decisions: [alarm] });
+    const server = feedbackServer({ decisions: [alarm(9)] });
     open(server);
     const lanes = await unfold("Агент решает иначе");
     expect(within(lanes).getByRole("heading", { level: 3, name: "«Отбор» реже берёт технологии" })).toBeInTheDocument();
@@ -186,12 +301,58 @@ describe("«Ждут решения»", () => {
 
     const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
     fireEvent.click(within(lanes).getByRole("button", { name: /^Откатить к прежним/ }));
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith("1 правило перестанет действовать сразу. Вернуть можно в «Истории правил»."));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith("1 правило перестанет действовать сразу. Передумать можно в «Истории правил»."));
     expect(server.posts).toEqual([]);
     fireEvent.click(within(lanes).getByRole("button", { name: /^Оставить правила/ }));
 
     await waitFor(() => expect(server.posts).toEqual([{ path: "alarms/9/keep", body: {} }]));
     expect(await screen.findByRole("heading", { name: "Готово, принято 1 решение" })).toBeInTheDocument();
+  });
+
+  it("сдвиг начался после убранного правила: экран называет его и обещает вернуть", async () => {
+    const returned = { id: 3, name: "Подборки новостей", text: "Подборки новостей не брать.", event_ids: [], quotes: [] };
+    open(feedbackServer({ decisions: [alarm(9, { rollback: { stops: [], returns: [returned] } })] }));
+    const lanes = await unfold("Агент решает иначе");
+
+    expect(within(lanes).getByRole("heading", { name: "Правило, которое убрали перед сдвигом" })).toBeInTheDocument();
+    const back = within(lanes).getByRole("button", { name: /^Откатить к прежним/ });
+    expect(back).toHaveTextContent("Прежнее правило снова начнёт действовать");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
+    fireEvent.click(back);
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith("1 прежнее правило вернётся. Передумать можно в «Истории правил»."));
+  });
+
+  it("у поиска радара сдвиг это новости за прогоны, а не решения", async () => {
+    open(feedbackServer({ decisions: [alarm(9, { agent: "search", windows: { before: 40, after: 38, days: 14 },
+      shifts: [{ key: "mean", label: "новых находок на тему за прогон", before: 1.4, after: 3.2, before_count: 57, after_count: 122, unit: "" }] })] }));
+
+    const lanes = await unfold("Агент решает иначе");
+
+    expect(within(lanes).getByText("57 новостей, 40 прогонов за 14 дней до правил")).toBeInTheDocument();
+  });
+
+  it("согласование закроет предупреждение о том же агенте, и кнопка говорит об этом заранее", async () => {
+    open(feedbackServer({ decisions: [rule(1, "Рядовые контракты"), alarm(9)] }));
+    const otbor = await unfold("«Отбор»");
+
+    expect(within(otbor).getByRole("button", { name: /^Согласовать правило/ })).toHaveTextContent("Предупреждение о сдвиге агента закроется");
+  });
+
+  it("«Снять правило» и «Оставить правило» называют то, что сделали", async () => {
+    open(feedbackServer({ decisions: [rule(1, "Подборки новостей", { rule_kind: "remove" }), rule(2, "Обзоры", { rule_kind: "remove" }),
+      rule(3, "Рядовые контракты")] }));
+    const otbor = await unfold("«Отбор»");
+    expect(within(otbor).getByRole("button", { name: /^Оставить правило/ }))
+      .toHaveTextContent("Снять его больше не предложат, убрать можно в «Истории правил»");
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Снять правило/ }));
+    await within(otbor).findByRole("heading", { level: 3, name: "Обзоры" });
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Оставить правило/ }));
+    await within(otbor).findByRole("heading", { level: 3, name: "Рядовые контракты" });
+
+    fireEvent.click(within(otbor).getByRole("button", { name: "Предыдущее" }));
+    expect(await within(otbor).findByText("Правило осталось, снять его больше не предложат")).toBeInTheDocument();
+    fireEvent.click(within(otbor).getByRole("button", { name: "Предыдущее" }));
+    expect(await within(otbor).findByText("Правило снято, агент его больше не применяет")).toBeInTheDocument();
   });
 
   it("из «Откуда правило» открывается карточка и отметка эксперта с выделенными словами", async () => {
@@ -239,6 +400,25 @@ describe("«Ждут решения»", () => {
     fireEvent.click(await within(edits).findByRole("button", { name: "Отменить последнее" }));
 
     await waitFor(() => expect(server.posts.map((one) => one.path)).toEqual(["proposals/7/decision", "proposals/7/undo"]));
+  });
+
+  it("принятая правка легла не вся или ушла агенту: экран говорит об этом сразу", async () => {
+    const text = { field: "title", label: "Заголовок", previous: "Было", shown: "Стало", text: "Стало", admin_changed: false };
+    const server = feedbackServer({ decisions: [edit(6), edit(7, { changes: [text] })], replies: {
+      "proposals/6/decision": { status: "approved", refused: [{ field: "region", label: "Регион", reason: "карточка в выпуске закрытого месяца" }] },
+      "proposals/7/decision": { status: "approved", pending: ["fit"] } } });
+    open(server);
+    const edits = await unfold("Правки участников");
+    expect(within(edits).getByRole("button", { name: /^Принять правку/ })).toHaveTextContent("Карточка изменится сразу");
+
+    fireEvent.click(within(edits).getByRole("button", { name: /^Принять правку/ }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Правка принята, но карточка прежняя. Карточка в выпуске закрытого месяца", "error"));
+    const second = await within(edits).findByRole("button", { name: /^Принять правку/ });
+    expect(second).toHaveTextContent("Карточку поправит агент, итог будет в «Уже применено»");
+    fireEvent.click(second);
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      "Правка принята. Текст переписывает агент, карточка изменится, когда он закончит", "default"));
   });
 
   it("прочитанный отклик потребителя уходит в решённое, но в число решений не входит", async () => {
