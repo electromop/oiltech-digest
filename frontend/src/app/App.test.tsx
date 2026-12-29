@@ -915,31 +915,55 @@ describe("App smoke", () => {
     for (const menu of await participantMenus(true)) {
       expect(menu).toContain("Обратная связь");
       expect(menu).not.toContain("Пользователи");
-      // «Журнал обмена» (#198): только администратору.
-      expect(menu).not.toContain("Журнал обмена");
     }
   });
 
-  it("«Журнал обмена»: пункт меню у администратора, участнику по прямой ссылке «Нет доступа»", async () => {
-    const user = userEvent.setup();
-    const { unmount } = render(<App />);
-    await logIn(user);
-    await screen.findByRole("heading", { name: "Бизнес-лента" });
-    const adminMenu = within(document.querySelector(".sidebar") as HTMLElement).getAllByRole("button")
-      .map((one) => one.textContent);
-    expect(adminMenu).toContain("Журнал обмена");
-    unmount();
-
-    window.history.replaceState(null, "", "/?screen=exchange-journal");
+  const EMPTY_JOURNAL = {
+    packages: [], updates: [], sent_states: [], reaction_packages: [], refusals: [], readiness: null,
+    settings: { enabled: true, first_month: "2026-11", signing_keys: [], consumer_keys: [], addresses: 1, token: true,
+      problems: [], point_problems: [] },
+  };
+  // Вход учёткой с этими полями по адресу; отдаёт пункты обоих меню.
+  async function enterAs(fields: Record<string, unknown>, address = "/") {
+    window.history.replaceState(null, "", address);
     const base = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
       String(input) === "/api/auth/login"
-        ? Promise.resolve(jsonResponse({ ok: true, user: { id: 2, email: "user@example.com", role: "user" } }))
-        : base(input, init));
+        ? Promise.resolve(jsonResponse({ ok: true, user: { id: 2, email: "user@example.com", role: "admin", ...fields } }))
+        : String(input) === "/api/exchange-journal" ? Promise.resolve(jsonResponse(EMPTY_JOURNAL)) : base(input, init));
     render(<App />);
-    await logIn(user);
-    expect(await screen.findByRole("heading", { name: "Нет доступа" })).toBeInTheDocument();
-    expect(fetchMock.mock.calls.some(([input]) => String(input).startsWith("/api/exchange-journal"))).toBe(false);
+    await logIn(userEvent.setup());
+    await screen.findByRole("navigation", { name: "Работа" });
+    return [".sidebar", ".mobileNav"].flatMap((selector) =>
+      within(document.querySelector(selector) as HTMLElement).getAllByRole("button").map((one) => one.textContent));
+  }
+  const askedJournal = () => fetchMock.mock.calls.some(([input]) => String(input).startsWith("/api/exchange-journal"));
+
+  it("«Журнал обмена» есть в меню и открывается по ссылке только у учётки, которой его открыл сервер", async () => {
+    expect(await enterAs({ exchange_journal: true }, "/?screen=exchange-journal")).toContain("Журнал обмена");
+    expect(await screen.findByRole("heading", { name: "Журнал обмена" })).toBeInTheDocument();
+    expect(askedJournal()).toBe(true);
+  });
+
+  it.each([
+    ["другому администратору", { exchange_journal: false }],
+    ["администратору, о котором сервер промолчал", {}],
+    ["участнику", { role: "user", exchange_journal: false }],
+  ])("%s ссылка на «Журнал обмена» открывает первый экран, раздел не назван и данные не запрошены", async (_who, fields) => {
+    const menus = await enterAs(fields, "/?screen=exchange-journal");
+    expect(menus).not.toContain("Журнал обмена");
+    expect(await screen.findByRole("heading", { name: "Бизнес-лента" })).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("Журнал обмена");
+    expect(document.title).toBe("Бизнес-лента · OilTech Digest");
+    expect(askedJournal()).toBe(false);
+  });
+
+  it.each([
+    ["my-materials", "Материалы"],
+    ["issues", "Месячный дайджест"],
+  ])("ссылка на вкладку кабинета %s на компьютере открывает «%s»", async (tab, heading) => {
+    await enterAs({}, `/?screen=${tab}`);
+    expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
   });
 
   // Боковое меню администратора по группам; hypothesisEnabled: включён ли раздел «Гипотеза для Компании».
@@ -972,11 +996,11 @@ describe("App smoke", () => {
     expect(menu.all).not.toContain("Описание Компании");
   });
 
-  it("группа «Telegram-аккаунт»: «Профиль», «Материалы», «Выпуски»; два пункта «Материалы» различает имя группы", async () => {
+  it("в группе «Telegram-аккаунт» на сайте только «Профиль», пункт «Материалы» один, в «Работе»", async () => {
     const menu = await adminSidebar();
-    expect(menu.telegram).toEqual(["Профиль", "Материалы", "Выпуски"]);
-    const navs = screen.getAllByRole("navigation", { name: "Telegram-аккаунт" });
-    expect(within(navs[0]).getByRole("button", { name: "Материалы" })).toBeInTheDocument();
+    expect(menu.telegram).toEqual(["Профиль"]);
+    expect(menu.all.filter((label) => label === "Материалы")).toHaveLength(1);
+    expect(menu.all).not.toContain("Выпуски");
   });
 
   it("значок раздела играет при нажатии на раздел и при повторном нажатии; при загрузке и наведении нет", async () => {

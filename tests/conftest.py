@@ -52,6 +52,7 @@ config.EXCHANGE_CONSUMER_KEYS = ""
 config.EXCHANGE_CONSUMER_SIGNING_KEYS = ""
 config.EXCHANGE_CONSUMER_IPS = ""
 config.EXCHANGE_TOKEN_HASH = ""
+config.EXCHANGE_JOURNAL_USER_IDS = frozenset()
 
 
 @pytest.fixture(scope="session")

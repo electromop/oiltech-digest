@@ -134,3 +134,16 @@ def require_admin(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any
     if (user.get("role") or "user") != "admin":
         raise HTTPException(status_code=403, detail="Требуются права администратора")
     return user
+
+
+def exchange_journal_open_to(user: dict[str, Any]) -> bool:
+    """Открыт ли учётке «Журнал обмена»: администратор из настройки EXCHANGE_JOURNAL_USER_IDS. Пустая настройка
+    закрывает раздел всем, а не открывает его администраторам."""
+    return (user.get("role") or "user") == "admin" and int(user.get("id") or 0) in config.EXCHANGE_JOURNAL_USER_IDS
+
+
+def require_exchange_journal(user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """Доступ к «Журналу обмена»: стоит на всём маршрутизаторе журнала (exchange_api.journal_router)."""
+    if not exchange_journal_open_to(user):
+        raise HTTPException(status_code=403, detail="Раздел закрыт")
+    return user

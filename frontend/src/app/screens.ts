@@ -3,7 +3,7 @@
 export type ScreenId =
   | "business-feed" | "signal-radar" | "digest" | "documents" | "colleague-materials" | "sources" | "scoring" | "tags" | "users" | "jobs"
   | "maintenance" | "company-parents" | "company-description" | "statistics" | "feedback-journal" | "exchange-journal"
-  | "mine" | "my-materials" | "issues" | "societies";
+  | "mine" | "societies";
 
 // Экраны только для администратора (настройка источников/скоринга/тегов, пользователи, операции).
 export const ADMIN_SCREENS = new Set<ScreenId>([
@@ -16,7 +16,7 @@ export const ADMIN_SCREENS = new Set<ScreenId>([
   // раздел только для администраторов. Серверный гейт на /api/stats/period тоже
   // require_admin: фронтовый гейт без серверного: это дыра (аудит изоляции 24.07).
   "statistics",
-  // Журнал обмена с потребителем выпуска (#198): только администратору, сервер участнику отвечает 403.
+  // Журнал обмена с потребителем выпуска (#198): только учётке, которой его открыл сервер (user.exchange_journal).
   "exchange-journal",
   // Список обществ ведёт администратор.
   "societies",
@@ -94,11 +94,9 @@ export const screens: ScreenDef[] = [
     id: "statistics",
     label: "Статистика",
   },
-  // Разделы кабинета есть и на сайте, в группе «Telegram-аккаунт»: профиль (учётка и связка с Telegram), свои
-  // материалы с путём, выпуски закрытых месяцев. «Мои» не пишется: группа уже говорит, что это своё.
+  // Из разделов кабинета на сайте остался профиль: учётка и связка с Telegram. Свои материалы и выпуски закрытых месяцев
+  // живут в кабинете, на сайте их заменяют «Материалы» и архив «Месячного дайджеста».
   { id: "mine", label: "Профиль" },
-  { id: "my-materials", label: "Материалы" },
-  { id: "issues", label: "Выпуски" },
   { id: "societies", label: "Общества" },
 ];
 
@@ -109,7 +107,7 @@ export const navGroups: NavGroup[] = [
   },
   {
     label: "Telegram-аккаунт",
-    screens: ["mine", "my-materials", "issues"],
+    screens: ["mine"],
   },
   {
     // Списки для людей и фильтров («Группы компаний», «Общества») живут здесь же, отдельной группы у них нет: агенты
@@ -129,17 +127,19 @@ export const navGroups: NavGroup[] = [
 // нет: при выключенном разделе гипотезы экрана нет совсем.
 export const URL_ADDRESSABLE: ScreenId[] = ["jobs", "maintenance", "sources", "signal-radar", "business-feed", "digest", "colleague-materials",
   // Значок «Правка участника ждёт решения» на карточке ведёт сюда: ?screen=feedback-journal&action=….
-  "feedback-journal", "exchange-journal", "mine", "my-materials", "issues",
+  "feedback-journal", "exchange-journal", "mine",
   "scoring", "tags", "company-parents", "societies", "users", "statistics"];
 
 // Первый экран: «Бизнес-лента».
-const DEFAULT_SCREEN: ScreenId = "business-feed";
+export const DEFAULT_SCREEN: ScreenId = "business-feed";
 
 
 function screenFromUrl(): ScreenId | null {
   const value = new URLSearchParams(window.location.search).get("screen");
   // Прежние «Материалы» (загрузка документов): теперь часть общего раздела «Материалы».
-  if (value === "documents") return "colleague-materials";
+  if (value === "documents" || value === "my-materials") return "colleague-materials";
+  // Ссылка из бота на вкладку кабинета «Выпуски», открытая на компьютере: архив выпусков в дайджесте.
+  if (value === "issues") return "digest";
   return URL_ADDRESSABLE.find((id) => id === value) ?? null;
 }
 

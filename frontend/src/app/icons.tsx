@@ -199,30 +199,6 @@ export function ScreenIcon(props: { screenId: ScreenId }) {
     );
   }
 
-  if (props.screenId === "my-materials") {
-    // Свои материалы уходят через Telegram: самолётик улетает и прилетает обратно.
-    return (
-      <svg {...common}>
-        <g className="ip-fly">
-          <path d="M13.5 2.5 2.5 7l4.3 1.9 1.9 4.6z" />
-          <path d="M6.8 8.9 13.5 2.5" />
-        </g>
-      </svg>
-    );
-  }
-
-  if (props.screenId === "issues") {
-    // Выпуски: задний лист прорисовывается, передний ложится, строки печатаются.
-    return (
-      <svg {...common}>
-        <path {...draw} d="M2.5 5v8.5H10" />
-        <rect className="ip-land ip-d1" x="5" y="2.5" width="8.5" height="9.5" rx="1" />
-        <path className="ip-draw ip-d2" pathLength={1} d="M7 5.5h4.5" />
-        <path className="ip-draw ip-d3" pathLength={1} d="M7 8h4.5" />
-      </svg>
-    );
-  }
-
   if (props.screenId === "societies") {
     // Общество: здание прорисовывается, окна загораются по одному.
     return (

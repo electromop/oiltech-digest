@@ -1,6 +1,4 @@
 import type { Profile } from "../api/cabinet";
-import { IssuesTab } from "../cabinet/IssuesTab";
-import { MaterialsTab } from "../cabinet/MaterialsTab";
 import { MineTab } from "../cabinet/MineTab";
 import { CompanyDescriptionPage } from "../features/companies/CompanyDescriptionPage";
 import { CompanyParentsPage } from "../features/companies/CompanyParentsPage";
@@ -103,10 +101,6 @@ export function ScreenContent(props: Props) {
         <MineTab {...common} onLogout={props.onLogout} onProfile={props.onProfile} botUsername={props.botUsername}
           channelUrl={props.channelUrl} />
       );
-    case "my-materials":
-      return <MaterialsTab {...common} isAdmin={isAdmin} />;
-    case "issues":
-      return <IssuesTab {...common} />;
     case "societies":
       return <SocietiesPage {...common} />;
   }
