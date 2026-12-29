@@ -299,6 +299,32 @@ def test_a_rule_taken_back_and_left_undecided_is_offered_not_returned(issue):
     assert restore(admin, issued).status_code == 409
 
 
+def carry_on(number: int, text: str) -> int:
+    """Следующий список продолжил нерешённое предложение другими словами; номер нового."""
+    action_id = proposal("card", "maturity", text)
+    checked(action_id)
+    with connection.get_connection() as conn:
+        feedback_store.set_status(number, feedback_store.STALE, conn=conn)
+        feedback_store.set_status(action_id, feedback_store.PENDING, details={"carries": [number]}, conn=conn)
+        conn.commit()
+    return action_id
+
+
+def test_a_rule_taken_back_and_carried_on_in_other_words_leaves_the_history(issue):
+    """Согласование взяли назад, а список продолжил правило другими словами: в истории стоит только новое."""
+    admin = issue["admin"]
+    number = accepted(admin, "maturity", STAGE)
+    issued = rule_id(admin, STAGE)
+    assert take_back(admin, number).status_code == 200
+    carried = carry_on(number, STAGE_WIDER)
+    assert library(admin) == {}
+
+    approve(admin, carried)
+
+    assert {text: row["status"] for text, row in library(admin).items()} == {STAGE_WIDER: "acting"}
+    assert restore(admin, issued).status_code == 409 and card_rules()[1] == [STAGE_WIDER]
+
+
 def test_the_same_rule_never_acts_twice(issue):
     """Правило сняли откатом, список предложил его снова, а его тем временем вернули в истории: второе согласование
     отказывает, иначе «Убрать» сняло бы только одно из двух."""
@@ -309,6 +335,8 @@ def test_the_same_rule_never_acts_twice(issue):
     again = proposal("card", "maturity", STAGE)
     checked(again)
     assert restore(admin, number).status_code == 200
+    # Действующее стоит в истории, даже пока такое же предложение ждёт решения.
+    assert (library(admin)[STAGE]["status"], library(admin)[STAGE]["can_remove"]) == ("acting", True)
 
     refused = decide(admin, again)
 
