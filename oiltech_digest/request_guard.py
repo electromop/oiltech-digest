@@ -24,6 +24,8 @@ AUTH_BODY_BYTES = 64_000
 LARGE_BODY_BYTES = 32_000_000
 EXCHANGE_BODY_BYTES = 1_000_000
 DEFAULT_BODY_BYTES = 2_000_000
+# Текст, который база сохранит: нулевой символ она не принимает. Образец для полей и параметров запроса.
+STORABLE = r"^[^\x00]*$"
 _AUTH_PREFIX = "/api/auth/"
 _WORKER_PREFIX = "/api/external-worker/"
 _EXCHANGE_PREFIX = "/api/exchange/"

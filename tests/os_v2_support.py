@@ -13,7 +13,7 @@ from oiltech_digest.db import connection
 from oiltech_digest.processing import pipeline
 from oiltech_digest.processing.openai_client import AIResponse
 from oiltech_digest.processing.seed import seed_default_scoring_criteria
-from tests.os_journal_support import business, card, journal, mark  # noqa: F401: общие помощники
+from tests.os_journal_support import applied_to, business, card, mark  # noqa: F401: общие помощники
 from tests.signal_card_support import run_worker
 
 SCORES_MODEL = "gpt-6.1-sol"
@@ -107,10 +107,3 @@ def signal_row(signal_id: int, *columns: str) -> dict:
     with connection.get_connection() as conn:
         row = conn.execute(f"SELECT {', '.join(columns)} FROM signals WHERE id = %s", (signal_id,)).fetchone()
     return dict(zip(columns, row))
-
-
-def applied_entry(person, signal_id: int) -> dict:
-    """Строка вкладки «Применено автоматически» по карточке (последняя)."""
-    rows = [row for row in journal(person, tab="applied", week="all") if row.get("signal_id") == signal_id]
-    assert rows, "в «Применено автоматически» строки по карточке нет"
-    return rows[0]

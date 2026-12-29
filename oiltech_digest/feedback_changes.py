@@ -268,7 +268,64 @@ def undo_change(signal_id: int, change: dict[str, Any], *, author: str | None, a
     _undo_card_field(signal_id, change, author=author)
 
 
-def _undo_card_field(signal_id: int, change: dict[str, Any], *, author: str | None) -> None:
+# --- Применить снова -----------------------------------------------------------------------------
+
+
+def redoable(change: dict[str, Any]) -> bool:
+    """Отменённое изменение можно применить снова: правка текста, поле карточки, уборка из лент. Категорию, склейку и
+    баллы отметка пересчитывала моделью или меняла с другими карточками: для них нужна новая отметка."""
+    spec = FIELDS.get(str(change.get("field")))
+    return change.get("field") in ("correction", "removed") or (spec is not None and spec.kind in CARD_KINDS | {"text"})
+
+
+def redo_change(signal_id: int, change: dict[str, Any], *, reason: str | None, author: str | None) -> None:
+    """Вернуть на карточку отменённое изменение, если её с тех пор не меняли. Оно уже на карточке (прошлая попытка
+    оборвалась до записи в журнал): менять нечего, это не отказ. reason: обоснование отметки, для записи уборки.
+    ChangeRefused: не применено (причина)."""
+    if not redoable(change):
+        raise ChangeRefused("применить снова нельзя: оставьте на карточке новую отметку")
+    problem = closed_issue_problem(signal_id)
+    if problem:
+        raise ChangeRefused(problem)
+    field = change["field"]
+    if field in ("correction", "title", "summary"):
+        _redo_text(int(change["event_id"]))
+    elif field == "removed":
+        from oiltech_digest.db import removed_by_people
+
+        problem = removed_by_people.remove(signal_id, author=author, reason=reason or "", cause=change.get("cause"))
+        if problem and problem != removed_by_people.ALREADY:
+            raise ChangeRefused(problem)
+    else:
+        # Обратное изменение: отменить возврат к прежнему значению значит поставить новое.
+        back = {"field": field, "before": {"columns": change["after"]["columns"], "set_by": CARD_SET_BY_HUMAN},
+                "after": {"columns": change["before"]["columns"]}}
+        _undo_card_field(signal_id, back, author=author, step="Снова применено", may_be_done=True)
+
+
+def _redo_text(event_id: int) -> None:
+    """Правка заголовка и сути снова ложится на карточку. На карточке видна последняя правка поля: есть более поздняя,
+    прежняя осталась бы под ней, поэтому отказ."""
+    # Поле есть и в этой правке, и в более поздней действующей.
+    newer = """btrim(COALESCE(e.{0}, '')) <> '' AND EXISTS (
+        SELECT 1 FROM signal_feedback_events n WHERE n.signal_id = e.signal_id AND n.id > e.id AND n.applied
+        AND NOT n.text_fit AND n.correction_undone_at IS NULL AND btrim(COALESCE(n.{0}, '')) <> '')"""
+    with connection.get_connection() as conn:
+        row = conn.execute(f"SELECT {newer.format('corrected_title')}, {newer.format('corrected_thesis')}"
+                           " FROM signal_feedback_events e WHERE e.id = %s FOR UPDATE OF e", (event_id,)).fetchone()
+        if row is None:
+            raise ChangeRefused("отметки с этой правкой нет")
+        changed = [name for name, found in zip(("заголовок", "суть"), row) if found]
+        if changed:
+            raise ChangeRefused(" и ".join(changed) + " с тех пор поменяли")
+        conn.execute("UPDATE signal_feedback_events SET correction_undone_at = NULL WHERE id = %s", (event_id,))
+        conn.commit()
+
+
+def _undo_card_field(signal_id: int, change: dict[str, Any], *, author: str | None, step: str = "Отмена",
+                     may_be_done: bool = False) -> None:
+    """Прежнее значение поля и прежняя отметка, кто его поставил. may_be_done: это значение уже на карточке, и это не
+    отказ."""
     spec = FIELDS[change["field"]]
     before = change.get("before") or {}
     columns = before.get("columns") or {}
@@ -279,16 +336,17 @@ def _undo_card_field(signal_id: int, change: dict[str, Any], *, author: str | No
             (int(signal_id),)).fetchone()
         # Проверка под замком: между проверкой журнала и записью поле мог поменять кто-то ещё.
         problem = f"карточки №{int(signal_id)} нет" if row is None else _field_changed(row, change)
-        if problem:
+        done = row is not None and may_be_done and _jsonable({column: row[column] for column in recorded}) == columns
+        if problem and not done:
             raise ChangeRefused(problem)
         set_by = dict(row["card_set_by"] or {})
         _restore_set_by(set_by, change["field"], before.get("set_by"))
-        step = {"stage": "Человек", "text": f"Отмена из журнала ОС ({author or 'без имени'}): "
-                                            f"{spec.label.lower()} как было"}
+        log = {"stage": "Человек", "text": f"{step} из журнала ОС ({author or 'без имени'}): {spec.label.lower()}"
+                                           + (" как было" if step == "Отмена" else "")}
         conn.execute(
             f"UPDATE signals SET {', '.join(f'{column} = %s' for column in recorded)}, card_set_by = %s,"
             " decision_log = COALESCE(decision_log, '[]'::jsonb) || %s::jsonb, updated_at = now() WHERE id = %s",
-            (*(_db_value(column, columns.get(column)) for column in recorded), Json(set_by), Json([step]),
+            (*(_db_value(column, columns.get(column)) for column in recorded), Json(set_by), Json([log]),
              int(signal_id)))
         conn.commit()
 

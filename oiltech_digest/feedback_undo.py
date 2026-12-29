@@ -17,7 +17,8 @@ from psycopg.types.json import Json
 
 from oiltech_digest import feedback_changes
 from oiltech_digest.db import connection, feedback_store
-from oiltech_digest.db.feedback_store import APPLIED, APPLIED_STATUS, DONE, IMMEDIATE, PROPOSAL, UNDO, UNDONE
+from oiltech_digest.db.feedback_store import (APPLIED, APPLIED_STATUS, APPROVED, DISMISSED, DONE, IMMEDIATE,
+                                              PARTICIPANT_EDIT, PENDING, PROPOSAL, UNDO, UNDONE)
 from oiltech_digest.feedback_journal_base import STATUS_RU, JournalNotFound, JournalRefused
 
 CONSEQUENCES = {
@@ -42,12 +43,64 @@ def undo(action_id: int, *, change: int | None = None, author: str | None, user_
         except feedback_changes.ChangeRefused as exc:
             failed = str(exc)
             break
+        except Exception:
+            # Сбой посередине: что не снято с карточки, в журнале снова действует, отменить можно ещё раз.
+            _settle(action, target, claimed, undone, author=author, user_id=user_id, failed="сбой")
+            raise
         undone.append(index)
     status = _settle(action, target, claimed, undone, author=author, user_id=user_id, failed=failed)
     if not undone:
         raise JournalRefused(failed or "отменять нечего")
     return {"status": status, "undone": len(undone), "failed": failed,
             "consequence": "; ".join(dict.fromkeys(consequence(changes[index]) for index in reversed(undone)))}
+
+
+def redo(action_id: int, change: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
+    """Применить снова изменение, отменённое по ошибке: на карточку ложится то же значение, если её с тех пор не
+    меняли."""
+    with connection.get_connection() as conn:
+        action = feedback_store.get_action(action_id, for_update=True, conn=conn)
+        if action is None:
+            raise JournalNotFound(f"действия №{int(action_id)} нет")
+        target = action if action["kind"] == IMMEDIATE else _application(action) if action["kind"] == PROPOSAL else None
+        changes = ((target or {}).get("details") or {}).get("changes") or []
+        if change not in range(len(changes)) or not changes[change].get("undone_at"):
+            raise JournalRefused("отменённого изменения с таким номером в строке нет")
+        problem = _withdrawn_edit(action)
+        if problem:
+            raise JournalRefused(problem)
+        target = feedback_store.get_action(target["id"], for_update=True, conn=conn)
+        marks = feedback_store.marks_by_id(action["event_ids"] or [])
+        reason = next((mark["reason"] for mark in marks.values()), None)
+        try:
+            feedback_changes.redo_change(action["signal_id"], changes[change], reason=reason, author=author)
+        except feedback_changes.ChangeRefused as exc:
+            raise JournalRefused(str(exc)) from exc
+        _mark(target, [change], conn=conn, undone=False)
+        if target["status"] == UNDONE:
+            feedback_store.set_status(target["id"], DONE if target["kind"] == IMMEDIATE else APPLIED_STATUS, conn=conn)
+        if target["id"] != action["id"] and action["status"] == UNDONE:
+            feedback_store.set_status(action["id"], APPLIED_STATUS, conn=conn)
+        feedback_store.create_action(UNDO, DONE, signal_id=action["signal_id"], parent_id=action["id"],
+                                     details={"redone": [changes[change]]}, author=author, user_id=user_id, conn=conn)
+        conn.commit()
+    return {"status": DONE}
+
+
+def _withdrawn_edit(action: dict[str, Any]) -> str | None:
+    """Строка принятой правки участника, а решение по ней взяли назад: применяет её только новое решение."""
+    parent = feedback_store.get_action(action["parent_id"]) if action["parent_id"] else None
+    if parent is None or parent["kind"] != PARTICIPANT_EDIT or parent["status"] == APPROVED:
+        return None
+    if parent["status"] == PENDING:
+        return "правка участника снова ждёт решения: примите её в «Ждут решения»"
+    return f"правку участника {'отклонили' if parent['status'] == DISMISSED else 'не приняли'}: оставьте новую отметку"
+
+
+def _application(proposal: dict[str, Any]) -> dict[str, Any] | None:
+    """Применение прежнего предложения по карточке: в нём лежат его изменения."""
+    steps = feedback_store.children([proposal["id"]])[proposal["id"]]
+    return next((step for step in steps if step["kind"] == APPLIED), None)
 
 
 def consequence(change: dict[str, Any]) -> str:

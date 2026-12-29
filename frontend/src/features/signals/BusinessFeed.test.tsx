@@ -283,7 +283,7 @@ describe("технологический радар", () => {
 
     const card = await cardOf("SLB получила контракт Saudi Aramco на бурение");
     const badge = within(card).getByRole("link", { name: "Правка участника ждёт решения" });
-    expect(badge).toHaveAttribute("href", `?screen=feedback-journal&tab=proposed&signal=${contract.id}&action=77`);
+    expect(badge).toHaveAttribute("href", "?screen=feedback-journal&action=77");
     expect(within(await cardOf("Новость без карточки")).queryByRole("link", { name: "Правка участника ждёт решения" }))
       .toBeNull();
   });

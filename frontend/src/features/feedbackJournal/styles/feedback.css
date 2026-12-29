@@ -1,0 +1,381 @@
+/* Экран «Обратная связь»: общее для трёх разделов. Только роли дизайн-системы, своих цветов нет. fd: общее, ov: статистика
+   раздела, ln: ленты решений, cd: карточка в боковой панели, ap: «Уже применено», ru: история правил. */
+
+.fdScreen {
+  container: fd / inline-size;
+  gap: var(--ot-space-04);
+  padding-bottom: var(--ot-space-07);
+}
+
+.fdScreen :is(h1, h2, h3, h4, p, ul, ol, dl, dd, blockquote) {
+  margin: 0;
+}
+
+.fdScreen :is(ul, ol) {
+  padding: 0;
+  list-style: none;
+}
+
+.fdScreen mark {
+  background: var(--ot-support-warning-fill);
+  color: var(--ot-text-on-warning-fill);
+}
+
+.fdIcon {
+  flex: none;
+}
+
+.fdStack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ot-space-05);
+}
+
+.fdTitle {
+  font-family: var(--ot-font-display);
+  font-size: var(--ot-size-heading-05);
+  font-weight: var(--ot-weight-bold);
+  line-height: var(--ot-leading-heading);
+}
+
+/* --- Тона: заливка, текст и линия статуса --- */
+.fdTone-ok { --tone-fg: var(--sem-ok-fg); --tone-bg: var(--sem-ok-bg); --tone-line: var(--ot-support-success); }
+.fdTone-warn { --tone-fg: var(--sem-warn-fg); --tone-bg: var(--sem-warn-bg); --tone-line: var(--ot-support-warning); }
+.fdTone-bad { --tone-fg: var(--sem-bad-fg); --tone-bg: var(--sem-bad-bg); --tone-line: var(--ot-support-error); }
+.fdTone-info { --tone-fg: var(--sem-info-fg); --tone-bg: var(--sem-info-bg); --tone-line: var(--ot-support-info); }
+.fdTone-muted { --tone-fg: var(--sem-muted-fg); --tone-bg: var(--sem-muted-bg); --tone-line: var(--ot-border-strong); }
+
+.fdChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.5rem;
+  background: var(--tone-bg);
+  color: var(--tone-fg);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* --- Разделы --- */
+.fdTabs {
+  display: flex;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--ot-border-subtle);
+}
+
+.fdTabs button {
+  flex: none;
+  min-height: var(--ot-control-md);
+  padding: 0 var(--ot-space-05);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-body-lg);
+}
+
+.fdTabs button[aria-selected="true"] {
+  border-bottom-color: var(--ot-marker-current);
+  color: var(--ot-text-primary);
+  font-weight: var(--ot-weight-bold);
+}
+
+.fdTabs button:focus-visible {
+  outline-offset: -2px;
+}
+
+.fdScreen .fdShort {
+  display: none;
+}
+
+.fdTabs .fdWide {
+  all: unset;
+}
+
+.fdTabs button .fdCount {
+  display: inline-block;
+  min-width: 1.5rem;
+  margin-inline-start: var(--ot-space-03);
+  padding: 0 0.375rem;
+  background: var(--ot-layer-selected);
+  color: var(--ot-text-primary);
+  font-size: 0.8125rem;
+  font-weight: var(--ot-weight-regular);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.fdTabs button .fdCountMain {
+  background: var(--ot-button-secondary);
+  color: var(--ot-text-on-color);
+}
+
+.fdLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ot-link);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.fdLink:disabled {
+  color: var(--ot-text-disabled);
+  text-decoration: none;
+}
+
+/* --- Поиск и фильтры --- */
+.fdFilters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ot-space-04);
+}
+
+.fdFiltersEnd {
+  display: flex;
+  gap: var(--ot-space-04);
+}
+
+.fdFiltersEnd > .fdSwitch {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.fdFiltersEnd > .ghostButton {
+  flex: none;
+}
+
+.fdSearch {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ot-space-03);
+  min-height: var(--ot-control-md);
+  padding-inline: var(--ot-space-04) var(--ot-space-02);
+  border: 1px solid var(--ot-border-strong);
+  background: var(--ot-field-01);
+}
+
+.fdSearch:focus-within {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: -1px;
+}
+
+.fdSearch .fdIcon {
+  color: var(--ot-icon-secondary);
+}
+
+.fdSearch input {
+  width: 100%;
+  min-width: 0;
+  height: 2.25rem;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-body-lg);
+  text-overflow: ellipsis;
+}
+
+.fdSearch input::placeholder {
+  color: var(--ot-text-placeholder);
+}
+
+.fdSearch button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  background: none;
+}
+
+/* Неделя: обычный список браузера в размер соседних полей. */
+.fdWeek {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: var(--ot-control-md);
+  padding-inline: var(--ot-space-04) var(--ot-space-06);
+  border: 1px solid var(--ot-border-strong);
+  border-radius: 0;
+  background: var(--ot-field-01);
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-body-lg);
+  text-overflow: ellipsis;
+}
+
+.fdWeek:disabled {
+  color: var(--ot-text-secondary);
+  opacity: 1;
+}
+
+.fdSwitch {
+  display: flex;
+  border: 1px solid var(--ot-border-strong);
+  background: var(--ot-layer-01);
+}
+
+.fdSwitch button {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: calc(var(--ot-control-md) - 2px);
+  padding: 0 var(--ot-space-05);
+  border: 0;
+  background: none;
+  color: var(--ot-text-primary);
+  white-space: nowrap;
+}
+
+.fdSwitch button + button {
+  border-inline-start: 1px solid var(--ot-border-subtle);
+}
+
+.fdSwitch button[aria-pressed="true"] {
+  background: var(--ot-button-secondary);
+  color: var(--ot-text-on-color);
+}
+
+.fdSwitch button:focus-visible {
+  outline-offset: -4px;
+  outline-color: currentColor;
+}
+
+@media (hover: hover) {
+  .ovTiles button:not(:disabled, [aria-pressed="true"]):hover,
+  .fdSwitch button:not([aria-pressed="true"]):hover {
+    background: var(--ot-layer-hover);
+  }
+}
+
+.fdNotice {
+  padding: var(--ot-space-04) var(--ot-space-05);
+  background: var(--sem-warn-bg);
+  border-inline-start: 4px solid var(--ot-support-warning);
+  color: var(--sem-warn-fg);
+  font-size: var(--ot-size-body-lg);
+}
+
+.fdFound {
+  display: flex;
+  align-items: center;
+  gap: var(--ot-space-05);
+}
+
+.fdNone {
+  padding: var(--ot-space-07);
+  border: 1px solid var(--ot-border-subtle);
+  background: var(--ot-layer-01);
+  font-size: var(--ot-size-body-lg);
+  text-align: center;
+}
+
+/* --- Пусто --- */
+.fdEmpty {
+  display: grid;
+  justify-items: center;
+  gap: var(--ot-space-04);
+  padding: var(--ot-space-09) var(--ot-space-05);
+  background: var(--ot-layer-01);
+  border: 1px solid var(--ot-border-subtle);
+  text-align: center;
+}
+
+.fdEmpty h2 {
+  outline: none;
+}
+
+.fdEmpty > .fdIcon {
+  color: var(--ot-support-success);
+}
+
+.fdEmpty p {
+  max-width: 56ch;
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-body-lg);
+}
+
+/* --- Большой экран: решение в три колонки, крупнее текст --- */
+@container fd (min-width: 94rem) {
+  .fdSwitch button {
+    font-size: var(--ot-size-body-lg);
+    line-height: 1.5;
+  }
+}
+
+/* --- Не большой экран: рядом с неделей помещаются только короткие имена витрин --- */
+@container fd (max-width: 93.99rem) {
+  .fdSwitchShort .fdShort {
+    display: inline;
+  }
+
+  .fdSwitchShort .fdWide {
+    display: none;
+  }
+
+  .fdFiltersEnd > .fdSwitchShort {
+    flex: none;
+  }
+}
+
+/* --- Неширокое окно: в половине строки помещаются только короткие имена витрин --- */
+@container fd (max-width: 66rem) {
+  .fdFiltersEnd .fdShort {
+    display: inline;
+  }
+
+  .fdFiltersEnd .fdWide {
+    display: none;
+  }
+}
+
+/* --- Планшет и узкое окно: одна колонка --- */
+@container fd (max-width: 54rem) {
+  .fdFilters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fdSwitch button {
+    padding-inline: var(--ot-space-03);
+  }
+}
+
+/* --- Телефон --- */
+@container fd (max-width: 40rem) {
+  .fdScreen .fdShort {
+    display: inline;
+  }
+
+  .fdScreen .fdWide {
+    display: none;
+  }
+
+  .fdTabs button {
+    flex: 1 1 auto;
+    padding-inline: var(--ot-space-03);
+  }
+
+  .fdTitle {
+    font-size: var(--ot-size-heading-04);
+  }
+
+  .fdFiltersEnd {
+    display: grid;
+  }
+
+  .fdSwitch {
+    overflow-x: auto;
+  }
+
+  .fdSwitch button {
+    padding-inline: var(--ot-space-04);
+  }
+}

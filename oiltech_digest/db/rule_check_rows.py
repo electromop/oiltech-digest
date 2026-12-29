@@ -66,11 +66,11 @@ def _accepted_edit_sql(*fields: str) -> str:
 
 
 # Подогнанный по отметке текст отменили из журнала: отметка в эталон «Сути» не идёт (отмена гасит запись подгонки,
-# а не саму отметку).
-_FIT_UNDONE_SQL = (f"EXISTS (SELECT 1 FROM feedback_actions fit CROSS JOIN LATERAL"
+# а не саму отметку). Правку участника приняли снова, и новый текст действует: идёт.
+_FIT_UNDONE_SQL = (f"COALESCE((SELECT bool_and(change ? 'undone_at') FROM feedback_actions fit CROSS JOIN LATERAL"
                    f" jsonb_array_elements(COALESCE(fit.details->'changes', '[]'::jsonb)) change"
                    f" WHERE fit.kind = '{IMMEDIATE}' AND fit.event_ids @> ARRAY[sfe.id]"
-                   f" AND change->>'field' = 'correction' AND change ? 'undone_at')")
+                   f" AND change->>'field' = 'correction'), FALSE)")
 
 
 def _reference_mark_sql(*fields: str) -> str:

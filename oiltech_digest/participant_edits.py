@@ -10,10 +10,10 @@
 из отметок администратора. Карточку выпуска закрытого месяца не меняет ни один путь: правка по ней не заводится, а
 участник получает причину.
 
-Правка ждёт решения администратора во вкладке «Предложено пользователями» (participant_edits_journal). «Принять»
+Правка ждёт решения администратора в «Ждут решения» (participant_edits_journal). «Принять»
 применяет её тем же путём, что отметку администратора: атрибут кодом, текст подгонкой «Сути и перевода» (текст участника
 за основу, запись правки с автором отметки), баллы пересчётом; строка «сразу» ложится под правку (parent_id) и видна в
-«Применено автоматически» с отменой. «Отклонить» ничего не меняет, правка остаётся в журнале. Без решения дольше срока
+«Уже применено» с отменой. «Отклонить» ничего не меняет, правка остаётся в журнале. Без решения дольше срока
 из настроек контура: «устарело», тоже ничего не меняет. Решает только администратор (проверка прав: API).
 """
 
@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from oiltech_digest import feedback_attributes, feedback_changes, feedback_marks
+from oiltech_digest import feedback_attributes, feedback_changes, feedback_marks, feedback_undo
 from oiltech_digest.db import feedback_marks_store, feedback_store, participant_edits_store
 from oiltech_digest.db.feedback_store import APPROVED, DISMISSED, PARTICIPANT_EDIT, PENDING, STALE
 from oiltech_digest.feedback_journal_base import JournalNotFound, JournalRefused
@@ -112,9 +112,26 @@ def decide(edit_id: int, decision: str, *, author: str | None, user_id: int | No
         outcome = _apply(edit, author=author, user_id=user_id)
     except Exception as exc:  # noqa: BLE001 - правка не теряется: снова ждёт решения
         logger.exception("participant_edit_apply_failed edit=%s", edit_id)
-        participant_edits_store.reopen(edit_id)
+        participant_edits_store.reopen(edit_id, edit["decision_id"])
         raise JournalRefused(f"применить правку не вышло, она снова ждёт решения: {str(exc)[:200]}") from exc
     return {"status": APPROVED, **outcome}
+
+
+def take_back(edit_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
+    """Взять решение назад: правка снова ждёт. Принятая сначала снимается с карточки (как «Отменить» в «Уже применено»):
+    если карточку с тех пор меняли и отменить нельзя, решение остаётся."""
+    edit = feedback_store.get_action(edit_id)
+    if edit is None or edit["kind"] != PARTICIPANT_EDIT:
+        raise JournalNotFound(f"правки участника №{int(edit_id)} нет")
+    applied = (edit["details"] or {}).get("applied_action_id")
+    if edit["status"] == APPROVED and applied:
+        done = feedback_undo.undo(int(applied), author=author, user_id=user_id)
+        if done["failed"]:
+            raise JournalRefused(f"отменилось не всё: {done['failed']}")
+    if edit["status"] not in (APPROVED, DISMISSED) or not participant_edits_store.wait_again(
+            edit_id, before=edit["status"], author=author, user_id=user_id):
+        raise JournalRefused(f"брать назад нечего: правка {STATUS_LABELS.get(edit['status'], edit['status'])}")
+    return {"status": PENDING}
 
 
 def _apply(edit: dict[str, Any], *, author: str | None, user_id: int | None) -> dict[str, Any]:

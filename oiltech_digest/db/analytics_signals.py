@@ -17,6 +17,7 @@ from psycopg.rows import dict_row
 
 from oiltech_digest import colleague_materials, signal_card_filters
 from oiltech_digest.db import analytics, connection, repository, showcase_cards
+from oiltech_digest.ingestion.normalize import web_url
 from oiltech_digest.processing.pipeline import SCORE_LABEL_BOUNDS
 
 SHOWCASES = ("technology", "business")
@@ -417,11 +418,6 @@ def _cut(text: Any, limit: int) -> str:
     return value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
 
 
-def _web(url: Any) -> str | None:
-    value = str(url or "").strip()
-    return value if value.lower().startswith(("https://", "http://")) else None
-
-
 def _items(conn, cur, ids: list[int], params: dict[str, Any]) -> list[dict[str, Any]]:
     if not ids:
         return []
@@ -469,7 +465,7 @@ def _items(conn, cur, ids: list[int], params: dict[str, Any]) -> list[dict[str, 
             "publications": [{"title": _cut(pub.get("title_ru") or pub.get("title") or pub.get("source_url"), 200),
                               "publisher": pub.get("publisher") or None,
                               "date": _day(pub.get("published_at") or pub.get("created_at")),
-                              "url": _web(pub.get("source_url"))} for pub in pubs.get(sid, [])],
+                              "url": web_url(pub.get("source_url"))} for pub in pubs.get(sid, [])],
             "marks": marks.get(sid, []),
         })
     return items

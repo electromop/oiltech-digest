@@ -17,7 +17,6 @@ from typing import Any
 LEVEL = Fraction(1, 10)
 MIN_SHIFTS = 4
 BETTER, WORSE, UNSEEN = "better", "worse", "unseen"
-LABELS = {BETTER: "лучше", WORSE: "хуже", UNSEEN: "эффект не виден"}
 # Ответ администратора на расхождение выборки потока: верно новое решение (к эталону), верно прежнее (от эталона),
 # оба неверны (не сдвиг: в тест не идёт).
 ANSWERS = ("new", "old", "neither")
@@ -53,7 +52,7 @@ def labels_needed(check: dict[str, Any], *, shift_pct: float) -> int:
     flow = details.get("flow") or {}
     if (of_check(check, labels=False) or {}).get("verdict") != UNSEEN or float(flow.get("pct") or 0) <= shift_pct:
         return 0
-    marked = details.get("labels") or {}
+    marked = details.get("labels") or details.get("labels_draft") or {}
     return sum(1 for one in flow.get("discrepancies") or [] if one.get("key") not in marked)
 
 

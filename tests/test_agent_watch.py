@@ -1,20 +1,23 @@
 """Сторож решений агента: раз в сутки, только код. Через 14 дней после новой версии набора правил сравнивает доли
 решений агента за эти 14 дней и за 14 дней до неё; доля изменилась больше чем в 1,5 раза, и случайностью это не
-объяснить: строка «Тревога сторожа» во вкладке «Изменение правил агентов» с версиями, долями до и после и «Откатить» (с
+объяснить: предупреждение в «Ждут решения» с версиями, долями до и после, «Оставить правила» и «Откатить» (с
 подтверждением). Согласование посреди счёта его не обнуляет; меньше 20 решений в любом окне: сторож молчит."""
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 
 from oiltech_digest import agent_watch, api, cli, config
 from oiltech_digest.db import agent_watch_store, connection, feedback_store, repository
 from oiltech_digest.feed_window import MSK
+from oiltech_digest.feedback_journal_base import JournalRefused
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
-from tests.expert_rules_support import agent_rules, approve, approved, checked, proposal
-from tests.os_journal_support import entry, journal, settings
+from tests.expert_rules_support import agent_rules, alarm, approve, approved, checked, proposal
+from tests.os_journal_support import outcomes, settings, waiting
 
 RULE = "Рядовой контракт на сервис без новизны: не брать."
 # Утро, когда у версии, выпущенной сегодня, уже есть полные 14 дней.
@@ -42,14 +45,20 @@ def _decisions(count: int, *, decision: str, category: str | None, version: int,
 
 
 def _alarms(person) -> list[dict]:
-    return [row for row in journal(person, tab="rules", week="all") if row["kind"] == "watch_alarm"]
+    """Предупреждения сторожа, которые ждут решения."""
+    return [one for one in waiting(person)["decisions"] if one["kind"] == "alarm" and one["outcome"] is None]
 
 
 def _waiting(person) -> int:
-    """Число ждущих решения на вкладке «Изменение правил агентов»."""
-    response = person.get("/api/feedback-journal", params={"tab": "rules", "week": "all"})
-    assert response.status_code == 200, response.text
-    return response.json()["counts"]["rules"]
+    """Число решений, которые ждут администратора."""
+    return waiting(person)["counts"]["waiting"]
+
+
+def _alarm_row(alarm_id: int) -> tuple[str, str | None]:
+    """Статус тревоги в журнале и почему устарела."""
+    [row] = connection.select_rows("SELECT status, details->>'stale_reason' AS why FROM feedback_actions WHERE id = %(id)s",
+                                   {"id": alarm_id})
+    return row["status"], row["why"]
 
 
 def test_a_shift_of_the_otbor_share_after_a_new_rule_version_raises_one_alarm_with_a_rollback(issue):
@@ -74,12 +83,11 @@ def test_a_shift_of_the_otbor_share_after_a_new_rule_version_raises_one_alarm_wi
     agent_watch.scheduler_step(_morning(COMPARED))
 
     [alarm] = _alarms(admin)
-    assert (alarm["set_agent"], alarm["version"], alarm["status"]) == ("otbor", version, "pending")
+    assert (alarm["agent"], alarm["version"]) == ("otbor", version)
     assert [(one["label"], one["before"], one["after"]) for one in alarm["shifts"]] == [
         ("принято «технология»", 25.0, 5.0)]
     assert (alarm["windows"]["before"], alarm["windows"]["after"], alarm["windows"]["days"]) == (100, 100, 14)
-    assert alarm["can_rollback"] is True and alarm["rollback"]["to_version"] == 0
-    # Ждущая тревога в числе вкладки, как предложения правил.
+    assert alarm["can_decide"] is True and alarm["rollback"]["to_version"] == 0
     assert _waiting(admin) == 1
 
     # Тот же день: сторож уже смотрел; потом версию он больше не сравнивает.
@@ -95,10 +103,8 @@ def test_a_shift_of_the_otbor_share_after_a_new_rule_version_raises_one_alarm_wi
     done = admin.post(path, json={"confirm": True})
     assert done.status_code == 200, done.text
     assert (done.json()["from_version"], done.json()["to_version"]) == (version, 0)
-    assert agent_rules(admin, "otbor")["version"] == 0
-    rolled = entry(admin, f"action:{alarm['id']}")
-    assert (rolled["status"], rolled["status_label"], rolled["can_rollback"]) == ("done", "откачено к версии 0", False)
-    assert _waiting(admin) == 0
+    assert agent_rules("otbor")["version"] == 0
+    assert outcomes(admin)[alarm["key"]] == "rollback" and _waiting(admin) == 0
 
 
 def test_a_difference_that_chance_explains_is_not_an_alarm(issue):
@@ -158,7 +164,7 @@ def test_a_rule_approved_midway_does_not_restart_the_count(issue):
 
     [alarm] = _alarms(admin)
     assert (alarm["version"], alarm["windows"]["before"], alarm["windows"]["after"]) == (second, 100, 100)
-    assert alarm["result"] == f"Версии {first}-{second}: принято «технология»: 25% → 5%"
+    assert alarm["since_version"] == first
     assert (alarm["rollback"]["versions"], alarm["rollback"]["to_version"]) == ([second, first], 0)
 
     # Вторая версия уже внутри сравненного окна. Третья вышла после него: счёт начинается от неё.
@@ -200,8 +206,8 @@ def test_the_full_comparison_replaces_an_alarm_of_the_first_night(issue):
 
     agent_watch.scheduler_step(_morning(COMPARED))
 
-    row = entry(admin, f"action:{early}")
-    assert row["status"] == "stale" and "сторож сравнил 14 дней до и после версии" in row["status_label"]
+    status, why = _alarm_row(early)
+    assert status == "stale" and "сторож сравнил 14 дней до и после версии" in why
     assert _waiting(admin) == 0
 
 
@@ -280,7 +286,7 @@ def test_rollback_from_an_alarm_takes_back_everything_approved_in_a_row_from_the
     earlier_text = "Подборки новостей не брать."
     assert approved("otbor", "decision", earlier_text) == 1
     _released("otbor", 1, in_days=-40)
-    [earlier] = agent_rules(admin, "otbor")["rules"]
+    [earlier] = agent_rules("otbor")["rules"]
     refined_text = "Подборки и дайджесты новостей не брать."
     first = proposal("otbor", "decision", RULE)
     second = proposal("otbor", "decision", refined_text, kind="refine", replaces=(int(earlier["id"]),))
@@ -301,13 +307,31 @@ def test_rollback_from_an_alarm_takes_back_everything_approved_in_a_row_from_the
     done = admin.post(f"/api/feedback-journal/alarms/{alarm['id']}/rollback", json={"confirm": True})
     assert done.status_code == 200, done.text
     assert (done.json()["from_version"], done.json()["to_version"]) == (3, 1)
-    assert [rule["text"] for rule in agent_rules(admin, "otbor")["rules"]] == [earlier_text]
-    # Оба предложения списка отменены, каждое с шагом отката в пути; согласованное раньше списка действует.
-    for action_id in (first, second):
-        assert entry(admin, f"action:{action_id}")["status"] == "undone"
+    assert [rule["text"] for rule in agent_rules("otbor")["rules"]] == [earlier_text]
+    # Оба предложения списка отменены; согласованное раньше списка действует.
+    assert [outcomes(admin)[f"rule:{one}"] for one in (first, second)] == ["removed", "removed"]
 
 
-def test_an_alarm_whose_version_changed_past_it_says_so_and_the_next_watch_marks_it_stale(issue):
+def test_a_rollback_waits_for_the_other_admin_and_refuses_once_the_rules_are_kept(issue):
+    """Два администратора на одном предупреждении: один оставил правила, второй в тот же миг откатывает. Действует
+    первое решение, второе отказывает, и набор прежний."""
+    approved("otbor", "decision", RULE)
+    warning = alarm("otbor")
+
+    with connection.get_connection() as first, ThreadPoolExecutor(max_workers=1) as pool:
+        feedback_store.get_action(warning, for_update=True, conn=first)
+        second = pool.submit(agent_watch.rollback, warning, author="второй администратор", user_id=None)
+        with pytest.raises(TimeoutError):
+            second.result(timeout=1)
+        feedback_store.set_status(warning, feedback_store.DONE, details={"kept": True}, conn=first)
+        first.commit()
+        with pytest.raises(JournalRefused, match="уже не ждёт решения"):
+            second.result(timeout=20)
+
+    assert [rule["text"] for rule in agent_rules("otbor")["rules"]] == [RULE]
+
+
+def test_an_alarm_whose_version_changed_past_it_leaves_and_the_next_watch_marks_it_stale(issue):
     admin = issue["admin"]
     version = approved("otbor", "decision", RULE)
     _decisions(25, decision="accept", category="technology", version=0, days_ago=3)
@@ -319,13 +343,10 @@ def test_an_alarm_whose_version_changed_past_it_says_so_and_the_next_watch_marks
 
     # Новое согласование выпустило следующую версию: откатывать из тревоги уже нечего.
     approved("otbor", "decision", "Подборки новостей не брать.")
-    row = entry(admin, f"action:{alarm['id']}")
-    assert (row["status"], row["status_label"], row["can_rollback"]) == (
-        "pending", f"версия {version} больше не действует", False)
-    # Тревога по прежней версии ни о чём: в число ждущих решения она не входит.
-    assert _waiting(admin) == 0
+    # Тревога по прежней версии ни о чём: ждать решения ей нечего.
+    assert _alarms(admin) == [] and _waiting(admin) == 0
     agent_watch.scheduler_step(_morning(COMPARED + 1))
-    assert entry(admin, f"action:{alarm['id']}")["status"] == "stale"
+    assert _alarm_row(alarm["id"]) == ("stale", f"версия {version} набора больше не действует")
 
 
 def _scored(count: int, band: str, *, version: int, days_ago: float, theme: str = "Бурение",
@@ -388,7 +409,7 @@ def test_scores_card_dedup_and_search_shifts_raise_their_alarms(issue):
 
     seen = agent_watch.scheduler_step(_morning(COMPARED))
 
-    alarms = {row["set_agent"]: row for row in _alarms(admin)}
+    alarms = {row["agent"]: row for row in _alarms(admin)}
     assert sorted(alarms) == ["card", "dedup", "scores", "search"], seen
     assert {(one["label"], one["before"], one["after"]) for one in alarms["scores"]["shifts"]} == {
         ("ступень «полезный»", 100.0, 0.0), ("ступень «сильный»", 0.0, 100.0)}
@@ -472,7 +493,7 @@ def test_card_fields_set_by_people_are_not_the_agent_decisions(issue):
     seen = agent_watch.scheduler_step(_morning(COMPARED))
 
     # Решения агента на версии: 25 карточек, «Бурение» и контракты, как до версии: сдвига нет.
-    assert [row for row in _alarms(admin) if row["set_agent"] == "card"] == [], seen
+    assert [row for row in _alarms(admin) if row["agent"] == "card"] == [], seen
     assert seen["agents"]["card"]["after"] == 25
 
 

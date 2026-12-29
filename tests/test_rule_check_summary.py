@@ -60,7 +60,7 @@ def _check(monkeypatch, admin, rule: str) -> dict:
     model = CheckModel({title: ({"summary": f"Было: {title}"}, {"summary": f"Стало: {title}"}) for title in TEXTS},
                        key="title:", rule=rule)
     list_check(monkeypatch, model, "summary", action_id)
-    check = set_check(admin, action_id)["check"]
+    check = set_check(action_id)
     assert check["status"] == "done", check
     return check
 

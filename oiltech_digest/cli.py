@@ -2278,6 +2278,23 @@ def cmd_noise_cleanup(args: argparse.Namespace) -> None:
             print(f"  №{one['signal_id']}: {one['reason']}")
 
 
+def cmd_rule_names(args: argparse.Namespace) -> None:
+    """Короткие имена правил агентов, предложенных до того, как их стал давать недельный разбор: файл JSON «номер
+    предложения: имя». По умолчанию сухой прогон, --apply записывает. Модели не зовутся, набор агентов не меняется."""
+    from pathlib import Path
+
+    from oiltech_digest import feedback_rule_library
+
+    names = {int(number): str(name) for number, name in json.loads(Path(args.file).read_text(encoding="utf-8")).items()}
+    result = feedback_rule_library.give_names(names, apply=args.apply)
+    print(f"rule-names ({'записано' if args.apply else 'сухой прогон, ничего не изменено'}): имён {len(result['named'])}")
+    for one in result["named"]:
+        print(f"  №{one['proposal_id']}: {one['name']} · {one['text'][:100]}")
+    for label, numbers in (("нет правил", result["unknown"]), ("имя не подходит", result["unfit"])):
+        if numbers:
+            print(f"  {label}: {', '.join(map(str, numbers))}")
+
+
 def cmd_participant_edits_backfill(args: argparse.Namespace) -> None:
     """Разовая правка участника по прошлым отметкам (ОС v2): отметки участников с --since, по которым правки нет и
     которые не предлагал недельный срез. По умолчанию сухой прогон: поимённый список (и в --json); --apply: правки по
@@ -3574,6 +3591,10 @@ def build_parser() -> argparse.ArgumentParser:
                                   help="файл поимённого списка: сухой прогон пишет его, --apply заводит правки по нему")
     p_edits_backfill.add_argument("--apply", action="store_true", help="завести правки по файлу списка")
     p_edits_backfill.set_defaults(func=cmd_participant_edits_backfill)
+    p_rule_names = sub.add_parser("rule-names", help="Короткие имена правил агентов по файлу (сухой прогон по умолчанию)")
+    p_rule_names.add_argument("--file", required=True, help="JSON: номер предложения правила -> имя")
+    p_rule_names.add_argument("--apply", action="store_true", help="записать имена")
+    p_rule_names.set_defaults(func=cmd_rule_names)
 
     p_marks_pack = sub.add_parser(
         "feedback-marks-exam-pack",

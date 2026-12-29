@@ -25,7 +25,7 @@ from oiltech_digest.feedback_weekly_prompt import OUTPUT_TOKENS, answer_schema, 
 
 KIND = "feedback_weekly"
 STAGE = KIND
-PROMPT_VERSION = "2026-11-30.1"
+PROMPT_VERSION = "2026-12-28.1"
 AUTHOR = "Недельное сведение"
 _MARKS_LIMIT = 400
 _TEXT_CHARS = 600

@@ -185,7 +185,8 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
   `feedback-marks` (шаг планировщика), `noise-cleanup` (разовая уборка прошлого «Шума», сухой прогон по умолчанию),
   `feedback-marks-exam-pack` и `feedback-marks-exam` (проверка моделей подгонки текста и агента ОС на эталоне);
   правки участников: `participant-edits-backfill` (разовая правка по прошлым отметкам участников, сухой прогон по
-  умолчанию, `--apply` только по файлу списка `--json`).
+  умолчанию, `--apply` только по файлу списка `--json`); короткие имена правил агентов, предложенных до того, как их
+  стал давать недельный разбор: `rule-names --file` (сухой прогон по умолчанию, `--apply` записывает).
 - Выпуск: `digest-content`, `digest-save`.
 - Терминология: `validate-terminology`, `audit-terminology`, `repair-terminology`, `eval-terminology`.
 - Ремонт данных: `repair-article-bodies`, `repair-article-dates`, `repair-url-keys`, `repair-telegram-titles`,
@@ -211,23 +212,18 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
   `GET /api/signals/dictionaries`, `PATCH /api/signals/{id}` (отметки), `POST /api/signals/feedback`,
   `POST /api/signals/{id}/return` (вернуть карточку из любого раздела «Отклонённых», админ), `POST /api/signals/{id}/restore` (вернуть убранное
   людьми, админ), `/api/feedback`.
-- Журнал ОС (вкладка «Обратная связь»): `GET /api/feedback-journal` (вкладка `tab`: applied, proposed, consumer,
-  rules, history; неделя `week`, по умолчанию текущая, `all` без недели; витрина, агент, карточка `q`: номер или
-  слова; у «Применено автоматически» вид правки `edit` и `undone`: показывать отменённое; у правок участников
-  (`proposed`) статус и автор; у откликов потребителя (`consumer`, только админ) вид отклика `reaction`; у правил вид
-  предложения `rule_kind` и итог проверки набора `verdict`: better, worse, unseen, none; без вкладки прежние фильтры
-  статус, автор), решение по правке участника тем же `POST /api/feedback-journal/proposals/{id}/decision` (`approve`
-  или `dismiss`, админ), `GET /api/feedback-journal/overview` (срезы, расход, потолок, предупреждение предохранителя
-  отметок), `GET /api/feedback-journal/week` (итог недели), `POST /api/feedback-journal/actions/{id}/undo` (`change`:
-  номер одного изменения строки), `POST /api/feedback-journal/tasks/{id}/close` (админ). Срез собирает только
-  расписание; настройки контура меняет команда `cli feedback-settings` на сервере.
-- Правила эксперта: `GET /api/feedback-journal/rules` (наборы правил агентов и версии), решение по предложению правила
-  тем же `POST /api/feedback-journal/proposals/{id}/decision` (`approve` по итогу проверки набора агента, `reason`:
-  причина словами при «эффект не виден»; `dismiss`), `POST /api/feedback-journal/checks/{id}/labels` (разметка всех
-  показанных расхождений выборки потока: `new`, `old` или `neither`), `POST /api/feedback-journal/proposals/{id}/rollback`
-  (откат версии, только с `confirm: true`), `POST /api/feedback-journal/alarms/{id}/rollback` (откат из тревоги сторожа:
-  всё согласованное подряд из того же недельного списка, только с `confirm: true`), `POST
-  /api/feedback-journal/meanings/{id}/return` (отклонённый смысл снова в предложения); всё кроме чтения: админ.
+- Экран «Обратная связь» ([`feedback_journal_api.py`](../oiltech_digest/feedback_journal_api.py), решения только у
+  администратора). «Ждут решения»: `GET /api/feedback-journal/waiting`; решение по предложению правила или правке
+  участника `POST …/proposals/{id}/decision` (`approve` или `dismiss`; `reason`: причина, когда проверка не дала ответа),
+  взять назад `POST …/proposals/{id}/undo`; разметка карточек `POST …/checks/{id}/labels` (`new`, `old` или `neither`, по
+  одной или сразу несколько); предупреждение сторожа `POST …/alarms/{id}/keep` и `…/rollback` (только с
+  `confirm: true`); выборка `POST …/tasks/{id}/close`; отклики потребителя `POST …/reactions/{номер карточки}/seen`.
+- «Уже применено»: `GET /api/feedback-journal/applied` (`week`: день недели, пусто: последняя с изменениями; `q`: номер
+  или слова, по всем неделям), `POST …/actions/{id}/undo` и `…/redo` (`change`: номер изменения в строке).
+- «История правил»: `GET /api/feedback-journal/library`, `POST …/library/{правило}/remove`, `…/restore` (`instead_of`:
+  действующие правила, которые уступят место), `POST …/library/proposals/{id}/offer` (ни разу не согласованное снова в
+  предложения). Карточки и отметки боковой панели: `GET /api/feedback-journal/cards` (`marks`, `signals`). Разбор
+  отметок идёт только по расписанию; настройки контура меняет команда `cli feedback-settings` на сервере.
 - Выпуск: `GET /api/digest-content`, `GET /api/digest-preview.pdf`, `GET /api/digest-email`,
   `POST /api/jobs/digest-export`, `/api/monthly-digests`, `PUT /api/issue-highlights/{month}`,
   `PATCH /api/signals/{id}/issue-material`, `/api/digest-branding`.

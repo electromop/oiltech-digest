@@ -11,8 +11,8 @@
 типов события; «Дедуп»: доля «одно событие» среди решённых пар обоих судей (доля, а не число: прогоны разного размера);
 поиск радара: новых находок на тему за прогон. Меньше 20 решений (у поиска прогонов темы) в любом окне: сторож молчит.
 Доля изменилась больше чем в 1,5 раза (в том числе была и пропала или появилась), и случайностью это не объяснить
-(CHANCE): строка «Тревога сторожа» во вкладке «Изменение правил агентов» с версиями, долями до и после и кнопкой
-«Откатить» (подтверждение как у отката версии). Версия больше не действует: тревога «устарело». Пороги: настройки
+(CHANCE): тревога в «Ждут решения» с версиями и долями до и после. Администратор оставляет правила (keep) или
+откатывает к прежним (rollback, с подтверждением). Версия больше не действует: тревога «устарело». Пороги: настройки
 контура ОС.
 """
 
@@ -26,7 +26,7 @@ from typing import Any, Callable, NamedTuple
 
 from oiltech_digest import feedback_rules, feedback_settings
 from oiltech_digest.db import agent_watch_store, connection, expert_rules_store, feedback_store
-from oiltech_digest.db.feedback_store import DONE, PENDING, STALE, WATCH_ALARM
+from oiltech_digest.db.feedback_store import DECISION, DONE, PENDING, STALE, WATCH_ALARM
 from oiltech_digest.feed_window import MSK
 from oiltech_digest.feedback_describe import CATEGORY_RU
 from oiltech_digest.feedback_journal_base import STATUS_RU, JournalNotFound, JournalRefused
@@ -238,21 +238,41 @@ def _settle(current: dict[str, dict[str, Any]]) -> int:
                    lambda alarm: f"версия {(alarm['details'] or {}).get('version')} набора больше не действует")
 
 
-# --- Откат из тревоги ----------------------------------------------------------------------------
+# --- Решение по тревоге --------------------------------------------------------------------------
+
+
+def keep(alarm_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
+    """«Оставить правила»: сдвиг ожидаемый, тревога закрывается, набор прежний. Эту версию сторож больше не
+    сравнивает."""
+    with connection.get_connection() as conn:
+        alarm = feedback_store.get_action(alarm_id, for_update=True, conn=conn)
+        _pending(alarm, alarm_id)
+        feedback_store.set_status(int(alarm["id"]), DONE, conn=conn, details={"kept": True, "by": author})
+        feedback_store.create_action(DECISION, DONE, parent_id=int(alarm["id"]), agents=alarm["agents"], author=author,
+                                     user_id=user_id, details={"kept": True}, conn=conn)
+        conn.commit()
+    return {"status": DONE}
+
+
+def _pending(alarm: dict[str, Any] | None, alarm_id: int) -> None:
+    if alarm is None or alarm["kind"] != WATCH_ALARM:
+        raise JournalNotFound(f"тревоги сторожа №{int(alarm_id)} нет")
+    if alarm["status"] != PENDING:
+        raise JournalRefused(f"тревога уже не ждёт решения: {STATUS_RU.get(alarm['status'])}")
 
 
 def rollback(alarm_id: int, *, author: str | None, user_id: int | None) -> dict[str, Any]:
     """«Откатить» из тревоги: сдвиг дал набор целиком, поэтому снимаются все версии, которые сторож сравнивал вместе, и
     всё согласованное подряд из того же недельного списка; действующей снова становится версия до них."""
-    alarm = feedback_store.get_action(alarm_id)
-    if alarm is None or alarm["kind"] != WATCH_ALARM:
-        raise JournalNotFound(f"тревоги сторожа №{int(alarm_id)} нет")
-    if alarm["status"] != PENDING:
-        raise JournalRefused(f"тревога уже не ждёт решения: {STATUS_RU.get(alarm['status'])}")
-    details = alarm["details"] or {}
-    done = feedback_rules.rollback_set(int(details.get("set_id") or 0), author=author, user_id=user_id,
-                                       whole_list=True, since=details.get("since_version"))
     with connection.get_connection() as conn:
+        # Предупреждение под замком, пока набор откатывается: другой администратор не закроет его «Оставить правила».
+        alarm = feedback_store.get_action(alarm_id, for_update=True, conn=conn)
+        _pending(alarm, alarm_id)
+        details = alarm["details"] or {}
+        done = feedback_rules.rollback_set(int(details.get("set_id") or 0), author=author, user_id=user_id,
+                                           whole_list=True, since=details.get("since_version"))
         feedback_store.set_status(int(alarm["id"]), DONE, conn=conn, details={"rolled_back": done, "by": author})
+        feedback_store.create_action(DECISION, DONE, parent_id=int(alarm["id"]), agents=alarm["agents"], author=author,
+                                     user_id=user_id, details={"rolled_back": True}, conn=conn)
         conn.commit()
     return done

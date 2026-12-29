@@ -11,8 +11,8 @@ from __future__ import annotations
 from oiltech_digest.db import connection
 from tests.card_pipeline_support import even, scores
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
-from tests.os_journal_support import business, cards
-from tests.os_v2_support import (BULK, Models, applied_entry, fitted, jobs, mark, marks_contour,  # noqa: F401: фикстура
+from tests.os_journal_support import applied_to, business, cards, waiting
+from tests.os_v2_support import (BULK, Models, fitted, jobs, mark, marks_contour,  # noqa: F401: фикстура
                                  run_marks)
 from tests.otbor_support import contour  # noqa: F401: фикстура
 
@@ -20,9 +20,7 @@ HUMAN_TITLE = "Сервисная компания взяла контракт �
 
 
 def _edit(admin) -> dict:
-    response = admin.get("/api/feedback-journal", params={"tab": "proposed", "week": "all", "limit": 200})
-    assert response.status_code == 200, response.text
-    [found] = response.json()["entries"]
+    [found] = [one for one in waiting(admin)["decisions"] if one["kind"] == "edit"]
     return found
 
 
@@ -49,9 +47,9 @@ def test_participant_title_goes_to_the_summary_agent_only_after_the_admin_accept
     assert cards(analyst)[signal_id]["title_ru"] == "Контракт на ремонт 40 скважин в Западной Сибири"
     [call] = [one for one in models.calls if one["name"] != "feedback_mark"]
     assert f"Заголовок эксперта: {HUMAN_TITLE}" in call["input"]
-    row = applied_entry(admin, signal_id)
-    assert (row["result"], row["accepted_from"]["author"]) == ("Заголовок подогнан", "colleague@example.test")
-    assert row["changes"][0]["layers"]["title"]["human"] == HUMAN_TITLE
+    row = applied_to(admin, signal_id)
+    assert (row["participant"], row["changes"][0]["texts"][0]["after"]) == (
+        True, "Контракт на ремонт 40 скважин в Западной Сибири")
     # Итог подгонки: запись правки с автором отметки, участником.
     with connection.get_connection() as conn:
         [author] = conn.execute("SELECT user_id FROM signal_feedback_events WHERE event_type = 'text_fit'").fetchone()
@@ -76,7 +74,8 @@ def test_accepted_overrated_rescores_with_the_participant_reason_and_never_write
     assert "Оценка эксперта: «Оценка завышена»" in call["input"]
     assert "Обоснование эксперта: Масштаб скромный" in call["input"]
     assert cards(analyst)[signal_id]["score"] < 81
-    assert applied_entry(admin, signal_id)["result"].startswith("Баллы: 81 → ")
+    [change] = applied_to(admin, signal_id)["changes"]
+    assert (change["label"], change["before"]) == ("Баллы", "81")
 
 
 def test_undone_fitted_text_of_an_accepted_edit_leaves_the_os_reference(issue, marks_contour, monkeypatch):
@@ -89,8 +88,26 @@ def test_undone_fitted_text_of_an_accepted_edit_leaves_the_os_reference(issue, m
     run_marks(monkeypatch, Models(fit={"title": fitted("Контракт на ремонт 40 скважин в Западной Сибири")}))
     assert [row["expected"] for row in rule_check_rows.summary_rows(["title"], None, 100)] == [HUMAN_TITLE]
 
-    row = applied_entry(admin, signal_id)
-    undone = admin.post(f"/api/feedback-journal/actions/{row['action_id']}/undo", json={"change": 0})
+    row = applied_to(admin, signal_id)
+    undone = admin.post(f"/api/feedback-journal/actions/{row['id']}/undo", json={"change": 0})
 
     assert undone.status_code == 200, undone.text
     assert rule_check_rows.summary_rows(["title"], None, 100) == []
+
+
+def test_text_of_an_edit_accepted_the_second_time_is_in_the_os_reference_again(issue, marks_contour, monkeypatch):
+    """Принятие взяли назад и приняли снова: эталон смотрит на последнее применение, а не на отменённое первое."""
+    from oiltech_digest.db import rule_check_rows
+
+    admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
+    mark(colleague, business(a["hi"]), corrected_title=HUMAN_TITLE)
+    edit_id = _edit(admin)["id"]
+    texts = []
+    for _ in range(2):
+        _accept(admin, edit_id)
+        run_marks(monkeypatch, Models(fit={"title": fitted("Контракт на ремонт 40 скважин в Западной Сибири")}))
+        texts.append([row["expected"] for row in rule_check_rows.summary_rows(["title"], None, 100)])
+        assert admin.post(f"/api/feedback-journal/proposals/{edit_id}/undo").status_code == 200
+        texts.append(rule_check_rows.summary_rows(["title"], None, 100))
+
+    assert texts == [[HUMAN_TITLE], [], [HUMAN_TITLE], []]

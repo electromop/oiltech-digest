@@ -128,7 +128,7 @@ export const navGroups: NavGroup[] = [
 // только по ссылке). ?screen=documents (прежний раздел документов) ведёт в «Материалы». «Описания Компании» здесь
 // нет: при выключенном разделе гипотезы экрана нет совсем.
 export const URL_ADDRESSABLE: ScreenId[] = ["jobs", "maintenance", "sources", "signal-radar", "business-feed", "digest", "colleague-materials",
-  // Значок «ждёт решения в журнале» на карточке ведёт сюда: ?screen=feedback-journal&signal=…&action=… (#189).
+  // Значок «Правка участника ждёт решения» на карточке ведёт сюда: ?screen=feedback-journal&action=….
   "feedback-journal", "exchange-journal", "mine", "my-materials", "issues",
   "scoring", "tags", "company-parents", "societies", "users", "statistics"];
 

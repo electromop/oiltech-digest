@@ -188,11 +188,12 @@
   color: var(--ot-button-tertiary);
 }
 
+/* Красный текста, а не заливки: в тёмной теме тон заливки на тёмном не читается. */
 .dangerButton,
 .ghostButton.dangerButton {
   background: transparent;
-  border-color: var(--ot-button-danger);
-  color: var(--ot-button-danger);
+  border-color: currentColor;
+  color: var(--ot-text-error);
 }
 
 @media (hover: hover) {
@@ -203,7 +204,7 @@
   .ghostButton:not(:disabled):hover {
     background: var(--ot-button-tertiary-hover);
     border-color: var(--ot-button-tertiary-hover);
-    color: var(--ot-text-on-color);
+    color: var(--ot-text-on-tertiary);
   }
 
   .dangerButton:not(:disabled):hover,
@@ -221,7 +222,7 @@
 .ghostButton:not(:disabled):active {
   background: var(--ot-button-tertiary-active);
   border-color: var(--ot-button-tertiary-active);
-  color: var(--ot-text-on-color);
+  color: var(--ot-text-on-tertiary);
 }
 
 .dangerButton:not(:disabled):active {

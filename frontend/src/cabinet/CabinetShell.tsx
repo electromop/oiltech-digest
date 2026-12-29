@@ -4,6 +4,7 @@ import type { User } from "../api/types";
 import { useSettingsButton } from "../telegram/buttons";
 import { haptic } from "../telegram/webApp";
 import { deviceTimezone } from "./deviceTimezone";
+import { FeedbackJournalPage } from "../features/feedbackJournal/FeedbackJournalPage";
 import { FeedTab } from "./FeedTab";
 import { IssuesTab } from "./IssuesTab";
 import { MaterialsTab } from "./MaterialsTab";
@@ -11,15 +12,17 @@ import { MineTab } from "./MineTab";
 import { flushInterest, queueInterest } from "./interestQueue";
 import { screens, type ScreenId } from "../app/screens";
 
-// Кабинет: платформа в телефонной раскладке. Внизу четыре вкладки: «Лента», «Материалы», «Профиль», «Выпуски»; разделов
-// для компьютера здесь нет. Смена вкладки без движения содержимого, вкладка подсвечивается.
+// Кабинет: платформа в телефонной раскладке. Внизу вкладки «Лента», «Материалы», «Профиль», «Выпуски», у администратора ещё
+// «Решения» (раздел «Обратная связь»); остальных разделов для компьютера здесь нет. Смена вкладки без движения
+// содержимого, вкладка подсвечивается.
 
-export type CabinetTab = "feed" | "materials" | "mine" | "issues";
+export type CabinetTab = "feed" | "materials" | "mine" | "issues" | "decisions";
 
 export type CabinetStart = { tab: CabinetTab; card: number | null; unrated: boolean; form: boolean };
 
 // Адрес раздела сайта в телефонной раскладке браузера («Открыть платформу» из Telegram ведёт в «Профиль»): та же вкладка.
-const SCREEN_TABS: Record<string, string> = { mine: "mine", "my-materials": "materials", issues: "issues" };
+const SCREEN_TABS: Record<string, string> = { mine: "mine", "my-materials": "materials", issues: "issues",
+  "feedback-journal": "decisions" };
 
 export function screenStart(search = typeof window !== "undefined" ? window.location.search : ""): string | null {
   return SCREEN_TABS[new URLSearchParams(search).get("screen") ?? ""] ?? null;
@@ -31,7 +34,7 @@ export function startFrom(param: string | null): CabinetStart {
   const card = param?.match(/^([sf])(\d{1,12})$/);
   if (card) return { tab: "feed", card: Number(card[2]), unrated: false, form: card[1] === "f" };
   if (param === "unrated") return { tab: "feed", card: null, unrated: true, form: false };
-  if (param === "materials" || param === "mine" || param === "issues") {
+  if (param === "materials" || param === "mine" || param === "issues" || param === "decisions") {
     return { tab: param, card: null, unrated: false, form: false };
   }
   return { tab: "feed", card: null, unrated: false, form: false };
@@ -39,11 +42,13 @@ export function startFrom(param: string | null): CabinetStart {
 
 // Подписи вкладок те же, что у этих разделов в меню сайта (screens.ts): одно имя у одного места.
 const screenLabel = (id: ScreenId) => screens.find((screen) => screen.id === id)?.label ?? id;
-const TABS: Array<{ id: CabinetTab; label: string }> = [
+// Имя раздела «Обратная связь» в пятую вкладку узкого экрана не помещается: вкладка названа по делу, которое там ждёт.
+const TABS: Array<{ id: CabinetTab; label: string; adminOnly?: boolean }> = [
   { id: "feed", label: "Лента" },
   { id: "materials", label: screenLabel("my-materials") },
   { id: "mine", label: screenLabel("mine") },
   { id: "issues", label: screenLabel("issues") },
+  { id: "decisions", label: "Решения", adminOnly: true },
 ];
 
 type Props = {
@@ -60,7 +65,8 @@ type Props = {
 
 export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauthorized, onLogout, onProfile, showToast,
   toastRegion }: Props) {
-  const [tab, setTab] = useState<CabinetTab>(start.tab);
+  const tabs = TABS.filter((item) => isAdmin || !item.adminOnly);
+  const [tab, setTab] = useState<CabinetTab>(tabs.some((item) => item.id === start.tab) ? start.tab : "feed");
   const [openCard, setOpenCard] = useState<number | null>(start.card);
   const mainRef = useRef<HTMLElement>(null);
   useSettingsButton(() => switchTab("mine"));
@@ -83,7 +89,9 @@ export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauth
   }
 
   let content: ReactNode = null;
-  if (tab === "feed") {
+  if (tab === "decisions") {
+    content = <FeedbackJournalPage onUnauthorized={onUnauthorized} showToast={showToast} />;
+  } else if (tab === "feed") {
     content = (
       <FeedTab key={openCard ?? "feed"} user={user} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
         onUnauthorized={onUnauthorized} showToast={showToast} openCard={openCard}
@@ -111,7 +119,7 @@ export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauth
       <a className="skipLink" href="#main-content">Перейти к содержимому</a>
       <main id="main-content" ref={mainRef} className="cabinetContent" tabIndex={-1}>{content}</main>
       <nav className="cabinetTabs" aria-label="Разделы кабинета">
-        {TABS.map((item) => (
+        {tabs.map((item) => (
           <button key={item.id} type="button" className={item.id === tab ? "cabinetTab active" : "cabinetTab"}
             aria-current={item.id === tab ? "page" : undefined} onClick={() => switchTab(item.id)}>
             <TabIcon tab={item.id} />
@@ -132,6 +140,9 @@ function TabIcon({ tab }: { tab: CabinetTab }) {
   }
   if (tab === "materials") {
     return <svg {...common}><path d="M6 3.5h7l4 4v11H6z" /><path d="M13 3.5v4h4M9 12h5M9 15h5" /></svg>;
+  }
+  if (tab === "decisions") {
+    return <svg {...common}><path d="M4 5.5h14v10H11l-4 3v-3H4z" /><path d="m8 10.5 2 2 4-4" /></svg>;
   }
   if (tab === "mine") {
     return <svg {...common}><circle cx="11" cy="8" r="3.5" /><path d="M4.5 18.5c.6-3.3 3.2-5 6.5-5s5.9 1.7 6.5 5" /></svg>;

@@ -1,9 +1,8 @@
-"""Журнал ОС (#189, спека #187), шов 1: HTTP API платформы на тестовой базе.
+"""Отмена действий по отметкам, возврат из «Отклонённых» и настройки контура ОС: HTTP API платформы на тестовой базе.
 
-Вкладка «Обратная связь»: один журнал отметок и действий по обеим витринам, со статусами, путём действия и фильтрами;
-участник видит журнал без решений, его запрос решения, отмены и настройки получает отказ. Любое явное действие
-администратора из формы ОС (#188) отменяется из журнала и возвращает прежнее состояние карточки; отмена склейки пишет
-пару «не одно событие». Настройки контура правит администратор, они действуют без выката.
+Любое явное действие администратора из формы ОС отменяется в «Уже применено» и возвращает прежнее состояние карточки;
+отмена склейки пишет пару «не одно событие». Участнику решения, отмена и закрытие задач отказывают. Настройки контура
+меняет команда на сервере, они действуют без выката.
 
 Часы окна ленты заморожены на 29.09 12:00 МСК (фикстура issue): сентябрь открыт.
 """
@@ -15,50 +14,12 @@ import pytest
 from oiltech_digest import cli, config
 from oiltech_digest.db import connection
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
-from tests.os_journal_support import business, cards, entry, journal, mark, settings
+from tests.os_journal_support import applied, applied_to, business, cards, mark, settings
 from tests.os_v2_support import Models, fitted, marks_contour, run_marks  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
 
 
-def _labels(found: dict) -> list[str]:
-    return [step["label"] for step in found["path"]]
-
-
-def test_journal_shows_marks_of_both_showcases_with_status_result_and_filters(issue):
-    admin, colleague = issue["admin"], issue["colleague"]
-    feed = business(issue["a"]["hi"])
-    # Находка поиска без категории: на радаре, как её показывает экран.
-    finding = issue["s"]["sep"]
-
-    edit = mark(admin, feed, verdict="approved", corrected_title="Контракт на сорок скважин")
-    rating = mark(colleague, finding, verdict="watch_later", comment="Стадия: пилот, рано в выпуск")
-
-    rows = journal(colleague)
-    by_key = {row["key"]: row for row in rows}
-    edited, rated = by_key[f"mark:{edit['event_id']}"], by_key[f"mark:{rating['event_id']}"]
-    assert (edited["showcase"], edited["author"]) == ("business", "admin@example.test")
-    # ОС v2: статус говорит, что произошло: текст ждёт подгонки «Сутью и переводом», а не «сделано».
-    assert (edited["status_label"], edited["result"]) == ("ждёт агента", "Ждёт: подгонка текста «Сутью и переводом»")
-    # Отметка участника ждёт среза: «ждёт решения», пока срез её не прочёл.
-    assert (rated["showcase"], rated["status"], rated["author"]) == ("technology", "pending", "colleague@example.test")
-    assert (rated["status_label"], rated["result"]) == ("ждёт среза", "Ждёт недельного среза")
-    # Путь только где шагов больше двух: здесь его заменяет строка итога.
-    assert (_labels(edited), _labels(rated)) == ([], [])
-    # Участник видит журнал без кнопок решений; отменять, пока ничего не легло, нечего.
-    assert not any(row.get("can_undo") or row.get("can_decide") for row in rows)
-    assert entry(admin, edited["key"])["can_undo"] is False
-
-    assert [row["key"] for row in journal(colleague, showcase="business")] == [edited["key"]]
-    assert [row["key"] for row in journal(colleague, author="colleague@example.test")] == [rated["key"]]
-    assert [row["key"] for row in journal(colleague, agent="summary")] == [edited["key"]]
-    assert {row["key"] for row in journal(colleague, agent="scores")} == {edited["key"], rated["key"]}
-    assert [row["key"] for row in journal(colleague, showcase="technology")] == [rated["key"]]
-    assert journal(colleague, status="undone") == []
-    assert [row["key"] for row in journal(colleague, status="pending")] == [rated["key"]]
-    assert colleague.get("/api/feedback-journal", params={"status": "maybe"}).status_code == 422
-
-
-def test_participant_gets_a_refusal_for_decisions_undo_and_returning_a_meaning(issue):
+def test_participant_gets_a_refusal_for_decisions_undo_and_closing_a_task(issue):
     admin, colleague = issue["admin"], issue["colleague"]
     feed = business(issue["a"]["hi"])
     action_id = mark(admin, feed, attributes={"region": "Европа"})["action_id"]
@@ -67,7 +28,7 @@ def test_participant_gets_a_refusal_for_decisions_undo_and_returning_a_meaning(i
         colleague.post(f"/api/feedback-journal/actions/{action_id}/undo"),
         colleague.post(f"/api/feedback-journal/proposals/{action_id}/decision", json={"decision": "approve"}),
         colleague.post(f"/api/feedback-journal/tasks/{action_id}/close"),
-        colleague.post("/api/feedback-journal/meanings/1/return"),
+        colleague.post("/api/feedback-journal/library/proposals/1/offer"),
     ]
 
     assert [response.status_code for response in refused] == [403] * 4
@@ -107,8 +68,8 @@ def test_undo_of_an_admin_edit_brings_back_the_earlier_edit_and_then_the_model_t
     assert (cards(analyst)[feed]["title_ru"], cards(analyst)[feed]["summary"]) == ("Первая правка", "Суть эксперта.")
     _undo(admin, first["action_id"])
     assert cards(analyst)[feed]["title_ru"] == model_title
-    assert entry(admin, f"mark:{first['event_id']}")["status"] == "undone"
-    assert _labels(entry(admin, f"mark:{first['event_id']}"))[-1] == "Отменено"
+    assert {row["mark"]: [one["undone"] for one in row["changes"]] for row in applied(admin)} == {
+        first["event_id"]: [True], second["event_id"]: [True]}
     again = admin.post(f"/api/feedback-journal/actions/{first['action_id']}/undo")
     assert again.status_code == 409
 
@@ -142,8 +103,9 @@ def test_undo_of_a_merge_splits_the_cards_and_writes_a_pair_not_the_same_event(i
 
     shown = cards(analyst)
     assert (duplicate in shown, shown[root]["merged_count"], shown[duplicate]["merged_count"]) == (True, 0, 1)
-    assert _labels(entry(admin, f"mark:{saved['event_id']}"))[-1] == (
-        f"Отменено; для «Дедупа» записано «не одно событие» с №{root}")
+    with connection.get_connection() as conn:
+        pairs = conn.execute("SELECT signal_id, other_signal_id, same_event FROM signal_event_pairs ORDER BY id DESC LIMIT 1").fetchone()
+    assert pairs == (duplicate, root, False)
 
 
 def test_undo_of_not_relevant_brings_back_the_previous_otbor_decision_and_return_closes_it_too(issue):
@@ -160,8 +122,7 @@ def test_undo_of_not_relevant_brings_back_the_previous_otbor_decision_and_return
     shown = cards(analyst)
     assert (first in shown, second in shown) == (True, True)
     assert shown[first]["otbor_decision"] == "accept"
-    assert [entry(admin, f"mark:{one['event_id']}")["status"] for one in removed] == ["undone", "undone"]
-    assert _labels(entry(admin, f"mark:{removed[1]['event_id']}"))[-1] == "Отменено кнопкой «Вернуть»"
+    assert [applied_to(admin, one)["changes"][0]["undone"] for one in (first, second)] == [True, True]
 
 
 def test_contour_settings_are_shown_and_changed_by_the_server_command_and_act_without_a_deploy(issue, capsys):
@@ -175,8 +136,9 @@ def test_contour_settings_are_shown_and_changed_by_the_server_command_and_act_wi
     shown = capsys.readouterr().out
     assert "review_model = 'gpt-6-luna'" in shown and "rule_threshold_cards = 4" in shown
     assert "monthly_ceiling_usd = 80" in shown and "manual_slice" not in shown
-    assert colleague.get("/api/feedback-journal").status_code == 403
-    assert admin.get("/api/feedback-journal").status_code == 200
+    for section in ("waiting", "applied", "library", "cards"):
+        assert colleague.get(f"/api/feedback-journal/{section}").status_code == 403
+        assert admin.get(f"/api/feedback-journal/{section}").status_code == 200
     for wrong in ("review_model=gpt-5.4-mini", "slice_time=25:00", "monthly_ceiling_usd=-1", "no_such_setting=1",
                   "без знака равно"):
         with pytest.raises(SystemExit):
@@ -186,7 +148,7 @@ def test_contour_settings_are_shown_and_changed_by_the_server_command_and_act_wi
                                         ).fetchone()
     assert (author, values["review_model"]) == ("владелец: проверка", "gpt-6-luna")
     settings(admin, tab_visible_to="all")
-    assert colleague.get("/api/feedback-journal").status_code == 200
+    assert colleague.get("/api/feedback-journal/waiting").status_code == 200
 
 
 def test_removed_by_people_section_opens_to_participants_only_by_the_setting(issue):
@@ -211,7 +173,7 @@ def _rejected(person) -> dict[int, str]:
 
 def test_admin_returns_a_card_from_any_rejected_section_and_undoes_it_from_the_journal(issue):
     """Решение владельца 13.11: ушедшую карточку администратор возвращает кнопкой «Вернуть» из любого раздела
-    «Отклонённых» (здесь технический отсев поиска и «Другое»); возврат ложится в журнал ОС и отменяется оттуда:
+    «Отклонённых» (здесь технический отсев поиска и «Другое»); возврат виден в «Уже применено» и отменяется оттуда:
     карточка снова в своём разделе."""
     from oiltech_digest.signal_research import PAGE_NOT_FETCHED
     from tests.digest_user_path_support import add_signal, feed_signal, msk, set_card
@@ -232,16 +194,17 @@ def test_admin_returns_a_card_from_any_rejected_section_and_undoes_it_from_the_j
 
     assert dropped in cards(analyst, "technology") and other in cards(analyst, "business")
     assert {dropped, other}.isdisjoint(_rejected(admin))
-    [row] = [one for one in journal(admin, kind="immediate") if one["signal_id"] == dropped]
-    assert row["system"] == [f"Вернул из «Отклонённых» ({sections[dropped]}): технология"]
-    assert (row["author"], row["agents"], row["can_undo"]) == (f"user{admin.id}@example.test", ["otbor"], True)
+    row = applied_to(admin, dropped)
+    [change] = row["changes"]
+    assert (change["label"], change["before"], change["after"]) == ("Возврат в ленту", "в «Отклонённых»", "технология")
+    assert (row["by"], change["can_undo"]) == (f"user{admin.id}@example.test", True)
 
     undone = admin.post(f"/api/feedback-journal/actions/{row['id']}/undo")
     assert undone.status_code == 200, undone.text
 
     assert dropped not in cards(analyst, "technology")
     assert _rejected(admin)[dropped] == sections[dropped]
-    assert entry(admin, row["key"])["status"] == "undone"
+    assert applied_to(admin, dropped)["changes"][0]["undone"] is True
 
 
 def test_undo_of_a_return_brings_the_band_by_the_bounds_of_today(issue, monkeypatch):
@@ -254,8 +217,7 @@ def test_undo_of_a_return_brings_the_band_by_the_bounds_of_today(issue, monkeypa
     assert admin.post(f"/api/signals/{signal_id}/return", json=_return_body("business")).status_code == 200
     monkeypatch.setattr(config, "SIGNAL_SCORE_BANDS", (70, 65, 50))
 
-    [row] = [one for one in journal(admin, kind="immediate") if one["signal_id"] == signal_id]
-    _undo(admin, row["id"])
+    _undo(admin, applied_to(admin, signal_id)["id"])
 
     with connection.get_connection() as conn:
         assert conn.execute("SELECT score_band, maturity FROM signals WHERE id = %s", (signal_id,)).fetchone() == (
@@ -288,7 +250,7 @@ def test_return_shows_the_card_or_refuses_and_undo_spares_a_card_chosen_for_the_
         assert admin.post(f"/api/signals/{signal_id}/return", json=_return_body(category)).status_code == 200
     assert other in cards(analyst, "business") and archived in cards(analyst, "technology")
 
-    rows = {row["signal_id"]: row for row in journal(admin, kind="immediate")}
+    rows = {row["signal_id"]: row for row in applied(admin)}
     assert admin.post(f"/api/feedback-journal/actions/{rows[archived]['id']}/undo").status_code == 200
     assert archived not in cards(analyst, "technology")
     assert _rejected(admin)[archived] == sections[archived]

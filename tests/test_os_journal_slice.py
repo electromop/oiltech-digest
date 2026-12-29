@@ -1,8 +1,8 @@
-"""Журнал ОС (#189, спека #187; ОС v2), шов 2: прежние предложения по карточке и задача выборки недельного среза.
+"""Прежние предложения по карточке и выборка отклонённого: команда среза и HTTP API платформы на тестовой базе.
 
-С ОС v2 срез правок карточки не предлагает (их сразу делает отметка администратора), а правила агентам сводит
-недельное сведение (tests/test_os_v2_weekly.py). Прежние предложения по карточке остались в «Истории»: их видно с путём,
-применённое можно отменить, решать их больше нельзя. В первый понедельник месяца: задача выборки отклонённого «Отбором».
+Правок карточки срез больше не предлагает (их сразу делает отметка администратора), а правила агентам сводит недельное
+сведение (tests/test_os_v2_weekly.py). Прежнее согласованное предложение видно в «Уже применено», и его можно отменить,
+решать прежние нельзя. В первый понедельник месяца в «Ждут решения» приходит выборка отклонённого «Отбором».
 """
 
 from __future__ import annotations
@@ -10,39 +10,36 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from oiltech_digest import cli, feed_window, feedback_slice
-from oiltech_digest.db import feedback_store, repository
+from oiltech_digest.db import connection, repository
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
 from tests.digest_user_path_support import msk, set_card
-from tests.os_journal_support import business, cards, entry, journal, mark, old_proposal, settings
+from tests.os_journal_support import applied, business, cards, mark, old_proposal, outcomes, settings, waiting
 from tests.otbor_support import contour  # noqa: F401: фикстура
 from tests.signal_card_support import tag
 
 
-def test_tab_closed_to_participants_takes_away_their_menu_item_but_not_the_admins(issue, contour, monkeypatch):
-    """Решение владельца 16.11: вкладку «Обратная связь» видит только администратор: у участника уходит пункт меню
-    (флаг сессии feedback_tab). Значок «ждёт решения» на карточке с ОС v2 только у администратора и только при ждущей
-    правке участника (test_os_v2_participant_edits.py): прежнее предложение разбора ОС его не даёт."""
+def test_the_tab_is_closed_to_participants_until_the_setting_opens_it(issue, contour, monkeypatch):
+    """Решение владельца 16.11: вкладку «Обратная связь» видит только администратор, у участника нет пункта меню (флаг
+    сессии feedback_tab). Настройки нет, значит раздел закрыт. Значок «ждёт решения» на карточке с ОС v2 только у
+    администратора и только при ждущей правке участника (test_os_v2_participant_edits.py): прежнее предложение разбора ОС
+    его не даёт."""
     admin, colleague = issue["admin"], issue["colleague"]
     signal_id = business(issue["a"]["hi"], technology_maturity="прототип")
     ids = [mark(colleague, signal_id, comment="Это уже пилот у оператора, не прототип")["event_id"]]
-    waiting = old_proposal(signal_id, "technology_maturity", {"technology_maturity": "пилот/ОПИ"}, ids,
-                           "уже пилот у оператора", status="pending")
-    assert [row["status"] for row in journal(admin, kind="signal_proposal")] == ["pending"]
-    assert "больше не решаются" in _refused(admin, waiting)
+    old = old_proposal(signal_id, "technology_maturity", {"technology_maturity": "пилот/ОПИ"}, ids,
+                       "уже пилот у оператора", status="pending")
+    assert "больше не решаются" in _refused(admin, old) and waiting(admin)["counts"]["waiting"] == 0
 
     def seen(person) -> tuple:
         response = person.get("/api/auth/me")
         assert response.status_code == 200, response.text
         return response.json()["user"]["feedback_tab"], cards(person)[signal_id]["feedback_pending"]
 
-    assert seen(colleague) == (True, None)
-    settings(admin, tab_visible_to="admin")
     assert (seen(colleague), seen(admin)) == ((False, None), (True, None))
-
-
-def _labels(found: dict) -> list[tuple[str, str | None]]:
-    return [(step["label"], step["author"]) for step in found["path"]]
+    assert colleague.get("/api/feedback-journal/waiting").status_code == 403
+    settings(admin, tab_visible_to="all")
+    assert (seen(colleague), seen(admin)) == ((True, None), (True, None))
 
 
 def _refused(person, proposal_id: int) -> str:
@@ -53,49 +50,27 @@ def _refused(person, proposal_id: int) -> str:
     return answers[0].json()["detail"]
 
 
-def test_old_proposals_stay_in_the_history_can_be_undone_and_are_never_decided_again(issue, contour):
+def test_old_proposals_are_never_decided_again_and_the_applied_one_can_be_undone(issue, contour):
     admin, colleague, a = issue["admin"], issue["colleague"], issue["a"]
     stage, kind, region = (business(a[key], technology_maturity="прототип", region="Россия")
                            for key in ("hi", "mid", "low"))
-    marks = {one: mark(colleague, one, comment="это уже пилот на месторождении, контракт в Европе")["event_id"]
-             for one in (stage, kind, region)}
-    now = feedback_store.db_now()
-    slice_id = feedback_store.create_slice(trigger="manual", status="done", window_from=now - timedelta(days=7),
-                                           window_to=now)
-    applied = old_proposal(stage, "technology_maturity", {"technology_maturity": "пилот/ОПИ"}, [marks[stage]],
-                           "уже пилот на месторождении", slice_id=slice_id)
-    refused = old_proposal(kind, "event_type", {"event_type": "контракт"}, [marks[kind]], "контракт",
+    applied_id = old_proposal(stage, "technology_maturity", {"technology_maturity": "пилот/ОПИ"}, [], "уже пилот")
+    refused = old_proposal(kind, "event_type", {"event_type": "контракт"}, [], "контракт",
                            status="approved", refused="карточка в выпуске закрытого месяца")
-    stale = old_proposal(region, "region", {"region": "Европа"}, [marks[region]], "в Европе", status="stale")
-    cli.main(["feedback-slice"])
-
-    assert {row["id"]: row["status"] for row in journal(colleague, kind="signal_proposal")} == {
-        applied: "applied", refused: "approved", stale: "stale"}
-    shown = entry(admin, f"action:{applied}")
-    assert (shown["author"], shown["result"], shown["can_undo"]) == (
-        "Разбор ОС", "Стадия (зрелость): прототип → пилот/ОПИ", True)
-    assert _labels(shown) == [(f"Предложено разбором ОС (срез №{slice_id})", None),
-                              ("Согласовано", "admin@example.test"), ("Применено системой", "admin@example.test")]
-    assert _labels(entry(admin, f"action:{refused}"))[-1][0] == (
-        "Не применено: Тип события: карточка в выпуске закрытого месяца")
-    old = entry(admin, f"action:{stale}")
-    assert (old["status_label"], old["result"]) == ("устарело", "Устарело: без решения дольше 30 дней")
-    # Что стало с отметкой участника: статус её предложения.
-    assert [entry(colleague, f"mark:{marks[one]}")["status"] for one in (stage, kind, region)] == [
-        "applied", "approved", "stale"]
+    stale = old_proposal(region, "region", {"region": "Европа"}, [], "в Европе", status="stale")
 
     before = cards(colleague)
-    for proposal_id in (applied, refused, stale):
-        assert not entry(admin, f"action:{proposal_id}").get("can_decide")
+    for proposal_id in (applied_id, refused, stale):
         assert "больше не решаются" in _refused(admin, proposal_id)
     assert cards(colleague) == before
 
-    undone = admin.post(f"/api/feedback-journal/actions/{applied}/undo")
+    [row] = applied(admin)
+    assert (row["id"], row["changes"][0]["label"], row["changes"][0]["before"], row["changes"][0]["after"]) == (
+        applied_id, "Стадия (зрелость)", "прототип", "пилот/ОПИ")
+    undone = admin.post(f"/api/feedback-journal/actions/{applied_id}/undo")
     assert undone.status_code == 200, undone.text
     assert cards(colleague)[stage]["technology_maturity"] == "прототип"
-    after = entry(admin, f"action:{applied}")
-    assert (after["status"], after["can_undo"]) == ("undone", False)
-    assert [label for label, _ in _labels(after)][1:] == ["Согласовано", "Применено системой", "Отменено"]
+    assert applied(admin)[0]["changes"][0]["undone"] is True
 
 
 def test_old_applied_proposal_is_not_undone_on_a_card_of_a_closed_issue(issue, contour, monkeypatch):
@@ -121,7 +96,7 @@ def _rejected(key: str, theme: str) -> int:
     return signal_id
 
 
-def test_first_monday_of_the_month_puts_a_task_with_20_rejected_publications_in_the_journal(
+def test_first_monday_of_the_month_puts_20_rejected_publications_on_review(
         issue, contour, monkeypatch):
     admin, colleague = issue["admin"], issue["colleague"]
     themes = ["Бурение", "Геофизика", "Добыча", "Энергетика"]
@@ -138,13 +113,24 @@ def test_first_monday_of_the_month_puts_a_task_with_20_rejected_publications_in_
     monkeypatch.setattr(feedback_slice, "_now", lambda: first_monday + timedelta(days=7))
     cli.main(["feedback-slice"])
 
-    [task] = journal(colleague, kind="sample_task")
-    assert (task["status"], task["month"], len(task["publications"])) == ("pending", "2026-12", 20)
+    [task] = waiting(admin)["decisions"]
+    assert (task["kind"], task["outcome"], task["month"], len(task["publications"])) == ("sample", None, "2026-12", 20)
     assert sorted({one["theme"] for one in task["publications"]}) == sorted(themes)
     assert {sum(one["theme"] == name for one in task["publications"]) for name in themes} == {5}
-    assert task["agents"] == ["otbor"]
+    # Ссылка публикации открывается, только если ведёт на сайт: адрес приходит из чужой ленты.
+    with connection.get_connection() as conn:
+        conn.execute("UPDATE feedback_actions SET details = jsonb_set(jsonb_set(details, '{publications,0,url}',"
+                     " '\"javascript:alert(1)\"'), '{publications,1,url}', '\"https://example.test/a\"') WHERE id = %s",
+                     (task["id"],))
+        conn.commit()
+    assert [one["url"] for one in waiting(admin)["decisions"][0]["publications"][:2]] == [None, "https://example.test/a"]
+    # Выборка к сведению: в число решений не входит, участнику её нет, даже когда раздел ему открыт.
+    settings(admin, tab_visible_to="all")
+    assert waiting(colleague)["decisions"] == []
+    assert waiting(admin)["counts"]["waiting"] == 0
+    assert colleague.post(f"/api/feedback-journal/tasks/{task['id']}/close").status_code == 403
     closed = admin.post(f"/api/feedback-journal/tasks/{task['id']}/close")
     assert closed.status_code == 200, closed.text
-    assert entry(admin, task["key"])["status"] == "done"
+    assert outcomes(admin) == {task["key"]: "seen"}
 
 

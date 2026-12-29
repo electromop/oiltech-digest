@@ -1,0 +1,463 @@
+/* --- Решение внутри ленты: вопрос и основания рядом, плитки и две кнопки во всю ширину --- */
+.lnBody {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas: "main side" "rest rest";
+  border-top: 1px solid var(--ot-border-subtle);
+}
+
+.lnKind-sample {
+  grid-template-areas: "main main" "rest rest";
+}
+
+.lnRest {
+  grid-area: rest;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "facts" "texts" "foot";
+}
+
+/* Качество текста числом не измерить: главное основание, было и стало, идёт строкой во всю ширину. */
+.lnTexts {
+  grid-area: texts;
+  padding: var(--ot-space-05) var(--ot-space-06) 0;
+}
+
+.fdCompareHead {
+  display: flex;
+  align-items: baseline;
+  gap: 0.125rem var(--ot-space-04);
+}
+
+.fdCompareHead span {
+  max-width: 62ch;
+}
+
+/* Ссылка на другой пример всегда в той же строке, а не отдельной под заголовком. */
+.fdCompareHead > :is(b, .fdLink) {
+  flex: none;
+}
+
+.fdCompareHead > .fdLink {
+  margin-inline-start: auto;
+}
+
+.lnMain {
+  grid-area: main;
+  display: grid;
+  align-content: start;
+  gap: var(--ot-space-05);
+  padding: var(--ot-space-06);
+}
+
+.lnSide {
+  grid-area: side;
+  display: grid;
+  align-content: start;
+  border-inline-start: 1px solid var(--ot-border-subtle);
+}
+
+.lnSide > * + * {
+  border-top: 1px solid var(--ot-border-subtle);
+}
+
+.lnSide > .fdCause {
+  padding: var(--ot-space-06);
+}
+
+.lnKicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-body-lg);
+}
+
+.lnMain h3,
+.lnDone > h3 {
+  max-width: 34ch;
+  font-size: var(--ot-size-heading-04);
+  font-weight: var(--ot-weight-bold);
+  line-height: 1.2;
+  text-wrap: balance;
+  outline: none;
+}
+
+.lnMain h3.lnLong {
+  max-width: 56ch;
+  font-size: var(--ot-size-heading-03);
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.lnRule {
+  max-width: 62ch;
+  padding: var(--ot-space-02) 0 var(--ot-space-02) var(--ot-space-05);
+  border-inline-start: 4px solid var(--ot-interactive);
+  font-size: 1.125rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.lnFacts {
+  grid-area: facts;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: var(--ot-space-04);
+  padding: var(--ot-space-05) var(--ot-space-06) 0;
+  border-top: 1px solid var(--ot-border-subtle);
+}
+
+.lnFact {
+  padding: var(--ot-space-04) var(--ot-space-05);
+  background: var(--ot-layer-02);
+  border-top: 3px solid var(--ot-border-strong);
+}
+
+.lnFact > b {
+  display: flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+  margin-bottom: 0.25rem;
+}
+
+/* Строка чтения не длиннее 75 знаков: у фирменного шрифта это около 66ch. */
+.lnFact > span {
+  display: block;
+  max-width: 66ch;
+}
+
+.lnFact > b .fdIcon {
+  color: var(--ot-interactive);
+}
+
+.lnToned {
+  background: var(--tone-bg);
+  border-top-color: var(--tone-line);
+}
+
+.lnToned > b,
+.lnToned > b .fdIcon {
+  color: var(--tone-fg);
+}
+
+/* Кнопки стоят внизу своей ленты и по экрану не плавают. */
+.lnFoot {
+  scroll-margin-block: 0.5rem;
+  grid-area: foot;
+  display: grid;
+  gap: var(--ot-space-04);
+  padding: var(--ot-space-05) var(--ot-space-06);
+  background: var(--ot-layer-01);
+}
+
+.lnBody:not(.lnKind-rule) .lnFoot {
+  border-top: 1px solid var(--ot-border-subtle);
+}
+
+.lnChoices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: var(--ot-space-04);
+}
+
+/* Кнопка одна (выборка, отклик): рядом пояснение, а не кнопка во весь экран. */
+.lnNote {
+  align-self: center;
+  font-size: var(--ot-size-body-lg);
+}
+
+.lnChoice {
+  display: grid;
+  align-content: start;
+  gap: 0.25rem;
+  padding: var(--ot-space-04) var(--ot-space-05);
+  border: 1px solid var(--ot-button-tertiary);
+  background: var(--ot-layer-01);
+  color: var(--ot-text-secondary);
+  text-align: left;
+  transition: background-color var(--ot-duration-fast-02) var(--ot-ease-standard);
+}
+
+.lnChoice b {
+  display: flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+  color: var(--ot-button-tertiary);
+  font-size: 1.125rem;
+}
+
+.lnChoiceMain {
+  background: var(--ot-button-primary);
+  border-color: var(--ot-button-primary);
+  color: var(--ot-text-on-color);
+}
+
+.lnChoiceMain b {
+  color: var(--ot-text-on-color);
+}
+
+.lnChoiceDanger {
+  border-color: var(--ot-button-danger);
+}
+
+.lnChoiceDanger b {
+  color: var(--ot-text-error);
+}
+
+@media (hover: hover) {
+  .lnChoice:not(.lnChoiceMain):hover {
+    background: var(--ot-layer-hover);
+  }
+
+  .lnChoiceMain:hover {
+    background: var(--ot-button-primary-hover);
+  }
+}
+
+.lnResult {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ot-space-04);
+  padding: var(--ot-space-04) var(--ot-space-05);
+  background: var(--sem-ok-bg);
+  color: var(--sem-ok-fg);
+}
+
+.lnResult b {
+  display: flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+}
+
+.lnDone {
+  display: grid;
+  justify-items: start;
+  gap: var(--ot-space-05);
+  padding: var(--ot-space-06);
+  border-top: 1px solid var(--ot-border-subtle);
+}
+
+/* Решённое строками на одной сетке: что решали, чем кончилось, кнопка. */
+.lnDone ul {
+  width: 100%;
+  border-top: 1px solid var(--ot-border-subtle);
+}
+
+.lnDone li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 7rem;
+  align-items: center;
+  gap: var(--ot-space-04);
+  min-height: 3rem;
+  padding: 0.375rem 0;
+  border-bottom: 1px solid var(--ot-border-subtle);
+}
+
+.lnDone li > .fdIcon {
+  color: var(--ot-icon-secondary);
+}
+
+.lnDone .lnYes > .fdIcon {
+  color: var(--ot-support-success);
+}
+
+.lnDone li > span {
+  max-width: 66ch;
+  color: var(--ot-text-secondary);
+}
+
+.lnDone li > button {
+  justify-self: end;
+}
+
+.lnDone > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+}
+
+/* --- Большой экран: решение в три колонки, крупнее текст --- */
+@container fd (min-width: 94rem) {
+  .lnFact,
+  .lnChoice,
+  .lnDone {
+    font-size: var(--ot-size-body-lg);
+    line-height: 1.5;
+  }
+
+  .lnBody {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "main facts side" "foot foot side";
+  }
+
+  /* Основания раскрыли, и они выше решения: кнопки остаются под ним, а не уезжают вниз. */
+  .lnFoot {
+    align-self: start;
+  }
+
+  .lnRest {
+    display: contents;
+  }
+
+  .lnKind-sample {
+    grid-template-areas: "main main main" "foot foot foot";
+  }
+
+  .lnKind-texts {
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas: "main facts side" "texts texts side" "foot foot side";
+  }
+
+  .lnTexts {
+    padding-top: var(--ot-space-06);
+    font-size: var(--ot-size-body-lg);
+    line-height: 1.5;
+  }
+
+  .lnKind-alarm,
+  .lnKind-edit,
+  .lnKind-reaction,
+  .lnKind-labels {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "main side" "foot foot";
+  }
+
+  .lnFacts {
+    grid-auto-flow: row;
+    align-content: start;
+    padding: var(--ot-space-06) var(--ot-space-06) 0 calc(var(--ot-space-04) / 2);
+    border-top: 0;
+  }
+
+  .lnRule {
+    font-size: 1.1875rem;
+  }
+}
+
+/* --- Невысокое окно ноутбука: то же, но плотнее, чтобы вопрос и обе кнопки стояли в одном окне --- */
+@media (min-width: 64rem) and (max-height: 54rem) {
+  .lnOpened > .lnHead {
+    row-gap: var(--ot-space-03);
+    padding-block: var(--ot-space-03);
+  }
+
+  .lnMain {
+    gap: var(--ot-space-04);
+    padding-block: var(--ot-space-05);
+  }
+
+  .lnRule {
+    font-size: 1.0625rem;
+  }
+
+  .lnFacts,
+  .lnTexts {
+    padding-top: var(--ot-space-04);
+  }
+
+  .lnFoot {
+    padding-block: var(--ot-space-04);
+  }
+
+  .lnChoice {
+    gap: 0;
+    padding-block: var(--ot-space-03);
+  }
+}
+
+/* --- Планшет и узкое окно: одна колонка --- */
+@container fd (max-width: 54rem) {
+  .lnBody,
+  .lnKind-sample,
+  .lnKind-texts {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: none;
+  }
+
+  .lnBody > * {
+    grid-area: auto;
+  }
+
+  .lnSide {
+    border-inline-start: 0;
+    border-top: 1px solid var(--ot-border-subtle);
+  }
+
+  .lnMain {
+    gap: var(--ot-space-04);
+    padding-block: var(--ot-space-05);
+  }
+
+  .lnFoot {
+    padding-block: var(--ot-space-04);
+  }
+}
+
+/* --- Телефон --- */
+@container fd (max-width: 40rem) {
+  .lnMain,
+  .lnDone {
+    padding: var(--ot-space-05) var(--ot-space-04);
+  }
+
+  .lnMain h3 {
+    font-size: 1.375rem;
+  }
+
+  .lnRule {
+    font-size: 1.0625rem;
+  }
+
+  .lnFacts {
+    grid-auto-flow: row;
+    padding-inline: var(--ot-space-04);
+  }
+
+  .lnTexts {
+    padding-inline: var(--ot-space-04);
+  }
+
+  .lnFoot {
+    padding: var(--ot-space-04);
+  }
+
+  .lnChoices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ot-space-03);
+  }
+
+  .lnChoice {
+    padding: var(--ot-space-03) var(--ot-space-04);
+  }
+
+  .lnChoice b {
+    font-size: var(--ot-size-body-lg);
+  }
+
+  .lnDone li {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.25rem var(--ot-space-04);
+  }
+
+  .lnDone li > span {
+    grid-column: 2;
+  }
+
+  .lnDone li > button {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+
+/* Совсем узко (320 px, масштаб 400%): кнопки друг под другом, подписи не режутся. */
+@container fd (max-width: 21rem) {
+  .lnChoices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

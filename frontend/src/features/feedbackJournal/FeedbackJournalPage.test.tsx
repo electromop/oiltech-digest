@@ -1,382 +1,472 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { JournalEntry, JournalOverview } from "../../api/feedbackJournal";
+import type { ReactionDecision } from "../../api/feedbackJournal";
+import { alarm, check, edit, feedbackServer, json, rule } from "./feedbackTestServer";
 import { FeedbackJournalPage } from "./FeedbackJournalPage";
 
-// Вкладка «Обратная связь» (#189; ОС v2), шов 3: экран на подставном API. Журнал из вкладок: «Применено
-// автоматически» (что отметки администратора сделали с карточкой сразу, с отменой), «Изменение правил агентов» и
-// «История». Строка начинается с заголовка карточки ссылкой в витрину, под ним мета, одна строка итога, подробности
-// свёрнуты. Кнопки решений, отмены и настройки только у администратора.
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-
-const WEEK = { start: "2026-11-23", end: "2026-11-29" };
-
-const removal: JournalEntry = {
-  key: "action:31", kind: "immediate", tab: "applied", id: 31, at: "2026-11-24T09:00:00+00:00",
-  author: "expert@example.test", role: "admin", role_label: "администратор", signal_id: 501,
-  signal_title: "Контракт на бурение 40 скважин", showcase: "business", agents: ["otbor"], event_id: 11,
-  verdict: "reject", status: "applied", status_label: "применено", result: "Убрано (шум)",
-  changes: [{ change: 0, field: "removed", text: "Убрано (шум)", undone: false, undo_label: "Вернуть в витрину" }],
-  refused: [], pending: [], undo: [{ change: 0, label: "Вернуть в витрину" }], action_id: 31, can_undo: true,
-  details: { reason: "Рядовой контракт без новой ценности", comment: "Такие контракты не брать" }, path: [],
-};
-
-const glue: JournalEntry = {
-  ...removal, key: "action:32", id: 32, signal_id: 502, signal_title: "Пилот роботизированной буровой",
-  showcase: "technology", agents: ["dedup"], verdict: "merge_duplicate", result: "Склеено: №503 → №502",
-  changes: [{ change: 0, field: "duplicate_of", text: "Склеено: №503 → №502", undone: false,
-    undo_label: "Отменить склейку" }],
-  undo: [{ change: 0, label: "Отменить склейку" }], details: {},
-};
-
-const fitted: JournalEntry = {
-  ...removal, key: "action:33", id: 33, signal_id: 504, signal_title: "Сервисная компания взяла контракт",
-  agents: ["summary"], verdict: "approved", result: "Заголовок подогнан",
-  changes: [{ change: 0, field: "correction", text: "Заголовок подогнан", undone: false,
-    undo_label: "Вернуть текст модели",
-    layers: { title: { human: "Сервисная компания взяла крупный контракт на бурение", fitted: "Контракт на бурение",
-      before: "Сервисная компания взяла контракт" } } }],
-  undo: [{ change: 0, label: "Вернуть текст модели" }], details: {},
-};
-
-const waiting: JournalEntry = {
-  ...removal, key: "action:34", id: 34, signal_id: 505, signal_title: "Карточка ждёт агента", verdict: "overrated",
-  status: "pending", status_label: "ждёт агента", result: "Ждёт: пересчёт баллов «Карточкой»", changes: [],
-  pending: [{ part: "scores", label: "пересчёт баллов «Карточкой»" }], undo: [], can_undo: false, details: {},
-};
-
-const refusedEntry: JournalEntry = {
-  ...removal, key: "action:35", id: 35, signal_id: 506, signal_title: "Карточка выпуска", status: "refused",
-  status_label: "не применено", result: "Не применено: Регион: карточка в выпуске закрытого месяца",
-  changes: [], undo: [], can_undo: false,
-  refused: [{ field: "region", label: "Регион", reason: "карточка в выпуске закрытого месяца" }], details: {},
-};
-
-const ruleApplied: JournalEntry = {
-  key: "action:77", kind: "rule_proposal", id: 77, at: "2026-11-24T06:10:00+00:00", author: "Разбор ОС", role: null,
-  signal_id: null, signal_title: null, showcase: null, agents: ["otbor"], status: "applied", status_label: "применено",
-  result: "Подборки и страницы разделов: не брать",
-  rule: { agent: "otbor", agent_label: "«Отбор»", step: "decision", step_label: "Решение", category: null,
-    category_label: null, topic: null, text: "Подборки и страницы разделов: не брать" },
-  rule_kind: "new", replaced: [], check: null, approval: null, version: 8, basis: [], path: [],
-  can_decide: false, can_rollback: true,
-  rollback: { agent_label: "«Отбор»", from_version: 8, to_version: 5,
-    stops: [{ id: 17, text: "Рядовые работы: не брать" }, { id: 18, text: "Подборки: не брать" }] },
-};
-
-const oldProposal: JournalEntry = {
-  key: "action:78", kind: "signal_proposal", id: 78, at: "2026-11-24T06:10:00+00:00", author: "Разбор ОС", role: null,
-  signal_id: 602, signal_title: "Пилот на месторождении", showcase: "technology", agents: ["card"], status: "applied",
-  status_label: "применено", result: "Стадия (зрелость): прототип → пилот/ОПИ", quote: "уже пилот у оператора",
-  event_ids: [12],
-  changes: [{ field: "technology_maturity", label: "Стадия (зрелость)", value: { technology_maturity: "пилот/ОПИ" },
-    shown: "пилот/ОПИ", previous: "прототип", quote: "уже пилот у оператора", event_ids: [12] }],
-  basis: [], can_undo: true, path: [],
-};
-
-const participantEdit: JournalEntry = {
-  key: "action:41", kind: "participant_edit", tab: "proposed", id: 41, at: "2026-11-25T09:00:00+00:00",
-  author: "colleague@example.test", role: "user", role_label: "участник", signal_id: 501,
-  signal_title: "Контракт на бурение 40 скважин", showcase: "business", agents: ["otbor", "card", "summary"],
-  event_id: 21, verdict: "reject", status: "pending", status_label: "ждёт администратора",
-  result: "Убрать (шум); Регион: Россия → Европа и ещё 1",
-  changes: [
-    { field: "removed", label: "Убрать в «Убрано людьми»", text: "Убрать (шум)", admin_changed: false },
-    { field: "region", label: "Регион", previous: "Россия", shown: "Европа", text: "Регион: Россия → Европа",
-      admin_changed: true },
-    { field: "summary", label: "Суть", previous: "Суть модели.", shown: "Суть в словах участника.",
-      text: "Суть: Суть в словах участника.", admin_changed: false },
-  ],
-  refused: [], details: { reason: "Рядовой контракт", comment: "Таких много" }, path: [], can_decide: true,
-};
-
-const consumerRow: JournalEntry = {
-  key: "reactions:502", kind: "consumer_reactions", tab: "consumer", id: 502, at: "2026-11-26T09:00:00+00:00",
-  author: null, role: null, role_label: "сотрудник потребителя", signal_id: 502,
-  signal_title: "Пилот роботизированной буровой", showcase: "technology", agents: [], status: "info",
-  status_label: "к сведению", result: "Не про нефтесервис: 1 · Мало фактов: 1",
-  reactions: [{ id: 7, role: "сотрудник потребителя", reaction: "Мало фактов", day: "2026-11-26", signal_id: 502 },
-    { id: 8, role: "сотрудник потребителя", reaction: "Не про нефтесервис", day: "2026-11-26", signal_id: 502 }],
-  path: [], can_decide: false,
-};
-
-const overview: JournalOverview = {
-  slices: [], running: false, next_slice_at: "2026-11-30T09:00:00+03:00", month_spend_usd: 0.42, ceiling_usd: 50,
-  warning: null, marks_warning: null, markups_waiting: 0, rule_list: null,
-};
-
-const fetchMock = vi.fn();
 const toast = vi.fn();
 
-type Tabs = Partial<Record<"applied" | "proposed" | "consumer" | "rules" | "history", JournalEntry[]>>;
+function open(server: ReturnType<typeof feedbackServer>, search = "?screen=feedback-journal") {
+  window.history.replaceState(null, "", `/${search}`);
+  vi.stubGlobal("fetch", server.fetchMock);
+  // jsdom окно не прокручивает.
+  vi.stubGlobal("scrollBy", vi.fn());
+  return render(<FeedbackJournalPage onUnauthorized={() => undefined} showToast={toast} />);
+}
 
-function serveJournal(tabs: Tabs, extra: Partial<JournalOverview> = {}, rules = 0, proposed = 0) {
-  fetchMock.mockImplementation((url: string, init?: RequestInit) => {
-    const method = init?.method ?? "GET";
-    if (url.startsWith("/api/feedback-journal/overview")) return Promise.resolve(json({ ...overview, ...extra }));
-    if (url.startsWith("/api/feedback-journal/rules")) {
-      return Promise.resolve(json({ agents: [], limit: 20, can_rollback: true }));
-    }
-    if (url.startsWith("/api/feedback-journal/week")) {
-      return Promise.resolve(json({ week: null, slices: [], decisions: { approved: 0, dismissed: 0, carried: 0 },
-        meanings: [] }));
-    }
-    if (url.includes("/undo")) {
-      return Promise.resolve(json({ status: "undone", undone: 1, failed: null,
-        consequence: "Карточки разделены, «Дедуп» запомнил, что это разные события" }));
-    }
-    if (method === "POST") return Promise.resolve(json({ status: "applied" }));
-    const params = new URLSearchParams(url.split("?")[1]);
-    const tab = (params.get("tab") ?? "applied") as keyof Tabs;
-    return Promise.resolve(json({ entries: tabs[tab] ?? [], authors: ["expert@example.test"], counts: { rules, proposed },
-      week: params.get("week") === "all" ? null : WEEK }));
+const lane = (name: string) => screen.findByRole("region", { name });
+const unfold = async (name: string) => {
+  const found = await lane(name);
+  fireEvent.click(within(found).getByRole("button", { expanded: false }));
+  return found;
+};
+
+beforeEach(() => toast.mockReset());
+afterEach(() => vi.unstubAllGlobals());
+
+describe("«Ждут решения»", () => {
+  it("при входе показывает, сколько решений ждёт и до какого срока, а ленты свёрнуты", async () => {
+    open(feedbackServer({ decisions: [rule(1, "Рядовые контракты"), rule(2, "Подборки новостей"), edit(7)] }));
+
+    expect(await screen.findByRole("tab", { name: /Ждут решения\s*3/ })).toHaveAttribute("aria-selected", "true");
+    const panel = screen.getByRole("region", { name: "Статистика раздела" });
+    expect(panel).toHaveTextContent("3решения ждут вас");
+    expect(panel).toHaveTextContent("Новые правила решите до понедельника, 4 января, 09:00");
+    expect(within(await lane("«Отбор»")).getByText("Рядовые контракты", { selector: ".lnNext" })).toBeInTheDocument();
+    expect(await lane("Правки участников")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Согласовать/ })).not.toBeInTheDocument();
   });
-}
 
-function renderJournal(isAdmin: boolean) {
-  render(<FeedbackJournalPage onUnauthorized={() => undefined} showToast={toast} isAdmin={isAdmin} />);
-}
+  it("лента, где всё решено, стоит последней, а решённая при человеке не уезжает из-под рук", async () => {
+    const accepted = { id: "accept" as const, at: "2026-12-28T08:00:00+00:00", by: "admin@example.test", reason: null };
+    const names = () => screen.getAllByRole("region").map((one) => one.getAttribute("aria-label")).filter((one) => one !== "Статистика раздела");
+    const seen = open(feedbackServer({ decisions: [edit(6, { outcome: accepted, can_decide: false }), rule(1, "Рядовые контракты")] }));
+    await lane("«Отбор»");
+    expect(names()).toEqual(["«Отбор»", "Правки участников"]);
+    seen.unmount();
 
-function journalCalls(): Array<Record<string, string>> {
-  return fetchMock.mock.calls.map(([url]) => String(url))
-    .filter((url) => url.startsWith("/api/feedback-journal?"))
-    .map((url) => Object.fromEntries(new URLSearchParams(url.split("?")[1])));
-}
+    open(feedbackServer({ decisions: [rule(1, "Рядовые контракты"), edit(7)] }));
+    const otbor = await unfold("«Отбор»");
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать правило/ }));
+    expect(await screen.findByRole("tab", { name: /Ждут решения\s*1/ })).toBeInTheDocument();
+    expect(names()).toEqual(["«Отбор»", "Правки участников"]);
+  });
 
-beforeEach(() => {
-  vi.stubGlobal("fetch", fetchMock);
-  window.history.replaceState(null, "", "/");
-  toast.mockReset();
-});
+  it("раскрытая лента ведёт по решениям по одному, решение можно вернуть", async () => {
+    const server = feedbackServer({ decisions: [rule(1, "Рядовые контракты"), rule(2, "Подборки новостей")] });
+    open(server);
+    const otbor = await unfold("«Отбор»");
+    expect(within(otbor).getByRole("heading", { level: 3, name: "Рядовые контракты" })).toBeInTheDocument();
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-  fetchMock.mockReset();
-});
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать правило/ }));
 
-describe("журнал ОС из вкладок (ОС v2)", () => {
-  it("открывается вкладкой «Применено автоматически»: заголовок карточки ссылкой, мета, строка итога, подробности свёрнуты",
-    async () => {
-      serveJournal({ applied: [removal] });
-      renderJournal(true);
+    const next = await within(otbor).findByRole("heading", { level: 3, name: "Подборки новостей" });
+    expect(server.posts).toEqual([{ path: "proposals/1/decision", body: { decision: "approve" } }]);
+    await waitFor(() => expect(next).toHaveFocus());
+    expect(screen.getByRole("tab", { name: /Ждут решения\s*1/ })).toBeInTheDocument();
+    fireEvent.click(within(otbor).getByRole("button", { name: "Отменить последнее" }));
+    expect(await within(otbor).findByRole("heading", { level: 3, name: "Рядовые контракты" })).toBeInTheDocument();
+    expect(server.posts[1]).toEqual({ path: "proposals/1/undo", body: {} });
+  });
 
-      const tabs = screen.getByRole("tablist", { name: "Вкладки журнала ОС" });
-      expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-        "Применено автоматически", "Предложено пользователями", "Предложено потребителями (RAG)",
-        "Изменение правил агентов", "История"]);
-      expect(within(tabs).getByRole("tab", { name: "Применено автоматически" })).toHaveAttribute("aria-selected", "true");
-      const row = await screen.findByRole("article", { name: "Контракт на бурение 40 скважин" });
-      expect(within(row).getByRole("heading", { level: 3 })).toHaveTextContent("Контракт на бурение 40 скважин");
-      expect(within(row).getByRole("link", { name: "Контракт на бурение 40 скважин" }))
-        .toHaveAttribute("href", "?screen=business-feed&q=%23501");
-      expect(within(row).getByText(/администратор expert@example\.test · Бизнес-лента/)).toBeInTheDocument();
-      expect(within(row).getByText("применено")).toBeInTheDocument();
-      expect(within(row).getByLabelText("Итог")).toHaveTextContent("Низкая ценность / шум Убрано (шум)");
-      const more = within(row).getByRole("button", { name: "Обоснование и рекомендации" });
-      expect(more).toHaveAttribute("aria-expanded", "false");
-      expect(within(row).getByLabelText("Превью")).toHaveTextContent("Рядовой контракт без новой ценности");
-      fireEvent.click(more);
-      expect(within(row).getByText("Такие контракты не брать")).toBeInTheDocument();
-      expect(journalCalls()[0]).toMatchObject({ tab: "applied" });
+  it("когда проверка не дала ответа, спрашивает причину и отправляет её с решением", async () => {
+    const server = feedbackServer({ checks: [check(5, { verdict: "unseen", toward_total: 1, away_total: 1 })],
+      decisions: [rule(1, "Рядовые контракты", { approval: { verdict: "unseen", allowed: true, needs_reason: true, labels_needed: 0 } })] });
+    open(server);
+    const otbor = await unfold("«Отбор»");
+    expect(within(otbor).getAllByText("Нужна причина").length).toBeGreaterThan(0);
+
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать правило/ }));
+    const reason = await within(otbor).findByRole("textbox", { name: /Почему согласовать/ });
+    await waitFor(() => expect(reason).toHaveFocus());
+    expect(reason).not.toHaveAttribute("aria-invalid", "true");
+    // Поле осталось пустым: экран говорит, чего не хватает, и ничего не отправляет.
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать с причиной/ }));
+    expect(reason).toHaveAccessibleDescription("Напишите причину, без неё согласовать нельзя.");
+    expect(reason).toHaveAttribute("aria-invalid", "true");
+    expect(server.posts).toEqual([]);
+    fireEvent.change(reason, { target: { value: "Эксперт пять раз поправил это вручную" } });
+    expect(reason).toHaveAccessibleDescription("");
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать с причиной/ }));
+
+    await waitFor(() => expect(server.posts).toEqual([{ path: "proposals/1/decision",
+      body: { decision: "approve", reason: "Эксперт пять раз поправил это вручную" } }]));
+  });
+
+  it("согласовать правило, которое сделало хуже, нельзя: остаётся отклонить", async () => {
+    const server = feedbackServer({ checks: [check(5, { verdict: "worse", toward_total: 0, away_total: 5 })],
+      decisions: [rule(1, "Рядовые контракты", { approval: { verdict: "worse", allowed: false, needs_reason: false, labels_needed: 0 } })] });
+    open(server);
+    const otbor = await unfold("«Отбор»");
+
+    expect(within(otbor).getByText("Проверка против")).toBeInTheDocument();
+    expect(within(otbor).queryByRole("button", { name: /^Согласовать/ })).not.toBeInTheDocument();
+    expect(within(otbor).getByRole("button", { name: /^Отклонить/ })).toBeInTheDocument();
+  });
+
+  it("разметка сохраняется по одной карточке, продолжается с места и открывает «Согласовать»", async () => {
+    const discrepancies = [101, 102, 103].map((id) => ({ key: `flow:${id}`, signal_id: id, label: `Contract ${id}`, before: "брать", after: "не брать" }));
+    const server = feedbackServer({
+      checks: [check(5, { verdict: "unseen", flow: { total: 100, changed: 12, pct: 12, sample_pct: 12, discrepancies } })],
+      decisions: [rule(1, "Рядовые контракты", { approval: { verdict: "unseen", allowed: false, needs_reason: false, labels_needed: 3 } })],
     });
+    const first = open(server);
+    let otbor = await unfold("«Отбор»");
+    expect(within(otbor).getByRole("heading", { name: "Чей ответ верный?" })).toBeInTheDocument();
+    // Заголовок по-русски и суть приходят с карточкой: судить по английскому заголовку нельзя.
+    expect(await within(otbor).findByRole("heading", { level: 4, name: "№101 Карточка 101" })).toBeInTheDocument();
+    expect(within(otbor).getByText("Суть.")).toBeInTheDocument();
+    // Кнопки стоят в том же порядке, что ответы над ними.
+    expect(within(otbor).getAllByRole("button", { name: /^Верно|^Оба/ }).map((one) => one.textContent))
+      .toEqual(["Верно прежнее1", "Верно новое2", "Оба неверны3"]);
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Верно новое/ }));
+    await waitFor(() => expect(server.posts).toEqual([{ path: "checks/5/labels", body: { labels: [{ key: "flow:101", answer: "new" }] } }]));
+    first.unmount();
 
-  it("кнопка отмены называет, что вернётся, шлёт номер изменения, а итог отмены называет последствие", async () => {
-    serveJournal({ applied: [glue, fitted] });
-    renderJournal(true);
+    // Ушли и вернулись: первая карточка уже размечена.
+    open(server);
+    otbor = await unfold("«Отбор»");
+    expect(within(otbor).getByRole("progressbar", { name: "Размечено карточек" })).toHaveAttribute("aria-valuenow", "1");
+    expect(within(otbor).getByRole("heading", { level: 4, name: /102/ })).toBeInTheDocument();
+    // Клавишами: 1 верно прежнее, 2 верно новое, 3 оба неверны.
+    fireEvent.keyDown(within(otbor).getByRole("heading", { name: "Чей ответ верный?" }), { key: "1" });
+    const last = await within(otbor).findByRole("heading", { level: 4, name: /103/ });
+    await waitFor(() => expect(server.posts).toHaveLength(2));
+    const resume = server.pause();
+    fireEvent.keyDown(last, { key: "3" });
+    // Пока сервер пересчитывает, экран говорит об этом и лишнее нажатие ответом не считает.
+    expect(within(otbor).getByText("Все карточки размечены, пересчитываем проверку.")).toBeInTheDocument();
+    fireEvent.keyDown(last, { key: "1" });
+    resume();
 
-    const row = await screen.findByRole("article", { name: "Пилот роботизированной буровой" });
-    fireEvent.click(within(row).getByRole("button", { name: "Отменить склейку" }));
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/feedback-journal/actions/32/undo",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ change: 0 }) })));
-    await waitFor(() => expect(toast).toHaveBeenCalledWith(
-      "Отменено: Карточки разделены, «Дедуп» запомнил, что это разные события", "default"));
-    const text = screen.getByRole("article", { name: "Сервисная компания взяла контракт" });
-    fireEvent.click(within(text).getByRole("button", { name: "Обоснование и рекомендации" }));
-    expect(within(text).getByLabelText("Заголовок: три слоя")).toHaveTextContent(
-      "Текст человека: Сервисная компания взяла крупный контракт на бурение" +
-      "Итог подгонки: Контракт на бурение" + "Текст до подгонки: Сервисная компания взяла контракт");
-    expect(within(text).getByRole("button", { name: "Вернуть текст модели" })).toBeInTheDocument();
+    expect(await within(otbor).findByRole("button", { name: /^Согласовать правило/ })).toBeInTheDocument();
+    expect(server.posts.slice(1).map((one) => one.body)).toEqual([
+      { labels: [{ key: "flow:102", answer: "old" }] }, { labels: [{ key: "flow:103", answer: "neither" }] }]);
   });
 
-  it("статус говорит, что произошло: ждёт агента, не применено с причиной; у участника кнопок нет", async () => {
-    serveJournal({ applied: [waiting, refusedEntry].map((one) => ({ ...one, undo: [], can_undo: false })) });
-    renderJournal(false);
-
-    const pending = await screen.findByRole("article", { name: "Карточка ждёт агента" });
-    expect(within(pending).getByText("ждёт агента")).toBeInTheDocument();
-    expect(within(pending).getByLabelText("Итог")).toHaveTextContent("Ждёт: пересчёт баллов «Карточкой»");
-    const refused = screen.getByRole("article", { name: "Карточка выпуска" });
-    expect(within(refused).getByText("не применено")).toBeInTheDocument();
-    expect(within(refused).getByText(/карточка в выпуске закрытого месяца/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Вернуть|Отменить/ })).toBeNull();
-  });
-
-  it("общие фильтры: неделя, витрина, агент, карточка; у вкладки вид правки и «показать отменённые»", async () => {
-    serveJournal({ applied: [removal] });
-    renderJournal(true);
-    await screen.findByRole("article", { name: "Контракт на бурение 40 скважин" });
-
-    fireEvent.change(screen.getByRole("combobox", { name: "Неделя" }), { target: { value: "all" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Витрина" }), { target: { value: "business" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Агент" }), { target: { value: "otbor" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Карточка" }), { target: { value: "контракт" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Вид правки" }), { target: { value: "removal" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Показать отменённые" }));
-
-    await waitFor(() => expect(journalCalls().slice(-1)[0]).toMatchObject({
-      tab: "applied", week: "all", showcase: "business", agent: "otbor", q: "контракт", edit: "removal",
-      undone: "true" }));
-  });
-
-  it("пустой результат называет неделю и фильтры и даёт «Сбросить фильтры»", async () => {
-    serveJournal({ applied: [] });
-    renderJournal(true);
-    fireEvent.change(await screen.findByRole("combobox", { name: "Витрина" }), { target: { value: "business" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Агент" }), { target: { value: "scores" } });
-
-    expect(await screen.findByText("За неделю с 23.11 по 29.11 по фильтрам «Бизнес-лента», «Баллы» ничего нет."))
-      .toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Сбросить фильтры" }));
-
-    await waitFor(() => expect(journalCalls().slice(-1)[0]).not.toHaveProperty("showcase"));
-    expect(journalCalls().slice(-1)[0]).not.toHaveProperty("agent");
-  });
-
-  it("вкладка «Изменение правил агентов» с числом ждущих; откат требует подтверждения с версией и правилами", async () => {
-    serveJournal({ rules: [ruleApplied] }, {}, 2);
-    renderJournal(true);
-
-    const tab = await screen.findByRole("tab", { name: "Изменение правил агентов 2" });
-    fireEvent.click(tab);
-    const row = await screen.findByRole("article", { name: "Предложение правила №77" });
-    const rollback = within(row).getByRole("button", { name: "Откатить к версии 5" });
-    expect(rollback).toHaveClass("dangerButton");
-    fireEvent.click(rollback);
-
-    const dialog = within(row).getByRole("alertdialog");
-    expect(dialog).toHaveTextContent("Откатить «Отбор» к версии 5? Правила №17, №18 перестанут действовать для новых "
-      + "решений, вернуть их можно только новым предложением.");
-    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/rollback"), expect.anything());
-    fireEvent.click(within(dialog).getByRole("button", { name: "Откатить к версии 5" }));
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/feedback-journal/proposals/77/rollback",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ confirm: true }) })));
-    expect(journalCalls().slice(-1)[0]).toMatchObject({ tab: "rules" });
-  });
-
-  it("строка, открытая со значка карточки, отмечена словами и лежит во вкладке «Предложено пользователями»",
-    async () => {
-      window.history.replaceState(null, "", "/?screen=feedback-journal&tab=proposed&signal=501&action=41");
-      serveJournal({ proposed: [participantEdit] }, {}, 0, 1);
-      renderJournal(true);
-
-      const row = await screen.findByRole("article", { name: "Контракт на бурение 40 скважин" });
-      expect(screen.getByRole("tab", { name: "Предложено пользователями 1" })).toHaveAttribute("aria-selected", "true");
-      expect(row).toHaveAttribute("aria-current", "true");
-      expect(within(row).getByText("Открыто с карточки №501")).toBeInTheDocument();
-      // Правка прошлых недель (ждёт 30 дней) видна: строку с карточки ищем по всем неделям.
-      expect(journalCalls()[0]).toMatchObject({ tab: "proposed", q: "501", week: "all" });
+  it("ответы разметки уходят сразу: при медленной связи следующие одной пачкой, а закрытая вкладка досылает остаток", async () => {
+    const discrepancies = [101, 102, 103, 104, 105].map((id) => (
+      { key: `flow:${id}`, signal_id: id, label: `Contract ${id}`, before: "брать", after: "не брать" }));
+    const server = feedbackServer({
+      checks: [check(5, { verdict: "unseen", flow: { total: 100, changed: 12, pct: 12, sample_pct: 12, discrepancies } })],
+      decisions: [rule(1, "Рядовые контракты", { approval: { verdict: "unseen", allowed: false, needs_reason: false, labels_needed: 5 } })],
     });
+    open(server);
+    const question = within(await unfold("«Отбор»")).getByRole("heading", { name: "Чей ответ верный?" });
+    const sent = () => server.posts.map((one) => (one.body as { labels: Array<{ key: string }> }).labels.map((label) => label.key));
 
-  it("прежнее предложение разбора ОС в «Истории» видно и отменяется, но больше не решается", async () => {
-    serveJournal({ history: [oldProposal] });
-    renderJournal(true);
-    fireEvent.click(screen.getByRole("tab", { name: "История" }));
+    let resume = server.pause();
+    for (const key of ["1", "2", "3"]) fireEvent.keyDown(question, { key });
+    expect(sent()).toEqual([["flow:101"]]);
+    resume();
+    await waitFor(() => expect(sent()).toEqual([["flow:101"], ["flow:102", "flow:103"]]));
 
-    const row = await screen.findByRole("article", { name: "Пилот на месторождении" });
-    expect(within(row).getByText("применено")).toBeInTheDocument();
-    expect(within(row).getByLabelText("Итог")).toHaveTextContent("Стадия (зрелость): прототип → пилот/ОПИ");
-    for (const name of ["Согласовать", "Изменить", "Отклонить"]) {
-      expect(within(row).queryByRole("button", { name })).toBeNull();
-    }
-    fireEvent.click(within(row).getByRole("button", { name: "Отменить" }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/feedback-journal/actions/78/undo",
-      expect.objectContaining({ method: "POST" })));
+    resume = server.pause();
+    fireEvent.keyDown(question, { key: "1" });
+    await waitFor(() => expect(sent()).toHaveLength(3));
+    fireEvent.keyDown(question, { key: "1" });
+    fireEvent(window, new Event("pagehide"));
+    expect(sent().slice(2)).toEqual([["flow:104"], ["flow:105"]]);
+    resume();
   });
 
-  it("предупреждение предохранителя задач по отметкам видит администратор", async () => {
-    serveJournal({ applied: [] }, { marks_warning: "Предохранитель задач по отметкам: за сутки 500 из 500." });
-    renderJournal(true);
+  // Разметка трёх карточек, вопрос раскрыт.
+  async function labelling(answers: Record<string, "new" | "old" | "neither"> = {}) {
+    const discrepancies = [101, 102, 103].map((id) => (
+      { key: `flow:${id}`, signal_id: id, label: `Contract ${id}`, before: "брать", after: "не брать" }));
+    const left = discrepancies.filter((one) => !answers[one.key]).length;
+    const server = feedbackServer({
+      checks: [check(5, { verdict: "unseen", answers, flow: { total: 100, changed: 12, pct: 12, sample_pct: 12, discrepancies } })],
+      decisions: [rule(1, "Рядовые контракты", { approval: { verdict: "unseen", allowed: !left, needs_reason: !left, labels_needed: left } })],
+    });
+    const view = open(server);
+    const otbor = await unfold("«Отбор»");
+    const sent = () => server.posts.map((one) => (one.body as { labels: Array<{ key: string; answer: string }> }).labels
+      .map((label) => `${label.key}=${label.answer}`));
+    return { server, view, otbor, sent, press: (key: string, fields = {}) =>
+      fireEvent.keyDown(within(otbor).getByRole("heading", { name: "Чей ответ верный?" }), { key, ...fields }) };
+  }
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Предохранитель задач по отметкам");
+  it("ядро перезапускают посреди разметки: ответы ждут и уходят, когда оно вернулось", async () => {
+    const { server, otbor, sent, press } = await labelling();
+    server.lose("gateway");
+    press("1");
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Нет связи с платформой, попробуйте ещё раз", "error"));
+    press("2");
+    press("3");
+    expect(await within(otbor).findByText("Нет связи, ответы ещё не записаны.")).toBeInTheDocument();
+    server.restore();
+
+    fireEvent.click(within(otbor).getByRole("button", { name: "Записать ещё раз" }));
+
+    expect(await within(otbor).findByRole("button", { name: /^Согласовать правило/ })).toBeInTheDocument();
+    expect(sent()).toEqual([["flow:101=old", "flow:102=new", "flow:103=neither"]]);
   });
-});
 
-describe("правки участников и отклики потребителя (ОС v2)", () => {
-  it("«Предложено пользователями»: кто и что предлагает рядом с картой, пометка «поле уже менял администратор», "
-    + "«Принять» и «Отклонить» у администратора", async () => {
-    serveJournal({ proposed: [participantEdit] }, {}, 0, 1);
-    renderJournal(true);
-    fireEvent.click(await screen.findByRole("tab", { name: "Предложено пользователями 1" }));
+  it("ушли в другой раздел платформы: неотправленный ответ досылается", async () => {
+    const { server, view, sent, press } = await labelling();
+    server.pause();
+    press("1");
+    press("2");
+    expect(sent()).toEqual([["flow:101=old"]]);
 
-    const row = await screen.findByRole("article", { name: "Контракт на бурение 40 скважин" });
-    expect(within(row).getByRole("link", { name: "Контракт на бурение 40 скважин" }))
-      .toHaveAttribute("href", "?screen=business-feed&q=%23501");
-    expect(within(row).getByText(/участник colleague@example\.test · Бизнес-лента · отметка №21/)).toBeInTheDocument();
-    expect(within(row).getByText("ждёт администратора")).toBeInTheDocument();
-    expect(within(row).getByLabelText("Итог")).toHaveTextContent("Убрать (шум); Регион: Россия → Европа и ещё 1");
-    expect(within(row).getByText("Поле уже менял администратор: Регион")).toBeInTheDocument();
-    fireEvent.click(within(row).getByRole("button", { name: "Обоснование и рекомендации" }));
-    const summary = within(row).getByLabelText("Суть: сейчас и предлагает");
-    expect(summary).toHaveTextContent("Сейчас: Суть модели.Предлагает: Суть в словах участника.");
-    expect(within(row).getByText("Рядовой контракт")).toBeInTheDocument();
-    expect(within(row).queryByRole("button", { name: "Изменить" })).toBeNull();
+    view.unmount();
 
-    fireEvent.click(within(row).getByRole("button", { name: "Принять" }));
+    expect(sent()).toEqual([["flow:101=old"], ["flow:102=new"]]);
+  });
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/feedback-journal/proposals/41/decision",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ decision: "approve" }) })));
+  it("удержанная клавиша отвечает один раз", async () => {
+    const { otbor, press } = await labelling();
+
+    press("1");
+    for (let times = 0; times < 5; times += 1) press("1", { repeat: true });
+
+    expect(within(otbor).getByRole("progressbar", { name: "Размечено карточек" })).toHaveAttribute("aria-valuenow", "1");
+  });
+
+  it("готовые ответы меняют подряд и заканчивают кнопкой «Готово»", async () => {
+    const { otbor, sent } = await labelling({ "flow:101": "new", "flow:102": "new", "flow:103": "new" });
+    fireEvent.click(within(otbor).getByRole("button", { name: "Предыдущее" }));
+    expect(within(otbor).getByText(/^Размечено 3 карточки\. Проверка не дала ответа\./)).toBeInTheDocument();
+    fireEvent.click(within(otbor).getByRole("button", { name: "Изменить ответы" }));
+    const card = (id: number) => within(otbor).findByRole("heading", { level: 4, name: new RegExp(String(id)) });
+    await waitFor(async () => expect(await card(101)).toHaveFocus());
+
+    fireEvent.keyDown(await card(101), { key: "1" });
+    await waitFor(async () => expect(await card(102)).toHaveFocus());
+    fireEvent.click(within(otbor).getByRole("button", { name: "Следующая" }));
+    await waitFor(async () => expect(await card(103)).toHaveFocus());
+    fireEvent.keyDown(await card(103), { key: "3" });
+    fireEvent.click(within(otbor).getByRole("button", { name: "Готово" }));
+
+    expect(await within(otbor).findByRole("heading", { level: 3, name: "Рядовые контракты" })).toHaveFocus();
+    expect(sent().flat()).toEqual(["flow:101=old", "flow:103=neither"]);
+  });
+
+  it("решение записалось, а экран не обновился: говорит об этом и даёт повторить", async () => {
+    const server = feedbackServer({ decisions: [rule(1, "Рядовые контракты"), rule(2, "Подборки новостей")] });
+    open(server);
+    const otbor = await unfold("«Отбор»");
+    const serve = server.fetchMock.getMockImplementation()!;
+    server.fetchMock.mockImplementation((input, init) => (init?.method === "POST" ? serve(input, init) : Promise.reject(new TypeError("Failed to fetch"))));
+
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать правило/ }));
+
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("Не удалось обновить решения, на экране прежние.");
+    server.fetchMock.mockImplementation(serve);
+    fireEvent.click(within(notice).getByRole("button", { name: "Повторить" }));
+    expect(await screen.findByRole("tab", { name: /Ждут решения\s*1/ })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("поиск не теряет фокус, когда раскрытая лента возвращается, «Сбросить» ставит его обратно в поле", async () => {
+    open(feedbackServer({ decisions: [rule(1, "Рядовые контракты"), edit(7)] }));
+    await unfold("«Отбор»");
+    const search = screen.getByRole("textbox", { name: "Найти решение" });
+    search.focus();
+    fireEvent.change(search, { target: { value: "буровой" } });
+    expect(screen.queryByRole("region", { name: "«Отбор»" })).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "" } });
+
+    expect(await lane("«Отбор»")).toBeInTheDocument();
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: "буровой" } });
+    fireEvent.click(screen.getByRole("button", { name: "Сбросить" }));
+    expect(search).toHaveFocus();
+  });
+
+  it("решение взяли назад на его же шаге: фокус на вопросе", async () => {
+    open(feedbackServer({ decisions: [rule(1, "Рядовые контракты"), rule(2, "Подборки новостей")] }));
+    const otbor = await unfold("«Отбор»");
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать правило/ }));
+    await within(otbor).findByRole("heading", { level: 3, name: "Подборки новостей" });
+    fireEvent.click(within(otbor).getByRole("button", { name: "Предыдущее" }));
+
+    const back = await within(otbor).findByRole("button", { name: "Отменить" });
+    back.focus();
+    fireEvent.click(back);
+
+    expect(await within(otbor).findByRole("button", { name: /^Согласовать правило/ })).toBeInTheDocument();
+    await waitFor(() => expect(within(otbor).getByRole("heading", { level: 3, name: "Рядовые контракты" })).toHaveFocus());
+  });
+
+  it("о сдвиге решений говорит словами: правила оставляют или откатывают с подтверждением", async () => {
+    const server = feedbackServer({ decisions: [alarm(9)] });
+    open(server);
+    const lanes = await unfold("Агент решает иначе");
+    expect(within(lanes).getByRole("heading", { level: 3, name: "«Отбор» реже берёт технологии" })).toBeInTheDocument();
+    expect(within(lanes).getByText("Подборки новостей не брать.")).toBeInTheDocument();
+
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
+    fireEvent.click(within(lanes).getByRole("button", { name: /^Откатить к прежним/ }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith("1 правило перестанет действовать сразу. Передумать можно в «Истории правил»."));
+    expect(server.posts).toEqual([]);
+    fireEvent.click(within(lanes).getByRole("button", { name: /^Оставить правила/ }));
+
+    await waitFor(() => expect(server.posts).toEqual([{ path: "alarms/9/keep", body: {} }]));
+    expect(await screen.findByRole("heading", { name: "Готово, принято 1 решение" })).toBeInTheDocument();
+  });
+
+  it("сдвиг начался после убранного правила: экран называет его и обещает вернуть", async () => {
+    const returned = { id: 3, name: "Подборки новостей", text: "Подборки новостей не брать.", event_ids: [], quotes: [] };
+    open(feedbackServer({ decisions: [alarm(9, { rollback: { stops: [], returns: [returned] } })] }));
+    const lanes = await unfold("Агент решает иначе");
+
+    expect(within(lanes).getByRole("heading", { name: "Правило, которое убрали перед сдвигом" })).toBeInTheDocument();
+    const back = within(lanes).getByRole("button", { name: /^Откатить к прежним/ });
+    expect(back).toHaveTextContent("Прежнее правило снова начнёт действовать");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false);
+    fireEvent.click(back);
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith("1 прежнее правило вернётся. Передумать можно в «Истории правил»."));
+  });
+
+  it("у поиска радара сдвиг это новости за прогоны, а не решения", async () => {
+    open(feedbackServer({ decisions: [alarm(9, { agent: "search", windows: { before: 40, after: 38, days: 14 },
+      shifts: [{ key: "mean", label: "новых находок на тему за прогон", before: 1.4, after: 3.2, before_count: 57, after_count: 122, unit: "" }] })] }));
+
+    const lanes = await unfold("Агент решает иначе");
+
+    expect(within(lanes).getByText("57 новостей, 40 прогонов за 14 дней до правил")).toBeInTheDocument();
+  });
+
+  it("согласование закроет предупреждение о том же агенте, и кнопка говорит об этом заранее", async () => {
+    open(feedbackServer({ decisions: [rule(1, "Рядовые контракты"), alarm(9)] }));
+    const otbor = await unfold("«Отбор»");
+
+    expect(within(otbor).getByRole("button", { name: /^Согласовать правило/ })).toHaveTextContent("Предупреждение о сдвиге агента закроется");
+  });
+
+  it("«Снять правило» и «Оставить правило» называют то, что сделали", async () => {
+    open(feedbackServer({ decisions: [rule(1, "Подборки новостей", { rule_kind: "remove" }), rule(2, "Обзоры", { rule_kind: "remove" }),
+      rule(3, "Рядовые контракты")] }));
+    const otbor = await unfold("«Отбор»");
+    expect(within(otbor).getByRole("button", { name: /^Оставить правило/ }))
+      .toHaveTextContent("Снять его больше не предложат, убрать можно в «Истории правил»");
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Снять правило/ }));
+    await within(otbor).findByRole("heading", { level: 3, name: "Обзоры" });
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Оставить правило/ }));
+    await within(otbor).findByRole("heading", { level: 3, name: "Рядовые контракты" });
+
+    fireEvent.click(within(otbor).getByRole("button", { name: "Предыдущее" }));
+    expect(await within(otbor).findByText("Правило осталось, снять его больше не предложат")).toBeInTheDocument();
+    fireEvent.click(within(otbor).getByRole("button", { name: "Предыдущее" }));
+    expect(await within(otbor).findByText("Правило снято, агент его больше не применяет")).toBeInTheDocument();
+  });
+
+  it("из «Откуда правило» открывается карточка и отметка эксперта с выделенными словами", async () => {
+    open(feedbackServer({ decisions: [rule(1, "Рядовые контракты")] }));
+    const otbor = await unfold("«Отбор»");
+    const source = within(otbor).getByRole("button", { name: /№501.*Контракт на бурение 40 скважин/ });
+    source.focus();
+
+    fireEvent.click(source);
+
+    const panel = await screen.findByRole("dialog", { name: "Карточка 501" });
+    expect(within(panel).getByText("рядовой контракт", { selector: "mark" })).toBeInTheDocument();
+    expect(within(panel).getByText("Убрана из лент")).toBeInTheDocument();
+    expect(within(panel).getByRole("link", { name: /Открыть карточку в «Отклонённых»/ }))
+      .toHaveAttribute("href", "?screen=business-feed&q=%23501&hidden=1");
+    fireEvent.click(within(panel).getByRole("button", { name: "Закрыть" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(source).toHaveFocus();
+  });
+
+  it("плашки, поиск и витрина отбирают ленты, «Сбросить» возвращает всё", async () => {
+    open(feedbackServer({ decisions: [rule(1, "Рядовые контракты"), edit(7)] }));
+    await lane("«Отбор»");
+
+    fireEvent.click(screen.getByRole("button", { name: /1\s*Правки участников/ }));
+    expect(screen.queryByRole("region", { name: "«Отбор»" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Сбросить" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Найти решение" }), { target: { value: "502" } });
+    expect(screen.getByRole("status")).toHaveTextContent("Показано 1 из 2");
+    expect(screen.queryByRole("region", { name: "«Отбор»" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Сбросить" }));
+    fireEvent.click(screen.getByRole("button", { name: "Бизнес-лента" }));
+    expect(screen.queryByRole("region", { name: "Правки участников" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "«Отбор»" })).toBeInTheDocument();
+  });
+
+  it("ссылка с карточки открывает её правку, принятую можно взять назад", async () => {
+    const server = feedbackServer({ decisions: [rule(1, "Рядовые контракты"), edit(6, { signal_title: "Другая карточка" }), edit(7)] });
+    open(server, "?screen=feedback-journal&action=7");
+
+    const edits = await lane("Правки участников");
+    expect(within(edits).getByRole("heading", { level: 3, name: "Пилот роботизированной буровой" })).toBeInTheDocument();
+    expect(within(edits).getByRole("row", { name: "Регион Россия Европа" })).toBeInTheDocument();
+    fireEvent.click(within(edits).getByRole("button", { name: /^Принять правку/ }));
+    fireEvent.click(await within(edits).findByRole("button", { name: "Отменить последнее" }));
+
+    await waitFor(() => expect(server.posts.map((one) => one.path)).toEqual(["proposals/7/decision", "proposals/7/undo"]));
+  });
+
+  it("принятая правка легла не вся или ушла агенту: экран говорит об этом сразу", async () => {
+    const text = { field: "title", label: "Заголовок", previous: "Было", shown: "Стало", text: "Стало", admin_changed: false };
+    const server = feedbackServer({ decisions: [edit(6), edit(7, { changes: [text] })], replies: {
+      "proposals/6/decision": { status: "approved", refused: [{ field: "region", label: "Регион", reason: "карточка в выпуске закрытого месяца" }] },
+      "proposals/7/decision": { status: "approved", pending: ["fit"] } } });
+    open(server);
+    const edits = await unfold("Правки участников");
+    expect(within(edits).getByRole("button", { name: /^Принять правку/ })).toHaveTextContent("Карточка изменится сразу");
+
+    fireEvent.click(within(edits).getByRole("button", { name: /^Принять правку/ }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("Правка принята, но карточка прежняя. Карточка в выпуске закрытого месяца", "error"));
+    const second = await within(edits).findByRole("button", { name: /^Принять правку/ });
+    expect(second).toHaveTextContent("Карточку поправит агент, итог будет в «Уже применено»");
+    fireEvent.click(second);
+
     await waitFor(() => expect(toast).toHaveBeenCalledWith(
-      "Принято: правка применена, изменения в «Применено автоматически»", "default"));
-    expect(journalCalls().slice(-1)[0]).toMatchObject({ tab: "proposed" });
+      "Правка принята. Текст переписывает агент, карточка изменится, когда он закончит", "default"));
   });
 
-  it("фильтры статуса и автора у правок участников; у участника кнопок решения нет", async () => {
-    serveJournal({ proposed: [{ ...participantEdit, can_decide: false }] });
-    renderJournal(false);
-    fireEvent.click(await screen.findByRole("tab", { name: "Предложено пользователями" }));
-    const row = await screen.findByRole("article", { name: "Контракт на бурение 40 скважин" });
-    expect(within(row).queryByRole("button", { name: /Принять|Отклонить/ })).toBeNull();
-    // Отклики потребителя участнику не показываются: вкладки нет.
-    expect(screen.queryByRole("tab", { name: "Предложено потребителями (RAG)" })).toBeNull();
+  it("прочитанный отклик потребителя уходит в решённое, но в число решений не входит", async () => {
+    const reaction: ReactionDecision = { key: "reaction:504", id: 504, kind: "reaction", at: "2026-12-24T06:00:00+00:00", outcome: null,
+      can_decide: true, can_undo: false, signal_id: 504, signal_title: "Контракт на кислотную обработку", showcase: "business",
+      reactions: [{ id: 31, reaction: "Мало фактов", day: "2026-12-24" }], result: "Мало фактов: 1" };
+    const server = feedbackServer({ decisions: [reaction] });
+    open(server);
+    expect(await screen.findByRole("tab", { name: "Ждут решения" })).toBeInTheDocument();
+    const lanes = await unfold("Отклики потребителя");
 
-    fireEvent.change(screen.getByRole("combobox", { name: "Статус" }), { target: { value: "dismissed" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Автор" }), { target: { value: "expert@example.test" } });
+    fireEvent.click(within(lanes).getByRole("button", { name: /^Понятно/ }));
 
-    await waitFor(() => expect(journalCalls().slice(-1)[0]).toMatchObject({
-      tab: "proposed", status: "dismissed", author: "expert@example.test" }));
-    const statuses = within(screen.getByRole("combobox", { name: "Статус" })).getAllByRole("option")
-      .map((option) => option.textContent);
-    expect(statuses).toEqual(["Все", "ждёт администратора", "принято", "отклонено", "устарело"]);
+    await waitFor(() => expect(server.posts).toEqual([{ path: "reactions/504/seen", body: { reactions: [31] } }]));
   });
 
-  it("«Предложено потребителями (RAG)»: строка на карточку «к сведению» без кнопок, фильтр вида отклика", async () => {
-    serveJournal({ consumer: [consumerRow] });
-    renderJournal(true);
-    fireEvent.click(await screen.findByRole("tab", { name: "Предложено потребителями (RAG)" }));
+  it("когда решать нечего, говорит, когда придут новые правила", async () => {
+    open(feedbackServer());
 
-    const row = await screen.findByRole("article", { name: "Пилот роботизированной буровой" });
-    expect(within(row).getByText("к сведению")).toBeInTheDocument();
-    expect(within(row).getByLabelText("Итог")).toHaveTextContent("Не про нефтесервис: 1 · Мало фактов: 1");
-    expect(within(row).queryAllByRole("button", { name: /Принять|Отклонить|Согласовать/ })).toEqual([]);
-    expect(screen.getByText(/Отклики карточку не меняют/)).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Агент" })).toBeNull();
-    fireEvent.click(within(row).getByRole("button", { name: "Обоснование и рекомендации" }));
-    expect(within(row).getByLabelText("Отклики потребителя")).toHaveTextContent("Мало фактов");
-
-    fireEvent.change(screen.getByRole("combobox", { name: "Вид отклика" }), { target: { value: "not_oilfield" } });
-
-    await waitFor(() => expect(journalCalls().slice(-1)[0]).toMatchObject({ tab: "consumer", reaction: "not_oilfield" }));
+    expect(await screen.findByRole("heading", { name: "Решать нечего" })).toBeInTheDocument();
+    expect(screen.getByText(/Новые правила появятся в понедельник, 4 января, в 09:00/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Открыть историю правил" }));
+    expect(await screen.findByText(/Правил ещё не было/)).toBeInTheDocument();
   });
 
-  it("принятая правка участника в «Применено автоматически» называет, чья она", async () => {
-    serveJournal({ applied: [{ ...removal, accepted_from: { edit_id: 41, author: "colleague@example.test" } }] });
-    renderJournal(true);
+  it("отказ сервера показывает словами и перечитывает раздел", async () => {
+    const server = feedbackServer({ decisions: [rule(1, "Рядовые контракты")] });
+    open(server);
+    const otbor = await unfold("«Отбор»");
+    server.refuse(409, "предложение уже не ждёт решения: отклонено");
 
-    const row = await screen.findByRole("article", { name: "Контракт на бурение 40 скважин" });
-    expect(within(row).getByText("Принята правка участника colleague@example.test")).toBeInTheDocument();
+    fireEvent.click(within(otbor).getByRole("button", { name: /^Согласовать правило/ }));
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("предложение уже не ждёт решения: отклонено", "error"));
+    expect(within(otbor).getByRole("heading", { level: 3, name: "Рядовые контракты" })).toBeInTheDocument();
+    expect(server.fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/waiting"))).toHaveLength(2);
+  });
+
+  it("участнику кнопок решений не показывает, а закрытый ему раздел называет причину", async () => {
+    const seen = open(feedbackServer({ decisions: [rule(1, "Рядовые контракты", { can_decide: false })] }));
+    const otbor = await unfold("«Отбор»");
+    expect(within(otbor).getByText("Решает администратор.")).toBeInTheDocument();
+    expect(within(otbor).queryByRole("button", { name: /^(Согласовать|Отклонить)/ })).not.toBeInTheDocument();
+    seen.unmount();
+
+    const closed = feedbackServer();
+    closed.fetchMock.mockImplementation(async () => json({ detail: "Вкладку открыли только администратору" }, 403));
+    open(closed);
+    expect(await screen.findByText("Вкладку открыли только администратору")).toBeInTheDocument();
   });
 });

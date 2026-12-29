@@ -325,6 +325,31 @@ describe("кабинет в браузере телефона", () => {
     window.history.replaceState(null, "", "/");
   });
 
+  it("администратору внизу ещё «Решения»: адрес «Обратной связи» открывает их, участнику вкладки нет", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width"), media: query, addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    window.history.replaceState(null, "", "/?screen=feedback-journal");
+    const waiting = { now: "2026-12-28T09:00:00+00:00", next_slice_at: "2027-01-04T06:00:00+00:00", warnings: [],
+      counts: { waiting: 0, applied: 0, rules: 0 }, checks: {}, decisions: [] };
+    const routes = (role: string) => ({ ...BASE, "GET /api/auth/me": () => ({ ok: true, user: { ...USER, role, session_kind: "site" } }),
+      "GET /api/feedback-journal/waiting": () => waiting });
+    serve(routes("admin"));
+    const admin = render(<App />);
+    let tabs = await screen.findByRole("navigation", { name: "Разделы кабинета" });
+    expect(within(tabs).getByRole("button", { name: "Решения" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("heading", { name: "Решать нечего" })).toBeInTheDocument();
+    admin.unmount();
+
+    serve(routes("user"));
+    render(<App />);
+    tabs = await screen.findByRole("navigation", { name: "Разделы кабинета" });
+    expect(within(tabs).getAllByRole("button").map((one) => one.textContent)).toEqual(["Лента", "Материалы", "Профиль", "Выпуски"]);
+    expect(within(tabs).getByRole("button", { name: "Лента" })).toHaveAttribute("aria-current", "page");
+    window.history.replaceState(null, "", "/");
+  });
+
   it("на узком экране та же раскладка из четырёх вкладок, вход по куке", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query.includes("max-width"), media: query, addEventListener: () => undefined,

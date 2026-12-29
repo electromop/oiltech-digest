@@ -91,6 +91,10 @@
   --ot-text-helper: var(--slate-70);
   --ot-text-placeholder: var(--slate-70);
   --ot-text-on-color: var(--white);
+  /* Текст на кнопке с контуром, когда она залита (наведение, нажатие): в тёмной теме заливка светлая. */
+  --ot-text-on-tertiary: var(--white);
+  /* Текст на жёлтой заливке (найденные слова): тёмный в обеих темах. */
+  --ot-text-on-warning-fill: var(--slate-100);
   --ot-text-disabled: var(--slate-60);
   --ot-text-error: var(--red-70);
   --ot-link: var(--blue-70);

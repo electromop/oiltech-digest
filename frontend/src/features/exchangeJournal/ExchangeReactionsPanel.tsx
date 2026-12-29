@@ -1,5 +1,5 @@
 import type { PointRefusal, ReactionPackage } from "../../api/exchangeJournal";
-import { formatMoment } from "../feedbackJournal/JournalEntryCard";
+import { formatMoment } from "./moment";
 
 // Пакеты откликов потребителя и ответ платформы на них (#200), отказы точки обмена с причиной: пакет откликов или
 // квитанция, которые точка не приняла (потребитель шлёт непринятое каждым проходом: попытки считаются).

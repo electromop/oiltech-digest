@@ -100,13 +100,3 @@ def marked_between(since: datetime, until: datetime) -> list[dict[str, Any]]:
             " FROM signal_markups m JOIN signals s ON s.id = m.signal_id"
             " WHERE m.marked_at > %s AND m.marked_at <= %s ORDER BY m.marked_at, m.signal_id",
             (since, until)).fetchall()
-
-
-def count_marked_after(moment: datetime | None) -> int:
-    """Разметок с ошибками агентов (не только этой карточки), записанных после moment: к следующему срезу."""
-    with connection.get_connection() as conn:
-        row = conn.execute(
-            "SELECT count(*) FROM signal_markups WHERE marked_at IS NOT NULL AND (%s::timestamptz IS NULL"
-            " OR marked_at > %s) AND EXISTS (SELECT 1 FROM jsonb_array_elements(errors) e"
-            " WHERE NOT COALESCE((e->>'only_this_card')::boolean, FALSE))", (moment, moment)).fetchone()
-    return int(row[0] or 0)

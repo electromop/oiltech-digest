@@ -6,8 +6,8 @@
 
 from __future__ import annotations
 
-from oiltech_digest import expert_rules, feedback_rules
-from oiltech_digest.db import connection, feedback_store, rule_check_store
+from oiltech_digest import expert_rules, feedback_rules, feedback_weekly
+from oiltech_digest.db import connection, expert_rules_store, feedback_store, rule_check_store
 
 
 def proposal(agent: str, step: str, text: str, *, category: str | None = None, topic: str | None = None,
@@ -18,7 +18,7 @@ def proposal(agent: str, step: str, text: str, *, category: str | None = None, t
     with connection.get_connection() as conn:
         action_id = feedback_rules.create_proposal(rule, rule_kind=kind, replaces=list(replaces),
                                                    event_ids=list(event_ids), quote=quote, slice_id=None,
-                                                   author=feedback_rules.WEEKLY_AUTHOR, conn=conn)
+                                                   author=feedback_weekly.AUTHOR, conn=conn)
         conn.commit()
     return action_id
 
@@ -37,6 +37,18 @@ def checked(action_id: int, agent: str = "card", *, rows: int = 40, toward: int 
     return check_id
 
 
+def alarm(agent: str, *, since_version: int | None = None) -> int:
+    """Тревога сторожа о действующей версии набора агента, как её пишет суточный шаг; since_version: с какой версии он
+    сравнивал вместе. Номер."""
+    found = expert_rules_store.current_set(agent)
+    return feedback_store.create_action(
+        "watch_alarm", "pending", agents=[agent], author="Сторож решений",
+        details={"agent": agent, "set_id": int(found["id"]), "version": int(found["version"]), "days": 14,
+                 "windows": {"before": 400, "after": 380}, **({"since_version": since_version} if since_version else {}),
+                 "shifts": [{"key": "technology", "label": "принято «технология»", "before": 25.0, "after": 5.0,
+                             "before_count": 100, "after_count": 19, "unit": "%"}]})
+
+
 def decide(person, action_id: int, decision: str = "approve", **body):
     return person.post(f"/api/feedback-journal/proposals/{action_id}/decision", json={"decision": decision, **body})
 
@@ -47,16 +59,19 @@ def approve(person, action_id: int, **body) -> dict:
     return response.json()
 
 
-def rollback(person, action_id: int, *, confirm: bool = True):
-    """Откат версии набора правил: с ОС v2 только с подтверждением (экран его спрашивает)."""
-    return person.post(f"/api/feedback-journal/proposals/{action_id}/rollback", json={"confirm": confirm})
+def take_back(person, action_id: int):
+    """Взять назад решение по предложению правила или правке участника."""
+    return person.post(f"/api/feedback-journal/proposals/{action_id}/undo")
 
 
-def agent_rules(person, agent: str) -> dict:
-    response = person.get("/api/feedback-journal/rules")
-    assert response.status_code == 200, response.text
-    [found] = [one for one in response.json()["agents"] if one["agent"] == agent]
-    return found
+def agent_rules(agent: str) -> dict:
+    """Набор правил, который агент получает со следующей задачей: версия и правила."""
+    return expert_rules_store.payload_block(agent)
+
+
+def acting(agent: str) -> list[str]:
+    """Тексты действующих правил агента."""
+    return [rule["text"] for rule in agent_rules(agent)["rules"]]
 
 
 def approved(agent: str, step: str, text: str, *, category: str | None = None, topic: str | None = None) -> int:

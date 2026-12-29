@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from oiltech_digest import cli, exchange_packages, feedback_markup, feedback_slice
-from oiltech_digest.db import connection
+from oiltech_digest.db import connection, feedback_store
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import SEPT
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура выпуска
@@ -75,6 +75,6 @@ def test_a_week_with_only_reactions_makes_no_weekly_call(exchange, marks_contour
     run_marks(monkeypatch, models)
 
     assert models.calls == []
-    [done] = admin.get("/api/feedback-journal/overview").json()["slices"]
+    [done] = feedback_store.slices()
     assert (done["status"], done["note"]) == ("done", "новых разметок нет")
     assert signal_id in cards(admin)

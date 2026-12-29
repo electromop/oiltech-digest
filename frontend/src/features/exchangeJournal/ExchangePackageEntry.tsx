@@ -1,5 +1,5 @@
 import type { ExchangeCard, ExchangePackage, ExchangeReceipt } from "../../api/exchangeJournal";
-import { formatMoment } from "../feedbackJournal/JournalEntryCard";
+import { formatMoment } from "./moment";
 import { monthLabel } from "../shared/feedWindow";
 
 // Пакет для потребителя в журнале обмена (#198; квитанции и обновление: #200): вид, номер, месяц, состояние (собран,

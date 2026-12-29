@@ -11,7 +11,7 @@ import logging
 from pathlib import Path
 import secrets
 import time
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import Cookie, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -158,21 +158,29 @@ class SignalDiscoveryRequest(BaseModel):
     dry_run: bool = False
 
 
+# Пределы текста отметки, те же в форме (SignalFeedbackForm.LIMITS): вставленная целиком статья раздула бы раздел «Ждут
+# решения», который читает администратор. Нулевой символ база не хранит.
+FeedbackText = Annotated[str, Field(max_length=5000, pattern=request_guard.STORABLE)]
+FeedbackLine = Annotated[str, Field(max_length=2000, pattern=request_guard.STORABLE)]
+FeedbackTitle = Annotated[str, Field(max_length=1000, pattern=request_guard.STORABLE)]
+FeedbackAttribute = Annotated[str, Field(max_length=1000, pattern=request_guard.STORABLE)]
+
+
 class SignalFeedbackCreate(BaseModel):
     article_id: int | None = None
     signal_id: int | None = None
     signal_evidence_id: int | None = None
-    source_url: str | None = None
-    signal_title: str | None = None
-    source: str | None = None
-    comment: str = ""
-    verdict: str | None = None
-    reason: str | None = None
-    corrected_title: str | None = None
-    corrected_thesis: str | None = None
+    source_url: FeedbackLine | None = None
+    signal_title: FeedbackLine | None = None
+    source: FeedbackLine | None = None
+    comment: FeedbackText = ""
+    verdict: FeedbackLine | None = None
+    reason: FeedbackText | None = None
+    corrected_title: FeedbackTitle | None = None
+    corrected_thesis: FeedbackText | None = None
     duplicate_of_signal_id: int | None = None
     # ОС v2: поле формы «Атрибуты сигнала»: {поле: значение строкой}, пустое значение «не менять».
-    attributes: dict[str, str] | None = Field(default=None, max_length=20)
+    attributes: dict[str, FeedbackAttribute] | None = Field(default=None, max_length=20)
 
 
 class SignalPatch(BaseModel):

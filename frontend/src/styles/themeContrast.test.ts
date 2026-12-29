@@ -47,7 +47,10 @@ const PAIRS: Array<[string, string]> = [
   ["--ot-kind-technology-fg", "--ot-kind-technology-bg"], ["--ot-kind-business-fg", "--ot-kind-business-bg"],
   ["--ot-shell-text", "--ot-shell-bg"], ["--ot-inverse-text", "--ot-inverse-bg"],
   ["--ot-text-on-color", "--ot-button-primary"], ["--ot-text-on-color", "--ot-button-danger"],
-  ["--ot-text-on-color", "--ot-button-secondary"], ["--viz-ink", "--viz-surface"], ["--viz-muted", "--viz-surface"],
+  ["--ot-text-on-color", "--ot-button-secondary"], ["--ot-text-on-warning-fill", "--ot-support-warning-fill"],
+  ["--ot-text-on-color", "--ot-button-primary-hover"], ["--ot-text-on-color", "--ot-button-danger-hover"],
+  ["--ot-text-on-tertiary", "--ot-button-tertiary-hover"], ["--ot-text-on-tertiary", "--ot-button-tertiary-active"],
+  ["--viz-ink", "--viz-surface"], ["--viz-muted", "--viz-surface"],
 ];
 
 for (const [name, theme] of [["светлая тема", light], ["тёмная тема", dark]] as const) {

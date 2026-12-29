@@ -38,6 +38,8 @@ REMOVAL_CAUSES = {NOT_RELEVANT: "not_relevant", NOISE: "noise"}
 PART_AGENTS = {FIT: "summary", SCORES: "scores", AGENT: "card"}
 # Попыток модели на часть: вторая на случай сбоя, дальше «модель не ответила».
 MAX_ATTEMPTS = 2
+# Часть, которая не понадобилась: в журнале остаётся, а в «Уже применено» отказом не считается.
+NOT_NEEDED = "не нужно: карточку убрала или склеила эта же отметка"
 
 
 def apply(event_id: int, signal_id: int, mark: dict[str, Any], *, author: str | None,
@@ -88,7 +90,7 @@ def apply(event_id: int, signal_id: int, mark: dict[str, Any], *, author: str | 
     for part, wanted, extra in _parts(mark, verdict):
         if not wanted:
             continue
-        problem = closed or ("не нужно: карточку убрала или склеила эта же отметка" if away else None)
+        problem = closed or (NOT_NEEDED if away else None)
         if part == SCORES and problem is None:
             extra, problem = _scores_before(signal_id)
         if problem:
@@ -342,9 +344,9 @@ def scheduler_step() -> dict[str, Any]:
             "limit": int(feedback_settings.current()["mark_calls_per_day"])}
 
 
-def cap_warning() -> str | None:
+def cap_warning(settings: dict[str, Any]) -> str | None:
     """Предупреждение администратору: предохранитель сработал, части отметок ждут."""
-    limit = int(feedback_settings.current()["mark_calls_per_day"])
+    limit = int(settings["mark_calls_per_day"])
     used = feedback_marks_store.calls_last_day()
     if used < limit or not feedback_marks_store.signals_with_pending():
         return None

@@ -23,6 +23,8 @@ from oiltech_digest.feed_window import OTBOR_REJECT
 
 # Итог «Вернуть»: восстановлено прежнее решение; людьми не убрана, возвращать нечего.
 RESTORED, NOT_REMOVED = "restored", "not_removed"
+# Отказ remove: убирать нечего.
+ALREADY = "карточка уже в «Убрано людьми»"
 # Поля, которые уборка меняет, а «Вернуть» восстанавливает: решение «Отбора» и «Решение платформы». Последнее у
 # карточки до «Отбора» код не пересчитывает (refresh_platform_decisions берёт только решённые «Отбором»).
 _FIELDS = ("otbor_decision", "reject_reason", "verdict_reason", "otbor_disputed", "otbor_failure",
@@ -48,7 +50,7 @@ def remove(signal_id: int, *, author: str | None, reason: str, cause: str | None
         if row is None:
             return f"карточки №{int(signal_id)} нет"
         if row["human_removal"] is not None:
-            return "карточка уже в «Убрано людьми»"
+            return ALREADY
         if row["chosen"]:
             return "карточка выбрана «в дайджест»: выбранную не убирает ничто; сначала уберите её из дайджеста"
         set_by = dict(row["card_set_by"] or {})
