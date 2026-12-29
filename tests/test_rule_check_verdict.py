@@ -35,7 +35,3 @@ def test_fewer_than_four_shifts_never_give_a_verdict(toward, away):
 def test_the_probability_of_the_bigger_side_by_chance_is_shown(toward, away, p, side):
     found = rule_check_verdict.mcnemar(toward, away)
     assert (found["p"], found["side"]) == (pytest.approx(p, abs=0.0005), side)
-
-
-def test_the_verdict_is_named_in_words():
-    assert rule_check_verdict.LABELS == {"better": "лучше", "worse": "хуже", "unseen": "эффект не виден"}

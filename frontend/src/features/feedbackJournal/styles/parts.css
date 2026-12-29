@@ -345,7 +345,7 @@
 
 .fdSummary {
   display: -webkit-box;
-  max-width: 75ch;
+  max-width: 66ch;
   overflow: hidden;
   color: var(--ot-text-secondary);
   line-height: 1.45;

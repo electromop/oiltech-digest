@@ -1,5 +1,4 @@
-import type { AlarmDecision, Check, CheckVerdict, Decision, DiscrepancyAnswer, OutcomeId, RuleDecision, Waiting,
-  WatchShift } from "../../api/feedbackJournal";
+import type { AlarmDecision, Check, Decision, OutcomeId, RuleDecision, Waiting, WatchShift } from "../../api/feedbackJournal";
 import type { Tone } from "./Chip";
 import type { IconName } from "./icons";
 import { count, percent, plural } from "./wording";
@@ -17,7 +16,7 @@ export const AGENTS: Record<string, { name: string; job: string; icon: IconName 
 export const agentOf = (key: string | null | undefined) => AGENTS[key ?? ""] ?? { name: key ?? "Агент", job: "", icon: "bot" as const };
 
 // Что можно сделать с правилами ленты: проверка у них одна на агента, поэтому и состояние общее.
-export type LaneState = "ready" | "reason" | "labels" | "blocked" | "waiting";
+type LaneState = "ready" | "reason" | "labels" | "blocked" | "waiting";
 export type Lane = {
   key: string;
   kind: Decision["kind"];
@@ -29,7 +28,6 @@ export type Lane = {
   check: Check | null;
   decisions: Decision[];
 };
-export type RuleLane = Lane & { kind: "rule" };
 
 export const STATE: Record<LaneState, { tone: Tone; icon: IconName; label: string }> = {
   ready: { tone: "ok", icon: "check", label: "Можно согласовать" },
@@ -95,14 +93,17 @@ export function verdict(lane: Lane): Verdict {
   if (!check || state === "waiting") return { tone: "muted", icon: "clock", ...noCheck(check) };
   const { toward_total: toward, away_total: away, rows } = check;
   const shift = `${count(toward, "ответ стал", "ответа стали", "ответов стали")} ближе к эксперту, ${away} дальше`;
+  const outOf = `Из ${count(rows, "ответа", "ответов", "ответов")}`;
   if (state === "ready") {
     return { tone: "ok", icon: "check", label: "Проверка за",
-      text: rows ? `Из ${rows} ответов ${toward} ${plural(toward, "стал", "стали", "стали")} ближе к эксперту, ${away} дальше.` : `${shift}.` };
+      text: rows ? `${outOf} ${toward} ${plural(toward, "стал", "стали", "стали")} ближе к эксперту, ${away} дальше.` : `${shift}.` };
   }
   if (state === "blocked") return { tone: "bad", icon: "stop", label: "Проверка против", text: `С этим правилом ${shift}.` };
   if (state === "labels") {
+    const changed = check.flow?.changed ?? 0;
     return { tone: "info", icon: "list", label: "Сначала разметка",
-      text: `За неделю поменялись бы ${check.flow?.changed} решений из ${check.flow?.total}, а оценок эксперта для вывода мало. `
+      text: `За неделю ${plural(changed, "поменялось бы", "поменялись бы", "поменялись бы")} `
+        + `${count(changed, "решение", "решения", "решений")} из ${check.flow?.total}, а оценок эксперта для вывода мало. `
         + `Посмотрите ${count(labelled(check).total, "карточку", "карточки", "карточек")}, и проверка пересчитается.` };
   }
   if (check.no_count) {
@@ -114,7 +115,7 @@ export function verdict(lane: Lane): Verdict {
   }
   return { tone: "warn", icon: "alert", label: "Проверка не дала ответа",
     text: rows
-      ? `Из ${rows} ответов ближе к эксперту ${plural(toward, "стал", "стали", "стали")} ${toward}, дальше ${away}. Для вывода этого мало.`
+      ? `${outOf} ближе к эксперту ${plural(toward, "стал", "стали", "стали")} ${toward}, дальше ${away}. Для вывода этого мало.`
       : "Оценок эксперта по этому шагу нет, сравнить не с чем." };
 }
 
@@ -225,6 +226,3 @@ export const OUTCOME: Record<OutcomeId, { done: string; short: string; undo: str
   seen: { done: "Просмотрено", short: "Просмотрено", undo: "" },
 };
 export const GOOD = new Set<OutcomeId>(["approve", "keep", "accept", "seen"]);
-
-export type Answers = Record<string, DiscrepancyAnswer>;
-export type { CheckVerdict };

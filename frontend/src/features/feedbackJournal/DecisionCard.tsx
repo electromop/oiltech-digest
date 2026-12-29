@@ -22,7 +22,7 @@ const KICKER: Record<Exclude<Decision["kind"], "rule">, string> = {
 
 type Action = { id: OutcomeId; label: string; hint: string; tone: "main" | "plain" | "danger" };
 
-export function actionsFor(one: Decision, lane: Lane): Action[] {
+function actionsFor(one: Decision, lane: Lane): Action[] {
   switch (one.kind) {
     case "rule": {
       const removing = one.rule_kind === "remove";

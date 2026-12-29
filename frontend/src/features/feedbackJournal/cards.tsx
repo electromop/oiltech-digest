@@ -7,7 +7,7 @@ import { count, dayMonth } from "./wording";
 // правилом обратная связь, даже если карточку уже убрали из лент.
 
 const Cards = createContext<(what: Opened) => void>(() => undefined);
-export const useCardDrawer = () => useContext(Cards);
+const useCardDrawer = () => useContext(Cards);
 
 export function CardsProvider({ onUnauthorized, children }: { onUnauthorized: () => void; children: ReactNode }) {
   const [opened, setOpened] = useState<Opened | null>(null);

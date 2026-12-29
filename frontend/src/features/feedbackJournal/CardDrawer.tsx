@@ -20,7 +20,7 @@ const PLACES: Record<CardInfo["place"], [string, Tone]> = {
 const flat = (text: string) => text.replace(/ё/g, "е").replace(/\s+/g, " ").trim().toLowerCase();
 const textOf = (mark: CardMark) => [mark.reason, mark.comment, mark.corrected_title, mark.corrected_thesis].filter(Boolean).join(" ");
 
-export function platformLink(card: Pick<CardInfo, "id" | "showcase" | "place" | "merged_into">): string {
+function platformLink(card: Pick<CardInfo, "id" | "showcase" | "place" | "merged_into">): string {
   const screen = card.showcase === "business" ? "business-feed" : "signal-radar";
   // Склеенная карточка живёт внутри главной; убранной и отклонённой в ленте нет, она в «Отклонённых».
   const id = card.place === "merged" && card.merged_into ? card.merged_into : card.id;

@@ -123,6 +123,12 @@
   margin-bottom: 0.25rem;
 }
 
+/* Строка чтения не длиннее 75 знаков: у фирменного шрифта это около 66ch. */
+.lnFact > span {
+  display: block;
+  max-width: 66ch;
+}
+
 .lnFact > b .fdIcon {
   color: var(--ot-interactive);
 }
@@ -261,6 +267,7 @@
 }
 
 .lnDone li > span {
+  max-width: 66ch;
   color: var(--ot-text-secondary);
 }
 

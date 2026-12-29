@@ -6,7 +6,7 @@ import { Icon, type IconName } from "./icons";
 import type { Tone } from "./Chip";
 import { Toolbar } from "./Toolbar";
 
-export type TileItem<Key extends string> = { key: Key; title: string; icon: IconName; tone: Tone; count: number };
+type TileItem<Key extends string> = { key: Key; title: string; icon: IconName; tone: Tone; count: number };
 
 // Колонок в сетке, сколько из них занимают число, фраза и полоска, сколько последняя плашка (пустых клеток не остаётся).
 type Grid = [columns: number, number: number, lead: number, strip: number, last: number];

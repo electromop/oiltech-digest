@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Applied, AppliedRow, CardChange } from "../../api/feedbackJournal";
 import { feedbackServer, json, libraryRule } from "./feedbackTestServer";
@@ -62,6 +62,27 @@ describe("«Уже применено»", () => {
 
     fireEvent.click(await within(fields).findByRole("button", { name: "Применить снова" }));
     await waitFor(() => expect(server.posts).toEqual([{ path: "actions/2/undo", body: { change: 0 } }, { path: "actions/2/redo", body: { change: 0 } }]));
+  });
+
+  it("быстрая смена недели: ответ на прежнюю пришёл позже и новую не перезаписывает", async () => {
+    const server = feedbackServer({ applied });
+    await open(server, "Уже применено");
+    const weeks = await screen.findByRole("combobox", { name: "Неделя" });
+    const serve = server.fetchMock.getMockImplementation()!;
+    let answer: (response: Response) => void = () => undefined;
+    // Ответ на 30 ноября держим, на 21 декабря отдаём сразу.
+    server.fetchMock.mockImplementation((input, init) => (String(input).includes("week=2026-11-30")
+      ? new Promise<Response>((resolve) => { answer = resolve; }) : serve(input, init)));
+    fireEvent.change(weeks, { target: { value: "2026-11-30" } });
+    await waitFor(() => expect(asked(server, "applied")).toContain("/api/feedback-journal/applied?week=2026-11-30"));
+    fireEvent.change(weeks, { target: { value: "2026-12-21" } });
+    await waitFor(() => expect(asked(server, "applied")).toContain("/api/feedback-journal/applied?week=2026-12-21"));
+
+    const stale = row(9, "Чужая неделя", { changes: [change({})] });
+    await act(async () => { answer(json({ ...applied, week: "2026-11-30", rows: [stale] })); });
+
+    expect(screen.queryByText("Чужая неделя")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Статистика раздела" })).toHaveTextContent("Неделя 21-27 декабря");
   });
 
   it("ищет по всем неделям на сервере, а неделю выбирают из тех, где что-то менялось", async () => {

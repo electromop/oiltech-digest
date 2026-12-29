@@ -8,9 +8,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from oiltech_digest import feed_window
 from oiltech_digest.db import connection
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
+from tests.digest_user_path_support import msk
 from tests.os_journal_support import business, cards, old_proposal
 from tests.os_v2_support import Models, fitted, mark, marks_contour, run_marks  # noqa: F401: фикстура
 from tests.otbor_support import contour  # noqa: F401: фикстура
@@ -132,6 +134,22 @@ def test_a_field_changed_since_the_undo_is_not_overwritten(issue):
 
     assert (refused.status_code, refused.json()["detail"]) == (409, "поле «Регион» с тех пор поменяли")
     assert cards(admin)[signal_id]["region"] == "Ближний Восток"
+
+
+def test_a_change_is_not_applied_again_to_a_card_of_a_closed_issue(issue, monkeypatch):
+    admin, analyst, article_id = issue["admin"], issue["analyst"], issue["a"]["hi"]
+    signal_id = business(article_id, region="Россия")
+    action_id = mark(admin, signal_id, attributes={"region": "Европа"})["action_id"]
+    assert press(admin, action_id, "undo").status_code == 200
+    analyst.mark(article_id)
+    # Сентябрь закрыт: выпуск сентября только на просмотр.
+    monkeypatch.setattr(feed_window, "_now", lambda: msk(2026, 10, 12, 12, 0))
+
+    refused = press(admin, action_id, "redo")
+
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409, "карточка в выпуске закрытого месяца: закрытый выпуск только на просмотр")
+    assert cards(analyst)[signal_id]["region"] == "Россия"
 
 
 def test_a_change_from_the_earlier_weekly_proposals_is_here_too(issue):
