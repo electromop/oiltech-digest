@@ -63,9 +63,8 @@ describe("«Конференции» в «Ленте» кабинета", () => 
     fireEvent.click(await screen.findByRole("tab", { name: "Прошли 2" }));
     fireEvent.click(screen.getAllByRole("button", { name: /^Октябрь 2026/ })[0]);
     fireEvent.click(screen.getByRole("button", { name: "12 сигналов" }));
-    const link = await screen.findByRole("link", { name: "Открыть карточку №20540" });
-    link.focus();
-    fireEvent.click(link);
+    // Safari фокус на ссылку по нажатию не ставит: его ставит сам экран.
+    fireEvent.click(await screen.findByRole("link", { name: "Открыть карточку №20540" }));
   }
 
   it("сигнал открывается карточкой, «Назад» возвращает в раздел на то же место", async () => {
