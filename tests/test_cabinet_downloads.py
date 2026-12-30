@@ -7,7 +7,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from oiltech_digest import api, cabinet_config, config
+from oiltech_digest import admission, api, cabinet_config, config
 from oiltech_digest.db import repository
 from oiltech_digest.processing import digest as digest_module
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
@@ -16,7 +16,9 @@ from tests.test_admission import _sql
 
 @pytest.fixture()
 def august(issue, monkeypatch):
-    """В закрытом августе выпуск: статья месяца отмечена «в дайджест» (до закрытия)."""
+    """В закрытом августе выпуск: статья месяца отмечена «в дайджест» (до закрытия). Люди допущены, как все, кто вошёл."""
+    for name in ("colleague", "analyst"):
+        admission.admit(issue[name].id)
     _sql("INSERT INTO article_marks (article_id, status) VALUES (%s, 'digest')", (issue["a"]["aug"],))
     monkeypatch.setattr(digest_module, "render_digest_preview_pdf", lambda content, fresh=False: b"%PDF-issue")
     return issue
