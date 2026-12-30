@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { EventFields, IndustryEvent } from "../../api/industryEvents";
 import { Dialog } from "../shared/Dialog";
 import { HOME } from "./model";
@@ -15,6 +15,8 @@ type Props = {
   today: string;
   // Текст отказа или null, когда сохранилось.
   onSave: (fields: EventFields, id: number | null) => Promise<string | null>;
+  // Отказ пришёл, когда форму уже закрыли: сказать о нём больше негде.
+  onLate: (text: string) => void;
   onRemove: (e: IndustryEvent) => void;
   onClose: () => void;
 };
@@ -38,12 +40,17 @@ function fieldsOf(e: IndustryEvent | null, themes: string[], today: string): Eve
   return { name, short, series, starts_on, ends_on, month, city, country, venue, organizer, theme, site, register, note, checked_on, variants };
 }
 
-function Fields({ e, all, themes, countries, today, onSave, onRemove, onClose }: Props & { e: IndustryEvent | null }) {
+function Fields({ e, all, themes, countries, today, onSave, onLate, onRemove, onClose }: Props & { e: IndustryEvent | null }) {
   const [draft, setDraft] = useState(() => fieldsOf(e, themes, today));
   const [dates, setDates] = useState<Dates>(!e || e.starts_on ? "exact" : e.month ? "month" : "none");
   const [spellings, setSpellings] = useState(() => draft.variants.join(", "));
   const [refusal, setRefusal] = useState("");
   const [busy, setBusy] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
   const set = (patch: Partial<EventFields>) => setDraft((now) => ({ ...now, ...patch }));
 
   type TextKey = "name" | "short" | "series" | "city" | "venue" | "organizer" | "site" | "register" | "note";
@@ -66,17 +73,26 @@ function Fields({ e, all, themes, countries, today, onSave, onRemove, onClose }:
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    // Недописанную дату браузер отдаёт пустой: без проверки мероприятие молча сохранилось бы «без даты».
+    const missing = dates === "exact" && !(draft.starts_on && draft.ends_on) ? "Заполните первый и последний день, у однодневного они одинаковые"
+      : dates === "month" && !draft.month ? "Выберите месяц" : "";
+    setRefusal(missing);
+    if (missing) return;
     setBusy(true);
-    setRefusal("");
     const blank = (value: string | null) => value?.trim() || null;
     const refused = await onSave({
       ...draft,
       starts_on: dates === "exact" ? draft.starts_on : null,
-      ends_on: dates === "exact" ? draft.ends_on ?? draft.starts_on : null,
+      ends_on: dates === "exact" ? draft.ends_on : null,
       month: dates === "month" ? draft.month : null,
       city: blank(draft.city), venue: blank(draft.venue), organizer: blank(draft.organizer), register: blank(draft.register), note: blank(draft.note),
       variants: spellings.split(",").map((one) => one.trim()).filter(Boolean),
     }, e?.id ?? null);
+    // Пока сервер отвечал, форму могли закрыть и открыть другую: её этот ответ не касается.
+    if (!alive.current) {
+      if (refused) onLate(refused);
+      return;
+    }
     setBusy(false);
     if (refused === null) onClose();
     else setRefusal(refused);
@@ -95,7 +111,7 @@ function Fields({ e, all, themes, countries, today, onSave, onRemove, onClose }:
         {dates === "exact" ? <div className="cvFormDates">{day("starts_on", "Первый день")}{day("ends_on", "Последний день")}</div> : null}
         {dates === "month" ? (
           <div className="cvFormDates"><label className="field"><span>Месяц</span>
-            <input type="month" value={draft.month ?? ""} onChange={(event) => set({ month: event.target.value || null })} /></label></div>
+            <input type="month" placeholder="ГГГГ-ММ" value={draft.month ?? ""} onChange={(event) => set({ month: event.target.value || null })} /></label></div>
         ) : null}
       </fieldset>
       {text("city", "Город")}
@@ -108,7 +124,7 @@ function Fields({ e, all, themes, countries, today, onSave, onRemove, onClose }:
       {day("checked_on", "Когда проверили сайт", today)}
       <label className="field cvFormWide"><span>Как пишут в публикациях, через запятую</span>
         <input value={spellings} placeholder="ADIPEC, Нефтяная выставка в Абу-Даби" onChange={(event) => setSpellings(event.target.value)} /></label>
-      <div className="cvFormWide">{text("note", "Примечание")}</div>
+      <div className="cvFormWide">{text("note", "Примечание, его видят все")}</div>
       {refusal ? <p className="cvFormBad cvFormWide" role="alert">{refusal}</p> : null}
       <div className="cvFormWide cvFormButtons">
         <button type="submit" className="primaryButton" disabled={busy}>{e ? "Сохранить" : "Добавить"}</button>

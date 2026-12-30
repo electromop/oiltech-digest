@@ -180,7 +180,7 @@ export function SignalRadarPage({
     summary: data.summary, groups: data.groups, dropCard: data.dropCard, narrow, unrated, openCard, onCardClosed,
     botUsername: botUsername ?? null, showToast,
   });
-  const actions = useSignalCardActions(data, showToast, handleError,
+  const actions = useSignalCardActions({ ...data, dropCard: flow.dropCard }, showToast, handleError,
     { onFeedbackSaved: flow.openNextUnrated, openFeedbackFor: openForm ? openCard : null });
   const summary = data.summary;
 
@@ -478,7 +478,7 @@ export function SignalRadarPage({
                 dictionaries={dictionaries}
                 feedback={actions.feedbackFor(signal)}
                 onDigest={(selected) => void actions.setDigest(signal, selected)}
-                onCompany={showCompany}
+                onCompany={(name) => { flow.stay(); showCompany(name); }}
                 onSaveHypothesis={(text) => void actions.saveHypothesis(signal, text)}
                 onRestore={() => void actions.restoreRemoved(signal)}
                 returnOpen={actions.returnOpen.has(signal.id)}

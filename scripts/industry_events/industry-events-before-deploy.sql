@@ -33,19 +33,23 @@ CREATE TABLE IF NOT EXISTS industry_events (
   CHECK ((starts_on IS NULL) = (ends_on IS NULL)),
   CHECK (starts_on IS NULL OR (starts_on <= ends_on AND month IS NULL))
 );
--- Публикации, которые называют мероприятие: статья ленты или находка поиска. Считает код (industry_event_links) при правке
--- записи и раз в сутки шагом планировщика; какие из них видны в лентах, экран узнаёт при чтении.
+-- Публикации, которые называют мероприятие: статья ленты, находка поиска или карточка рассказа коллеги, у которого своей
+-- публикации нет. Считает код (industry_event_links) при правке записи и раз в сутки шагом планировщика; какие из них видны
+-- в лентах, экран узнаёт при чтении.
 CREATE TABLE IF NOT EXISTS industry_event_links (
   event_id     BIGINT NOT NULL REFERENCES industry_events(id) ON DELETE CASCADE,
   article_id   BIGINT REFERENCES articles(id) ON DELETE CASCADE,
   evidence_id  BIGINT REFERENCES signal_evidence(id) ON DELETE CASCADE,
+  signal_id    BIGINT REFERENCES signals(id) ON DELETE CASCADE,
   in_title     BOOLEAN NOT NULL,
-  CHECK (num_nonnulls(article_id, evidence_id) = 1)
+  CHECK (num_nonnulls(article_id, evidence_id, signal_id) = 1)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_industry_event_links_article ON industry_event_links (article_id, event_id)
   WHERE article_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_industry_event_links_evidence ON industry_event_links (evidence_id, event_id)
   WHERE evidence_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_industry_event_links_signal ON industry_event_links (signal_id, event_id)
+  WHERE signal_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_industry_event_links_event ON industry_event_links (event_id);
 -- «Я собираюсь»: раздел «Мои» у каждой учётки свой.
 CREATE TABLE IF NOT EXISTS industry_event_plans (

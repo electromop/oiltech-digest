@@ -60,7 +60,7 @@ export function FeedTab({ user, isAdmin, hypothesisEnabled, onUnauthorized, show
     let cancelled = false;
     listSignals({ showcase: "business", q: `#${openCard}`, month: "all", limit: 1, evidenceLimit: 0 })
       .then((rows) => {
-        if (!cancelled && !rows.some((row) => row.id === openCard)) setSegment("technology");
+        if (!cancelled && !rows.some((row) => row.id === openCard)) setSegment((now) => (now === "business" ? "technology" : now));
       })
       .catch(() => undefined);
     return () => {

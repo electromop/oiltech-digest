@@ -6,12 +6,13 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import functools
 import re
 from typing import Any
 from urllib.parse import urlsplit
 
+from oiltech_digest import industry_event_links
 from oiltech_digest.db.profile_store import InvalidProfile, clean_text
 from oiltech_digest.feed_window import MSK
 from oiltech_digest.processing.digest_materials import THEMES as ISSUE_THEMES
@@ -26,6 +27,7 @@ WHOLE_INDUSTRY = "Вся отрасль"
 THEMES = (WHOLE_INDUSTRY, *(theme.phrase[0].upper() + theme.phrase[1:] for theme in ISSUE_THEMES))
 VARIANTS_MAX = 20
 _MONTH = re.compile(r"20\d\d-(?:0[1-9]|1[0-2])")
+_IN_QUOTES = re.compile("[«\"“„'](?P<inside>[^«»\"“”„']+)[»\"”“']")
 _YEAR_AT_END = re.compile(r"[\s\-\u2013\u2014]*(20\d\d)$")
 
 
@@ -47,11 +49,20 @@ def countries() -> tuple[str, ...]:
     return tuple(Countries(load_dictionaries()).names)
 
 
+def days(event: dict[str, Any]) -> tuple[date, date] | None:
+    """Первый и последний день мероприятия; известен только месяц: весь месяц; дат нет: None."""
+    if event["starts_on"]:
+        return event["starts_on"], event["ends_on"]
+    if event["month"]:
+        first = date.fromisoformat(f"{event['month']}-01")
+        return first, (first + timedelta(days=31)).replace(day=1) - timedelta(days=1)
+    return None
+
+
 def is_past(event: dict[str, Any], day: date) -> bool:
-    """Прошло: последний день позади; у мероприятия с одним месяцем позади весь месяц; без дат не проходит."""
-    if event["ends_on"]:
-        return event["ends_on"] < day
-    return bool(event["month"]) and event["month"] < day.strftime("%Y-%m")
+    """Прошло: последний день позади. Без дат не проходит."""
+    span = days(event)
+    return span is not None and span[1] < day
 
 
 def name_key(name: str) -> str:
@@ -172,10 +183,13 @@ def _variants(value: Any, year: int | None) -> list[str]:
     names: list[str] = []
     for item in value or []:
         text = _text(item, what, 80)
+        # Кавычки вокруг имени не часть имени: с ними «Геомодель» не отличить от слова «геомодель».
+        quoted = _IN_QUOTES.fullmatch(text)
+        text = quoted["inside"].strip() if quoted else text
         if not text or name_key(text) in map(name_key, names):
             continue
-        if len(text) < 2:
-            raise InvalidEvent(f"{what}: написание не короче 2 знаков")
+        if not industry_event_links.searchable(text):
+            raise InvalidEvent(f"{what}: в написании «{text}» нужно не меньше двух букв, год не в счёт")
         found = _YEAR_AT_END.search(text)
         if found and year and int(found[1]) != year:
             raise InvalidEvent(f"{what}: у «{text}» год не совпадает с годом мероприятия")

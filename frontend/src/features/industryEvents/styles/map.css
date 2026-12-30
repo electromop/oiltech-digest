@@ -321,7 +321,7 @@
     transition: transform 360ms var(--ot-ease-push);
   }
 
-  .cvBar > button > .cvIcon {
+  .cvBar > h3 > button > .cvIcon {
     transition: transform var(--ot-duration-moderate-01) var(--ot-ease-standard);
   }
 }

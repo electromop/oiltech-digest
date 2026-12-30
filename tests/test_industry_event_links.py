@@ -2,10 +2,11 @@
 под фото или ссылкой на чужую статью. Тексты выдуманные."""
 
 from datetime import date
+import time
 
 import pytest
 
-from oiltech_digest.industry_event_links import Edition, Publication, named
+from oiltech_digest.industry_event_links import Edition, Publication, named, search_pattern
 
 ADIPEC = Edition(names=("ADIPEC",), starts_on=date(2026, 11, 2), ends_on=date(2026, 11, 5))
 FORUM = Edition(names=("РЭН", "Российская энергетическая неделя"), starts_on=date(2026, 10, 14), ends_on=date(2026, 10, 16))
@@ -45,10 +46,73 @@ def test_abbreviation_in_small_letters_counts_only_next_to_its_year():
 @pytest.mark.parametrize("text", [
     "Инженер впервые выступил на ADIPEC 2019 с докладом.",
     "Премию вручили на ADIPEC-2025.",
+    "Пост с меткой #ADIPEC2025 собрал отклики.",
     "The award was presented at ADIPEC in Abu Dhabi on 3 November 2025.",
+    "Guests stand at the booth during the ADIPEC conference on 3 November, 2025.",
+    "Building on the momentum of ADIPEC Milan in 2025, the company grew.",
+    "Предыдущую версию показали на ADIPEC в 2025 г. и доработали.",
+    "Судно назвали в рамках выставки ADIPEC (ADIPEC-2022) при заказчике.",
+    "The method was described at the 2025 ADIPEC conference.",
+    "Меморандум подписан в ноябре 2025 года на ADIPEC.",
+    "В 2025 году на ADIPEC стенда не было.",
 ])
 def test_another_year_next_to_the_name_is_another_edition(text):
     assert named(ADIPEC, _article(body=text)) is None
+
+
+@pytest.mark.parametrize("text", [
+    "ADIPEC посетят более 2000 делегатов.",
+    "На ADIPEC компания показала установку, которую выпускает с 2023 года.",
+    "На ADIPEC глава компании заявил, что в 2025 году добыча выросла.",
+    "По итогам 2025 года выручка выросла, сообщили на ADIPEC.",
+    "Планы до 2030 года на ADIPEC назвали реалистичными.",
+    "ADIPEC delegates discussed the oil market 2025 review.",
+])
+def test_a_year_that_is_not_of_the_event_does_not_matter(text):
+    assert named(ADIPEC, _article(body=text)) == "body"
+
+
+def test_year_written_together_with_the_name():
+    """Так пишут в постах и хэштегах, часто в заголовке."""
+    assert named(ADIPEC, _article("New orders at ADIPEC2026: rigs")) == "title"
+    assert named(ADIPEC, _article(body="Стенд готов #буровая #ADIPEC2026", day=date(2026, 6, 1))) == "body"
+
+
+def test_year_before_the_name_is_its_own_too():
+    """«the 2026 ADIPEC»: год впереди тоже свой, анонс за полгода засчитан."""
+    assert named(ADIPEC, _article(body="Call for papers for the 2026 ADIPEC is open.", day=date(2026, 6, 1))) == "body"
+
+
+def test_lines_of_a_post_without_full_stops_are_not_a_column_of_links():
+    """Столбик ссылок бывает внизу страницы сайта, а в постах точку в конце строки не ставят."""
+    post = "Приглашаем на стенд\nНаша команда на ADIPEC ждёт вас\nПавильон 8, стенд 110"
+    page = _article(body=post)
+    assert named(ADIPEC, page) is None
+    assert named(ADIPEC, Publication(title=page.title, day=page.day, body=post, page=False)) == "body"
+
+
+def test_long_page_with_thousands_of_mentions_is_read_quickly():
+    """Время разбора растёт с длиной страницы, а не с её квадратом: шаг планировщика на ней не встаёт."""
+    body = "На ADIPEC новый контракт\n" * 8000
+    started = time.perf_counter()
+    assert named(ADIPEC, _article(body=body)) is None
+    assert time.perf_counter() - started < 2
+
+
+@pytest.mark.parametrize("text", [
+    "Paper OTC 36051 describes the pilot.", "Intelligent pressure control, OTC-30828-MS, May 2020.", "The TP-OTC company took part."])
+def test_paper_number_and_a_part_of_another_name_are_not_the_event(text):
+    """Доклады нумеруют именем конференции, а «TP-OTC» другая компания."""
+    otc = Edition(names=("OTC",), starts_on=date(2027, 5, 3), ends_on=date(2027, 5, 6))
+    assert named(otc, _article(body=text, day=date(2027, 5, 4))) is None
+    assert named(otc, _article(body="Shown at OTC in Houston.", day=date(2027, 5, 4))) == "body"
+
+
+def test_name_without_letters_names_nothing():
+    """«...» или кавычки вместо названия подошли бы к любой публикации."""
+    empty = Edition(names=("...", "«»", "ADIPEC"), starts_on=ADIPEC.starts_on, ends_on=ADIPEC.ends_on)
+    assert named(empty, _article(body="Соглашение подписали... в Абу-Даби.")) is None
+    assert search_pattern(empty.names) == search_pattern(ADIPEC.names)
 
 
 def test_mention_of_this_year_wins_over_the_past_one_in_the_same_text():

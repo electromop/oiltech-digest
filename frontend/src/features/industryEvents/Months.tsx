@@ -58,13 +58,15 @@ export function Months({ title, list, mine, opened, onToggle, onAll, hands, expo
               const on = opened.includes(key);
               return (
                 <section key={key} id={monthId(key)} className={on ? "cvBar cvBarOn" : "cvBar"}>
-                  <button type="button" aria-expanded={on} onClick={() => onToggle(key)} onMouseEnter={() => hands.onLit(inside.map((e) => e.id))}
-                    onMouseLeave={() => hands.onLit([])}>
-                    <Icon name="down" size={20} />
-                    <h3>{key === "none" ? "Дата не объявлена" : `${monthTitle(key)} ${key.slice(0, 4)}`}</h3>
-                    {on ? <span /> : <span className="cvPeek">{inside.map((e) => <Chip key={e.id} e={e} tick={!mine} />)}</span>}
-                    <span className="cvCount">{countEvents(inside.length)}</span>
-                  </button>
+                  <h3>
+                    <button type="button" aria-expanded={on} onClick={() => onToggle(key)} onMouseEnter={() => hands.onLit(inside.map((e) => e.id))}
+                      onMouseLeave={() => hands.onLit([])}>
+                      <Icon name="down" size={20} />
+                      <strong>{key === "none" ? "Дата не объявлена" : `${monthTitle(key)} ${key.slice(0, 4)}`}</strong>
+                      {on ? <span /> : <span className="cvPeek">{inside.map((e) => <Chip key={e.id} e={e} tick={!mine} />)}</span>}
+                      <span className="cvCount">{countEvents(inside.length)}</span>
+                    </button>
+                  </h3>
                   {on ? (
                     <ul className={wide && columns.length === 1 && inside.length > 1 ? "cvTwo" : undefined}>
                       {inside.map((e) => <EventRow key={e.id} e={e} hands={hands} />)}

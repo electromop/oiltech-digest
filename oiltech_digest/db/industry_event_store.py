@@ -44,10 +44,11 @@ def event(event_id: int) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
-def names() -> set[str]:
-    """Названия списка в виде для сравнения (industry_events.name_key)."""
+def known() -> list[dict[str, Any]]:
+    """Название, серия и даты всех записей: по ним загрузка файлом узнаёт мероприятие, которое уже в списке."""
     with connection.get_connection() as conn:
-        return {str(row[0]) for row in conn.execute("SELECT name_key FROM industry_events").fetchall()}
+        cur = conn.cursor(row_factory=dict_row)
+        return [dict(row) for row in cur.execute("SELECT name, series, starts_on, ends_on, month FROM industry_events").fetchall()]
 
 
 def to_link(day: date, *, repeat_hours: int, window_days: int) -> list[dict[str, Any]]:
@@ -56,10 +57,12 @@ def to_link(day: date, *, repeat_hours: int, window_days: int) -> list[dict[str,
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
             """
-            SELECT * FROM industry_events
-            WHERE starts_on <= %s
-              AND (linked_at IS NULL OR (linked_at < now() - make_interval(hours => %s) AND ends_on + %s >= %s))
-            ORDER BY starts_on, id
+            SELECT e.* FROM industry_events e,
+              LATERAL (SELECT COALESCE(e.starts_on, to_date(e.month, 'YYYY-MM')) AS first,
+                              COALESCE(e.ends_on, (to_date(e.month, 'YYYY-MM') + interval '1 month')::date - 1) AS last) d
+            WHERE d.first <= %s
+              AND (e.linked_at IS NULL OR (e.linked_at < now() - make_interval(hours => %s) AND d.last + %s >= %s))
+            ORDER BY d.first, e.id
             """,
             (day, repeat_hours, window_days, day),
         )

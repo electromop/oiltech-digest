@@ -17,7 +17,7 @@
     grid-template-columns: 9rem minmax(0, 1.55fr) minmax(0, 1.2fr) minmax(0, 1.05fr) 12rem auto;
   }
 
-  .cvBar > button {
+  .cvBar > h3 > button {
     grid-template-columns: 1.25rem 13rem minmax(0, 1fr) auto;
     min-height: 3.75rem;
   }
@@ -95,18 +95,18 @@
 }
 
 @container cv (max-width: 45rem) {
-  .cvBar > button {
+  .cvBar > h3 > button {
     grid-template-columns: 1.25rem minmax(0, 1fr) auto;
     min-height: 3.5rem;
     row-gap: var(--ot-space-03);
   }
 
-  .cvBar > button .cvPeek {
+  .cvBar > h3 > button .cvPeek {
     grid-column: 1 / -1;
     grid-row: 2;
   }
 
-  .cvBarOn > button > span:empty {
+  .cvBarOn > h3 > button > span:empty {
     display: none;
   }
 

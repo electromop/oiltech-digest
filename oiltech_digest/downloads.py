@@ -4,7 +4,7 @@
 входа, поэтому ссылка сама пропуск. Она случайная (256 бит, в базе только её SHA-256), одна учётка, один файл, один раз,
 DOWNLOAD_LINK_SECONDS секунд. Запрос со входом другой учётки получает 403 и ссылку не тратит. Ответ: вложение с именем
 файла и разрешением для веб-версии Telegram (Access-Control-Allow-Origin: https://web.telegram.org). Ссылка тратится до
-сборки файла; сборка не удалась: ссылка снова годна до своего срока."""
+сборки файла; сборка не удалась: ссылка снова годна до своего срока. Допуск учётки снят: её ссылки файл не отдают."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ KINDS = (ISSUE_PDF, INDUSTRY_EVENTS)
 # Выпуск целиком, как его выгружает архив на экране «Дайджест»: без фильтров экрана.
 ISSUE_LIMIT = 500
 TELEGRAM_WEB = "https://web.telegram.org"
+_ADMITTED = "EXISTS (SELECT 1 FROM users u WHERE u.id = download_links.user_id AND u.admitted_at IS NOT NULL)"
 
 
 class NotFound(Exception):
@@ -110,25 +111,27 @@ def create(user: dict[str, Any], kind: str, ref: str) -> dict[str, Any]:
 
 
 def claim(token: str, viewer_id: int | None) -> tuple[int, str, str]:
-    """Потратить ссылку: (учётка, вид, ссылка на файл). Чужая, истекшая, отданная или неизвестная: Refused, и
-    чужой запрос ссылку не тратит."""
+    """Потратить ссылку: (учётка, вид, ссылка на файл). Чужая, истекшая, отданная, неизвестная или учётки без допуска:
+    Refused, и чужой запрос ссылку не тратит."""
     digest = _hash(token)
     with connection.get_connection() as conn:
         row = conn.execute(
             "UPDATE download_links SET used_at = now() WHERE token_hash = %s AND used_at IS NULL AND expires_at > now()"
-            " AND (%s::bigint IS NULL OR user_id = %s) RETURNING user_id, kind, ref",
+            f" AND (%s::bigint IS NULL OR user_id = %s) AND {_ADMITTED} RETURNING user_id, kind, ref",
             (digest, viewer_id, viewer_id),
         ).fetchone()
         if row is None:
-            found = conn.execute("SELECT user_id, used_at IS NOT NULL, expires_at <= now() FROM download_links"
+            found = conn.execute(f"SELECT used_at IS NOT NULL OR expires_at <= now(), {_ADMITTED} FROM download_links"
                                  " WHERE token_hash = %s", (digest,)).fetchone()
         conn.commit()
     if row is not None:
         return int(row[0]), str(row[1]), str(row[2])
     if found is None:
         raise Refused(404, "Ссылки нет")
-    if found[1] or found[2]:
+    if found[0]:
         raise Refused(410, "Ссылка уже использована или истекла: запросите файл заново")
+    if not found[1]:
+        raise Refused(403, "Доступ этой учётки закрыт")
     raise Refused(403, "Ссылка выдана другому человеку")
 
 

@@ -94,6 +94,30 @@ def publish(title, *, body="", day=date(2026, 11, 3), source="Отраслево
     return int(signal_id)
 
 
+def reprint(title, *, of, body="", day=date(2026, 11, 4)):
+    """Перепечатка: статья ленты без своей карточки, её публикация стоит в карточке of."""
+    at = datetime(day.year, day.month, day.day, 9, tzinfo=timezone.utc)
+    [(source_id,)] = sql("SELECT id FROM sources LIMIT 1")
+    url = f"https://news.example/reprint-{abs(hash((title, body, day)))}"
+    [(article_id,)] = sql(
+        "INSERT INTO articles (source_id, title, url, collected_at, published_at, raw_text, language, selector)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'ru', 'otbor') RETURNING id", (source_id, title, url, at, at, body))
+    sql("INSERT INTO signal_evidence (signal_id, article_id, source_url, title, published_at) VALUES (%s, %s, %s, %s, %s)",
+        (of, article_id, url, title, at))
+    return int(article_id)
+
+
+def story(title, *, summary="", day=date(2026, 11, 6)):
+    """Рассказ коллеги боту, без ссылки: своей публикации у карточки нет."""
+    at = datetime(day.year, day.month, day.day, 9, tzinfo=timezone.utc)
+    [(signal_id,)] = sql(
+        """INSERT INTO signals (signal_key, origin, selector, signal_category, title, summary, theme, maturity, otbor_decision,
+                                score, score_band, first_seen_at)
+           VALUES (%s, 'material', 'otbor', 'business', %s, %s, 'Бурение', 'watch', 'accept', 70, 'strong', %s) RETURNING id""",
+        (f"material:{abs(hash(title))}", title, summary, at))
+    return int(signal_id)
+
+
 def evidence(title, *, fact="", publisher="Rig Journal", day=date(2026, 11, 3)):
     """Находка поиска: публикация не из ленты, её карточка принята и видна в радаре. Номер карточки."""
     at = datetime(day.year, day.month, day.day, 9, tzinfo=timezone.utc)

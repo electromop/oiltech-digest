@@ -141,7 +141,7 @@ def calendar(events: Iterable[dict[str, Any]]) -> bytes:
 
 
 def _escaped(text: str) -> str:
-    return re.sub(r"([\\,;])", r"\\\1", text).replace("\n", "\\n")
+    return re.sub(r"\r\n?|\n", r"\\n", re.sub(r"([\\,;])", r"\\\1", text))
 
 
 def _folded(line: str) -> str:

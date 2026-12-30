@@ -13,8 +13,9 @@ import { monthId, Months } from "./Months";
 import { EmptyMine, NearEvents } from "./NearEvents";
 import { Ribbon } from "./Ribbon";
 import { Signup } from "./Signup";
+import { Tabs } from "./Tabs";
 import { useEventsData, type ScreenProps } from "./useEventsData";
-import { TABS, useEventsView } from "./useEventsView";
+import { MAP_ID, TABS, useEventsView } from "./useEventsView";
 import "./styles/index.css";
 
 // Раздел «Конференции» на компьютере: карта России, рядом карта мира и ближайшие мероприятия, лента года, месяцы полосками.
@@ -43,13 +44,18 @@ function Section({ data, email }: { data: ReturnType<typeof useEventsData>; emai
   const home = side.filter(isHome).length;
   const hands: Hands = {
     all: events, today, canEdit, phone: false, lit, onLit: setLit, onOpen: view.reveal, onEdit: (e) => setForm({ e }), onSignup: (e) => setSignup(e.id),
-    onUnmark: (e) => void data.mark(e, false), onCard: null,
+    onUnmark: (e) => void data.unmark(e), signals: data.signals, onCard: null,
   };
 
   async function remove(e: IndustryEvent) {
     const sure = await askConfirm(`«${e.name}» пропадёт из раздела и из «Моих» у всех, кто его отметил. Сигналы и публикации останутся в лентах.`,
       { title: "Удалить мероприятие?", confirm: "Удалить" });
     if (sure && await data.remove(e)) setForm(null);
+  }
+  // «Все мероприятия» у «Ближайших»: полный список карты, выбранная область его не сужает.
+  function showAll() {
+    if (area) view.pick(null);
+    scrollToElement("cv-months", "start");
   }
   function toggleMonth(key: string) {
     view.toggle(key);
@@ -60,11 +66,7 @@ function Section({ data, email }: { data: ReturnType<typeof useEventsData>; emai
     <section className="screenStack cvScreen">
       <header className="cvHead">
         <h1>Конференции</h1>
-        <div className="cvSwitch" role="tablist" aria-label="Что показать">
-          {TABS.map(([key, title]) => (
-            <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => view.turn(key)}>{title} <b>{counts[key]}</b></button>
-          ))}
-        </div>
+        <Tabs label="Что показать" className="cvSwitch" items={TABS.map(([key, title]) => ({ key, title, count: counts[key] }))} open={tab} onOpen={view.turn} />
         <div className="cvFilters">
           {mine && !counts.mine ? null : (
             <>
@@ -89,7 +91,7 @@ function Section({ data, email }: { data: ReturnType<typeof useEventsData>; emai
         ) : (
           <>
             <div className="cvMaps" style={{ gridTemplateColumns: `minmax(0, 1fr) ${top.side}px` }}>
-              <AreaMap key={scope} scope={scope} list={here} height={top.map} picked={area} onPick={(name) => view.pick(name)} lit={lit} onLit={setLit}
+              <AreaMap key={scope} id={MAP_ID} scope={scope} list={here} height={top.map} picked={area} onPick={(name) => view.pick(name)} lit={lit} onLit={setLit}
                 large={large} home={home} onHome={() => view.swap("ru")} />
               <div className="cvSide">
                 {top.roomy ? (
@@ -104,7 +106,7 @@ function Section({ data, email }: { data: ReturnType<typeof useEventsData>; emai
                   </button>
                 )}
                 <NearEvents list={mine ? side : here} total={(mine ? side : here).length} past={tab === "past"} look={top.look} count={top.count} width={top.side}
-                  hands={hands} onAll={() => scrollToElement("cv-months", "start")} />
+                  hands={hands} onAll={showAll} />
               </div>
             </div>
             <Ribbon list={shown} tab={tab} today={today} opened={open} onMonth={toggleMonth} onOpen={view.reveal} lit={lit} onLit={setLit} />
@@ -124,7 +126,7 @@ function Section({ data, email }: { data: ReturnType<typeof useEventsData>; emai
       </div>
       {canEdit ? (
         <EventForm form={form} all={events} themes={themes} countries={countries} today={today} onSave={data.save} onRemove={(e) => void remove(e)}
-          onClose={() => setForm(null)} />
+          onLate={(text) => data.say(text, "error")} onClose={() => setForm(null)} />
       ) : null}
       <Signup e={asked} today={today} email={email} onMark={data.mark} onClose={() => setSignup(null)}
         calendar={(e, look) => <a {...look} href={eventFileUrl(`${e.id}.ics`)} download />} />

@@ -99,7 +99,10 @@ def test_dates_may_be_a_month_or_unknown_and_the_list_goes_by_date(admin):
     ({"register": "ftp://expo.example/form"}, "https://"),
     ({"checked_on": "2027-01-01"}, "позже сегодняшнего"),
     ({"variants": []}, "Как пишут"),
-    ({"variants": ["я"]}, "не короче 2"),
+    ({"variants": ["я"]}, "двух букв"),
+    ({"variants": ["Буровая неделя", "..."]}, "двух букв"),
+    ({"variants": ["--"]}, "двух букв"),
+    ({"variants": ["2027"]}, "двух букв"),
     ({"variants": ["Буровая неделя 2026"]}, "год"),
     ({"variants": ["имя " + str(number) for number in range(21)]}, "не больше 20"),
 ])
@@ -108,6 +111,12 @@ def test_wrong_fields_are_refused_with_a_reason(admin, changes, word):
     assert response.status_code == 422, response.text
     assert word in response.json()["detail"]
     assert listed(admin) == {}
+
+
+def test_quotes_around_a_spelling_are_not_a_part_of_it(admin):
+    """С кавычками внутри имени правило прописной буквы не сработало бы, и «геомодель месторождения» стала бы выставкой."""
+    add(admin, variants=["«Геомодель»", "выставка «Нефтегаз»", "\"Буровая неделя\"", "Геомодель"])
+    assert listed(admin)["Буровая неделя 2027"]["variants"] == ["Геомодель", "выставка «Нефтегаз»", "Буровая неделя"]
 
 
 def test_event_goes_to_the_past_on_the_day_after_its_end(admin, clock):

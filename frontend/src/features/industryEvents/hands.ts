@@ -14,6 +14,8 @@ export type Hands = {
   onEdit: (e: IndustryEvent) => void;
   onSignup: (e: IndustryEvent) => void;
   onUnmark: (e: IndustryEvent) => void;
+  // Сигналы прошедшего мероприятия с сервера.
+  signals: (id: number) => Promise<EventSignal[]>;
   // В кабинете карточка открывается в «Ленте», на сайте ссылкой (null).
   onCard: ((signal: EventSignal) => void) | null;
 };

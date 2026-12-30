@@ -3,12 +3,13 @@
 
 from datetime import date
 from io import BytesIO
+import re
 
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 import pytest
 
-from oiltech_digest import api
+from oiltech_digest import admission, api, industry_event_files
 from oiltech_digest.db import repository
 from tests.industry_events_support import PAST, add, admin, clock, fields, listed, member, signed_in, sql  # noqa: F401
 
@@ -133,10 +134,20 @@ def test_text_that_looks_like_a_formula_stays_text(admin, member):
     assert sheet["F2"].data_type == "s" and sheet["F2"].value.startswith("=HYPERLINK")
 
 
-def test_line_breaks_cannot_add_calendar_fields(admin, member):
+def test_marks_in_the_text_do_not_break_calendar_fields(admin, member):
     event = add(admin, note=None, venue="Зал 1; вход, со двора")
     text = _unfold(member.get(f"/api/industry-events/files/{event['id']}.ics").content)
     assert "LOCATION:Москва\\, Россия\\, Зал 1\\; вход\\, со двора" in text
+
+
+@pytest.mark.parametrize("line_break", ["\n", "\r\n", "\r"])
+def test_line_breaks_cannot_add_calendar_fields(line_break):
+    """Форма переносы не принимает, но файл календаря на неё не полагается."""
+    event = {"id": 1, "name": "Форум", "starts_on": date(2027, 4, 12), "ends_on": date(2027, 4, 12), "city": "Москва", "country": None,
+             "venue": f"Зал 1{line_break}ATTACH:https://evil.example/", "organizer": None, "register_url": None, "site_url": "https://expo.example/"}
+    text = _unfold(industry_event_files.calendar([event]))
+    assert "LOCATION:Москва\\, Зал 1\\nATTACH:https://evil.example/" in text
+    assert not any(line.startswith("ATTACH") for line in re.split(r"[\r\n]+", text))
 
 
 def test_one_event_can_be_saved_to_the_calendar(member, spring, autumn):
@@ -163,6 +174,15 @@ def test_files_in_telegram_go_by_a_one_time_link_of_their_owner(admin, member, s
     assert anonymous.get(links["my.ics"]["url"]).status_code == 410
     fresh = member.post("/api/downloads", json={"kind": "industry_events", "ref": "my.ics"}).json()
     assert admin.get(fresh["url"]).status_code == 403
+
+
+def test_link_dies_with_the_access_of_its_owner(admin, member, spring):
+    """Допуск сняли, Telegram отвязали: ссылка, взятая за минуту до этого, файл уже не отдаёт."""
+    _mark(member, spring)
+    link = member.post("/api/downloads", json={"kind": "industry_events", "ref": "my.ics"}).json()
+    admission.revoke(member.user_id)
+    refused = TestClient(api.app).get(link["url"])
+    assert refused.status_code == 403 and "BEGIN" not in refused.text
 
 
 @pytest.mark.parametrize("ref", ["77.ics", "my.pdf", "../my.ics", "1.xlsx", ""])

@@ -10,6 +10,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+from typing import Any
 
 
 def cmd_link_industry_events(args: argparse.Namespace) -> None:
@@ -25,8 +26,8 @@ def cmd_link_industry_events(args: argparse.Namespace) -> None:
 
 
 def cmd_import_industry_events(args: argparse.Namespace) -> None:
-    """Файл проверяется целиком до первой записи. Мероприятие с таким названием уже есть: остаётся как есть, его мог
-    поправить администратор."""
+    """Файл проверяется целиком до первой записи. Мероприятие уже в списке, под тем же названием или в той же серии с теми
+    же датами: остаётся как есть, его мог поправить администратор. Удалённое им файл вернул бы, поэтому новые названы."""
     from oiltech_digest import industry_event_linker, industry_events
     from oiltech_digest.db import industry_event_store as store
 
@@ -34,23 +35,36 @@ def cmd_import_industry_events(args: argparse.Namespace) -> None:
     checked = []
     for item in json.loads(text):
         try:
-            checked.append(industry_events.clean(item, day=industry_events.today()))
+            values = industry_events.clean(item, day=industry_events.today())
         except industry_events.InvalidEvent as exc:
             raise SystemExit(f"import-industry-events: «{item.get('name')}» не принято. {exc}") from None
-    known = store.names()
-    fresh = [values for values in checked if industry_events.name_key(values["name"]) not in known]
+        if any(_same(values, other) for other in checked):
+            raise SystemExit(f"import-industry-events: «{values['name']}» в файле дважды")
+        checked.append(values)
+    known = store.known()
+    fresh = [values for values in checked if not any(_same(values, event) for event in known)]
     print(f"import-industry-events: в файле {len(checked)}, новых {len(fresh)}, уже в списке {len(checked) - len(fresh)}")
+    for values in fresh:
+        print(f"    новое: {values['name']}")
     if not args.apply:
         print("ничего не записано, запись с --apply")
         return
     for values in fresh:
         store.save(values, by=None)
-        print(f"    добавлено: {values['name']}")
+    print(f"записано {len(fresh)}")
     done, failed = industry_event_linker.step()
     for name, publications in done:
         print(f"    {name}, публикаций {publications}")
     if failed:
         print(f"    поиск публикаций упал, повторит планировщик: {', '.join(failed)}")
+
+
+def _same(one: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Одно и то же мероприятие: то же название или та же серия в те же дни."""
+    from oiltech_digest.industry_events import days, name_key
+
+    return name_key(one["name"]) == name_key(other["name"]) or (
+        days(one) is not None and days(one) == days(other) and name_key(one["series"]) == name_key(other["series"]))
 
 
 def add_commands(sub) -> None:

@@ -19,6 +19,9 @@ export function useMapView({ sheet, width, height, pad, box, frozen, frame, near
   const [hint, setHint] = useState(0);
   const drag = useRef<{ x: number; y: number; view: View; far: boolean } | null>(null);
   const dragged = useRef(false);
+  // Через сколько после последнего поворота колеса карта считается вставшей. Перерисовка этот счёт не сбивает.
+  const calming = useRef(0);
+  useEffect(() => () => window.clearTimeout(calming.current), []);
   const base = useMemo(() => {
     const scale = Math.max(0.001, Math.min((width - pad * 2) / sheet.width, (height - pad * 2) / sheet.height));
     return { scale, x: (width - sheet.width * scale) / 2, y: (height - sheet.height * scale) / 2 };
@@ -57,7 +60,6 @@ export function useMapView({ sheet, width, height, pad, box, frozen, frame, near
   useEffect(() => {
     const element = box.current;
     if (!element || frozen) return undefined;
-    let timer = 0;
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) {
         if (hint < 2 && Math.abs(event.deltaY) > 30) setHint((n) => n + 1);
@@ -66,15 +68,12 @@ export function useMapView({ sheet, width, height, pad, box, frozen, frame, near
       event.preventDefault();
       const r = element.getBoundingClientRect();
       setMoving(true);
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => setMoving(false), 160);
+      window.clearTimeout(calming.current);
+      calming.current = window.setTimeout(() => setMoving(false), 160);
       zoomAt(Math.exp(-Math.max(-60, Math.min(60, event.deltaY)) * 0.012), event.clientX - r.left, event.clientY - r.top);
     };
     element.addEventListener("wheel", onWheel, { passive: false });
-    return () => {
-      element.removeEventListener("wheel", onWheel);
-      window.clearTimeout(timer);
-    };
+    return () => element.removeEventListener("wheel", onWheel);
   });
 
   const release = () => {

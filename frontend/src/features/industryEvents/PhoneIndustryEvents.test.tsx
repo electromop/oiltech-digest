@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installTelegram, uninstallTelegram } from "../../telegram/fakeTelegram";
 import { EVENTS } from "./eventFixtures";
-import { serve } from "./eventsTestServer";
+import { card as row, month } from "./eventsTestScreen";
+import { json, serve } from "./eventsTestServer";
 import { PhoneIndustryEvents } from "./PhoneIndustryEvents";
 
 // «Конференции» в кабинете: те же данные и те же «Мои», что на компьютере, только в телефонной раскладке.
@@ -14,8 +15,6 @@ function open() {
   return { toast, card };
 }
 
-const month = (name: RegExp) => screen.getAllByRole("button", { name }).find((one) => one.hasAttribute("aria-expanded"))!;
-const row = (name: string) => screen.getByRole("heading", { level: 4, name }).closest("li") as HTMLElement;
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -40,6 +39,8 @@ describe("«Конференции» в кабинете", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Мир 1" }));
     expect(month(/^Ноябрь 2027/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Россия 4" })).toBeInTheDocument();
+    // Нажатая кнопка ушла вместе с прежней картой: фокус остаётся у карты, а не в начале страницы.
+    await waitFor(() => expect(screen.getByRole("region", { name: "Карта, Мир" })).toHaveFocus());
   });
 
   it("сигнал открывается карточкой кабинета, а не новой вкладкой", async () => {
@@ -66,6 +67,22 @@ describe("«Конференции» в кабинете", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /Я собираюсь/ }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "Мои 1" })).toBeInTheDocument());
     expect(server.sent("PUT").map((call) => call.path)).toEqual(["/api/industry-events/3/plan"]);
+  });
+
+  it("окно записи закрывает «Назад» Telegram, отказ в файле стоит в самом окне", async () => {
+    const telegram = installTelegram();
+    serve({}, (call) => (call.path === "/api/downloads" ? json({ detail: "Слишком много ссылок за час" }, 429) : null));
+    open();
+    await screen.findByRole("tab", { name: "Впереди 5" });
+    expect(telegram.back.visible).toBe(false);
+    fireEvent.click(month(/^Апрель 2027/));
+    fireEvent.click(within(row("Буровая неделя 2027")).getByRole("button", { name: "Записаться" }));
+    expect(telegram.back.visible).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /^В календарь/ }));
+    expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent("Слишком много ссылок за час");
+    act(() => telegram.back.click());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(telegram.back.visible).toBe(false);
   });
 
   it("файлы скачиваются одноразовой ссылкой системным окном Telegram", async () => {

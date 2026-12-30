@@ -9,7 +9,9 @@ import { cityOf, countSignals, listed, type Scope } from "./model";
 
 export type Town = { key: string; names: string[]; area: string; u: number; v: number; events: IndustryEvent[] };
 export type Laid = { town: Town; x: number; y: number; lines: string[]; at: Place | null };
-export type Look = { width: number; height: number; compact: boolean; touch: boolean; large: boolean; past: boolean; zoomed: boolean; scope: Scope };
+export type Look = { width: number; height: number; compact: boolean; touch: boolean; large: boolean; zoomed: boolean; scope: Scope;
+  // Все мероприятия карты прошли: под городами сразу видно, сколько у них сигналов.
+  past: boolean };
 
 export const CAPTION = "в круге число мероприятий";
 const NEAR_TOWNS = 24;
@@ -72,7 +74,7 @@ export function layTowns(towns: Town[], place: (town: Town) => { x: number; y: n
   if (compact) return { laid: seen.map((p) => ({ ...p, lines: [], at: null })), note: false };
   const size = labelSize(look);
   const fine = isBig(width) ? 14 : 12;
-  const under = (town: Town) => town.events.map((e) => (past ? `${e.short}, ${countSignals(e.signals)}` : `${shortRange(e)}, ${e.short}`));
+  const under = (town: Town) => town.events.map((e) => (e.past ? `${e.short}, ${countSignals(e.signals)}` : `${shortRange(e)}, ${e.short}`));
   const attempt = (named: boolean, note: boolean) => {
     const pins = seen.map((p) => {
       const lines = named ? under(p.town) : [];

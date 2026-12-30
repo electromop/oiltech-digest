@@ -187,8 +187,8 @@ export function SignalCard(props: SignalCardProps) {
           sheetOpen={props.feedback.open}
           onCloseSheet={props.feedback.onToggle}
           onCompany={(name) => {
-            onToggle();
             props.onCompany(name);
+            onToggle();
           }}
           onBack={() => {
             onToggle();

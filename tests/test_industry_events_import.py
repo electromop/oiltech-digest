@@ -20,9 +20,10 @@ def run(tmp_path, capsys, isolated_db, clock):
     return command
 
 
-def test_dry_run_only_counts(admin, run):
+def test_dry_run_names_what_is_new_and_writes_nothing(admin, run):
     out = run([fields(), fields(**PAST)])
     assert "новых 2" in out and "ничего не записано" in out
+    assert "ADIPEC 2026" in out and "Буровая неделя 2027" in out
     assert listed(admin) == {}
 
 
@@ -39,6 +40,22 @@ def test_second_run_leaves_what_the_admin_has_edited(admin, run):
     admin.put(f"/api/industry-events/{event['id']}", json=fields(venue="Павильон 7"))
     assert "новых 0" in run([fields()], "--apply")
     assert listed(admin)["Буровая неделя 2027"]["venue"] == "Павильон 7" and len(listed(admin)) == 1
+
+
+def test_renamed_event_does_not_come_back(admin, run):
+    """Администратор сменил название: по серии и датам видно, что это то же мероприятие."""
+    run([fields()], "--apply")
+    event = listed(admin)["Буровая неделя 2027"]
+    admin.put(f"/api/industry-events/{event['id']}", json=fields(name="Буровая неделя в Москве"))
+    assert "новых 0" in run([fields()], "--apply")
+    assert list(listed(admin)) == ["Буровая неделя в Москве"]
+
+
+def test_the_same_event_twice_in_the_file_stops_it(admin, run):
+    with pytest.raises(SystemExit) as stopped:
+        run([fields(), fields(name=" буровая неделя 2027")], "--apply")
+    assert "дважды" in str(stopped.value)
+    assert listed(admin) == {}
 
 
 def test_one_wrong_record_stops_the_whole_file(admin, run):

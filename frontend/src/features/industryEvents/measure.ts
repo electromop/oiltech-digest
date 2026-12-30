@@ -30,9 +30,21 @@ export function textWidth(text: string, size: number, bold = false): number {
   return pen.measureText(text).width + text.length * size * 0.0115;
 }
 
-// Прокрутка к строке или месяцу; без движения, если человек его отключил.
-export function scrollToElement(id: string, block: ScrollLogicalPosition) {
+// Прокрутка к строке или месяцу; без движения, если человек его отключил. focus: туда же переходит и фокус, иначе с
+// клавиатуры следующий шаг вернул бы страницу обратно.
+export function scrollToElement(id: string, block: ScrollLogicalPosition, focus = false) {
   const still = typeof window.matchMedia !== "function" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   // Строка появляется после перерисовки раскрытого месяца.
-  window.setTimeout(() => document.getElementById(id)?.scrollIntoView?.({ block, behavior: still ? "auto" : "smooth" }), 90);
+  window.setTimeout(() => {
+    const element = document.getElementById(id);
+    element?.scrollIntoView?.({ block, behavior: still ? "auto" : "smooth" });
+    if (focus) element?.focus({ preventScroll: true });
+  }, 90);
+}
+
+// Нажатая кнопка ушла вместе со своим блоком: фокус переходит на замену, а не в начало страницы.
+export function keepFocus(id: string) {
+  window.setTimeout(() => {
+    if (!document.activeElement || document.activeElement === document.body) document.getElementById(id)?.focus({ preventScroll: true });
+  }, 0);
 }

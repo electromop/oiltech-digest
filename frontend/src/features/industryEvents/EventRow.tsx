@@ -5,7 +5,7 @@ import { EventSignals } from "./EventSignals";
 import type { Hands } from "./hands";
 import { Icon } from "./icons";
 import { host } from "./links";
-import { cityOf, countSignals, isHome, place } from "./model";
+import { countSignals, isHome, NO_ORGANIZER, place, townOf } from "./model";
 
 // Мероприятие строкой: дата, подписанные поля, запись или сигналы, сайт организатора. На телефоне та же строка анкетой.
 
@@ -44,18 +44,18 @@ export function EventRow({ e, hands }: { e: IndustryEvent; hands: Hands }) {
   const day = leaf(e);
   const other = otherEdition(e, all);
   return (
-    <li id={eventId(e.id)} className={["cvRow", isHome(e) ? "cvRowHome" : "", lit.includes(e.id) ? "cvRowLit" : ""].filter(Boolean).join(" ")}
+    <li id={eventId(e.id)} tabIndex={-1} className={["cvRow", isHome(e) ? "cvRowHome" : "", lit.includes(e.id) ? "cvRowLit" : ""].filter(Boolean).join(" ")}
       onMouseEnter={() => onLit([e.id])} onMouseLeave={() => onLit([])}>
       <p className="cvLeaf">
         {day.days ? <><b>{day.days}</b><span>{day.month}</span>{day.till ? <span>{day.till}</span> : null}</> : <><Icon name="clock" size={24} /><span>{day.month}</span></>}
       </p>
       <dl className="cvName">
         <Field label="Название"><h4>{e.name}</h4></Field>
-        <Field label="Организатор">{e.organizer ?? <i>не определён</i>}</Field>
+        <Field label="Организатор">{e.organizer ?? <i>{NO_ORGANIZER}</i>}</Field>
         {e.note ? <Field label="Примечание">{e.note}</Field> : null}
       </dl>
       <dl className="cvWhere">
-        <Field label={isHome(e) ? "Город" : "Город и страна"}>{(isHome(e) ? cityOf(e) : e.city || e.country ? place(e) : "") || <i>не определён</i>}</Field>
+        <Field label={isHome(e) ? "Город" : "Город и страна"}>{(isHome(e) ? townOf(e) : e.city || e.country ? place(e) : "") || <i>не определён</i>}</Field>
         <Field label="Площадка">{e.venue ?? <i>не определена</i>}</Field>
       </dl>
       <dl className="cvWhat">

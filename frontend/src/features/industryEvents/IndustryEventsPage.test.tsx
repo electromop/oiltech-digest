@@ -1,33 +1,17 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVENTS, event } from "./eventFixtures";
+import { card, field, loaded, month, months, open, tab } from "./eventsTestScreen";
 import { json, serve } from "./eventsTestServer";
-import { IndustryEventsPage } from "./IndustryEventsPage";
 
 // Экран «Конференции»: две карты, месяцы полосками, сигналы прошедших, «Мои» и правка администратором.
-
-async function open(props: Partial<Parameters<typeof IndustryEventsPage>[0]> = {}) {
-  const toast = vi.fn();
-  const signedOut = vi.fn();
-  render(<IndustryEventsPage email="anna@example.test" onUnauthorized={signedOut} showToast={toast} {...props} />);
-  return { toast, signedOut };
-}
-
-const tab = (name: RegExp) => screen.getByRole("tab", { name });
-const months = () => screen.queryAllByRole("heading", { level: 3 }).map((one) => one.textContent)
-  .filter((text) => /\d{4}$|не объявлена/.test(text ?? ""));
-// Полоска месяца: у кнопки месяца на ленте то же имя, но раскрывается полоска.
-const month = (name: RegExp) => screen.getAllByRole("button", { name }).find((one) => one.hasAttribute("aria-expanded"))!;
-const loaded = () => screen.findByRole("tab", { name: /^Впереди/ });
-const card = (name: string) => screen.getByRole("heading", { level: 4, name }).closest("li") as HTMLElement;
-const field = (row: HTMLElement, label: string) => within(row).getByText(label).nextElementSibling?.textContent;
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("«Конференции»", () => {
   it("первой открыта Россия, предстоящие идут по дате начала, месяцы свёрнуты", async () => {
     serve();
-    await open();
+    open();
     expect(await screen.findByRole("tab", { name: "Впереди 5" })).toHaveAttribute("aria-selected", "true");
     expect(months()).toEqual(["Март 2027", "Апрель 2027", "Сентябрь 2027", "Дата не объявлена"]);
     expect(screen.queryAllByRole("heading", { level: 4 })).toHaveLength(0);
@@ -38,14 +22,14 @@ describe("«Конференции»", () => {
   it("прошедшие идут новыми вперёд", async () => {
     serve({ events: [event(1, { name: "Сентябрьский форум 2026", starts_on: "2026-09-08", ends_on: "2026-09-10", past: true }),
       event(2, { name: "Ноябрьский форум 2026", starts_on: "2026-11-10", ends_on: "2026-11-12", past: true })] });
-    await open();
+    open();
     fireEvent.click(await screen.findByRole("tab", { name: "Прошли 2" }));
     expect(months()).toEqual(["Ноябрь 2026", "Сентябрь 2026"]);
   });
 
   it("поля мероприятия подписаны, чего нет на сайте, помечено", async () => {
     serve();
-    await open();
+    open();
     await loaded();
     fireEvent.click(month(/^Март 2027/));
     const row = card("Южный форум 2027");
@@ -60,7 +44,7 @@ describe("«Конференции»", () => {
 
   it("фильтры по теме и по региону сужают список", async () => {
     serve();
-    await open();
+    open();
     fireEvent.change(await screen.findByLabelText("Тема"), { target: { value: "Геологоразведка" } });
     expect(months()).toEqual(["Март 2027"]);
     fireEvent.change(screen.getByLabelText("Тема"), { target: { value: "" } });
@@ -72,7 +56,7 @@ describe("«Конференции»", () => {
 
   it("мир открывается отдельной картой, в фильтре его страны и темы", async () => {
     serve();
-    await open();
+    open();
     fireEvent.click(await screen.findByRole("button", { name: /Открыть карту «Мир»/ }));
     expect(months()).toEqual(["Ноябрь 2027"]);
     expect(within(screen.getByLabelText("Страна")).getAllByRole("option").map((one) => one.textContent)).toEqual(["Все страны", "ОАЭ"]);
@@ -81,7 +65,7 @@ describe("«Конференции»", () => {
 
   it("темы нет на другой карте: отбор снимается, а не оставляет пустой экран", async () => {
     serve();
-    await open();
+    open();
     fireEvent.change(await screen.findByLabelText("Тема"), { target: { value: "Геологоразведка" } });
     fireEvent.click(screen.getByRole("button", { name: /Открыть карту «Мир»/ }));
     expect(screen.getByLabelText("Тема")).toHaveValue("");
@@ -90,7 +74,7 @@ describe("«Конференции»", () => {
 
   it("у прошедшего открываются принятые сигналы, номер ведёт на карточку", async () => {
     const server = serve();
-    await open();
+    open();
     fireEvent.click(await screen.findByRole("tab", { name: /^Прошли/ }));
     fireEvent.click(screen.getByRole("button", { name: /Открыть карту «Мир»/ }));
     fireEvent.click(month(/^Ноябрь 2026/));
@@ -108,7 +92,7 @@ describe("«Конференции»", () => {
 
   it("записи одной серии связаны: из прошедшей видно следующую и наоборот", async () => {
     serve();
-    await open();
+    open();
     fireEvent.click(await screen.findByRole("button", { name: /Открыть карту «Мир»/ }));
     fireEvent.click(month(/^Ноябрь 2027/));
     const next = card("ADIPEC 2027");
@@ -121,10 +105,10 @@ describe("«Конференции»", () => {
 
   it("запись ведёт на форму организатора, а без неё на его сайт", async () => {
     serve();
-    await open();
+    open();
     fireEvent.click(await screen.findByRole("button", { name: "Раскрыть все" }));
     fireEvent.click(within(card("Буровая неделя 2027")).getByRole("button", { name: "Записаться" }));
-    const form = screen.getByRole("dialog", { name: "Записаться на Буровая неделя 2027" });
+    const form = screen.getByRole("dialog", { name: "Запись на мероприятие" });
     expect(within(form).getByRole("link", { name: "Открыть форму регистрации" })).toHaveAttribute("href", "https://expo.example/ticket");
     expect(within(form).getByRole("link", { name: /^В календарь/ })).toHaveAttribute("href", "/api/industry-events/files/3.ics");
     fireEvent.click(within(form).getByRole("button", { name: "Закрыть подокно" }));
@@ -134,10 +118,10 @@ describe("«Конференции»", () => {
 
   it("письмо себе открывается в той почте, которую выбрал человек", async () => {
     serve();
-    await open();
+    open();
     fireEvent.click(await screen.findByRole("button", { name: "Раскрыть все" }));
     fireEvent.click(within(card("Буровая неделя 2027")).getByRole("button", { name: "Записаться" }));
-    const form = screen.getByRole("dialog", { name: "Записаться на Буровая неделя 2027" });
+    const form = screen.getByRole("dialog", { name: "Запись на мероприятие" });
     const letter = within(form).getByRole("button", { name: /^Письмо себе/ });
     expect(within(form).queryByRole("link", { name: "Gmail" })).not.toBeInTheDocument();
     fireEvent.click(letter);
@@ -155,7 +139,7 @@ describe("«Конференции»", () => {
 
   it("«Я собираюсь» кладёт мероприятие в «Мои» и сохраняется на сервере", async () => {
     const server = serve();
-    const { toast } = await open();
+    const { toast } = open();
     await loaded();
     fireEvent.click(month(/^Апрель 2027/));
     fireEvent.click(within(card("Буровая неделя 2027")).getByRole("button", { name: "Записаться" }));
@@ -175,19 +159,21 @@ describe("«Конференции»", () => {
 
   it("отметка не сохранилась: человек это видит, в «Мои» ничего не попало", async () => {
     serve({}, (call) => (call.path.endsWith("/plan") ? json({ detail: "Мероприятие уже прошло" }, 409) : null));
-    const { toast } = await open();
+    const { toast } = open();
     await loaded();
     fireEvent.click(month(/^Апрель 2027/));
     fireEvent.click(within(card("Буровая неделя 2027")).getByRole("button", { name: "Записаться" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /Я собираюсь/ }));
-    await waitFor(() => expect(toast).toHaveBeenCalledWith("Мероприятие уже прошло", "error"));
-    await waitFor(() => expect(screen.getByRole("checkbox", { name: /Я собираюсь/ })).not.toBeChecked());
+    // Окно закрывает собой уведомления страницы, поэтому причина стоит в нём самом.
+    expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent("Мероприятие уже прошло");
+    expect(toast).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox", { name: /Я собираюсь/ })).not.toBeChecked();
     expect(tab(/^Мои 0/)).toBeInTheDocument();
   });
 
   it("«Мои» показывают Россию и мир одним списком, какая бы карта ни была открыта", async () => {
     serve({ events: EVENTS.map((e) => ({ ...e, planned: e.id === 3 || e.id === 5 })) });
-    await open();
+    open();
     fireEvent.click(await screen.findByRole("tab", { name: "Мои 2" }));
     expect(months()).toEqual(["Апрель 2027", "Ноябрь 2027"]);
     fireEvent.click(screen.getByRole("button", { name: /Открыть карту «Мир»/ }));
@@ -196,7 +182,7 @@ describe("«Конференции»", () => {
 
   it("прошедшее из «Моих» можно убрать", async () => {
     const server = serve({ events: EVENTS.map((e) => ({ ...e, planned: e.id === 2 })) });
-    await open();
+    open();
     fireEvent.click(await screen.findByRole("tab", { name: "Мои 1" }));
     fireEvent.click(within(card("Энергетическая неделя 2026")).getByRole("button", { name: "Убрать из «Моих»" }));
     await waitFor(() => expect(tab(/^Мои 0/)).toBeInTheDocument());
@@ -205,7 +191,7 @@ describe("«Конференции»", () => {
 
   it("пустые «Мои» предлагают ближайшие, сначала российские", async () => {
     serve();
-    await open();
+    open();
     fireEvent.click(await screen.findByRole("tab", { name: "Мои 0" }));
     const near = screen.getByRole("region", { name: "Ближайшие в России" });
     expect(within(near).getAllByRole("heading", { level: 3 }).map((one) => one.textContent)).toEqual(["Южный форум 2027", "Буровая неделя 2027"]);
@@ -214,7 +200,7 @@ describe("«Конференции»", () => {
 
   it("участник не видит правки, администратор видит", async () => {
     serve();
-    await open();
+    open();
     fireEvent.click(await screen.findByRole("button", { name: "Раскрыть все" }));
     expect(screen.queryByRole("button", { name: "Добавить" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Изменить/ })).not.toBeInTheDocument();
@@ -227,7 +213,7 @@ describe("«Конференции»", () => {
       refused = false;
       return json({ detail: "Мероприятие «Зимний форум 2028» уже есть в списке" }, 409);
     });
-    const { toast } = await open();
+    const { toast } = open();
     fireEvent.click(await screen.findByRole("button", { name: "Добавить" }));
     const form = screen.getByRole("dialog", { name: "Новое мероприятие" });
     const type = (label: string | RegExp, value: string) => fireEvent.change(within(form).getByLabelText(label), { target: { value } });
@@ -250,7 +236,7 @@ describe("«Конференции»", () => {
 
   it("правка без точных дат: месяц вместо дней", async () => {
     const server = serve({ can_edit: true, countries: ["Россия"], events: EVENTS.map((e) => ({ ...e, variants: [e.short] })) });
-    await open();
+    open();
     await loaded();
     fireEvent.click(month(/^Апрель 2027/));
     fireEvent.click(screen.getByRole("button", { name: "Изменить Буровая неделя 2027" }));
@@ -267,7 +253,7 @@ describe("«Конференции»", () => {
   it("удаление спрашивает подтверждение", async () => {
     const server = serve({ can_edit: true, countries: ["Россия"] });
     const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
-    await open();
+    open();
     await loaded();
     fireEvent.click(month(/^Апрель 2027/));
     fireEvent.click(screen.getByRole("button", { name: "Изменить Буровая неделя 2027" }));
@@ -282,7 +268,7 @@ describe("«Конференции»", () => {
 
   it("публикации ещё ищутся: вместо «сигналов нет» так и написано", async () => {
     serve({ events: [event(1, { name: "Форум 2026", starts_on: "2026-11-10", ends_on: "2026-11-12", past: true, linking: true })] });
-    await open();
+    open();
     fireEvent.click(await screen.findByRole("tab", { name: "Прошли 1" }));
     fireEvent.click(month(/^Ноябрь 2026/));
     expect(within(card("Форум 2026")).getByRole("button", { name: "Ищем публикации" })).toBeDisabled();
@@ -291,7 +277,7 @@ describe("«Конференции»", () => {
   it("публикации нашлись: экран узнаёт об этом сам, без обновления страницы", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const server = serve({ events: [event(1, { name: "Ноябрьский форум 2026", starts_on: "2026-11-10", ends_on: "2026-11-12", past: true, linking: true })] });
-    await open();
+    open();
     fireEvent.click(await screen.findByRole("tab", { name: "Прошли 1" }));
     fireEvent.click(month(/^Ноябрь 2026/));
     Object.assign(server.state.events[0], { linking: false, signals: 3 });
@@ -307,7 +293,7 @@ describe("«Конференции»", () => {
   it("сбой загрузки: «Повторить» перечитывает, закончился вход: на экран входа", async () => {
     let broken = true;
     serve({}, () => (broken ? json({ detail: "Внутренняя ошибка" }, 500) : null));
-    await open();
+    open();
     expect(await screen.findByRole("alert")).toHaveTextContent("Не удалось загрузить конференции");
     broken = false;
     fireEvent.click(screen.getByRole("button", { name: "Повторить" }));
@@ -316,7 +302,7 @@ describe("«Конференции»", () => {
 
   it("без входа экран не остаётся пустым", async () => {
     serve({}, () => json({ detail: "Not authenticated" }, 401));
-    const { signedOut } = await open();
+    const { signedOut } = open();
     await waitFor(() => expect(signedOut).toHaveBeenCalled());
   });
 });

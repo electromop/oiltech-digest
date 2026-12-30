@@ -43,7 +43,7 @@
   border-top: 0;
 }
 
-.cvBar > button {
+.cvBar > h3 > button {
   display: grid;
   grid-template-columns: 1.25rem 11rem minmax(0, 1fr) auto;
   align-items: baseline;
@@ -58,21 +58,29 @@
   text-align: left;
 }
 
-.cvBar > button:hover {
+.cvBar > h3 > button:hover {
   background: var(--ot-layer-hover);
 }
 
-.cvBar > button > .cvIcon {
+.cvBar > h3 > button > .cvIcon {
   align-self: start;
   margin: 0.1875rem 0 0 -0.25rem;
   transform: rotate(-90deg);
 }
 
-.cvBarOn > button > .cvIcon {
+.cvBarOn > h3 > button > .cvIcon {
   transform: none;
 }
 
-.cvBar h3 {
+.cvBar > h3 {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 400;
+  line-height: inherit;
+  letter-spacing: inherit;
+}
+
+.cvBar strong {
   font-family: var(--ot-font-display);
   font-size: var(--ot-size-heading-03);
   line-height: var(--ot-leading-heading);

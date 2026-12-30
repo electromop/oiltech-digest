@@ -20,19 +20,21 @@ REPEAT_HOURS = 20
 
 def awaits(event: dict[str, Any]) -> bool:
     """Мероприятие началось, и связь после правки ещё не посчитана."""
-    return bool(event["starts_on"]) and event["starts_on"] <= industry_events.today() and event["linked_at"] is None
+    span = industry_events.days(event)
+    return span is not None and span[0] <= industry_events.today() and event["linked_at"] is None
 
 
 def link(event: dict[str, Any]) -> int | None:
     """Найти и записать публикации мероприятия; их число. Не началось, без дат или запись изменилась по дороге: None."""
-    if not event["starts_on"] or event["starts_on"] > industry_events.today():
+    span = industry_events.days(event)
+    if span is None or span[0] > industry_events.today():
         return None
-    edition = rule.Edition(names=tuple(event["variants"]), starts_on=event["starts_on"], ends_on=event["ends_on"])
+    edition = rule.Edition(names=tuple(event["variants"]), starts_on=span[0], ends_on=span[1])
     since, last = rule.window(edition)
     found = []
     for row in industry_event_signals.candidates(rule.search_pattern(edition.names), since, last + timedelta(days=1)):
         place = rule.named(edition, rule.Publication(title=row["title"] or "", title_ru=row["title_ru"],
-                                                     body=row["body"], day=row["day"]))
+                                                     body=row["body"], day=row["day"], page=row["page"]))
         if place:
             found.append((row["kind"], int(row["id"]), place == rule.TITLE))
     return industry_event_signals.replace_links(int(event["id"]), event["updated_at"], found)

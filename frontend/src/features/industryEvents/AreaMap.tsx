@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IndustryEvent } from "../../api/industryEvents";
 import { Toolbar } from "../feedbackJournal/Toolbar";
 import { longRange } from "./dates";
 import { answersFor, areaOf, frameOf, SHEETS, spot, type Frame } from "./geo";
 import { Icon } from "./icons";
-import { CAPTION, dotRadius, isBig, labelSize, layTowns, townsOf, type Look } from "./mapTowns";
+import { CAPTION, dotRadius, isBig, labelSize, layTowns, townsOf, type Look, type Town } from "./mapTowns";
 import { useWidth } from "./measure";
 import { cityOf, countEvents, countSignals, HOME, isHome, listed, PLACES, type Scope } from "./model";
-import { CLOSEST, useMapView } from "./useMapView";
+import { CLOSEST, useMapView, type View } from "./useMapView";
 
 // Карта целиком, с приближением. Любая область отвечает на наведение; подписан всегда город, число в круге всегда число
 // мероприятий.
@@ -15,6 +15,8 @@ import { CLOSEST, useMapView } from "./useMapView";
 export const MAP_HEAD = 44;
 
 type Props = {
+  // Имя блока на странице: на большую карту переходит фокус.
+  id?: string;
   scope: Scope;
   list: IndustryEvent[];
   // Высота вместе с шапкой, у маленькой карты без шапки.
@@ -34,7 +36,7 @@ type Props = {
   onHome?: () => void;
 };
 
-export function AreaMap({ scope, list, height: full, picked, onPick, lit, onLit, compact = false, touch = false, large = false, extra,
+export function AreaMap({ id, scope, list, height: full, picked, onPick, lit, onLit, compact = false, touch = false, large = false, extra,
   home = 0, onHome }: Props) {
   const [box, width] = useWidth<HTMLDivElement>(700);
   // Название, счёт и кнопки стоят над картой: на самой карте ничего не закрыто.
@@ -47,13 +49,22 @@ export function AreaMap({ scope, list, height: full, picked, onPick, lit, onLit,
   const frame = useMemo(() => (picked ? withTowns(frameOf(scope, picked), list.filter((e) => areaOf(e) === picked), scope) : null), [scope, picked, list]);
   const map = useMapView({ sheet, width, height, pad: compact ? 4 : 10, box, frozen: compact, frame, nearest: scope === "ru" ? 5 : 6 });
   const { view, base } = map;
-  const past = list.length > 0 && list[0].past;
-  const look: Look = { width, height, compact, touch, large, past, zoomed: view.k > 1.35, scope };
-  const towns = useMemo(() => townsOf(list, scope, base.scale * view.k), [list, scope, base.scale, view.k]);
-  const { laid, note } = useMemo(() => layTowns(towns, (town) => ({ x: (town.u * base.scale + base.x) * view.k + view.x,
-    y: (town.v * base.scale + base.y) * view.k + view.y }), { ...look, zoomed: view.k > 1.35 }),
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  [towns, view, base, width, height, compact, touch, large, past, ready]);
+  // Раскладка подписей дороже кадра: пока карту двигают, они едут готовыми, а раскладываются, когда карта встала.
+  const calm = useRef(view);
+  if (!map.moving) calm.current = view;
+  const still = calm.current;
+  const past = list.length > 0 && list.every((e) => e.past);
+  const look: Look = { width, height, compact, touch, large, past, zoomed: still.k > 1.35, scope };
+  const at = (town: Town, v: View) => ({ x: (town.u * base.scale + base.x) * v.k + v.x, y: (town.v * base.scale + base.y) * v.k + v.y });
+  const towns = useMemo(() => townsOf(list, scope, base.scale * still.k), [list, scope, base.scale, still.k]);
+  const layout = useMemo(() => layTowns(towns, (town) => at(town, still), look),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [towns, still, base, width, height, compact, touch, large, past, ready]);
+  const { note } = layout;
+  const laid = view === still ? layout.laid : layout.laid.map((p) => {
+    const [from, to] = [at(p.town, still), at(p.town, view)];
+    return { ...p, x: p.x + to.x - from.x, y: p.y + to.y - from.y };
+  });
 
   const inArea = (area: string) => list.filter((e) => answersFor(area, areaOf(e)));
   const abroad = scope === "world";
@@ -121,7 +132,7 @@ export function AreaMap({ scope, list, height: full, picked, onPick, lit, onLit,
         <i key={p.town.key} className={isHome(p.town.events[0]) ? "cvMini cvHome" : "cvMini cvAway"} style={{ transform: `translate(${p.x}px, ${p.y}px)` }} />
       )) : (
         <Toolbar label="Города на карте" className="cvSpots">
-          {laid.map(({ town, x, y, lines, at }) => {
+          {laid.map(({ town, x, y, lines, at: label }) => {
             const ids = town.events.map((e) => e.id);
             return (
               <button key={town.key} type="button" aria-pressed={picked === town.area}
@@ -137,12 +148,12 @@ export function AreaMap({ scope, list, height: full, picked, onPick, lit, onLit,
                 }}
                 onFocus={touch ? undefined : () => show(town.area, x + radius, y + radius)} onBlur={hide}
                 onClick={() => { if (!map.dragged.current) onPick(picked === town.area ? null : town.area); }}>
-                {at && at.line && !at.hide ? (
-                  <i className="cvLeader" style={{ width: at.line, transform: `rotate(${at.angle}rad) translateX(${radius}px)` }} />
+                {label && label.line && !label.hide ? (
+                  <i className="cvLeader" style={{ width: label.line, transform: `rotate(${label.angle}rad) translateX(${radius}px)` }} />
                 ) : null}
                 <span className="cvDot" style={{ width: radius * 2, height: radius * 2 }}>{ids.length}</span>
-                {at && !at.hide ? (
-                  <span className={`cvLabel cvLabel-${at.side}`} style={{ transform: `translate(calc(${at.dx}px - 50%), calc(${at.dy}px - 50%))` }}>
+                {label && !label.hide ? (
+                  <span className={`cvLabel cvLabel-${label.side}`} style={{ transform: `translate(calc(${label.dx}px - 50%), calc(${label.dy}px - 50%))` }}>
                     <b>{listed(town.names)}</b>{lines.map((line) => <small key={line}>{line}</small>)}</span>
                 ) : null}
               </button>
@@ -152,8 +163,8 @@ export function AreaMap({ scope, list, height: full, picked, onPick, lit, onLit,
       )}
       {note && laid.length ? <p className="cvCaption" style={{ fontSize: large ? 14 : 12 }}>{CAPTION}</p> : null}
       {over && !map.moving ? (
-        <AreaTip area={over.area} list={inArea(over.area)} home={abroad && over.area === HOME ? home : 0} past={past} x={over.x} y={over.y}
-          width={width} height={height} />
+        <AreaTip area={over.area} list={inArea(over.area)} home={abroad && over.area === HOME ? home : 0} x={over.x} y={over.y} width={width}
+          height={height} />
       ) : null}
       {map.hint && !compact && view.k === 1 ? <p key={map.hint} className="cvHintWheel">Чтобы приблизить, держите ⌘ или Ctrl и крутите колесо</p> : null}
     </div>
@@ -161,7 +172,7 @@ export function AreaMap({ scope, list, height: full, picked, onPick, lit, onLit,
   if (compact) return body;
   const whole = view.k <= 1 && !picked;
   return (
-    <section className="cvMapCard" aria-label={`Карта, ${PLACES[scope]}`}>
+    <section id={id} tabIndex={id ? -1 : undefined} className="cvMapCard" aria-label={`Карта, ${PLACES[scope]}`}>
       <header>
         <p className="cvTitle"><b>{picked ?? PLACES[scope]}</b><span>{countEvents(picked ? inArea(picked).length : list.length)}</span></p>
         <div className="cvZoom" role="group" aria-label="Приближение">
@@ -192,8 +203,8 @@ function withTowns(frame: Frame | null, list: IndustryEvent[], scope: Scope): Fr
     y0: Math.min(frame.y0, ...at.map((p) => p[1])), y1: Math.max(frame.y1, ...at.map((p) => p[1])) };
 }
 
-function AreaTip({ area, list, home, past, x, y, width, height }: { area: string; list: IndustryEvent[]; home: number; past: boolean;
-  x: number; y: number; width: number; height: number }) {
+function AreaTip({ area, list, home, x, y, width, height }: { area: string; list: IndustryEvent[]; home: number; x: number; y: number;
+  width: number; height: number }) {
   const right = x > width / 2;
   const low = y + 60 + list.length * 22 > height;
   return (
@@ -202,7 +213,7 @@ function AreaTip({ area, list, home, past, x, y, width, height }: { area: string
       <b>{area}</b>
       {home ? <p>{countEvents(home)} на карте России</p> : list.length ? (
         <ul>{list.map((e) => (
-          <li key={e.id}><span>{longRange(e)}</span><b>{e.short}</b><em>{past ? countSignals(e.signals) : cityOf(e)}</em></li>
+          <li key={e.id}><span>{longRange(e)}</span><b>{e.short}</b><em>{e.past ? countSignals(e.signals) : cityOf(e)}</em></li>
         ))}</ul>
       ) : <p>мероприятий нет</p>}
     </div>

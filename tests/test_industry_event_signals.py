@@ -9,7 +9,7 @@ import pytest
 from oiltech_digest import cli
 from oiltech_digest.db import industry_event_signals
 from tests.industry_events_support import (PAST, add, admin, clock, evidence, fields, listed, member,  # noqa: F401
-                                           publish, sql)
+                                           publish, reprint, sql, story)
 
 
 def _signals(client, name="ADIPEC 2026"):
@@ -60,6 +60,48 @@ def test_find_of_the_search_counts_and_a_merged_copy_does_not_double_the_card(ad
     assert (listed(admin)["ADIPEC 2026"]["signals"], listed(admin)["ADIPEC 2026"]["others"]) == (2, 0)
     [radar] = [signal for signal in _signals(admin) if signal["id"] == found]
     assert (radar["source"], radar["showcase"]) == ("Rig Journal", "technology")
+
+
+def test_reprint_without_its_own_card_counts_for_the_card_it_stands_in(admin):
+    """Перепечатке карточку не заводят. Выставка названа только в ней, а сигнал есть: карточка главной статьи."""
+    main = publish("Контракт на сервис подписан")
+    reprint("Контракт на сервис подписан на ADIPEC 2026", of=main)
+    add(admin, **PAST)
+    assert [signal["id"] for signal in _signals(admin)] == [main]
+    assert (listed(admin)["ADIPEC 2026"]["signals"], listed(admin)["ADIPEC 2026"]["others"]) == (1, 0)
+
+
+def test_publication_of_two_cards_is_one_publication(admin):
+    """Своя карточка статьи отклонена, но статья стоит и в видимой карточке: «в ленты не вошла» о ней сказать нельзя."""
+    shown = publish("Контракт на сервис подписан")
+    publish("Подробности контракта с выставки ADIPEC", shown=False)
+    [(article_id,)] = sql("SELECT origin_article_id FROM signals WHERE otbor_decision = 'reject'")
+    sql("INSERT INTO signal_evidence (signal_id, article_id, source_url, title) VALUES (%s, %s, 'https://news.example/two', 'Подробности')",
+        (shown, article_id))
+    add(admin, **PAST)
+    assert (listed(admin)["ADIPEC 2026"]["signals"], listed(admin)["ADIPEC 2026"]["others"]) == (1, 0)
+    sql("UPDATE signals SET otbor_decision = 'reject'")
+    assert (listed(admin)["ADIPEC 2026"]["signals"], listed(admin)["ADIPEC 2026"]["others"]) == (0, 1)
+
+
+def test_story_of_a_colleague_without_a_link_counts_too(admin):
+    told = story("Новый долотный сервис", summary="Видел на стенде ADIPEC: сервис показали вживую.")
+    story("Обед с заказчиком", summary="Говорили о планах.")
+    add(admin, **PAST)
+    [signal] = _signals(admin)
+    assert (signal["id"], signal["source"], signal["date"]) == (told, "Материал коллеги", "2026-11-06")
+    assert (listed(admin)["ADIPEC 2026"]["signals"], listed(admin)["ADIPEC 2026"]["others"]) == (1, 0)
+
+
+def test_event_with_only_a_month_is_searched_over_the_whole_month(admin, clock, capsys):
+    publish("На форуме «Энергия Сахалина» подписан контракт", day=date(2026, 11, 20))
+    add(admin, name="Энергия Сахалина 2026", starts_on=None, ends_on=None, month="2026-11", variants=["Энергия Сахалина"])
+    seen = listed(admin)["Энергия Сахалина 2026"]
+    assert (seen["past"], seen["signals"], seen["linking"]) == (True, 1, False)
+    publish("Итоги форума «Энергия Сахалина»", day=date(2026, 12, 2))
+    sql("UPDATE industry_events SET linked_at = now() - interval '1 day'")
+    assert "Энергия Сахалина 2026" in _step(capsys)
+    assert listed(admin)["Энергия Сахалина 2026"]["signals"] == 2
 
 
 def test_trial_finds_are_not_seen_anywhere(admin):

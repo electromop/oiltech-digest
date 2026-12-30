@@ -1,8 +1,9 @@
 """Публикации и сигналы мероприятий раздела «Конференции».
 
 Связь хранит публикации, а не карточки: видна ли карточка в лентах, склеена ли она с другой, решается при чтении, поэтому
-правка или возврат карточки сразу видны и здесь. Текст публикаций читается без параллельных обработчиков базы и порциями:
-три одновременных прохода по нему исчерпывали общую память контейнера."""
+правка или возврат карточки сразу видны и здесь. Рассказ коллеги без ссылки своей публикации не имеет, у него связь прямо с
+карточкой. Текст публикаций читается без параллельных обработчиков базы и порциями: три одновременных прохода по нему
+исчерпывали общую память контейнера."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
-from oiltech_digest.db import analytics_signals, connection, repository, showcase_cards
+from oiltech_digest.db import analytics_signals, collection_methods, connection, repository, showcase_cards
 
 _PORTION = 100
 _TECH, _BUSINESS = (repository.showcase_visible_sql(showcase) for showcase in ("technology", "business"))
@@ -20,35 +21,56 @@ _STEP, _BOUNDS = analytics_signals.step_sql()
 _NOT_TRIAL = f"s.selector IS DISTINCT FROM '{repository.SIGNAL_SELECTOR_TRIAL}'"
 _EVIDENCE_TEXT = ("concat_ws(E'\\n', e.extracted_fact, e.summary_ru, e.raw_payload_json->>'research_summary',"
                   " e.raw_payload_json->>'snippet')")
+_MATERIAL = repository.SIGNAL_ORIGIN_MATERIAL
+# page: текст страницы сайта. У поста и находки поиска столбика чужих заголовков внизу нет.
 _CANDIDATES = f"""
 SELECT 'article' AS kind, a.id, a.title, ac.title_ru, a.raw_text AS body,
-       (COALESCE(a.published_at, a.collected_at) AT TIME ZONE 'Europe/Moscow')::date AS day
-FROM articles a LEFT JOIN article_cards ac ON ac.article_id = a.id
+       (COALESCE(a.published_at, a.collected_at) AT TIME ZONE 'Europe/Moscow')::date AS day,
+       src.source_type NOT IN ('LinkedIn', 'Telegram') AS page
+FROM articles a JOIN sources src ON src.id = a.source_id LEFT JOIN article_cards ac ON ac.article_id = a.id
 WHERE COALESCE(a.published_at, a.collected_at) >= %(since)s AND COALESCE(a.published_at, a.collected_at) < %(until)s
   AND (a.title ~* %(names)s OR ac.title_ru ~* %(names)s OR a.raw_text ~* %(names)s)
 UNION ALL
 SELECT 'evidence', e.id, e.title, e.title_ru, {_EVIDENCE_TEXT},
-       (COALESCE(e.published_at, e.created_at) AT TIME ZONE 'Europe/Moscow')::date
+       (COALESCE(e.published_at, e.created_at) AT TIME ZONE 'Europe/Moscow')::date, FALSE
 FROM signal_evidence e JOIN signals s ON s.id = e.signal_id
 WHERE e.article_id IS NULL AND {_NOT_TRIAL}
   AND COALESCE(e.published_at, e.created_at) >= %(since)s AND COALESCE(e.published_at, e.created_at) < %(until)s
   AND (e.title ~* %(names)s OR e.title_ru ~* %(names)s OR {_EVIDENCE_TEXT} ~* %(names)s)
+UNION ALL
+SELECT 'signal', s.id, s.title, s.title_ru, s.summary, (s.first_seen_at AT TIME ZONE 'Europe/Moscow')::date, FALSE
+FROM signals s
+WHERE s.origin = '{_MATERIAL}' AND NOT EXISTS (SELECT 1 FROM signal_evidence e WHERE e.signal_id = s.id)
+  AND s.first_seen_at >= %(since)s AND s.first_seen_at < %(until)s
+  AND (s.title ~* %(names)s OR s.title_ru ~* %(names)s OR s.summary ~* %(names)s)
 """
-# Публикация связи и её карточка, у склеенной копии главная. У статьи без карточки сигнала нет.
+# Виды связи: колонка номера и таблица, где он должен быть.
+_KINDS = (("article", "article_id", "articles"), ("evidence", "evidence_id", "signal_evidence"), ("signal", "signal_id", "signals"))
+_MAIN = "COALESCE(s.merged_into_signal_id, s.id)"
+_PUBLICATION = "l.event_id, concat_ws(':', l.article_id, '', l.evidence_id, '', l.signal_id) AS publication"
+# Публикация связи и её карточки, у склеенной копии главная. Статья стоит в своей карточке или ссылкой в чужой: перепечатке
+# своей не заводят, а ссылку статьи могла забрать карточка поиска. Карточек может не быть и может быть две.
 _LINKED = f"""
-SELECT l.event_id, l.in_title, COALESCE(s.merged_into_signal_id, s.id) AS signal_id, src.name AS source,
-       COALESCE(a.published_at, a.collected_at) AS at
+SELECT {_PUBLICATION}, card.id AS signal_id, src.name AS source, COALESCE(a.published_at, a.collected_at) AS at
 FROM industry_event_links l
 JOIN articles a ON a.id = l.article_id
 JOIN sources src ON src.id = a.source_id
-LEFT JOIN signals s ON s.origin = '{repository.SIGNAL_ORIGIN_FEED}' AND s.origin_article_id = a.id
+LEFT JOIN LATERAL (
+  SELECT {_MAIN} AS id FROM signals s WHERE s.origin = '{repository.SIGNAL_ORIGIN_FEED}' AND s.origin_article_id = a.id
+  UNION
+  SELECT {_MAIN} FROM signal_evidence e JOIN signals s ON s.id = e.signal_id WHERE e.article_id = a.id
+) card ON TRUE
 WHERE l.event_id = ANY(%(events)s)
 UNION ALL
-SELECT l.event_id, l.in_title, COALESCE(s.merged_into_signal_id, s.id), NULLIF(btrim(e.publisher), ''),
-       COALESCE(e.published_at, e.created_at)
+SELECT {_PUBLICATION}, {_MAIN}, NULLIF(btrim(e.publisher), ''), COALESCE(e.published_at, e.created_at)
 FROM industry_event_links l
 JOIN signal_evidence e ON e.id = l.evidence_id
 JOIN signals s ON s.id = e.signal_id
+WHERE l.event_id = ANY(%(events)s)
+UNION ALL
+SELECT {_PUBLICATION}, {_MAIN}, '{collection_methods.METHODS[_MATERIAL]}', s.first_seen_at
+FROM industry_event_links l
+JOIN signals s ON s.id = l.signal_id
 WHERE l.event_id = ANY(%(events)s)
 """
 _ORDER = {step: place for place, step in enumerate((*analytics_signals.STEPS,))}
@@ -73,7 +95,7 @@ def replace_links(event_id: int, version: datetime, found: Iterable[tuple[str, i
         if row is None or row[0] != version:
             return None
         conn.execute("DELETE FROM industry_event_links WHERE event_id = %s", (event_id,))
-        for kind, column, table in (("article", "article_id", "articles"), ("evidence", "evidence_id", "signal_evidence")):
+        for kind, column, table in _KINDS:
             mine = [(number, in_title) for one, number, in_title in links if one == kind]
             conn.execute(
                 f"INSERT INTO industry_event_links (event_id, {column}, in_title)"
@@ -87,7 +109,8 @@ def replace_links(event_id: int, version: datetime, found: Iterable[tuple[str, i
 
 
 def counts(event_ids: Sequence[int]) -> dict[int, dict[str, int]]:
-    """У каждого мероприятия: signals, сколько его карточек видно в лентах, и others, сколько остальных публикаций."""
+    """У каждого мероприятия: signals, сколько его карточек видно в лентах, и others, сколько публикаций не стоит ни в одной
+    видимой карточке."""
     if not event_ids:
         return {}
     with connection.get_connection() as conn:
@@ -97,7 +120,8 @@ def counts(event_ids: Sequence[int]) -> dict[int, dict[str, int]]:
             WITH linked AS ({_LINKED}),
             shown AS (SELECT s.id FROM signals s WHERE s.id IN (SELECT signal_id FROM linked)
                       AND (({_TECH}) OR ({_BUSINESS})))
-            SELECT l.event_id, count(DISTINCT sh.id), count(*) FILTER (WHERE sh.id IS NULL)
+            SELECT l.event_id, count(DISTINCT sh.id),
+                   count(DISTINCT l.publication) - count(DISTINCT l.publication) FILTER (WHERE sh.id IS NOT NULL)
             FROM linked l LEFT JOIN shown sh ON sh.id = l.signal_id
             GROUP BY l.event_id
             """,

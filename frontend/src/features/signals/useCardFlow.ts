@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SignalSummary } from "../../api/signals";
 import type { Signal } from "../../api/types";
 import { queueInterest } from "../../cabinet/interestQueue";
@@ -24,6 +24,10 @@ type Options = {
 
 export function useCardFlow({ summary, groups, dropCard, narrow, unrated, openCard, onCardClosed, botUsername, showToast }: Options) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  // Карточку по номеру экран раскрывает один раз, дальше её открывает и закрывает человек.
+  const opened = useRef<number | null>(null);
+  // Человек пошёл от карточки дальше по ленте: в раздел, откуда её открыли, сам экран уже не возвращается.
+  const staying = useRef(false);
 
   // Карточки в порядке экрана: группы тем сводки, в каждой загруженные строки.
   function orderedCards(): Signal[] {
@@ -61,17 +65,28 @@ export function useCardFlow({ summary, groups, dropCard, narrow, unrated, openCa
 
   // Карточка из ссылки в кабинет: открыть её экран, как только она загрузилась.
   useEffect(() => {
-    if (!openCard) return;
+    if (!openCard || opened.current === openCard) return;
     if (orderedCards().some((card) => card.id === openCard)) {
+      opened.current = openCard;
       setExpanded(new Set([openCard]));
       queueInterest({ kind: "open_card", signal_id: openCard });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openCard, groups]);
 
+  function back(signalId: number) {
+    if (signalId === openCard && !staying.current) onCardClosed?.();
+  }
+
+  // Карточка ушла из ленты отметкой: показывать под ней нечего, раздел, откуда её открыли, возвращается.
+  function drop(signalId: number) {
+    dropCard(signalId);
+    back(signalId);
+  }
+
   function toggleExpanded(signalId: number) {
     if (!expanded.has(signalId)) queueInterest({ kind: "open_card", signal_id: signalId });
-    else if (signalId === openCard) onCardClosed?.();
+    else back(signalId);
     setExpanded((current) => {
       // На узком экране карточка открывается своим экраном: раскрыта одна за раз.
       if (narrow) return current.has(signalId) ? new Set() : new Set([signalId]);
@@ -92,5 +107,5 @@ export function useCardFlow({ summary, groups, dropCard, narrow, unrated, openCa
     }
   }
 
-  return { expanded, toggleExpanded, openNextUnrated, canShare, share };
+  return { expanded, toggleExpanded, openNextUnrated, dropCard: drop, stay: () => { staying.current = true; }, canShare, share };
 }

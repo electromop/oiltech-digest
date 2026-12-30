@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { getEventSignals, type EventSignal, type IndustryEvent, type SignalStep } from "../../api/industryEvents";
+import type { EventSignal, IndustryEvent, SignalStep } from "../../api/industryEvents";
 import { dayOfMonth } from "./dates";
 import type { Hands } from "./hands";
 import { cardUrl } from "./links";
-import { count, STEPS } from "./model";
+import { count, plural, STEPS } from "./model";
+import { Tabs } from "./Tabs";
 
 // Сигналы прошедшего мероприятия: сначала сильные, одним списком. В строке видно, что случилось, откуда новость и когда она
 // вышла. Номер ведёт на карточку.
@@ -14,7 +15,12 @@ function CardLink({ signal, onCard, className, children, label }: { signal: Even
   children: string; label?: string }) {
   return (
     <a className={className} href={cardUrl(signal)} aria-label={label} target={onCard ? undefined : "_blank"} rel="noopener noreferrer"
-      onClick={onCard ? (event) => { event.preventDefault(); onCard(signal); } : undefined}>{children}</a>
+      onClick={onCard ? (event) => {
+        event.preventDefault();
+        // Safari по нажатию фокус на ссылку не ставит, а кабинет возвращается к ней по фокусу.
+        event.currentTarget.focus();
+        onCard(signal);
+      } : undefined}>{children}</a>
   );
 }
 
@@ -28,11 +34,14 @@ export function EventSignals({ e, hands }: { e: IndustryEvent; hands: Hands }) {
   useEffect(() => {
     let cancelled = false;
     setFailed(false);
-    getEventSignals(e.id).then((body) => { if (!cancelled) setSignals(body.signals); }).catch(() => { if (!cancelled) setFailed(true); });
+    hands.signals(e.id).then((found) => { if (!cancelled) setSignals(found); }).catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
-  }, [e.id, attempt]);
+    // Сервер досчитал публикации, и чисел стало других: открытый список перечитывается, прежний пока на экране.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [e.id, e.signals, e.others, attempt]);
 
-  const others = e.others ? `${count(e.others, "публикация называет", "публикации называют", "публикаций называют")} мероприятие, в ленты они не вошли.` : "";
+  const others = e.others ? `${count(e.others, "публикация называет", "публикации называют", "публикаций называют")} мероприятие, в ленты ${
+    plural(e.others, "она не вошла", "они не вошли", "они не вошли")}.` : "";
   if (failed) {
     return (
       <div className="cvSignals cvWait" role="alert">Сигналы не загрузились.
@@ -48,12 +57,8 @@ export function EventSignals({ e, hands }: { e: IndustryEvent; hands: Hands }) {
   const open = steps.find((one) => one.key === chosen) ?? steps.find((one) => one.items.length)!;
   return (
     <div className="cvSignals">
-      <div className="cvSteps" role="tablist" aria-label="Сила сигналов">
-        {steps.map(({ key, title, items }) => (
-          <button key={key} type="button" role="tab" aria-selected={open.key === key} disabled={!items.length}
-            onClick={() => { setChosen(key); setShown(page); }}><span>{title}</span> <b>{items.length}</b></button>
-        ))}
-      </div>
+      <Tabs label="Сила сигналов" className="cvSteps" open={open.key} onOpen={(key) => { setChosen(key); setShown(page); }}
+        items={steps.map(({ key, title, items }) => ({ key, title, count: items.length, off: !items.length }))} />
       <p className="cvSignalsHead" aria-hidden="true"><span>Сигнал</span><span>Источник и день</span><span>Карточка</span></p>
       <ol>
         {open.items.slice(0, shown).map((one) => (

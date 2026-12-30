@@ -51,6 +51,11 @@
   flex: none;
 }
 
+/* Сюда фокус приводит сам экран: строка мероприятия и карта, на которую перешли. */
+.cvScreen :is(.cvRow, .cvMapCard):focus-visible {
+  outline-offset: -2px;
+}
+
 .cvSoft {
   color: var(--ot-text-secondary);
 }

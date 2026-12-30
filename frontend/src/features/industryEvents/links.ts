@@ -1,12 +1,12 @@
 import type { EventSignal, IndustryEvent } from "../../api/industryEvents";
 import { fullRange } from "./dates";
-import { address, UNSET } from "./model";
+import { address, NO_ORGANIZER } from "./model";
 
 // Куда ведут ссылки мероприятия: письмо себе, сообщение в Telegram, карточка сигнала. Писем платформа не отправляет:
 // письмо открывается готовым в почте человека, отправляет он сам.
 
 function lines(e: IndustryEvent): string[] {
-  return [e.name, fullRange(e), address(e), `Организатор ${e.organizer ?? UNSET}`, e.register ? `Регистрация ${e.register}` : "", `Сайт ${e.site}`]
+  return [e.name, fullRange(e), address(e), `Организатор ${e.organizer ?? NO_ORGANIZER}`, e.register ? `Регистрация ${e.register}` : "", `Сайт ${e.site}`]
     .filter(Boolean);
 }
 

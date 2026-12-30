@@ -25,10 +25,11 @@ type Props = {
   onLit: (ids: number[]) => void;
 };
 
-// Какие месяцы показать: вперёд на год от нынешнего, у прошедших от самого раннего до нынешнего.
+// Какие месяцы показать: вперёд на год от нынешнего, у прошедших от самого раннего до нынешнего. Мероприятие, которое началось в
+// прошлом месяце и ещё идёт, начинает ленту со своего.
 function monthsOf(list: IndustryEvent[], tab: Tab, now: string): string[] {
   const keys = list.map(monthKey).filter(Boolean).sort();
-  const first = tab === "past" ? keys[0] ?? shiftMonth(now, -3) : tab === "mine" ? [now, keys[0] ?? now].sort()[0] : now;
+  const first = tab === "past" ? keys[0] ?? shiftMonth(now, -3) : [now, keys[0] ?? now].sort()[0];
   const last = tab === "past" ? now : [shiftMonth(now, 11), keys[keys.length - 1] ?? now].sort()[1];
   const months = [first];
   while (months[months.length - 1] < last) months.push(shiftMonth(months[months.length - 1], 1));

@@ -4,7 +4,8 @@ import type { IndustryEvent, SignalStep } from "../../api/industryEvents";
 
 export type Scope = "ru" | "world";
 export const PLACES: Record<Scope, string> = { ru: "Россия", world: "Мир" };
-export const UNSET = "не определено";
+const UNSET = "не определено";
+export const NO_ORGANIZER = "не определён";
 export const HOME = "Россия";
 
 // Ступени балла в порядке показа: сначала сильные.
@@ -24,8 +25,10 @@ export const countSignals = (n: number) => count(n, "сигнал", "сигна�
 
 export const isHome = (e: IndustryEvent) => e.country === HOME;
 export const inScope = (e: IndustryEvent, scope: Scope) => isHome(e) === (scope === "ru");
-// Город без уточнения после запятой, без города страна.
-export const cityOf = (e: IndustryEvent) => e.city?.split(",")[0] ?? e.country ?? "";
+// Город без уточнения после запятой; города нет: пусто.
+export const townOf = (e: IndustryEvent) => e.city?.split(",")[0] ?? "";
+// Город, без него страна.
+export const cityOf = (e: IndustryEvent) => townOf(e) || (e.country ?? "");
 export const place = (e: IndustryEvent) => [e.city, e.country].filter(Boolean).join(", ") || UNSET;
 export const address = (e: IndustryEvent) => [place(e), e.venue].filter(Boolean).join(", ");
 // «Хьюстон, Вудлендс и Денвер».
