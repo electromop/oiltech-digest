@@ -79,6 +79,15 @@ describe("«Конференции»", () => {
     expect(within(screen.getByLabelText("Тема")).getAllByRole("option").map((one) => one.textContent)).toEqual(["Все темы", "Вся отрасль"]);
   });
 
+  it("темы нет на другой карте: отбор снимается, а не оставляет пустой экран", async () => {
+    serve();
+    await open();
+    fireEvent.change(await screen.findByLabelText("Тема"), { target: { value: "Геологоразведка" } });
+    fireEvent.click(screen.getByRole("button", { name: /Открыть карту «Мир»/ }));
+    expect(screen.getByLabelText("Тема")).toHaveValue("");
+    expect(months()).toEqual(["Ноябрь 2027"]);
+  });
+
   it("у прошедшего открываются принятые сигналы, номер ведёт на карточку", async () => {
     const server = serve();
     await open();
@@ -153,6 +162,15 @@ describe("«Конференции»", () => {
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Мероприятие уже прошло", "error"));
     await waitFor(() => expect(screen.getByRole("checkbox", { name: /Я собираюсь/ })).not.toBeChecked());
     expect(tab(/^Мои 0/)).toBeInTheDocument();
+  });
+
+  it("«Мои» показывают Россию и мир одним списком, какая бы карта ни была открыта", async () => {
+    serve({ events: EVENTS.map((e) => ({ ...e, planned: e.id === 3 || e.id === 5 })) });
+    await open();
+    fireEvent.click(await screen.findByRole("tab", { name: "Мои 2" }));
+    expect(months()).toEqual(["Апрель 2027", "Ноябрь 2027"]);
+    fireEvent.click(screen.getByRole("button", { name: /Открыть карту «Мир»/ }));
+    expect(months()).toEqual(["Апрель 2027", "Ноябрь 2027"]);
   });
 
   it("прошедшее из «Моих» можно убрать", async () => {
@@ -247,6 +265,22 @@ describe("«Конференции»", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Прошли 1" }));
     fireEvent.click(month(/^Ноябрь 2026/));
     expect(within(card("Форум 2026")).getByRole("button", { name: "Ищем публикации" })).toBeDisabled();
+  });
+
+  it("публикации нашлись: экран узнаёт об этом сам, без обновления страницы", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const server = serve({ events: [event(1, { name: "Ноябрьский форум 2026", starts_on: "2026-11-10", ends_on: "2026-11-12", past: true, linking: true })] });
+    await open();
+    fireEvent.click(await screen.findByRole("tab", { name: "Прошли 1" }));
+    fireEvent.click(month(/^Ноябрь 2026/));
+    Object.assign(server.state.events[0], { linking: false, signals: 3 });
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(await within(card("Ноябрьский форум 2026")).findByRole("button", { name: "3 сигнала" })).toBeInTheDocument();
+    // Искать больше нечего: список сам себя не перечитывает.
+    const asked = server.sent("GET").length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(server.sent("GET")).toHaveLength(asked);
+    vi.useRealTimers();
   });
 
   it("сбой загрузки: «Повторить» перечитывает, закончился вход: на экран входа", async () => {

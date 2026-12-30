@@ -74,7 +74,9 @@ describe("«Конференции» в кабинете", () => {
     open();
     fireEvent.click(await screen.findByRole("tab", { name: "Мои 1" }));
     fireEvent.click(screen.getByRole("button", { name: "В календарь" }));
-    await waitFor(() => expect(telegram.app.downloadFile).toHaveBeenCalled());
+    // Telegram идёт по ссылке сам, без входа: прямой адрес раздела ему ответит отказом.
+    await waitFor(() => expect(telegram.app.downloadFile).toHaveBeenCalledWith(
+      { url: `${window.location.origin}/api/downloads/token`, file_name: "Мои_конференции.ics" }, expect.any(Function)));
     expect(server.sent("POST")).toEqual([{ method: "POST", path: "/api/downloads", body: { kind: "industry_events", ref: "my.ics" } }]);
     fireEvent.click(screen.getByRole("button", { name: "В таблицу" }));
     await waitFor(() => expect(server.sent("POST")).toHaveLength(2));
