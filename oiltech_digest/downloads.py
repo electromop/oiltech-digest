@@ -1,4 +1,4 @@
-"""Одноразовые ссылки скачивания: выпуски закрытых месяцев (и дальше выгрузки из «Профиля») по ссылке на 5 минут.
+"""Одноразовые ссылки скачивания: выпуски закрытых месяцев и файлы раздела «Конференции» по ссылке на 5 минут.
 
 Мини-приложение Telegram скачивает файл системным окном (downloadFile): Telegram идёт по ссылке сам, без заголовка
 входа, поэтому ссылка сама пропуск. Она случайная (256 бит, в базе только её SHA-256), одна учётка, один файл, один раз,
@@ -13,11 +13,13 @@ import secrets
 from dataclasses import dataclass
 from typing import Any
 
-from oiltech_digest import cabinet_config, feed_window
+from oiltech_digest import cabinet_config, feed_window, industry_event_files
 from oiltech_digest.db import connection, repository
 
 ISSUE_PDF = "issue_pdf"
-KINDS = (ISSUE_PDF,)
+# Файлы раздела «Конференции»: ref как в адресе (industry_event_files): my.ics, my.xlsx, «12.ics».
+INDUSTRY_EVENTS = "industry_events"
+KINDS = (ISSUE_PDF, INDUSTRY_EVENTS)
 # Выпуск целиком, как его выгружает архив на экране «Дайджест»: без фильтров экрана.
 ISSUE_LIMIT = 500
 TELEGRAM_WEB = "https://web.telegram.org"
@@ -64,12 +66,20 @@ def closed_issues() -> list[dict[str, Any]]:
 def file_name(kind: str, ref: str) -> str:
     if kind == ISSUE_PDF:
         return f"oiltech-digest-{ref}.pdf"
+    if kind == INDUSTRY_EVENTS:
+        try:
+            return industry_event_files.file_name(ref)
+        except industry_event_files.NoFile:
+            raise NotFound(f"{kind}:{ref}") from None
     raise NotFound(kind)
 
 
 def _check(kind: str, ref: str, user: dict[str, Any]) -> None:
-    """Файл есть и он этого человека (выпуск закрытого месяца открыт всем допущенным)."""
+    """Файл есть и он этого человека (выпуск закрытого месяца открыт всем допущенным, у «Моих» каждый видит свои)."""
     if kind == ISSUE_PDF and any(issue["month"] == ref for issue in closed_issues()):
+        return
+    if kind == INDUSTRY_EVENTS:
+        build(kind, ref, int(user["id"]))
         return
     raise NotFound(f"{kind}:{ref}")
 
@@ -129,9 +139,15 @@ def release(token: str) -> None:
         conn.commit()
 
 
-def build(kind: str, ref: str) -> File:
-    """Собрать файл. Выпуск закрытого месяца: тот же PDF, что на экране «Дайджест»; сборщик занят или нет Chromium:
-    RuntimeError с текстом для человека."""
+def build(kind: str, ref: str, user_id: int) -> File:
+    """Собрать файл владельца ссылки. Выпуск закрытого месяца: тот же PDF, что на экране «Дайджест»; сборщик занят или
+    нет Chromium: RuntimeError с текстом для человека."""
+    if kind == INDUSTRY_EVENTS:
+        try:
+            file = industry_event_files.build(ref, user_id)
+        except (industry_event_files.NoFile, industry_event_files.NothingToSave):
+            raise NotFound(f"{kind}:{ref}") from None
+        return File(file.content, file.name, file.media_type)
     if kind == ISSUE_PDF:
         from oiltech_digest.processing.digest import build_digest_content, render_digest_preview_pdf
 

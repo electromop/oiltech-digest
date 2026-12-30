@@ -98,3 +98,17 @@ def _known_series(conn, series: str, event_id: int | None) -> str:
     key = industry_events.name_key(series)
     rows = conn.execute("SELECT DISTINCT series FROM industry_events WHERE id IS DISTINCT FROM %s", (event_id,)).fetchall()
     return next((row[0] for row in rows if industry_events.name_key(row[0]) == key), series)
+
+
+def mark(user_id: int, event_id: int) -> None:
+    """«Я собираюсь»: отметка этого человека, повтор ничего не меняет."""
+    with connection.get_connection() as conn:
+        conn.execute("INSERT INTO industry_event_plans (user_id, event_id) SELECT %s, id FROM industry_events WHERE id = %s"
+                     " ON CONFLICT DO NOTHING", (user_id, event_id))
+        conn.commit()
+
+
+def unmark(user_id: int, event_id: int) -> None:
+    with connection.get_connection() as conn:
+        conn.execute("DELETE FROM industry_event_plans WHERE user_id = %s AND event_id = %s", (user_id, event_id))
+        conn.commit()

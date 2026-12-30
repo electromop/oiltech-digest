@@ -1,13 +1,17 @@
-"""Точки раздела «Конференции»: список видят все вошедшие, ведёт его администратор."""
+"""Точки раздела «Конференции»: список видят все вошедшие, ведёт его администратор; отметка «Я собираюсь» и файлы своих
+мероприятий у каждой учётки свои."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from oiltech_digest import industry_event_linker, industry_events
+from oiltech_digest import industry_event_files, industry_event_linker, industry_events
 from oiltech_digest.api_access import require_admin, require_user
 from oiltech_digest.db import industry_event_signals, industry_event_store as store
 
@@ -107,3 +111,36 @@ def event_signals(event_id: int, _: dict[str, Any] = Depends(require_user)) -> d
     if store.event(event_id) is None:
         raise HTTPException(status_code=404, detail=_NO_EVENT)
     return {"ok": True, "signals": industry_event_signals.signals(event_id)}
+
+
+@router.put("/{event_id}/plan")
+def mark_event(event_id: int, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    """«Я собираюсь»: мероприятие появляется в «Моих» этого человека, и только у него."""
+    event = store.event(event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail=_NO_EVENT)
+    if industry_events.is_past(event, industry_events.today()):
+        raise HTTPException(status_code=409, detail="Мероприятие уже прошло")
+    store.mark(int(user["id"]), event_id)
+    return {"ok": True, "planned": True}
+
+
+@router.delete("/{event_id}/plan")
+def unmark_event(event_id: int, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    store.unmark(int(user["id"]), event_id)
+    return {"ok": True, "planned": False}
+
+
+@router.get("/files/{ref}", response_model=None)
+def event_file(ref: str, user: dict[str, Any] = Depends(require_user)) -> Response:
+    """Свои мероприятия (my.ics, my.xlsx) или одно мероприятие для календаря («12.ics»)."""
+    try:
+        file = industry_event_files.build(ref, int(user["id"]))
+    except industry_event_files.NoFile:
+        raise HTTPException(status_code=404, detail="Файла нет") from None
+    except industry_event_files.NothingToSave as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    plain = re.sub(r"[^A-Za-z0-9._-]", "_", file.name)
+    return Response(content=file.content, media_type=file.media_type, headers={
+        "Content-Disposition": f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(file.name)}",
+        "Cache-Control": "no-store"})
