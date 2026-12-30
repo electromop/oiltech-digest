@@ -78,7 +78,8 @@ def test_file_stored_under_generated_name_and_downloadable(core, tmp_path):
     assert row["file_path"].startswith(str(tmp_path / "colleague_materials"))
     assert row["file_path"].endswith(".pdf") and ".." not in row["file_path"]
 
-    api.app.dependency_overrides[api.require_user] = lambda: {"id": 1, "role": "user"}
+    chief = repository.create_user("chief@example.test", "Kx7#pLm2qRt9", "admin")
+    api.app.dependency_overrides[api.require_user] = lambda: {"id": chief["id"], "role": "admin"}
     download = core.get(f"/api/materials/{saved['id']}/file")
     assert download.status_code == 200 and download.content == b"%PDF-1.4 test"
 
@@ -100,19 +101,28 @@ def test_invalid_material_refused_with_reason(core, changes, file):
 
 def test_worker_token_required(core):
     assert _post(core, _material(), headers={"Authorization": "Bearer wrong"}).status_code == 401
-    assert core.get("/api/materials").status_code == 401
+    assert core.get("/api/materials/mine").status_code == 401
 
 
 def test_screen_lists_materials_with_full_scale(core):
     _post(core, _material())
     _post(core, _material(tg_message_id=79, kind="link", url="https://example.com/news", verdict="overrated"))
-    api.app.dependency_overrides[api.require_user] = lambda: {"id": 1, "role": "user"}
+    api.app.dependency_overrides[api.require_user] = lambda: {"id": 1, "role": "admin"}
 
-    body = core.get("/api/materials").json()
+    body = core.get("/api/materials/mine", params={"scope": "all"}).json()
 
     assert [row["kind"] for row in body["materials"]] == ["link", "event"]
     assert [item["value"] for item in body["verdicts"]] == [value for value, _s, _f in colleague_materials.VERDICTS]
     assert len(body["verdicts"]) == 9
+
+
+def test_a_tab_opened_before_the_update_is_told_to_reload_and_does_not_go_blank(core):
+    answer = core.get("/api/materials")
+    assert answer.status_code == 410 and answer.json()["detail"] == "Раздел обновился. Перезагрузите страницу"
+    # Прежняя вкладка кабинета перебирает path у каждого материала: без поля приложение исчезло бы с экрана.
+    _post(core, _material())
+    api.app.dependency_overrides[api.require_user] = lambda: {"id": 1, "role": "admin"}
+    assert [row["path"] for row in core.get("/api/materials/mine", params={"scope": "all"}).json()["materials"]] == [[]]
 
 
 def test_bot_recent_list_is_per_author(core):

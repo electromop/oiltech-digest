@@ -51,6 +51,7 @@ from oiltech_digest.ingestion import normalize, playwright_parser, request_parse
 from oiltech_digest.ingestion import core_page, external_fetch, linkedin_posts, post_images, public_net
 from oiltech_digest.db import linkedin_store
 from oiltech_digest.documents import external as documents_external
+from oiltech_digest.documents import files as document_files
 from oiltech_digest.documents import parsing as doc_parsing
 from oiltech_digest.documents.model import DocumentError
 from oiltech_digest.ingestion.manual_import import ManualImportError, import_article as import_manual_article
@@ -2934,12 +2935,6 @@ ATTESTATION_TEXT = (
 )
 
 
-def _documents_dir() -> Path:
-    directory = Path(config.UPLOAD_DIR)
-    directory.mkdir(parents=True, exist_ok=True)
-    return directory
-
-
 _FORM_TRUE = frozenset({"1", "true", "yes", "on", "t", "y"})
 
 
@@ -2997,7 +2992,7 @@ async def upload_document(request: Request, user: dict[str, Any] = Depends(requi
         raise HTTPException(status_code=422, detail=str(exc))
 
     # Имя пользователя НЕ участвует в пути: только сгенерированное.
-    storage_path = _documents_dir() / f"{digest}.{kind}"
+    storage_path = document_files.files_dir() / f"{digest}.{kind}"
     storage_path.write_bytes(data)
 
     document_id = documents_repo.create_document(
@@ -3054,15 +3049,11 @@ def get_document(document_id: int, user: dict[str, Any] = Depends(require_user))
 
 @app.get("/api/documents/{document_id}/original")
 def download_document(document_id: int, user: dict[str, Any] = Depends(require_user)):
-    document = documents_repo.get_document(document_id, int(user["id"]))
-    if document is None:
-        raise HTTPException(status_code=404, detail="Документ не найден")
-    path = Path(document["storage_path"]).resolve()
-    # Проверка принадлежности каталогу. Существующая выдача файлов её НЕ делает:
-    # копировать тот образец нельзя.
-    if not str(path).startswith(str(_documents_dir().resolve())) or not path.exists():
-        raise HTTPException(status_code=404, detail="Файл недоступен")
-    return FileResponse(path, filename=document["filename"])
+    found = document_files.stored_file(document_id, int(user["id"]))
+    if found is None:
+        raise HTTPException(status_code=404, detail="Файл документа не найден")
+    path, name = found
+    return FileResponse(path, filename=name)
 
 
 @app.delete("/api/documents/{document_id}")
@@ -3198,19 +3189,6 @@ def external_worker_list_materials(
             "total": colleague_materials.count_materials(tg_user_id=tg_user_id)}
 
 
-@app.get("/api/materials")
-def list_colleague_materials(
-    limit: int = Query(default=200, ge=1, le=500),
-    _: dict[str, Any] = Depends(require_user),
-) -> dict[str, Any]:
-    rows = colleague_materials.list_materials(limit=limit)
-    return {
-        "ok": True,
-        "materials": [_clean(colleague_materials.brief(row)) for row in rows],
-        "verdicts": [{"value": value, "label": label} for value, _short, label in colleague_materials.VERDICTS],
-    }
-
-
 class ColleagueMaterialPatch(BaseModel):
     """Правка материала коллеги на платформе: только поля карточки, без типа и файла."""
 
@@ -3253,16 +3231,13 @@ def delete_colleague_material(material_id: int, _: dict[str, Any] = Depends(requ
 
 
 @app.get("/api/materials/{material_id}/file")
-def download_colleague_material_file(material_id: int, _: dict[str, Any] = Depends(require_user)):
-    row = colleague_materials.get_material(material_id)
-    if row is None or not row.get("file_path"):
+def download_colleague_material_file(material_id: int, user: dict[str, Any] = Depends(require_user)):
+    found = colleague_materials.stored_file(material_id, int(user["id"]))
+    if found is None:
         raise HTTPException(status_code=404, detail="Файла у материала нет")
-    path = Path(row["file_path"]).resolve()
-    if not str(path).startswith(str(colleague_materials.files_dir().resolve())) or not path.exists():
-        raise HTTPException(status_code=404, detail="Файл недоступен")
     # Тип и имя задаёт сервер: имя файла от человека не выбирает, чем браузер посчитает ответ.
-    return FileResponse(path, media_type=colleague_materials.download_type(path),
-                        filename=colleague_materials.download_name(row.get("file_name"), path))
+    path, name = found
+    return FileResponse(path, media_type=colleague_materials.download_type(path), filename=name)
 
 
 def _document_brief(row: dict[str, Any] | None) -> dict[str, Any]:

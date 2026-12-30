@@ -106,10 +106,8 @@
   --sem-special-border: #4a3a6b;
 
   /* --- Категории: откуда материал и вид элемента выпуска --- */
-  --ot-origin-telegram: #2bb3a8;
   --ot-origin-telegram-bg: #0f3330;
   --ot-origin-telegram-fg: #8fe3da;
-  --ot-origin-upload: #a98ae0;
   --ot-origin-upload-bg: #2d2342;
   --ot-origin-upload-fg: #d3c2f5;
   --ot-kind-technology-bg: #1c2c47;

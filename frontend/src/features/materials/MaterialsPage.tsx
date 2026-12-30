@@ -1,410 +1,232 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
-import { deleteDocument, documentOriginalUrl, getDocument, listDocuments } from "../../api/documents";
-import { colleagueMaterialFileUrl, deleteColleagueMaterial, listColleagueMaterials } from "../../api/materials";
-import type { ColleagueMaterial, DocumentDetails, UploadedDocument } from "../../api/types";
-import { ErrorBoundary } from "../../app/ErrorBoundary";
-import { DocumentCardPanel } from "../documents/DocumentCardPanel";
-import { detailText, formatSize, isDocumentPending, statusLabel, statusTone } from "../documents/documentUtils";
+import { createDownload, getMaterials, type Material, type MaterialsList as MaterialsAnswer } from "../../api/cabinet";
+import { deleteDocument, listDocuments } from "../../api/documents";
+import { deleteColleagueMaterial } from "../../api/materials";
+import type { UploadedDocument } from "../../api/types";
+import { useBackButton } from "../../telegram/buttons";
+import { confirmAction, downloadFile, haptic, inTelegram } from "../../telegram/webApp";
+import { detailText, isDocumentPending } from "../documents/documentUtils";
+import { Icon } from "../feedbackJournal/icons";
+import { Stale } from "../feedbackJournal/Stale";
 import { Dialog } from "../shared/Dialog";
-import { SkeletonList } from "../shared/Skeleton";
-import { verdictName } from "../signals/SignalFeedbackForm";
-import { MaterialEditForm } from "./MaterialEditForm";
-import { MaterialUploadForm } from "./MaterialUploadForm";
+import { ErrorState, failureOf, LoadingState, type LoadFailure } from "../shared/ScreenState";
+import { useNarrowScreen } from "../signals/useNarrowScreen";
+import { entriesOf, type Entry } from "./entries";
+import { MaterialForm, type Draft } from "./MaterialForm";
+import { MaterialsList } from "./MaterialsList";
+import { MaterialView, type EntryActions } from "./MaterialView";
+import { ReportForm } from "./ReportForm";
+import { waitsForPlatform } from "./stations";
+// Значки, тона и переключатель общие с «Обратной связью».
+import "../feedbackJournal/styles/feedback.css";
+import "./styles/materials.css";
+import "./styles/reading.css";
+import "./styles/form.css";
 
-type ToastWriter = (text: string, tone?: "default" | "error") => void;
+// «Материалы»: один раздел для сайта и Telegram. Участник видит только присланное им, администратор всё и документы. Главное на экране сам материал: что это, откуда пришло, кто прислал и о
+// чём он. Путь через «Отбор» и балл до выпуска стоит рядом мелкой подсказкой.
 
 type Props = {
+  isAdmin: boolean;
   onUnauthorized: () => void;
-  showToast: ToastWriter;
-  isAdmin?: boolean;
+  showToast: (text: string, tone?: "default" | "error") => void;
+  onOpenCard?: (signalId: number) => void;
 };
 
-// Один раздел «Материалы» (решение владельца 23.10): то, что коллеги прислали боту в Telegram, и документы,
-// внесённые на платформе. У каждой записи видно, откуда она пришла и кто её прислал. Документы сервер отдаёт только
-// внёсшему (изоляция пользователей, 24.07), поэтому они подписаны «Внесено вами» (ревью 24.10).
-type Entry =
-  | { origin: "telegram"; key: string; time: number; material: ColleagueMaterial }
-  | { origin: "upload"; key: string; time: number; document: UploadedDocument };
+type Filter = "all" | "mine" | "documents";
+const FILTERS: Array<{ value: Filter; name: string; fits: (entry: Entry) => boolean }> = [
+  { value: "all", name: "Все", fits: () => true },
+  { value: "mine", name: "Мои", fits: (entry) => entry.type === "material" && entry.material.mine },
+  { value: "documents", name: "Документы", fits: (entry) => entry.type === "document" },
+];
+// Открытое окно: новый материал, отчёт на разбор или правка присланного.
+type Sheet = "send" | "report" | Material | null;
+const REPORT = "Разобрать отчёт на факты";
+const SEND = "Прислать материал";
+const REFRESH_MS = 15000;
+const DOCUMENTS_MS = 5000;
+// Окно подтверждения Telegram берёт до 256 знаков.
+const short = (title: string) => (title.length > 80 ? `${title.slice(0, 79).trimEnd()}…` : title);
 
-const ORIGIN_LABELS = { telegram: "Telegram · бот", upload: "Внесено вами" } as const;
-const VERDICT_TONE: Record<string, string> = {
-  strong_signal: "ok",
-  approved: "ok",
-  watch_later: "warn",
-  background_material: "warn",
-};
-const POLL_INTERVAL_MS = 5000;
-
-function formatMoment(value: string | null): string {
-  const date = value ? new Date(value) : null;
-  if (!date || Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
-function timeOf(value: string | null): number {
-  const time = value ? Date.parse(value) : NaN;
-  return Number.isNaN(time) ? 0 : time;
-}
-
-export function MaterialsPage({ onUnauthorized, showToast, isAdmin = false }: Props) {
-  const [materials, setMaterials] = useState<ColleagueMaterial[]>([]);
-  const [verdicts, setVerdicts] = useState<Array<{ value: string; label: string }>>([]);
+export function MaterialsPage({ isAdmin, onUnauthorized, showToast, onOpenCard }: Props) {
+  const narrow = useNarrowScreen();
+  const [data, setData] = useState<MaterialsAnswer | null>(null);
   const [documents, setDocuments] = useState<UploadedDocument[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [origin, setOrigin] = useState<"" | Entry["origin"]>("");
-  const [kind, setKind] = useState("");
-  const [verdict, setVerdict] = useState("");
-  const [query, setQuery] = useState("");
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const [editing, setEditing] = useState<ColleagueMaterial | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [openDocumentId, setOpenDocumentId] = useState<number | null>(null);
-  const [details, setDetails] = useState<DocumentDetails | null>(null);
-  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<LoadFailure>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [picked, setPicked] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<Sheet>(null);
+  const draft = useRef<Draft | null>(null);
+  const sending = useRef(false);
+  // Поздний ответ на прежний запрос список не перезаписывает: иначе опрос прятал бы только что присланное.
+  const request = useRef(0);
+  // Материал, открытый на компьютере сам: новый сверху его не сменит, пока человек читает.
+  const held = useRef<string | null>(null);
+  const screen = useRef<HTMLElement>(null);
+  const outer = useRef({ onUnauthorized });
+  outer.current = { onUnauthorized };
 
-  // Опрос: пока сервер разбирает документ; зависимость булева, иначе таймер пересоздавался бы на каждом ответе.
-  const pending = documents.some(isDocumentPending);
-
-  useEffect(() => {
-    void reload(true);
+  const load = useCallback(async () => {
+    const number = ++request.current;
+    try {
+      const [found, uploaded] = await Promise.all([getMaterials(isAdmin), isAdmin ? listDocuments() : null]);
+      if (number !== request.current) return;
+      setData(found);
+      setDocuments(Array.isArray(uploaded?.documents) ? uploaded.documents : []);
+      setFailed(null);
+    } catch (error) {
+      if (number !== request.current) return;
+      if (error instanceof ApiError && error.status === 401) outer.current.onUnauthorized();
+      else setFailed(failureOf(error));
+    }
   }, [isAdmin]);
 
+  useEffect(() => { void load(); }, [load]);
+  // Пока материал ждёт платформу или документ разбирается, список обновляется сам.
+  const every = documents.some(isDocumentPending) ? DOCUMENTS_MS : data?.materials.some(waitsForPlatform) ? REFRESH_MS : 0;
   useEffect(() => {
-    if (!pending) return;
-    const timer = window.setInterval(() => void reloadDocuments(), POLL_INTERVAL_MS);
+    if (!every) return;
+    const timer = window.setInterval(() => { if (!document.hidden) void load(); }, every);
     return () => window.clearInterval(timer);
-  }, [pending]);
+  }, [every, load]);
 
-  function unauthorized(caught: unknown): boolean {
-    if (caught instanceof ApiError && caught.status === 401) {
-      onUnauthorized();
-      return true;
-    }
-    return false;
-  }
+  const entries = useMemo(() => entriesOf(data?.materials ?? [], documents), [data, documents]);
+  const shown = entries.filter(FILTERS.find((one) => one.value === filter)!.fits);
+  // На компьютере справа всегда что-то открыто, на телефоне сначала список, а материал своим экраном.
+  const chosen = entries.find((entry) => entry.key === picked) ?? (narrow ? undefined : shown.find((entry) => entry.key === held.current) ?? shown[0]);
+  held.current = chosen?.key ?? null;
+  const reading = narrow ? chosen?.key ?? null : null;
+  const close = () => setPicked(null);
+  const closeSheet = () => { if (!sending.current) setSheet(null); };
+  const onBusy = (busy: boolean) => { sending.current = busy; };
+  useBackButton(sheet ? closeSheet : reading ? close : null);
 
-  async function reload(initial = false) {
-    try {
-      if (initial) setLoading(true);
-      // Документы вносит и видит только админ (сервер: загрузка: админу, список: своих).
-      const [payload, docs] = await Promise.all([listColleagueMaterials(), isAdmin ? listDocuments() : Promise.resolve(null)]);
-      setMaterials(Array.isArray(payload?.materials) ? payload.materials : []);
-      setVerdicts(Array.isArray(payload?.verdicts) ? payload.verdicts : []);
-      setDocuments(Array.isArray(docs?.documents) ? docs.documents : []);
-      setError(null);
-    } catch (caught) {
-      if (unauthorized(caught)) return;
-      const text = detailText(caught, "Не удалось загрузить материалы");
-      setError(text);
-      showToast(text, "error");
-    } finally {
-      if (initial) setLoading(false);
+  // Телефон: материал открывается с начала, а возврат ведёт к той же строке списка.
+  const left = useRef<{ key: string; top: number } | null>(null);
+  useLayoutEffect(() => {
+    if (reading) {
+      window.scrollTo({ top: 0 });
+      screen.current?.querySelector<HTMLElement>(".mlBack")?.focus({ preventScroll: true });
+    } else if (left.current) {
+      window.scrollTo({ top: left.current.top });
+      screen.current?.querySelector<HTMLElement>(`[data-key="${left.current.key}"]`)?.focus({ preventScroll: true });
+      left.current = null;
     }
-  }
+  }, [reading]);
 
-  async function reloadDocuments() {
-    try {
-      const docs = await listDocuments();
-      setDocuments(Array.isArray(docs?.documents) ? docs.documents : []);
-    } catch (caught) {
-      unauthorized(caught);
-    }
-  }
-
-  async function openDocument(documentId: number) {
-    setOpenDocumentId(documentId);
-    setDetails(null);
-    setDetailsError(null);
-    try {
-      setDetails(await getDocument(documentId));
-    } catch (caught) {
-      if (unauthorized(caught)) return;
-      setDetailsError(detailText(caught, "Не удалось открыть разбор документа"));
-    }
+  function pick(key: string) {
+    haptic.selection();
+    if (narrow) left.current = { key, top: window.scrollY };
+    setPicked(key);
+    // Компьютер: длинный прежний материал мог увести страницу вниз, чтение начинается с начала.
+    const inbox = narrow ? null : screen.current?.querySelector(".mlInbox");
+    if (inbox && inbox.getBoundingClientRect().top < 0) inbox.scrollIntoView({ block: "start" });
   }
 
   async function remove(entry: Entry) {
+    const material = entry.type === "material";
+    const text = entry.type === "material"
+      ? `Материал «${short(entry.title)}» удалится безвозвратно${entry.material.has_file ? " вместе с файлом" : ""}, а его карточка уйдёт из лент.`
+      : `Документ «${short(entry.title)}» и его разбор удалятся безвозвратно.`;
+    if (!(await confirmAction(text, { title: material ? "Удалить материал?" : "Удалить документ?", confirm: "Удалить" }))) return;
     try {
-      if (entry.origin === "telegram") await deleteColleagueMaterial(entry.material.id);
-      else await deleteDocument(entry.document.id);
-      setConfirmDelete(null);
-      showToast("Материал удалён");
-      await reload();
-    } catch (caught) {
-      if (unauthorized(caught)) return;
-      showToast(detailText(caught, "Не удалось удалить материал"), "error");
+      await (entry.type === "material" ? deleteColleagueMaterial(entry.material.id) : deleteDocument(entry.document.id));
+      showToast(material ? "Материал удалён" : "Документ удалён");
+      close();
+      await load();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) onUnauthorized();
+      else showToast(detailText(error, "Не удалось удалить. Проверьте связь и попробуйте ещё раз"), "error");
     }
   }
 
-  const entries = useMemo<Entry[]>(() => {
-    const fromBot: Entry[] = materials.map((material) => ({ origin: "telegram", key: `tg-${material.id}`, time: timeOf(material.created_at), material }));
-    const uploaded: Entry[] = documents.map((document) => ({ origin: "upload", key: `doc-${document.id}`, time: timeOf(document.created_at), document }));
-    return [...fromBot, ...uploaded].sort((a, b) => b.time - a.time);
-  }, [materials, documents]);
-
-  const visible = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return entries.filter((entry) => {
-      if (origin && entry.origin !== origin) return false;
-      if (entry.origin === "telegram") {
-        const item = entry.material;
-        if (kind && item.kind !== kind) return false;
-        if (verdict && item.verdict !== verdict) return false;
-        return !needle || [item.title, item.description, item.author, ...item.companies].some((text) => (text || "").toLowerCase().includes(needle));
-      }
-      if (kind && kind !== "document") return false;
-      if (verdict) return false;
-      const doc = entry.document;
-      return !needle || [doc.filename, doc.essence, doc.publisher, doc.doc_type].some((text) => (text || "").toLowerCase().includes(needle));
-    });
-  }, [entries, origin, kind, verdict, query]);
-
-  const filtered = Boolean(origin || kind || verdict || query.trim());
-
-  function resetFilters() {
-    setOrigin("");
-    setKind("");
-    setVerdict("");
-    setQuery("");
+  async function download(entry: Entry) {
+    try {
+      const link = await (entry.type === "material" ? createDownload("material_file", String(entry.material.id)) : createDownload("document_file", String(entry.document.id)));
+      // Отказ в окне Telegram: ничего не скачано, отклика успеха нет.
+      if (await downloadFile(link.url, link.file_name)) haptic.success();
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) onUnauthorized();
+      else showToast(detailText(error, "Не удалось скачать файл. Проверьте связь и попробуйте ещё раз"), "error");
+    }
   }
 
+  function done(key: string | null, text: string) {
+    setSheet(null);
+    if (key) {
+      setFilter("all");
+      setPicked(key);
+      if (narrow) left.current = { key, top: 0 };
+    }
+    showToast(text);
+    void load();
+  }
+
+  const actions: EntryActions = { isAdmin, onOpenCard, onUnauthorized, onEdit: setSheet, onRemove: (entry) => void remove(entry),
+    onDownload: inTelegram() ? (entry) => void download(entry) : undefined };
+  const send = <button key="send" type="button" className="primaryButton" onClick={() => setSheet("send")}><Icon name="plus" size={18} />{SEND}</button>;
+  const report = isAdmin ? <button key="report" type="button" className="ghostButton" onClick={() => setSheet("report")}>{REPORT}</button> : null;
+  const about = isAdmin ? "Ссылки, файлы и события от коллег, присланные здесь или боту в Telegram."
+    : "Ваши ссылки, файлы и события, присланные здесь или боту в Telegram. Этот список видите вы и администраторы.";
+  // Участнику выбирать не из чего: здесь только своё.
+  const choice = isAdmin ? (
+    <div key="filter" className="fdSwitch mlFilter" role="group" aria-label="Какие материалы показать">
+      {FILTERS.map(({ value, name, fits }) => (
+        <button key={value} type="button" aria-pressed={filter === value} onClick={() => { haptic.selection(); setFilter(value); setPicked(null); }}>
+          {name} <b>{entries.filter(fits).length}</b>
+        </button>
+      ))}
+    </div>
+  ) : null;
+
   return (
-    <section className="screenStack">
-      <header className="screenHeader">
-        <div>
-          <h1>Материалы</h1>
-          <p>
-            Что коллеги прислали боту в Telegram, и документы, которые вы внесли на платформе (их видите только вы). У
-            каждой записи видно, откуда она пришла.
-          </p>
-        </div>
-        <div className="panelActions">
-          <span className="statusPill">{entries.length} {materialsWord(entries.length)}</span>
-          {isAdmin ? (
-            <button type="button" className="primaryButton" onClick={() => setUploadOpen(true)}>
-              Внести материал
-            </button>
-          ) : null}
-        </div>
-      </header>
-
-      <p className="materialsBotHint">
-        Через бота: в рабочей группе Telegram или в личке бота команда <strong>/add</strong> (тип, заголовок, описание,
-        компании, оценка); формат и шкала <strong>/help</strong>, свои последние <strong>/my</strong>.
-      </p>
-
-      <section className="panel">
-        <div className="panelHeader">
-          <h2>Все материалы</h2>
-          <button type="button" className="ghostButton compactButton" onClick={() => void reload()} disabled={loading}>
-            Обновить
-          </button>
-        </div>
-
-        <div className="materialsFilters">
-          <div className="field">
-            <span id="materials-origin-label">Откуда</span>
-            <div className="viewTabs" role="group" aria-labelledby="materials-origin-label">
-              {([["", "Все"], ["telegram", "Telegram"], ["upload", "Внесено вами"]] as const).map(([value, label]) => (
-                <button
-                  key={value || "all"}
-                  type="button"
-                  className={origin === value ? "primaryButton compactButton" : "ghostButton compactButton"}
-                  aria-pressed={origin === value}
-                  onClick={() => setOrigin(value)}
-                >
-                  {label}
-                </button>
-              ))}
+    <section className="screenStack mlScreen" ref={screen}>
+      {reading && chosen ? (
+        <>
+          <button type="button" className="mlBack" onClick={close}><Icon name="left" />{isAdmin ? "Все материалы" : "Мои материалы"}</button>
+          <section className="panel" aria-label="Выбранный материал"><MaterialView entry={chosen} actions={actions} /></section>
+        </>
+      ) : (
+        <>
+          <header className="screenHeader">
+            <div>
+              <h1>Материалы</h1>
+              <p>{about} «Отбор» читает каждый материал и решает, станет ли он сигналом.</p>
             </div>
-          </div>
-          <label className="field">
-            <span>Тип</span>
-            <select value={kind} onChange={(event) => setKind(event.target.value)}>
-              <option value="">Все типы</option>
-              <option value="link">Ссылка</option>
-              <option value="file">Файл</option>
-              <option value="event">Событие</option>
-              <option value="document">Документ с разбором</option>
-            </select>
-          </label>
-          <label className="field">
-            <span>Оценка автора</span>
-            <select value={verdict} onChange={(event) => setVerdict(event.target.value)}>
-              <option value="">Все оценки</option>
-              {verdicts.map((item) => (
-                <option key={item.value} value={item.value}>{item.label}</option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Поиск</span>
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Заголовок, компания, автор" />
-          </label>
-        </div>
+            {data && !isAdmin && !narrow ? send : null}
+          </header>
+          {failed && !data ? <ErrorState what="материалы" offline={failed === "offline"} onRetry={() => void load()} /> : null}
+          {failed && data ? <Stale what="материалы" onRetry={() => void load()} /> : null}
+          {!data && !failed ? <LoadingState label="Загружаем материалы" onRetry={() => void load()} /> : null}
+          {/* На телефоне сюда заходят прислать: кнопка первая. */}
+          {data && (isAdmin || narrow) ? <div className="mlTools">{narrow ? [send, choice, report] : [choice, <div key="buttons" className="mlSend">{report}{send}</div>]}</div> : null}
+          {data && !shown.length ? (
+            <div className="panel mlEmpty">
+              <p>{filter === "documents" ? "Документов пока нет. Загрузите отчёт, и платформа соберёт из него факты." : isAdmin && filter === "all" ? "Материалов пока нет. Пришлите первый." : "Вы пока ничего не присылали."}</p>
+            </div>
+          ) : null}
+          {shown.length ? (
+            <div className="mlInbox">
+              <MaterialsList entries={shown} authors={isAdmin} chosen={chosen?.key ?? null} older={filter === "all" && data ? data.total - data.materials.length : 0} onPick={pick} />
+              {chosen ? <section className="panel" aria-label="Выбранный материал"><MaterialView entry={chosen} actions={actions} /></section> : null}
+            </div>
+          ) : null}
+        </>
+      )}
 
-        {error ? <div className="documentAlert bad" role="alert">{error}</div> : null}
-        {loading ? <SkeletonList rows={3} label="Загружаем материалы" /> : null}
-        {!loading && !error && entries.length === 0 ? (
-          <div className="emptyState">
-            <strong>Материалов пока нет</strong>
-            <span>Коллеги присылают их боту командой /add{isAdmin ? "; документ можно внести кнопкой «Внести материал»" : ""}.</span>
-          </div>
+      <Dialog open={sheet !== null} title={sheet === "send" ? SEND : sheet === "report" ? REPORT : "Править материал"} onClose={closeSheet}>
+        {sheet === "report" ? (
+          <ReportForm onUnauthorized={onUnauthorized} onCancel={closeSheet} onBusy={onBusy}
+            onDone={(id, again) => done(id ? `d${id}` : null, again ? "Такой файл уже был загружен" : "Файл принят, идёт разбор")} />
+        ) : sheet === "send" ? (
+          <MaterialForm draft={draft} verdicts={data?.verdicts ?? []} onUnauthorized={onUnauthorized} onCancel={closeSheet} onBusy={onBusy}
+            onDone={(id) => done(`m${id}`, "Материал отправлен. «Отбор» прочитает его за несколько часов")} />
+        ) : sheet ? (
+          <MaterialForm material={sheet} verdicts={data?.verdicts ?? []} onUnauthorized={onUnauthorized} onCancel={closeSheet} onBusy={onBusy}
+            onDone={() => done(null, "Материал сохранён")} />
         ) : null}
-        {!loading && entries.length > 0 && visible.length === 0 ? (
-          <div className="emptyState">
-            <span>Под фильтры ничего не подходит.</span>
-            {filtered ? <button type="button" className="ghostButton compactButton" onClick={resetFilters}>Сбросить фильтры</button> : null}
-          </div>
-        ) : null}
-
-        <div className="materialsList">
-          {visible.map((entry) => (
-            <article className={`materialCard ${entry.origin}`} key={entry.key}>
-              {entry.origin === "telegram" ? (
-                <TelegramEntry material={entry.material} />
-              ) : (
-                <UploadEntry document={entry.document} />
-              )}
-              {isAdmin ? (
-                <div className="materialActions">
-                  {entry.origin === "telegram" ? (
-                    <button type="button" className="ghostButton compactButton" onClick={() => setEditing(entry.material)}>
-                      Править
-                    </button>
-                  ) : (
-                    <>
-                      <button type="button" className="ghostButton compactButton" onClick={() => void openDocument(entry.document.id)}>
-                        Открыть разбор
-                      </button>
-                      <a className="ghostButton compactButton" href={documentOriginalUrl(entry.document.id)} download>
-                        Скачать оригинал
-                      </a>
-                    </>
-                  )}
-                  {confirmDelete === entry.key ? (
-                    <>
-                      <span className="metaText">Удалить безвозвратно?</span>
-                      <button type="button" className="dangerButton compactButton" onClick={() => void remove(entry)}>
-                        Да, удалить
-                      </button>
-                      <button type="button" className="ghostButton compactButton" onClick={() => setConfirmDelete(null)}>
-                        Отмена
-                      </button>
-                    </>
-                  ) : (
-                    <button type="button" className="dangerButton compactButton" onClick={() => setConfirmDelete(entry.key)}>
-                      Удалить
-                    </button>
-                  )}
-                </div>
-              ) : null}
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <Dialog open={uploadOpen} title="Внести материал" onClose={() => setUploadOpen(false)}>
-        <MaterialUploadForm
-          onUnauthorized={onUnauthorized}
-          showToast={showToast}
-          onUploaded={(documentId) => {
-            setUploadOpen(false);
-            void reload();
-            if (documentId) void openDocument(documentId);
-          }}
-        />
-      </Dialog>
-
-      <Dialog open={editing !== null} title="Править материал" onClose={() => setEditing(null)}>
-        {editing ? (
-          <MaterialEditForm
-            material={editing}
-            verdicts={verdicts}
-            onUnauthorized={onUnauthorized}
-            showToast={showToast}
-            onCancel={() => setEditing(null)}
-            onSaved={(saved) => {
-              setMaterials((current) => current.map((item) => (item.id === saved.id ? saved : item)));
-              setEditing(null);
-            }}
-          />
-        ) : null}
-      </Dialog>
-
-      <Dialog open={openDocumentId !== null} title="Разбор документа" wide onClose={() => setOpenDocumentId(null)}>
-        {/* key на границе: открытие другого документа монтирует её заново, иначе один упавший документ оставил бы
-            разбор сломанным навсегда. */}
-        <ErrorBoundary key={openDocumentId ?? 0} title="Разбор документа отобразить не удалось">
-          {detailsError ? (
-            <div className="documentAlert bad">{detailsError}</div>
-          ) : details ? (
-            <DocumentCardPanel details={details} />
-          ) : (
-            <SkeletonList rows={2} label="Открываем разбор" />
-          )}
-        </ErrorBoundary>
       </Dialog>
     </section>
   );
-}
-
-function TelegramEntry({ material }: { material: ColleagueMaterial }) {
-  return (
-    <>
-      <div className="materialCardTop">
-        <span className="materialOrigin telegram">{ORIGIN_LABELS.telegram}</span>
-        <span className="miniPill muted">{material.kind_label}</span>
-        {/* На карточке: коротко («Сильный сигнал»), полностью: в подсказке и в подокне правки. */}
-        <span className={`miniPill ${VERDICT_TONE[material.verdict] ?? "muted"}`} title={material.verdict_label}>
-          {verdictName(material.verdict)}
-        </span>
-        <span className="metaText">№{material.id} · {formatMoment(material.created_at)}</span>
-      </div>
-      <h3>{material.title}</h3>
-      <p className="materialDescription">{material.description}</p>
-      <dl className="materialMeta">
-        <div><dt>Прислал</dt><dd>{material.author}{material.author_username ? ` (@${material.author_username})` : ""}</dd></div>
-        {material.companies.length ? <div><dt>Компании</dt><dd>{material.companies.join(", ")}</dd></div> : null}
-        {material.url ? <div><dt>Ссылка</dt><dd><a href={material.url} target="_blank" rel="noreferrer noopener">{material.url}</a></dd></div> : null}
-        {material.has_file ? (
-          <div><dt>Файл</dt><dd><a href={colleagueMaterialFileUrl(material.id)}>{material.file_name}{material.file_size ? ` · ${formatSize(material.file_size)}` : ""}</a></dd></div>
-        ) : null}
-        {material.verdict_comment ? <div><dt>Комментарий</dt><dd>{material.verdict_comment}</dd></div> : null}
-        <div><dt>Статус</dt><dd>{material.status_label}</dd></div>
-      </dl>
-    </>
-  );
-}
-
-function UploadEntry({ document }: { document: UploadedDocument }) {
-  return (
-    <>
-      <div className="materialCardTop">
-        <span className="materialOrigin upload">{ORIGIN_LABELS.upload}</span>
-        <span className="miniPill muted">Документ {(document.kind || "").toUpperCase()}</span>
-        <span className={`miniPill ${statusTone(String(document.status))}`}>{statusLabel(String(document.status))}</span>
-        <span className="metaText">№{document.id} · {formatMoment(document.created_at)}</span>
-      </div>
-      <h3>{document.filename}</h3>
-      {document.essence ? <p className="materialDescription">{document.essence}</p> : null}
-      {document.error_message ? <div className="documentAlert bad">{document.error_message}</div> : null}
-      <dl className="materialMeta">
-        {document.doc_type ? <div><dt>Тип документа</dt><dd>{document.doc_type}</dd></div> : null}
-        {document.publisher ? <div><dt>Издатель</dt><dd>{document.publisher}</dd></div> : null}
-        <div><dt>Размер</dt><dd>{formatSize(document.size_bytes)}</dd></div>
-        {document.fact_count != null ? <div><dt>Фактов</dt><dd>{document.fact_count}</dd></div> : null}
-      </dl>
-    </>
-  );
-}
-
-function materialsWord(count: number): string {
-  const tens = count % 100;
-  const units = count % 10;
-  if (units === 1 && tens !== 11) return "материал";
-  if (units >= 2 && units <= 4 && (tens < 12 || tens > 14)) return "материала";
-  return "материалов";
 }

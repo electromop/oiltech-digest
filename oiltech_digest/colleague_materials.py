@@ -206,6 +206,21 @@ def download_name(name: str | None, path: Path) -> str:
     return f"{stem[:120]}{path.suffix.lower()}"
 
 
+def stored_file(material_id: int, user_id: int) -> tuple[Path, str] | None:
+    """Файл материала на диске и имя для скачивания: автору свой, администратору любой. Материал чужой, файла у него нет,
+    путь вне каталога или на диске пусто: None."""
+    with connection.get_connection() as conn:
+        row = conn.execute(
+            "SELECT m.file_path, m.file_name FROM colleague_materials m WHERE m.id = %(material)s AND (m.user_id = %(user)s"
+            " OR EXISTS (SELECT 1 FROM users u WHERE u.id = %(user)s AND u.role = 'admin'))",
+            {"material": material_id, "user": user_id},
+        ).fetchone()
+    path = Path(row[0]).resolve() if row and row[0] else None
+    if path is None or not path.is_relative_to(files_dir().resolve()) or not path.is_file():
+        return None
+    return path, download_name(row[1], path)
+
+
 def insert(cur, fields: dict[str, Any], *, user_id: int | None = None, file_name: str | None = None,
            file_path: str | None = None, file_size: int | None = None) -> tuple[dict[str, Any], bool]:
     """Вставка материала на курсоре вызывающего (его транзакция и замок). Повтор той же отправки (то же сообщение

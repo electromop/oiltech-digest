@@ -1,0 +1,186 @@
+/* «Материалы»: окна «Прислать материал», «Править материал» и «Разобрать отчёт на факты». Все поля одной ширины, кнопки
+   внизу окна видны и тогда, когда форма не помещается по высоте. */
+
+.mlForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ot-space-05);
+}
+
+.mlForm .documentAlert {
+  margin: 0;
+}
+
+/* Мнению хватает двух строк: форма целиком помещается в окно ноутбука. */
+.mlForm textarea[name="comment"] {
+  min-height: 4rem;
+}
+
+.mlKinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ot-space-03);
+}
+
+.mlKind {
+  position: relative;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  padding: var(--ot-space-04);
+  border: 1px solid var(--ot-border-strong);
+  background: var(--ot-field-01);
+  line-height: var(--ot-leading-body);
+  cursor: pointer;
+}
+
+.mlKind input {
+  position: absolute;
+  top: var(--ot-space-04);
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--ot-interactive);
+  inset-inline-end: var(--ot-space-04);
+}
+
+.mlKind .fdIcon {
+  margin-bottom: var(--ot-space-02);
+  color: var(--ot-interactive);
+}
+
+.mlKind b {
+  font-size: var(--ot-size-body-lg);
+  line-height: var(--ot-leading-long);
+}
+
+.mlKind small {
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-body);
+}
+
+.mlKind:has(input:checked) {
+  border-color: var(--ot-interactive);
+  background: var(--ot-selected-subtle);
+  box-shadow: inset 0 0 0 1px var(--ot-interactive);
+}
+
+.mlKind:has(input:focus-visible) {
+  outline: 2px solid var(--ot-focus);
+  outline-offset: 2px;
+}
+
+.mlFile {
+  display: flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+  min-height: var(--ot-control-md);
+  padding: var(--ot-space-03) var(--ot-space-05);
+  border: 1px dashed var(--ot-border-strong);
+  background: var(--ot-field-01);
+  color: var(--ot-link);
+  text-align: start;
+}
+
+.mlFile b {
+  min-width: 0;
+  color: var(--ot-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.mlFile small {
+  flex: none;
+  margin-inline-start: auto;
+  font-size: var(--ot-size-body);
+}
+
+.mlFile[aria-invalid="true"] {
+  border: 2px solid var(--ot-support-error);
+}
+
+.mlAttest {
+  display: flex;
+  gap: var(--ot-space-03);
+  line-height: var(--ot-leading-body);
+  cursor: pointer;
+}
+
+.mlAttest input {
+  margin-top: 0.125rem;
+}
+
+.mlForm .dialogActions {
+  position: sticky;
+  z-index: 1;
+  bottom: calc(-1 * var(--ot-space-05));
+  margin: 0 calc(-1 * var(--ot-space-05)) calc(-1 * var(--ot-space-05));
+  padding: var(--ot-space-04) var(--ot-space-05);
+  border-top: 1px solid var(--ot-border-subtle);
+  background: var(--ot-layer-01);
+}
+
+/* Телефон: окно во весь экран, кнопки поровну над нижним краем. */
+@media (max-width: 720px) {
+  .dialog:has(.mlForm) {
+    width: 100%;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border: 0;
+  }
+
+  .dialog:has(.mlForm) .dialogSurface {
+    height: 100%;
+    max-height: none;
+  }
+
+  .dialog:has(.mlForm) .dialogBody {
+    flex: 1;
+  }
+
+  .dialog:has(.mlForm) .dialogClose {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .dialog:has(.mlForm) .dialogBody,
+  .mlForm {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mlForm {
+    flex: 1 0 auto;
+  }
+
+  .mlForm .dialogActions {
+    margin-top: auto;
+    padding-bottom: calc(var(--ot-space-04) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .mlForm .dialogActions > * {
+    flex: 1 1 0;
+    min-height: 2.75rem;
+  }
+
+  .mlKind {
+    justify-items: center;
+    padding: var(--ot-space-04) var(--ot-space-02);
+    text-align: center;
+  }
+
+  /* Подсказку вида на телефоне заменяют подписи полей. */
+  .mlKind small {
+    display: none;
+  }
+
+  .mlKind input {
+    top: var(--ot-space-03);
+    inset-inline-end: var(--ot-space-03);
+  }
+
+  .mlFile,
+  .mlForm .field :is(input:not([type="checkbox"]), select) {
+    min-height: 2.75rem;
+  }
+}

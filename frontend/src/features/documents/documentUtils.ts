@@ -20,13 +20,6 @@ export function statusLabel(status: string): string {
   return DOCUMENT_STATUS_LABELS[status] ?? status;
 }
 
-export function statusTone(status: string): "ok" | "warn" | "bad" | "muted" {
-  if (status === "ready") return "ok";
-  if (status === "failed") return "bad";
-  if (status === "processing" || status === "uploaded") return "warn";
-  return "muted";
-}
-
 // Поле документа не заполнено.
 export const NO_VALUE = "нет данных";
 
@@ -35,7 +28,7 @@ export function formatSize(bytes: number | null | undefined): string {
   if (!Number.isFinite(value) || value <= 0) return NO_VALUE;
   if (value < 1024) return `${value} Б`;
   if (value < 1024 * 1024) return `${Math.round(value / 1024)} КБ`;
-  return `${(value / 1024 / 1024).toFixed(1)} МБ`;
+  return `${(value / 1024 / 1024).toFixed(1).replace(".", ",")} МБ`;
 }
 
 /**
@@ -43,11 +36,12 @@ export function formatSize(bytes: number | null | undefined): string {
  *
  * Клиент кладёт в Error.message СЫРОЕ тело ответа, а FastAPI отдаёт {"detail": "..."},
  * поэтому без разбора пользователь читал бы JSON с фигурными скобками. Тело не JSON:
- * показываем как есть, это честнее выдуманной формулировки.
+ * показываем как есть, это честнее выдуманной формулировки. Обрыв связи браузер называет
+ * по-своему («Failed to fetch»), а сбой шлюза приходит страницей: тогда готовая подсказка.
  */
 export function detailText(error: unknown, fallback: string): string {
-  const raw = error instanceof Error ? error.message.trim() : "";
-  if (!raw) return fallback;
+  const raw = error instanceof Error && !(error instanceof TypeError) ? error.message.trim() : "";
+  if (!raw || raw.startsWith("<")) return fallback;
   try {
     const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && "detail" in parsed) {

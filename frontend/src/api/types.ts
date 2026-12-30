@@ -1037,9 +1037,3 @@ export type ColleagueMaterial = {
   status_label: string;
   created_at: string | null;
 };
-
-export type ColleagueMaterialsResult = {
-  ok: boolean;
-  materials: ColleagueMaterial[];
-  verdicts: Array<{ value: string; label: string }>;
-};

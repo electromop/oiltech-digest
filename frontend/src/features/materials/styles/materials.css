@@ -1,0 +1,315 @@
+/* Раздел «Материалы»: экран и список слева. Главное сам материал с разметкой «что» и «откуда», путь рядом мелкой
+   подсказкой. Только роли дизайн-системы. Строка фильтра и строка списка стоят на одной сетке: их края совпадают на
+   любой ширине. Размеры текста: 12 подпись, 14 интерфейс, 16 чтение, 20 заголовок материала. */
+
+.mlScreen {
+  --ml-list: clamp(18rem, 34%, 28rem);
+  container: ml / inline-size;
+}
+
+.mlScreen :where(h2, h3, p, ol, ul, dl, dd) {
+  margin: 0;
+}
+
+.mlScreen :where(ol, ul) {
+  padding: 0;
+  list-style: none;
+}
+
+.mlTools,
+.mlInbox {
+  display: grid;
+  grid-template-columns: var(--ml-list) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ot-space-03) var(--ot-space-05);
+}
+
+.mlSend {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ot-space-03);
+}
+
+.mlFilter button {
+  min-width: 0;
+  padding-inline: var(--ot-space-03);
+  font-variant-numeric: tabular-nums;
+}
+
+.mlEmpty p {
+  font-size: var(--ot-size-body-lg);
+}
+
+/* Цвет источника: значок и слова, подпись рядом говорит то же самое. */
+.mlFrom-telegram :is(b, small) .fdIcon,
+.mlFrom-telegram b,
+.mlOrigins .mlFrom-telegram,
+.mlTile.mlFrom-telegram {
+  color: var(--ot-origin-telegram-fg);
+}
+
+.mlFrom-site b,
+.mlOrigins .mlFrom-site,
+.mlTile.mlFrom-site {
+  color: var(--sem-info-fg);
+}
+
+.mlFrom-upload b,
+.mlOrigins .mlFrom-upload,
+.mlTile.mlFrom-upload {
+  color: var(--ot-origin-upload-fg);
+}
+
+.mlTile.mlFrom-telegram {
+  background: var(--ot-origin-telegram-bg);
+}
+
+.mlTile.mlFrom-site {
+  background: var(--sem-info-bg);
+}
+
+.mlTile.mlFrom-upload {
+  background: var(--ot-origin-upload-bg);
+}
+
+/* --- Список --- */
+.mlList {
+  container: mllist / inline-size;
+  position: sticky;
+  top: calc(var(--ot-header-height) + var(--ot-space-05));
+  max-height: calc(100dvh - var(--ot-header-height) - 2 * var(--ot-space-05));
+  overflow-y: auto;
+  background: var(--ot-layer-01);
+  border: 1px solid var(--ot-border-subtle);
+}
+
+.mlList li + li {
+  border-top: 1px solid var(--ot-border-subtle);
+}
+
+.mlItem {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  gap: var(--ot-space-03) var(--ot-space-04);
+  width: 100%;
+  padding: var(--ot-space-04) 2.75rem var(--ot-space-04) var(--ot-space-05);
+  border: 0;
+  background: none;
+  color: var(--ot-text-primary);
+  line-height: var(--ot-leading-body);
+  text-align: start;
+}
+
+.mlItem > .fdIcon {
+  position: absolute;
+  top: calc(50% - 0.625rem);
+  inset-inline-end: var(--ot-space-04);
+  color: var(--ot-icon-secondary);
+}
+
+.mlItem[aria-current="true"] {
+  background: var(--ot-selected-subtle);
+  box-shadow: inset 4px 0 0 var(--ot-interactive);
+}
+
+.mlItem[aria-current="true"] :is(.mlDot-done, .mlTile.mlFrom-site) {
+  background: var(--ot-layer-01);
+}
+
+.mlItem:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .mlItem:not([aria-current="true"]):hover {
+    background: var(--ot-layer-hover);
+  }
+}
+
+.mlTile {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+.mlOrigins {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+}
+
+.mlOrigins small {
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.mlName,
+.mlItem > .mlTrail {
+  grid-column: 2;
+}
+
+/* Стрелка стоит у заголовка: строка пути проходит под ней до края. */
+.mlItem > .mlTrail {
+  margin-inline-end: calc(-1 * var(--ot-space-07));
+}
+
+.mlName {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.mlOlder {
+  padding: var(--ot-space-04) var(--ot-space-05);
+  color: var(--ot-text-secondary);
+}
+
+/* --- Путь коротко: четыре мелких значка и слова, где материал сейчас --- */
+.mlTrail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ot-space-02) var(--ot-space-03);
+}
+
+.mlTrail > b {
+  color: var(--tone-fg);
+  white-space: nowrap;
+}
+
+.mlDots {
+  display: flex;
+  gap: 0.375rem;
+}
+
+.mlDot {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  background: var(--ot-selected-subtle);
+  color: var(--ot-interactive);
+}
+
+.mlDots .mlDot + .mlDot::before {
+  content: "";
+  position: absolute;
+  inset-inline-end: 100%;
+  width: 0.375rem;
+  height: 2px;
+  background: var(--ot-interactive);
+}
+
+.mlDots .mlDot.mlDot-next::before {
+  background: var(--ot-border-strong);
+}
+
+.mlDot-now {
+  background: var(--tone-line);
+  color: var(--ot-text-on-tertiary);
+}
+
+.mlDot-next {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--ot-border-subtle);
+  color: var(--ot-text-helper);
+}
+
+/* Узкий список: заголовок и путь занимают всю ширину под значком. */
+@container mllist (max-width: 21.25rem) {
+  .mlItem {
+    padding-inline-end: var(--ot-space-04);
+  }
+
+  .mlItem > .fdIcon {
+    top: calc(var(--ot-space-04) + 0.625rem);
+  }
+
+  .mlOrigins {
+    padding-inline-end: var(--ot-space-07);
+  }
+
+  .mlName,
+  .mlItem > .mlTrail {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+}
+
+/* Совсем узкий: место стрелки отдано подписи, иначе она ломается на две строки. */
+@container mllist (max-width: 19.5rem) {
+  .mlItem > .fdIcon {
+    display: none;
+  }
+
+  .mlOrigins {
+    padding-inline-end: 0;
+  }
+}
+
+/* Кнопки не помещаются рядом с фильтром: фильтр во всю ширину, кнопки под ним по столбцам списка и материала. */
+@container ml (max-width: 52rem) {
+  .mlFilter {
+    grid-column: 1 / -1;
+  }
+
+  .mlSend {
+    display: contents;
+  }
+
+  .mlSend > :only-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* --- Телефон и Telegram: та же граница, что у раскладки экрана (useNarrowScreen) --- */
+.mlBack {
+  position: sticky;
+  z-index: 5;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--ot-space-02);
+  min-height: 2.75rem;
+  margin: calc(-1 * var(--ot-space-05)) calc(-1 * var(--ot-space-05)) 0;
+  padding: 0 var(--ot-space-04);
+  border: 0;
+  border-bottom: 1px solid var(--ot-border-subtle);
+  background: var(--ot-layer-01);
+  color: var(--ot-link);
+  font-size: var(--ot-size-body-lg);
+}
+
+.mlBack:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (max-width: 720px) {
+  .mlTools,
+  .mlInbox {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mlList {
+    position: static;
+    max-height: none;
+  }
+
+  .mlTools > button,
+  .mlTools .mlFilter button {
+    min-height: 2.75rem;
+  }
+
+  /* Рамка внутрь: переключатель той же высоты, что кнопки рядом. */
+  .mlTools .mlFilter {
+    border: 0;
+    box-shadow: inset 0 0 0 1px var(--ot-border-strong);
+  }
+}

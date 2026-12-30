@@ -1,4 +1,4 @@
-"""Точки материалов кабинета: форма материала и «Мои материалы» (администратору все)."""
+"""Точки раздела «Материалы», одного для сайта и Telegram: форма материала и список с местом каждого на пути."""
 
 from __future__ import annotations
 
@@ -52,6 +52,12 @@ async def submit_material(request: Request, user: dict[str, Any] = Depends(requi
     return {"ok": True, "created": created, "material": colleague_materials.brief(row)}
 
 
+@router.get("/api/materials")
+def moved_list() -> None:
+    """Раздел «Материалы», открытый на сайте до 30.12, просит список здесь; убрать следующим выкатом."""
+    raise HTTPException(status_code=410, detail="Раздел обновился. Перезагрузите страницу")
+
+
 @router.get("/api/materials/mine")
 def my_materials(
     scope: str = Query("mine", pattern="^(mine|all)$"),
@@ -59,9 +65,10 @@ def my_materials(
     offset: int = Query(0, ge=0),
     user: dict[str, Any] = Depends(require_user),
 ) -> dict[str, Any]:
-    """Свои материалы с путём «прислан, «Отбор», сигнал, выпуск»; scope=all (все материалы) только администратору."""
+    """Свои материалы с местом на пути «прислан, «Отбор», балл, выпуск»; scope=all (все материалы) только
+    администратору (решение владельца 30.12)."""
     if scope == "all" and (user.get("role") or "user") != "admin":
         raise HTTPException(status_code=403, detail="Все материалы видит только администратор")
-    rows, total = cabinet_materials.materials(None if scope == "all" else int(user["id"]), limit=limit, offset=offset)
+    rows, total = cabinet_materials.materials(int(user["id"]), everyone=scope == "all", limit=limit, offset=offset)
     return {"ok": True, "materials": rows, "total": total,
             "verdicts": [{"value": value, "label": label} for value, _short, label in colleague_materials.VERDICTS]}

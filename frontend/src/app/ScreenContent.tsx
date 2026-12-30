@@ -1,5 +1,4 @@
 import type { Profile } from "../api/cabinet";
-import { MaterialsTab } from "../cabinet/MaterialsTab";
 import { MineTab } from "../cabinet/MineTab";
 import { CompanyDescriptionPage } from "../features/companies/CompanyDescriptionPage";
 import { CompanyParentsPage } from "../features/companies/CompanyParentsPage";
@@ -62,8 +61,8 @@ export function ScreenContent(props: Props) {
   switch (screen) {
     case "sources":
       return <SourcesPage {...common} />;
+    // Прежние адреса ?screen=my-materials и ?screen=documents ведут сюда же (screens.ts).
     case "colleague-materials":
-    case "documents":
       return <MaterialsPage {...common} isAdmin={isAdmin} />;
     // Лента и радар: один экран в двух витринах. Ключ, экран: при переходе между ними состояние (фильтры, выборка)
     // не переезжает из одной витрины в другую.
@@ -115,8 +114,6 @@ export function ScreenContent(props: Props) {
         <MineTab {...common} onLogout={props.onLogout} onProfile={props.onProfile} botUsername={props.botUsername}
           channelUrl={props.channelUrl} />
       );
-    case "my-materials":
-      return <MaterialsTab {...common} isAdmin={isAdmin} />;
     case "societies":
       return <SocietiesPage {...common} />;
   }

@@ -1,4 +1,4 @@
-"""Материалы в кабинете: форма тем же путём, что у бота, «Мои материалы» с путём, администратору все.
+"""Материалы, один раздел для сайта и Telegram: форма тем же путём, что у бота, и список с местом каждого на пути.
 
 Шов: API ядра на изолированной базе. Учётки входят по-настоящему (кука сайта), бот шлёт материал токеном воркера."""
 
@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from oiltech_digest import admission, api, cabinet_config, config
-from oiltech_digest.db import repository
+from oiltech_digest.db import otbor_store, repository
 from tests.test_admission import _sql
 
 PASSWORD = "Kx7#pLm2qRt9"
@@ -296,31 +296,159 @@ def test_my_materials_show_mine_and_bot_materials_of_my_linked_number_only(peopl
     assert mine["total"] == 2 and len(mine["verdicts"]) == 9
 
 
-def test_all_materials_only_for_the_admin(people):
+def test_a_member_sees_only_their_own_materials_and_an_administrator_sees_all(people):
     client, _ = people["member"]
-    other_client, _ = people["other"]
+    admin, _ = people["admin"]
     _submit(client, _form(), key="mine-0002")
-    _submit(other_client, _form(title="Материал другого коллеги"), key="other-002")
-    assert client.get("/api/materials/mine", params={"scope": "all"}).status_code == 403
-    admin_client, _ = people["admin"]
-    assert _mine(admin_client, scope="all")["total"] == 2
+    _submit(people["other"][0], _form(title="Материал другого коллеги"), key="other-002")
+    _submit(admin, _form(title="Материал администратора"), key="chief-002")
+    assert [(row["title"], row["mine"]) for row in _mine(client)["materials"]] == [("Подрядчик по ГРП на 2027 год", True)]
+    refused = client.get("/api/materials/mine", params={"scope": "all"})
+    assert refused.status_code == 403 and "другого коллеги" not in refused.text
+    everything = _mine(admin, scope="all")
+    assert everything["total"] == 3
+    assert [(row["title"], row["mine"]) for row in everything["materials"]] == [
+        ("Материал администратора", True), ("Материал другого коллеги", False), ("Подрядчик по ГРП на 2027 год", False)]
 
 
-def test_path_follows_otbor_signal_and_issue(people):
+# --- где материал сейчас ---------------------------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def sent(people, monkeypatch):
+    """Материал участника, присланный 15 декабря, и сегодня 30 декабря: выпуск декабря ещё собирают."""
+    from datetime import datetime
+
+    from oiltech_digest import feed_window
+
+    monkeypatch.setattr(config, "FEED_ROLLOVER_DAY", 11)
+    monkeypatch.setattr(feed_window, "_now", lambda: datetime(2026, 12, 30, 12, tzinfo=feed_window.MSK))
     client, _ = people["member"]
-    _submit(client, _form(), key="path-0001")
-
-    def steps():
-        return [(step["step"], step["state"]) for step in _mine(client)["materials"][0]["path"]]
-
-    assert steps() == [("sent", "done"), ("otbor", "waiting")]
+    assert _submit(client, _form(), key="path-0001").status_code == 200
     signal_id = _sql("SELECT signal_id FROM colleague_materials")[0][0]
-    _sql("UPDATE signals SET otbor_decision = 'accept', signal_category = 'business' WHERE id = %s", (signal_id,))
-    assert steps() == [("sent", "done"), ("otbor", "done"), ("signal", "done"), ("issue", "waiting")]
-    labels = [step["label"] for step in _mine(client)["materials"][0]["path"]]
-    assert labels[1] == "«Отбор» взял: бизнес-лента" and labels[2] == f"Сигнал №{signal_id}"
-    _sql("UPDATE signals SET otbor_decision = 'reject', reject_reason = NULL WHERE id = %s", (signal_id,))
-    assert steps() == [("sent", "done"), ("otbor", "stopped")]
+    _sql("UPDATE signals SET first_seen_at = '2026-12-15 12:00+03' WHERE id = %s", (signal_id,))
+
+    def progress(**changes):
+        if changes:
+            sets = ", ".join(f"{field} = %s" for field in changes)
+            _sql(f"UPDATE signals SET {sets} WHERE id = %s", (*changes.values(), signal_id))
+        return _mine(client)["materials"][0]["progress"]
+
+    progress.signal_id = signal_id
+    return progress
+
+
+def _at(progress):
+    return progress["station"], progress["state"], progress["cause"], progress["label"]
+
+
+def test_new_material_waits_for_otbor(sent):
+    assert _at(sent()) == ("otbor", "waiting", None, "«Отбор» читает")
+
+
+def test_rejected_material_stops_at_otbor_and_says_why(people, sent):
+    now = sent(otbor_decision="reject", reject_reason="other_industry_no_transfer",
+               verdict_reason="В тексте нет нефтесервисных работ.")
+    assert _at(now) == ("otbor", "stopped", "reject", "«Отбор» не взял")
+    assert now["reason"] == "Другая отрасль без переноса" and now["why"] == "В тексте нет нефтесервисных работ."
+    assert _mine(people["admin"][0], scope="all")["materials"][0]["progress"] == now
+
+
+def test_otbor_that_never_answered_stops_the_material(sent):
+    now = sent(otbor_failure=otbor_store.FAILURE_INVALID)
+    assert _at(now) == ("otbor", "stopped", "failed", "«Отбор» не ответил") and now["why"] is None
+
+
+def test_material_taken_off_the_platform_says_so(sent):
+    assert _at(sent(otbor_decision="accept", signal_category="technology",
+                    archived_at="2026-12-20 12:00+03")) == ("otbor", "stopped", "archived", "Снят с платформы")
+
+
+def test_why_people_removed_a_material_is_told_to_administrators_only(people, sent):
+    now = sent(otbor_decision="reject", human_removal=json.dumps({"reason": "повтор"}),
+               verdict_reason="Убрано людьми: повтор")
+    assert _at(now) == ("otbor", "stopped", "removed", "Убрали люди")
+    assert (now["reason"], now["why"]) == (None, None)
+    assert "повтор" not in people["member"][0].get("/api/materials/mine").text
+    admin, _ = people["admin"]
+    assert _mine(admin, scope="all")["materials"][0]["progress"]["reason"] == "повтор"
+
+
+def test_accepted_material_waits_for_its_score(sent):
+    now = sent(otbor_decision="accept", signal_category="technology", verdict_reason="Прямой сигнал о технологии.")
+    assert _at(now) == ("score", "waiting", None, "Ждёт балла")
+    assert now["category"] == "technology" and now["why"] == "Прямой сигнал о технологии." and now["score"] is None
+    assert now["taken_by"] == "otbor"
+
+
+def test_material_returned_by_an_administrator_does_not_quote_the_refusal(sent):
+    now = sent(otbor_decision="accept", signal_category="technology", verdict_reason="В тексте нет нефтесервисных работ.",
+               card_set_by=json.dumps({"otbor_decision": "human", "signal_category": "human"}))
+    assert (now["taken_by"], now["why"]) == ("returned", None)
+
+
+def test_material_moved_to_another_feed_keeps_the_explanation_of_otbor(sent):
+    now = sent(otbor_decision="accept", signal_category="business", verdict_reason="Прямой сигнал о технологии.",
+               card_set_by=json.dumps({"otbor_decision": "agent", "signal_category": "human"}))
+    assert (now["taken_by"], now["why"]) == ("moved", "Прямой сигнал о технологии.")
+
+
+@pytest.mark.parametrize("decided_before_otbor", [False, True])
+def test_material_merged_as_a_duplicate_follows_the_main_card(people, sent, decided_before_otbor):
+    _sql("INSERT INTO signals (signal_key, title, theme, signal_category, otbor_decision, selector, score, score_band, first_seen_at)"
+         " VALUES ('main-card', 'Главная карточка', 'Бурение', 'technology', %s, %s, 74, 'strong', '2026-12-14 12:00+03')",
+         (None, None) if decided_before_otbor else ("accept", "otbor"))
+    main = _sql("SELECT id FROM signals WHERE signal_key = 'main-card'")[0][0]
+    sent(otbor_decision="accept", signal_category="technology", merged_into_signal_id=main)
+    material = _mine(people["member"][0])["materials"][0]
+    now = material["progress"]
+    assert (material["signal_id"], now["merged"], now["score"]) == (main, True, 74.0)
+    assert _at(now) == ("issue", "waiting", None, "Ждёт выпуска")
+
+
+def test_other_category_gets_no_score_and_goes_no_further(sent):
+    now = sent(otbor_decision="accept", signal_category="other")
+    assert _at(now) == ("score", "skipped", "other", "Без балла")
+    assert now["reason"] == "раздел «Другое» не оценивают и в ленты не ставят"
+
+
+def test_scored_material_waits_for_the_mark_until_the_issue_closes(sent):
+    now = sent(otbor_decision="accept", signal_category="technology", score=56.28, score_band="watch")
+    assert _at(now) == ("issue", "waiting", None, "Ждёт выпуска")
+    assert (now["score"], now["score_step"]) == (56.28, "наблюдать")
+    assert (now["month"], now["open_until"]) == ("2026-12", "2027-01-10")
+
+
+def test_marked_material_waiting_for_a_new_score_is_still_in_the_issue(people, sent):
+    sent(otbor_decision="accept", signal_category="technology", score=74, score_band="strong")
+    admin, _ = people["admin"]
+    assert admin.patch(f"/api/signals/{sent.signal_id}", json={"selected_for_digest": True}).status_code == 200
+    now = sent(scores_stale_since="2026-12-29 12:00+03")
+    assert _at(now) == ("issue", "marked", None, "Идёт в выпуск") and now["score"] is None
+
+
+def test_stale_scores_are_waited_for_again(sent):
+    now = sent(otbor_decision="accept", signal_category="technology", score=56.28, score_band="watch",
+               scores_stale_since="2026-12-29 12:00+03")
+    assert _at(now) == ("score", "waiting", None, "Ждёт балла") and now["score"] is None
+
+
+def test_unmarked_material_of_a_closed_issue_did_not_make_it(sent):
+    now = sent(otbor_decision="accept", signal_category="technology", score=63.42, score_band="watch",
+               first_seen_at="2026-10-20 12:00+03")
+    assert _at(now) == ("issue", "skipped", "closed", "Не в выпуске")
+    assert now["month"] == "2026-10" and now["open_until"] is None
+
+
+@pytest.mark.parametrize(("seen", "state", "label", "until"), [
+    ("2026-12-15", "marked", "Идёт в выпуск", "2027-01-10"), ("2026-10-20", "arrived", "В выпуске", None)])
+def test_marked_material_is_in_the_issue_and_arrives_when_it_closes(people, sent, seen, state, label, until):
+    sent(otbor_decision="accept", signal_category="technology", score=74, score_band="strong",
+         first_seen_at="2026-12-15 12:00+03")
+    admin, _ = people["admin"]
+    assert admin.patch(f"/api/signals/{sent.signal_id}", json={"selected_for_digest": True}).status_code == 200
+    now = sent(first_seen_at=f"{seen} 12:00+03")
+    assert _at(now) == ("issue", state, None, label) and now["open_until"] == until
 
 
 def test_cabinet_material_does_not_go_to_bot_notices(people):

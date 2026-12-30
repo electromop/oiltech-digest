@@ -99,7 +99,7 @@ export function ScreenIcon(props: { screenId: ScreenId }) {
     );
   }
 
-  if (props.screenId === "documents" || props.screenId === "colleague-materials") {
+  if (props.screenId === "colleague-materials") {
     return (
       <svg {...common}>
         <path {...draw} d="M4 2.5h5l3 3v8H4z" />
@@ -207,18 +207,6 @@ export function ScreenIcon(props: { screenId: ScreenId }) {
       <svg {...common}>
         <circle className="ip-pop" cx="8" cy="5.5" r="2.5" />
         <path className="ip-draw ip-d1" pathLength={1} d="M3.5 13.5c0-2.6 2-4.2 4.5-4.2s4.5 1.6 4.5 4.2" />
-      </svg>
-    );
-  }
-
-  if (props.screenId === "my-materials") {
-    // Свои материалы уходят через Telegram: самолётик улетает и прилетает обратно.
-    return (
-      <svg {...common}>
-        <g className="ip-fly">
-          <path d="M13.5 2.5 2.5 7l4.3 1.9 1.9 4.6z" />
-          <path d="M6.8 8.9 13.5 2.5" />
-        </g>
       </svg>
     );
   }

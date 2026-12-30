@@ -40,11 +40,24 @@ def test_materials_block_shows_own_materials_with_their_path(bot):
                               "description": "Сделка закрыта в ноябре, новый владелец обещает расширить флот.",
                               "companies": [], "verdict": "approved"})
 
-    block = get("/api/external-worker/cabinet/block", tg_user_id=MEMBER_TG, kind="materials").json()["block"]
+    def mine():
+        block = get("/api/external-worker/cabinet/block", tg_user_id=MEMBER_TG, kind="materials").json()["block"]
+        assert block["total"] == 1 and block["materials"][0]["title"] == "Буровой подрядчик сменил владельца"
+        return block["materials"][0]["status"], block["materials"][0]["state"]
 
-    assert block["total"] == 1
-    assert block["materials"][0]["title"] == "Буровой подрядчик сменил владельца"
-    assert block["materials"][0]["status"]
+    assert mine() == ("«Отбор» читает", "waiting")
+    _sql("UPDATE signals SET otbor_decision = 'reject', reject_reason = 'old_event'"
+         " WHERE id = (SELECT signal_id FROM colleague_materials)")
+    assert mine() == ("«Отбор» не взял: Старое событие", "stopped")
+    _sql("UPDATE signals SET otbor_decision = 'accept', reject_reason = NULL, signal_category = 'other'"
+         " WHERE id = (SELECT signal_id FROM colleague_materials)")
+    assert mine() == ("Без балла: раздел «Другое» не оценивают и в ленты не ставят", "skipped")
+    _sql("UPDATE signals SET signal_category = 'technology', score = 74, score_band = 'strong'"
+         " WHERE id = (SELECT signal_id FROM colleague_materials)")
+    _sql("INSERT INTO signal_marks (signal_id, status) SELECT signal_id, 'digest' FROM colleague_materials")
+    assert mine() == ("Идёт в выпуск", "waiting")
+    _sql("UPDATE signals SET first_seen_at = '2026-08-20 12:00+03' WHERE id = (SELECT signal_id FROM colleague_materials)")
+    assert mine() == ("В выпуске", "done")
 
 
 def test_block_is_refused_to_an_unlinked_number(bot):

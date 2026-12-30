@@ -1,5 +1,5 @@
 """Материалы в кабинете: форма материала (те же поля и та же шкала из девяти оценок, что у бота, запись тем же путём)
-и «Мои материалы» с путём «прислан, «Отбор», сигнал, выпуск».
+и список материалов, где видно, на какой станции каждый: «Отбор», балл, выпуск.
 
 Материал из кабинета: строка colleague_materials с origin = cabinet, учёткой автора и без сообщения Telegram; номер
 Telegram ставится, если учётка связана. Сразу становится сигналом материала (material_signals.to_signal), «Отбор»
@@ -20,10 +20,11 @@ from typing import Any
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from oiltech_digest import cabinet_config, config, feed_window, material_signals
+from oiltech_digest import cabinet_config, config, feed_window, material_signals, signal_scoring
 from oiltech_digest import colleague_materials as cm
 from oiltech_digest.db import connection, otbor_store, telegram_links_store
-from oiltech_digest.db.repository import signal_digest_sql, signal_issue_month_sql
+from oiltech_digest.db.repository import (CARD_SET_BY_HUMAN, SIGNAL_SCORED_SQL, signal_digest_sql,
+                                          signal_issue_month_sql)
 from oiltech_digest.otbor_pack_format import load_dictionaries
 
 logger = logging.getLogger(__name__)
@@ -47,7 +48,6 @@ _SIGNATURES: dict[str, tuple[bytes, ...]] = {
     "webp": (b"RIFF",),
 }
 FILE_TYPES_TEXT = "PDF, DOCX, XLSX, PPTX, DOC, XLS, PPT, PNG, JPG или WEBP"
-SHOWCASES = {"business": "бизнес-лента", "technology": "технологический радар", "other": "раздел «Другое»"}
 
 
 def check_file(name: str, data: bytes) -> None:
@@ -214,27 +214,30 @@ def save_from_bot(fields: dict[str, Any], file: tuple[str, bytes] | None,
     return row, created
 
 
-# --- «Мои материалы»: путь и итог ---------------------------------------------------------------------------------
+# --- «Материалы»: список и где каждый сейчас ------------------------------------------------------------------------
 
 
-def materials(user_id: int | None, *, limit: int = 50, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
-    """Материалы учётки (свои из кабинета и связанного номера из бота) или все (user_id None: администратор), новые
-    первыми, с путём; и сколько их всего."""
-    where, params = ("WHERE m.user_id = %(user)s", {"user": user_id}) if user_id is not None else ("", {})
+def materials(user_id: int, *, everyone: bool = False, limit: int = 50,
+              offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+    """Материалы учётки (свои из кабинета и связанного номера из бота), новые первыми, с местом на пути (progress); и
+    сколько их всего. everyone: смотрит администратор, ему материалы всех и причина, по которой материал убрали люди: её
+    администратор пишет для администраторов. Карточку материала склеили с другой: путь и номер ведёт главная."""
+    where, params = ("", {}) if everyone else ("WHERE m.user_id = %(user)s", {"user": user_id})
     month = signal_issue_month_sql("s")
     with connection.get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
             f"""
             WITH counted AS ({otbor_store.SIGNAL_TRIES_SQL})
-            SELECT m.*, {cm.AUTHOR_SHOWN_SQL}, s.otbor_decision, s.signal_category, s.reject_reason,
-                   s.human_removal IS NOT NULL AS removed,
-                   s.archived_at IS NOT NULL AS archived, {material_signals._OUTCOME_SQL} AS outcome,
+            SELECT m.*, {cm.AUTHOR_SHOWN_SQL}, s.id AS card_id, s.otbor_decision, s.signal_category, s.reject_reason,
+                   s.verdict_reason, s.card_set_by, s.human_removal, s.archived_at IS NOT NULL AS archived, {material_signals._OUTCOME_SQL} AS outcome,
+                   CASE WHEN {SIGNAL_SCORED_SQL} THEN s.score END AS score, s.score_band,
                    CASE WHEN s.id IS NULL THEN FALSE ELSE {signal_digest_sql('s')} END AS in_digest,
                    CASE WHEN s.id IS NULL THEN NULL ELSE {month} END AS digest_month
             FROM colleague_materials m
             {cm.AUTHOR_JOIN_SQL}
-            LEFT JOIN signals s ON s.id = m.signal_id
+            LEFT JOIN signals own ON own.id = m.signal_id
+            LEFT JOIN signals s ON s.id = COALESCE(own.merged_into_signal_id, own.id)
             LEFT JOIN counted t ON t.id = s.id
             {where}
             ORDER BY m.created_at DESC, m.id DESC
@@ -247,44 +250,83 @@ def materials(user_id: int | None, *, limit: int = 50, offset: int = 0) -> tuple
         total = int(conn.execute(f"SELECT count(*) FROM colleague_materials m {where}", params).fetchone()[0])
     reasons = {value["code"]: value["label"] for value in load_dictionaries()["reject_reason"]["values"]}
     window = feed_window.current()
-    return [{**cm.brief(row), "origin": row.get("origin") or "bot", "path": path(row, reasons, window)}
-            for row in rows], total
+    shown = []
+    for row in rows:
+        now = progress(row, reasons, window)
+        if now["cause"] == "removed" and not everyone:
+            now["reason"] = None
+        # path: пустой список для вкладки кабинета, открытой до 30.12 (она без него гаснет); убрать следующим выкатом.
+        shown.append({**cm.brief(row), "signal_id": row["card_id"], "origin": row.get("origin") or "bot",
+                      "mine": row["user_id"] == user_id, "path": [], "progress": now})
+    return shown, total
 
 
-def path(row: dict[str, Any], reasons: dict[str, str], window) -> list[dict[str, Any]]:
-    """Путь материала по шагам: прислан, «Отбор», сигнал, выпуск. Шаг: что с ним (done, waiting, stopped) и словами."""
-    steps = [{"step": "sent", "state": "done", "label": "Прислан",
-              "at": row["created_at"].isoformat() if row.get("created_at") else None}]
-    outcome = str(row.get("outcome") or "")
-    kind = outcome.split(":", 1)[0]
-    if not row.get("signal_id"):
-        steps.append({"step": "otbor", "state": "waiting", "label": "«Отбор» ещё не смотрел"})
-        return steps
-    if row.get("removed"):
-        steps.append({"step": "otbor", "state": "stopped", "label": "Убран людьми"})
-        return steps
-    if row.get("archived"):
-        steps.append({"step": "otbor", "state": "stopped", "label": "Материал снят с платформы"})
-        return steps
-    if kind == "reject":
-        reason = reasons.get(row.get("reject_reason") or "", "причина не указана")
-        steps.append({"step": "otbor", "state": "stopped", "label": f"«Отбор» не взял: {reason}"})
-        return steps
-    if kind == "failed":
-        steps.append({"step": "otbor", "state": "stopped", "label": "«Отбор» не ответил, материал сохранён"})
-        return steps
-    if kind != "accept":
-        steps.append({"step": "otbor", "state": "waiting", "label": "Ждёт решения «Отбора»"})
-        return steps
-    showcase = SHOWCASES.get(row.get("signal_category") or "", "витрина не определена")
-    steps.append({"step": "otbor", "state": "done", "label": f"«Отбор» взял: {showcase}"})
-    steps.append({"step": "signal", "state": "done", "label": f"Сигнал №{row['signal_id']}",
-                  "signal_id": row["signal_id"]})
+# Где материал сейчас, словами: одни на сайт, кабинет и личный блок бота «Мои материалы».
+_STOPPED = {"reject": "«Отбор» не взял", "failed": "«Отбор» не ответил", "removed": "Убрали люди",
+            "archived": "Снят с платформы"}
+_HERE = {("otbor", "waiting"): "«Отбор» читает", ("score", "waiting"): "Ждёт балла", ("score", "skipped"): "Без балла",
+         ("issue", "waiting"): "Ждёт выпуска", ("issue", "marked"): "Идёт в выпуск", ("issue", "arrived"): "В выпуске",
+         ("issue", "skipped"): "Не в выпуске"}
+
+
+def progress(row: dict[str, Any], reasons: dict[str, str], window: feed_window.FeedWindow) -> dict[str, Any]:
+    """Где материал сейчас. station: станция пути (otbor, score, issue). state, что с ним там: waiting ждёт, stopped
+    дальше не идёт, skipped станция его не взяла, marked отмечен в выпуск, который ещё собирают, arrived вошёл в закрытый
+    выпуск. label: это словами. cause: чем остановлен или пропущен, reason: причина словами, why: объяснение «Отбора».
+    taken_by: кто решил брать: «Отбор» (otbor), администратор вернул отклонённое (returned) или сменил ленту (moved).
+    merged: карточку материала склеили с другой, это её путь. Остальное: итог пройденных станций."""
+    here = _place(row, reasons, window)
+    label = _STOPPED[here["cause"]] if here["state"] == "stopped" else _HERE[here["station"], here["state"]]
+    return {**here, "label": label}
+
+
+def _taken_by(card_set_by: dict[str, Any] | None) -> str:
+    people = {field for field, who in (card_set_by or {}).items() if who == CARD_SET_BY_HUMAN}
+    return "returned" if "otbor_decision" in people else "moved" if "signal_category" in people else "otbor"
+
+
+def _place(row: dict[str, Any], reasons: dict[str, str], window: feed_window.FeedWindow) -> dict[str, Any]:
+    merged = row.get("card_id") != row.get("signal_id")
+    # Главная карточка могла пройти платформу до «Отбора»: решения у неё нет, но она в ленте, раз с ней склеили.
+    kind = str(row.get("outcome") or ("accept" if merged else "")).split(":", 1)[0]
+    accepted = kind == "accept"
+    taken_by = _taken_by(row.get("card_set_by"))
+    score = float(row["score"]) if row.get("score") is not None else None
     month = row.get("digest_month")
-    if row.get("in_digest") and month:
-        closed = not window.is_open(month)
-        steps.append({"step": "issue", "state": "done" if closed else "waiting", "month": month,
-                      "label": f"Вошёл в выпуск {month}" if closed else f"Отмечен «в дайджест», выпуск {month}"})
-    else:
-        steps.append({"step": "issue", "state": "waiting", "label": "В выпуск пока не отмечен"})
-    return steps
+    now: dict[str, Any] = {
+        "station": "otbor", "state": "waiting", "cause": None, "reason": None,
+        # После «Вернуть» в карточке остаётся объяснение прежнего отказа: к решению администратора оно не относится.
+        "why": None if accepted and taken_by == "returned" else row.get("verdict_reason"),
+        "taken_by": taken_by, "merged": merged,
+        "category": row.get("signal_category") if accepted else None, "score": score if accepted else None,
+        "score_step": signal_scoring.step_word(score, row.get("score_band")) if accepted and score is not None else None,
+        "month": None, "open_until": None,
+    }
+
+    def stopped(cause: str, reason: str | None = None) -> dict[str, Any]:
+        return {**now, "state": "stopped", "cause": cause, "reason": reason}
+
+    if not row.get("signal_id"):
+        return now
+    if row.get("human_removal") is not None:
+        return {**stopped("removed", (row["human_removal"] or {}).get("reason")), "why": None}
+    if row.get("archived"):
+        return {**stopped("archived"), "why": None}
+    if kind == "reject":
+        return stopped("reject", reasons.get(row.get("reject_reason") or ""))
+    if kind == "failed":
+        return {**stopped("failed"), "why": None}
+    if not accepted:
+        return now
+    if row.get("in_digest") or score is not None:
+        still_open = bool(month) and window.is_open(month)
+        now |= {"station": "issue", "month": month,
+                "open_until": feed_window.last_open_day(month).isoformat() if still_open else None}
+        if row.get("in_digest"):
+            return {**now, "state": "marked" if still_open else "arrived"}
+        return now if still_open else {**now, "state": "skipped", "cause": "closed"}
+    now["station"] = "score"
+    # «Другое» баллов не получает и в ленты не идёт: его путь здесь закончен.
+    if row.get("signal_category") == "other":
+        return {**now, "state": "skipped", "cause": "other", "reason": "раздел «Другое» не оценивают и в ленты не ставят"}
+    return now
