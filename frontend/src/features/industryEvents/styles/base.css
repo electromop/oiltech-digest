@@ -108,7 +108,8 @@
   flex: 1 1 20rem;
   justify-content: flex-end;
   gap: var(--ot-space-04);
-  min-width: 0;
+  /* Не помещаются рядом с вкладками целиком, переходят на свою строку, а не сжимаются до «Все те…». */
+  min-width: min-content;
 }
 
 .cvFilters .primaryButton {
@@ -117,6 +118,7 @@
 
 .cvFilters > .field {
   flex: 0 1 13rem;
+  min-width: 9rem;
 }
 
 /* Вид списка общий (.field), рамка своя: отборы стоят на фоне страницы, а не на карточке. */

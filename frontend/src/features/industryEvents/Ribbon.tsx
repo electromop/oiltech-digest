@@ -12,6 +12,7 @@ import type { Tab } from "./useEventsView";
 const LANE = 28;
 const BAR = 4;
 const EDGE = 16;
+const YEAR_FITS = 60;
 type Meet = { e: IndustryEvent; x: number; w: number; turned: boolean; lane: number };
 
 type Props = {
@@ -81,7 +82,8 @@ export function Ribbon({ list, tab, today, opened, onMonth, onOpen, lit, onLit }
       <Toolbar label="Месяцы" className="cvBlocks">
         {months.map((key, i) => {
           const inside = list.filter((e) => monthKey(e) === key);
-          const year = key.endsWith("-01") || (i === 0 && column > 96);
+          // В узкой графе год налез бы на соседний месяц.
+          const year = column > YEAR_FITS && (key.endsWith("-01") || (i === 0 && column > 96));
           return (
             <button key={key} type="button" style={{ width: column }} disabled={!inside.length} aria-pressed={opened.includes(key)}
               aria-label={`${monthTitle(key)} ${key.slice(0, 4)}, ${countEvents(inside.length)}`} onClick={() => onMonth(key)}
