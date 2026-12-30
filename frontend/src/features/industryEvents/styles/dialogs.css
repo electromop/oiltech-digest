@@ -37,7 +37,7 @@
   gap: var(--ot-space-04);
 }
 
-.cvSignup .cvWays > * {
+.cvSignup .cvWays > .ghostButton {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -50,6 +50,26 @@
   font: inherit;
   text-align: left;
   white-space: normal;
+}
+
+.cvSignup .cvWays > [aria-expanded] {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.cvWays > [aria-expanded="true"] > .cvIcon:last-child {
+  transform: rotate(180deg);
+}
+
+/* Где открыть письмо: ссылки стоят под кнопками на той же сетке. */
+.cvLetter {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ot-space-03) var(--ot-space-04);
+}
+
+.cvLetter p {
+  grid-column: 1 / -1;
 }
 
 .cvSignup :is(b, small) {

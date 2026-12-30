@@ -110,14 +110,14 @@
   flex: none;
 }
 
-.cvFilters select {
-  flex: 0 1 12rem;
-  min-width: 0;
-  height: var(--ot-control-md);
-  padding: 0 var(--ot-space-03);
+.cvFilters > .field {
+  flex: 0 1 13rem;
+}
+
+/* Вид списка общий (.field), рамка своя: отборы стоят на фоне страницы, а не на карточке. */
+.cvFilters .field select {
   border: 1px solid var(--ot-border-strong);
-  background: var(--ot-field-01);
-  color: var(--ot-text-primary);
+  background-color: var(--ot-field-01);
 }
 
 .cvBoard, .cvPhone {

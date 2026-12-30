@@ -33,6 +33,7 @@ type Props = {
   isAdmin: boolean;
   hypothesisEnabled: boolean;
   userId: number;
+  email: string;
   onUnauthorized: () => void;
   onLogout: () => void;
   onProfile: (profile: Profile) => void;
@@ -105,7 +106,7 @@ export function ScreenContent(props: Props) {
       return (
         <ErrorBoundary title="Раздел «Конференции» не загрузился. Обновите страницу">
           <Suspense fallback={<LoadingState label="Загружаем конференции" onRetry={() => window.location.reload()} />}>
-            <IndustryEventsPage {...common} />
+            <IndustryEventsPage {...common} email={props.email} />
           </Suspense>
         </ErrorBoundary>
       );

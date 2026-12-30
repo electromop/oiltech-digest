@@ -9,7 +9,7 @@ import { IndustryEventsPage } from "./IndustryEventsPage";
 async function open(props: Partial<Parameters<typeof IndustryEventsPage>[0]> = {}) {
   const toast = vi.fn();
   const signedOut = vi.fn();
-  render(<IndustryEventsPage onUnauthorized={signedOut} showToast={toast} {...props} />);
+  render(<IndustryEventsPage email="anna@example.test" onUnauthorized={signedOut} showToast={toast} {...props} />);
   return { toast, signedOut };
 }
 
@@ -130,6 +130,27 @@ describe("«Конференции»", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Закрыть подокно" }));
     fireEvent.click(within(card("Южный форум 2027")).getByRole("button", { name: "Записаться" }));
     expect(screen.getByRole("link", { name: "Открыть сайт организатора" })).toHaveAttribute("href", "https://expo.example/");
+  });
+
+  it("письмо себе открывается в той почте, которую выбрал человек", async () => {
+    serve();
+    await open();
+    fireEvent.click(await screen.findByRole("button", { name: "Раскрыть все" }));
+    fireEvent.click(within(card("Буровая неделя 2027")).getByRole("button", { name: "Записаться" }));
+    const form = screen.getByRole("dialog", { name: "Записаться на Буровая неделя 2027" });
+    const letter = within(form).getByRole("button", { name: /^Письмо себе/ });
+    expect(within(form).queryByRole("link", { name: "Gmail" })).not.toBeInTheDocument();
+    fireEvent.click(letter);
+    expect(letter).toHaveAttribute("aria-expanded", "true");
+    expect(within(form).getByText(/Письмо на anna@example\.test/)).toBeInTheDocument();
+    // Почта в браузере открывается новой вкладкой, программа на компьютере без неё: иначе остаётся пустая вкладка.
+    for (const name of ["Gmail", "Яндекс Почта", "Mail.ru"]) {
+      expect(within(form).getByRole("link", { name })).toHaveAttribute("target", "_blank");
+      expect(within(form).getByRole("link", { name })).toHaveAttribute("rel", "noopener noreferrer");
+    }
+    expect(within(form).getByRole("link", { name: "Почтовая программа" })).not.toHaveAttribute("target");
+    fireEvent.click(letter);
+    expect(within(form).queryByRole("link", { name: "Gmail" })).not.toBeInTheDocument();
   });
 
   it("«Я собираюсь» кладёт мероприятие в «Мои» и сохраняется на сервере", async () => {

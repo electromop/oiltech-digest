@@ -91,7 +91,7 @@ function Section({ data, showToast, onOpenCard }: { data: ReturnType<typeof useE
           ) : <div className="emptyState">{tab === "past" ? "Прошедших мероприятий пока нет." : "Предстоящих мероприятий пока нет."}</div>}
         </>
       )}
-      <Signup e={asked} today={today} telegram onMark={data.mark} onClose={() => setSignup(null)}
+      <Signup e={asked} today={today} email={null} onMark={data.mark} onClose={() => setSignup(null)}
         calendar={(e, look) => <button type="button" {...look} disabled={busy} onClick={() => void save(`${e.id}.ics`)} />} />
     </div>
   );

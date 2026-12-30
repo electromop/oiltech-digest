@@ -1,15 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { cardUrl, host, letterLink, telegramLink } from "./links";
+import { cardUrl, host, letterWays, telegramLink } from "./links";
 import { event, SIGNALS } from "./eventFixtures";
 
 const expo = event(3, { name: "Буровая неделя 2027" });
 
 describe("ссылки мероприятия", () => {
-  it("письмо себе с датами, местом и страницей регистрации", () => {
-    const letter = decodeURIComponent(letterLink(expo));
-    expect(letter).toMatch(/^mailto:\?subject=Буровая неделя 2027, 12-15 апреля 2027&body=/);
-    expect(letter).toContain("Москва, Россия, Павильон 2");
-    expect(letter).toContain("Регистрация https://expo.example/ticket");
+  it("письмо себе с датами, местом и страницей регистрации, на адрес учётки", () => {
+    const letter = letterWays(expo, "anna+oil@example.test").find((way) => way.name === "Почтовая программа")!.href;
+    expect(letter).toMatch(/^mailto:anna%2Boil@example\.test\?subject=/);
+    expect(decodeURIComponent(letter)).toContain("?subject=Буровая неделя 2027, 12-15 апреля 2027&body=");
+    expect(decodeURIComponent(letter)).toContain("Москва, Россия, Павильон 2");
+    expect(decodeURIComponent(letter)).toContain("Регистрация https://expo.example/ticket");
+  });
+
+  it("Gmail, Яндекс Почта и Mail.ru получают то же письмо, что и почтовая программа", () => {
+    const ways = letterWays(expo, "anna@example.test");
+    const letter = ways.find((way) => way.name === "Почтовая программа")!.href;
+    const services = ways.filter((way) => way.href !== letter).map(({ name, href }) => {
+      const url = new URL(href);
+      return [name, url.origin + url.pathname, url.searchParams.get("mailto") ?? url.searchParams.get("url")];
+    });
+    expect(services).toEqual([
+      ["Gmail", "https://mail.google.com/mail/", letter],
+      ["Яндекс Почта", "https://mail.yandex.ru/compose", letter],
+      ["Mail.ru", "https://e.mail.ru/compose", letter],
+    ]);
   });
 
   it("сообщение в Telegram ведёт на регистрацию, а без неё на сайт", () => {

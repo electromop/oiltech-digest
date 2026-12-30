@@ -22,14 +22,14 @@ import "./styles/index.css";
 
 const LARGE_TEXT_FROM = 1504;
 
-export function IndustryEventsPage(props: ScreenProps) {
+export function IndustryEventsPage({ email, ...props }: ScreenProps & { email: string }) {
   const data = useEventsData(props);
   if (data.failed) return <section className="screenStack"><ErrorState what="конференции" offline={data.failed === "offline"} onRetry={data.reload} /></section>;
   if (!data.list) return <section className="screenStack"><LoadingState label="Загружаем конференции" onRetry={data.reload} /></section>;
-  return <Section data={data} />;
+  return <Section data={data} email={email} />;
 }
 
-function Section({ data }: { data: ReturnType<typeof useEventsData> }) {
+function Section({ data, email }: { data: ReturnType<typeof useEventsData>; email: string }) {
   const { events, themes, countries, today, can_edit: canEdit } = data.list!;
   const [box, width] = useWidth<HTMLDivElement>();
   const [form, setForm] = useState<{ e: IndustryEvent | null } | null>(null);
@@ -68,12 +68,16 @@ function Section({ data }: { data: ReturnType<typeof useEventsData> }) {
         <div className="cvFilters">
           {mine && !counts.mine ? null : (
             <>
-              <select aria-label="Тема" value={view.theme} onChange={(event) => view.setTheme(event.target.value)}>
-                <option value="">Все темы</option>{themes.filter((name) => view.themes.has(name)).map((name) => <option key={name}>{name}</option>)}
-              </select>
-              <select aria-label={scope === "ru" ? "Регион" : "Страна"} value={area ?? ""} onChange={(event) => view.pick(event.target.value || null)}>
-                <option value="">{scope === "ru" ? "Все регионы" : "Все страны"}</option>{view.areas.map((name) => <option key={name}>{name}</option>)}
-              </select>
+              <div className="field">
+                <select aria-label="Тема" value={view.theme} onChange={(event) => view.setTheme(event.target.value)}>
+                  <option value="">Все темы</option>{themes.filter((name) => view.themes.has(name)).map((name) => <option key={name}>{name}</option>)}
+                </select>
+              </div>
+              <div className="field">
+                <select aria-label={scope === "ru" ? "Регион" : "Страна"} value={area ?? ""} onChange={(event) => view.pick(event.target.value || null)}>
+                  <option value="">{scope === "ru" ? "Все регионы" : "Все страны"}</option>{view.areas.map((name) => <option key={name}>{name}</option>)}
+                </select>
+              </div>
             </>
           )}
           {canEdit ? <button type="button" className="primaryButton" onClick={() => setForm({ e: null })}><Icon name="plus" />Добавить</button> : null}
@@ -122,7 +126,7 @@ function Section({ data }: { data: ReturnType<typeof useEventsData> }) {
         <EventForm form={form} all={events} themes={themes} countries={countries} today={today} onSave={data.save} onRemove={(e) => void remove(e)}
           onClose={() => setForm(null)} />
       ) : null}
-      <Signup e={asked} today={today} telegram={false} onMark={data.mark} onClose={() => setSignup(null)}
+      <Signup e={asked} today={today} email={email} onMark={data.mark} onClose={() => setSignup(null)}
         calendar={(e, look) => <a {...look} href={eventFileUrl(`${e.id}.ics`)} download />} />
     </section>
   );
