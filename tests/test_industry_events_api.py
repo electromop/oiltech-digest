@@ -147,3 +147,13 @@ def test_short_name_and_series_come_from_the_name_when_left_empty(admin):
     add(admin, name="Нефтегаз-2027", short="", series="")
     seen = listed(admin)["Нефтегаз-2027"]
     assert (seen["short"], seen["series"]) == ("Нефтегаз", "Нефтегаз")
+
+
+@pytest.mark.parametrize(("city", "country", "point"), [
+    ("Геленджик", "Россия", [38.07, 44.58]), ("Вудлендс, Техас", "США", [-95.49, 30.16]),
+    ("орёл", "Россия", [36.08, 52.97]), ("Донецк", "Россия", [37.8, 48.02]), ("Город Без Карты", "Россия", None),
+    (None, "Россия", None), ("Геленджик", None, None)])
+def test_city_gets_its_place_on_the_map(admin, member, city, country, point):
+    """Города, которого нет в справочнике, запись не лишает: точка встанет в середину страны."""
+    add(admin, city=city, country=country)
+    assert listed(member)["Буровая неделя 2027"]["point"] == point

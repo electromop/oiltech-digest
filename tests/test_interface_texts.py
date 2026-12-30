@@ -15,7 +15,8 @@ SPOKEN = ("agent_watch.py", "api.py", "admission.py", "auth.py", "auth_limits.py
           "documents/parsing.py", "downloads_api.py", "exchange_journal.py", "feedback_cards.py",
           "feedback_changes.py", "feedback_describe.py", "feedback_journal.py", "feedback_journal_api.py",
           "feedback_journal_applied.py", "feedback_journal_base.py", "feedback_marks.py", "feedback_rule_library.py",
-          "feedback_rules.py", "feedback_slice.py", "feedback_undo.py", "feedback_waiting.py", "lanes.py",
+          "feedback_rules.py", "feedback_slice.py", "feedback_undo.py", "feedback_waiting.py",
+          "industry_event_files.py", "industry_events.py", "industry_events_api.py", "industry_events_cli.py", "lanes.py",
           "materials_api.py", "participant_edits.py", "participant_edits_journal.py", "rule_check_count.py",
           "rule_check_verdict.py", "signal_channel.py", "stats_export.py", "tg_channel.py", "tg_group.py",
           "tg_materials_bot.py", "tg_render.py")

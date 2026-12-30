@@ -11,7 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from oiltech_digest import industry_event_files, industry_event_linker, industry_events
+from oiltech_digest import industry_event_files, industry_event_linker, industry_event_places, industry_events
 from oiltech_digest.api_access import require_admin, require_user
 from oiltech_digest.db import industry_event_signals, industry_event_store as store
 
@@ -45,8 +45,9 @@ def _shown(row: dict[str, Any], *, admin: bool, counts: dict[str, int] | None = 
     return {
         "id": row["id"], "name": row["name"], "short": row["short_name"], "series": row["series"],
         "starts_on": row["starts_on"], "ends_on": row["ends_on"], "month": row["month"],
-        "city": row["city"], "country": row["country"], "venue": row["venue"], "organizer": row["organizer"],
-        "theme": row["theme"], "site": row["site_url"], "register": row["register_url"], "note": row["note"],
+        "city": row["city"], "country": row["country"], "point": industry_event_places.point(row["city"], row["country"]),
+        "venue": row["venue"], "organizer": row["organizer"], "theme": row["theme"], "site": row["site_url"],
+        "register": row["register_url"], "note": row["note"],
         "checked_on": row["checked_on"], "past": industry_events.is_past(row, industry_events.today()),
         "planned": bool(row.get("planned")), "linking": industry_event_linker.awaits(row),
         **(counts or {"signals": 0, "others": 0}),

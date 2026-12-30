@@ -26,7 +26,7 @@ WHOLE_INDUSTRY = "Вся отрасль"
 THEMES = (WHOLE_INDUSTRY, *(theme.phrase[0].upper() + theme.phrase[1:] for theme in ISSUE_THEMES))
 VARIANTS_MAX = 20
 _MONTH = re.compile(r"20\d\d-(?:0[1-9]|1[0-2])")
-_YEAR_AT_END = re.compile(r"[\s\-–—]*(20\d\d)$")
+_YEAR_AT_END = re.compile(r"[\s\-\u2013\u2014]*(20\d\d)$")
 
 
 class InvalidEvent(ValueError):

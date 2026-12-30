@@ -44,6 +44,12 @@ def event(event_id: int) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
+def names() -> set[str]:
+    """Названия списка в виде для сравнения (industry_events.name_key)."""
+    with connection.get_connection() as conn:
+        return {str(row[0]) for row in conn.execute("SELECT name_key FROM industry_events").fetchall()}
+
+
 def to_link(day: date, *, repeat_hours: int, window_days: int) -> list[dict[str, Any]]:
     """Начавшиеся мероприятия, у которых связь с публикациями не посчитана или считалась давно, пока не вышло окно дат."""
     with connection.get_connection() as conn:

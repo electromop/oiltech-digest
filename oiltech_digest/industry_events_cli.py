@@ -1,11 +1,15 @@
 """Команды раздела «Конференции». Подключает их cli.build_parser (add_commands).
 
-link-industry-events   шаг планировщика: найти публикации о прошедших и идущих мероприятиях, раз в сутки на мероприятие
+link-industry-events     шаг планировщика: найти публикации о прошедших и идущих мероприятиях, раз в сутки на мероприятие
+import-industry-events   добавить мероприятия файлом: список записей с полями формы; без --apply только проверка
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+from pathlib import Path
+import sys
 
 
 def cmd_link_industry_events(args: argparse.Namespace) -> None:
@@ -18,8 +22,39 @@ def cmd_link_industry_events(args: argparse.Namespace) -> None:
         print(f"link-industry-events: {name}, публикаций {publications if publications is not None else 'не посчитано'}")
 
 
+def cmd_import_industry_events(args: argparse.Namespace) -> None:
+    """Файл проверяется целиком до первой записи. Мероприятие с таким названием уже есть: остаётся как есть, его мог
+    поправить администратор."""
+    from oiltech_digest import industry_event_linker, industry_events
+    from oiltech_digest.db import industry_event_store as store
+
+    text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+    checked = []
+    for item in json.loads(text):
+        try:
+            checked.append(industry_events.clean(item, day=industry_events.today()))
+        except industry_events.InvalidEvent as exc:
+            raise SystemExit(f"import-industry-events: «{item.get('name')}» не принято. {exc}") from None
+    known = store.names()
+    fresh = [values for values in checked if industry_events.name_key(values["name"]) not in known]
+    print(f"import-industry-events: в файле {len(checked)}, новых {len(fresh)}, уже в списке {len(checked) - len(fresh)}")
+    if not args.apply:
+        print("ничего не записано, запись с --apply")
+        return
+    for values in fresh:
+        store.save(values, by=None)
+        print(f"    добавлено: {values['name']}")
+    for name, publications in industry_event_linker.step():
+        print(f"    {name}, публикаций {publications}")
+
+
 def add_commands(sub) -> None:
     p_link = sub.add_parser("link-industry-events",
                             help="шаг планировщика «Конференции»: публикации о прошедших и идущих мероприятиях (раз в сутки "
                                  "на мероприятие, без ИИ)")
     p_link.set_defaults(func=cmd_link_industry_events)
+
+    p_import = sub.add_parser("import-industry-events", help="добавить мероприятия раздела «Конференции» файлом JSON (поля формы)")
+    p_import.add_argument("--file", required=True, help="файл со списком записей; «-»: стандартный ввод")
+    p_import.add_argument("--apply", action="store_true", help="записать; без флага только проверка и счёт")
+    p_import.set_defaults(func=cmd_import_industry_events)
