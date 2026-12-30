@@ -1,0 +1,187 @@
+/* Раздел «Конференции»: маленькая карта рядом с большой и ближайшие мероприятия. */
+
+.cvSide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ot-space-05);
+  min-width: 0;
+}
+
+.cvSwap {
+  display: block;
+  width: 100%;
+  padding: 0;
+  color: var(--ot-text-primary);
+  text-align: left;
+}
+
+.cvSwap em {
+  display: inline-flex;
+  align-items: center;
+  height: var(--ot-control-sm);
+  margin-right: -0.25rem;
+  color: var(--ot-link);
+  font-style: normal;
+}
+
+.cvSwap .cvMap {
+  pointer-events: none;
+}
+
+.cvSwap:hover {
+  border-color: var(--ot-border-interactive);
+}
+
+.cvNext {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cvNext > h2 {
+  flex: none;
+  font-size: var(--cv-text);
+  line-height: var(--ot-leading-body);
+}
+
+.cvNext h2 .cvJump {
+  font-weight: 400;
+}
+
+.cvNext ul {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.cvNext li {
+  display: flex;
+  flex: 1;
+  border-top: 1px solid var(--ot-border-subtle);
+}
+
+/* Строка ближайших на всю ширину плашки: дата и сколько осталось, название, место. Крупнее, когда плашка выше. */
+.cvNear {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  min-width: 0;
+  padding: 0 var(--cv-edge);
+  border: 0;
+  background: none;
+  color: var(--ot-text-secondary);
+  line-height: 1.25rem;
+  text-align: left;
+}
+
+.cvNear:hover {
+  background: var(--ot-layer-hover);
+}
+
+.cvNear strong {
+  overflow: hidden;
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-body-lg);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cvNear > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cvNearTop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ot-space-03);
+  white-space: nowrap;
+}
+
+.cvNearTop b {
+  color: var(--ot-text-primary);
+  font-family: var(--ot-font-display);
+  font-size: var(--ot-size-heading-03);
+  line-height: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.cvNear-tight {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--ot-space-04);
+}
+
+.cvNear-tight .cvNearTop {
+  grid-column: 1 / -1;
+}
+
+.cvNear-tight > span:last-child {
+  align-self: baseline;
+}
+
+.cvNear-big strong {
+  font-size: var(--ot-size-heading-03);
+  line-height: 1.625rem;
+}
+
+.cvNear-big .cvNearTop b {
+  font-size: var(--ot-size-heading-04);
+  line-height: 2rem;
+}
+
+.cvNextRow ul {
+  flex-direction: row;
+}
+
+.cvNextRow li + li {
+  border-left: 1px solid var(--ot-border-subtle);
+}
+
+.cvNext li.cvBig {
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--ot-space-02);
+  min-width: 0;
+  padding: var(--ot-space-04) var(--cv-edge);
+  color: var(--ot-text-secondary);
+}
+
+.cvBig h3 {
+  color: var(--ot-text-primary);
+  font-size: var(--ot-size-body-lg);
+  line-height: var(--ot-leading-heading);
+}
+
+.cvBig .cvNearTop {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.cvBig .cvNearTop b {
+  font-size: var(--ot-size-heading-04);
+  line-height: 2rem;
+}
+
+.cvBig .cvNearTop span {
+  font-size: var(--ot-size-body);
+}
+
+.cvNextRow .cvBig :is(h3, h3 + p) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.cvBigActs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ot-space-04);
+  margin-top: auto !important;
+  padding-top: var(--ot-space-03) !important;
+}

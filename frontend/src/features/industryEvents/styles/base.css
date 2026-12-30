@@ -1,0 +1,179 @@
+/* Раздел «Конференции». Размеры текста только из шкалы дизайн-системы. Поля у всех блоков 16 px, поэтому текст карты, ленты,
+   полосок и строк начинается на одной вертикали. Тёмно-синий Россия, синий другие страны; оранжевый только у сегодняшнего
+   дня и у того, что под курсором. */
+
+.cvScreen {
+  --cv-home: var(--ot-border-inverse);
+  --cv-away: var(--viz-s1);
+  --cv-on-home: var(--ot-layer-01);
+  --cv-on-away: var(--ot-text-on-color);
+  --cv-home-soft: var(--ot-layer-selected);
+  --cv-away-soft: var(--ot-selected-subtle);
+  --cv-edge: var(--ot-space-05);
+  --cv-head: 2.75rem;
+  --cv-text: var(--ot-size-body);
+  --cv-small: var(--ot-size-caption);
+  gap: var(--ot-space-04);
+  padding-bottom: var(--ot-space-07);
+}
+
+.cvScreen :is(h2, h3, h4, p, ul, ol, dl, dd) {
+  margin: 0;
+  padding: 0;
+}
+
+.cvScreen :is(ul, ol) {
+  list-style: none;
+}
+
+.cvScreen :is(button, select) {
+  font: inherit;
+}
+
+.cvScreen button {
+  cursor: pointer;
+}
+
+.cvScreen b {
+  font-weight: 700;
+}
+
+.cvScreen button:disabled {
+  cursor: default;
+}
+
+.cvScreen :is(.cvName, .cvSoft) i {
+  color: var(--ot-text-helper);
+  font-style: normal;
+}
+
+.cvIcon {
+  flex: none;
+}
+
+/* Сюда фокус приводит сам экран: строка мероприятия и карта, на которую перешли. */
+.cvScreen :is(.cvRow, .cvMapCard):focus-visible {
+  outline-offset: -2px;
+}
+
+.cvSoft {
+  color: var(--ot-text-secondary);
+}
+
+.cvHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ot-space-04) var(--ot-space-06);
+}
+
+.cvHead h1 {
+  margin: 0;
+  font-family: var(--ot-font-display);
+  font-size: var(--ot-size-heading-05);
+  font-weight: var(--ot-weight-bold);
+  line-height: var(--ot-leading-heading);
+  letter-spacing: 0;
+}
+
+.cvSwitch {
+  display: flex;
+}
+
+.cvSwitch button {
+  height: var(--ot-control-md);
+  padding: 0 var(--ot-space-05);
+  border: 1px solid var(--ot-border-inverse);
+  background: none;
+  color: var(--ot-text-primary);
+  white-space: nowrap;
+}
+
+.cvSwitch button + button {
+  border-left: 0;
+}
+
+.cvSwitch b {
+  margin-left: var(--ot-space-02);
+  font-variant-numeric: tabular-nums;
+}
+
+.cvSwitch button[aria-selected="true"] {
+  background: var(--ot-button-secondary);
+  color: var(--ot-text-on-color);
+}
+
+.cvFilters {
+  display: flex;
+  flex: 1 1 20rem;
+  justify-content: flex-end;
+  gap: var(--ot-space-04);
+  /* Не помещаются рядом с вкладками целиком, переходят на свою строку, а не сжимаются до «Все те…». */
+  min-width: min-content;
+}
+
+.cvFilters .primaryButton {
+  flex: none;
+}
+
+.cvFilters > .field {
+  flex: 0 1 13rem;
+  min-width: 9rem;
+}
+
+/* Вид списка общий (.field), рамка своя: отборы стоят на фоне страницы, а не на карточке. */
+.cvFilters .field select {
+  border: 1px solid var(--ot-border-strong);
+  background-color: var(--ot-field-01);
+}
+
+.cvBoard, .cvPhone {
+  container: cv / inline-size;
+}
+
+.cvBoard {
+  display: grid;
+  gap: var(--ot-space-05);
+  font-size: var(--cv-text);
+  line-height: var(--ot-leading-body);
+}
+
+.cvEmpty > h2 {
+  font-family: var(--ot-font-display);
+  font-size: var(--ot-size-heading-03);
+  line-height: var(--ot-leading-heading);
+}
+
+.cvEmpty > p {
+  margin-top: var(--ot-space-02);
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-body-lg);
+  line-height: var(--ot-leading-long);
+  text-wrap: pretty;
+}
+
+.cvEmpty .cvNext {
+  margin-top: var(--ot-space-05);
+}
+
+.cvEmpty .cvNext > h2 .cvJump {
+  font-weight: 400;
+}
+
+.cvEmpty .cvNext ul {
+  display: grid;
+  gap: 1px;
+  border-top: 1px solid var(--ot-border-subtle);
+  background: var(--ot-border-subtle);
+}
+
+.cvEmpty .cvNext li.cvBig {
+  min-height: 9.5rem;
+  border: 0;
+  background: var(--ot-layer-01);
+}
+
+/* Сколько осталось всегда отдельной строкой: названия соседних карточек стоят на одной высоте. */
+.cvEmpty .cvBig .cvNearTop {
+  display: grid;
+}

@@ -4241,6 +4241,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     linkedin_cli.add_commands(sub)
 
+    # Раздел «Конференции»: связь мероприятий с публикациями, команды в своём модуле.
+    from oiltech_digest import industry_events_cli
+
+    industry_events_cli.add_commands(sub)
+
     # Сторож вёрстки источников: команда в своём модуле.
     from oiltech_digest import source_watch_cli
 

@@ -188,6 +188,8 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
   умолчанию, `--apply` только по файлу списка `--json`); короткие имена правил агентов, предложенных до того, как их
   стал давать недельный разбор: `rule-names --file` (сухой прогон по умолчанию, `--apply` записывает).
 - Выпуск: `digest-content`, `digest-save`.
+- «Конференции»: `link-industry-events` (шаг планировщика: публикации о прошедших и идущих мероприятиях),
+  `import-industry-events --file` (добавить мероприятия файлом JSON, сухой прогон по умолчанию, `--apply` записывает).
 - Терминология: `validate-terminology`, `audit-terminology`, `repair-terminology`, `eval-terminology`.
 - Ремонт данных: `repair-article-bodies`, `repair-article-dates`, `repair-url-keys`, `repair-telegram-titles`,
   `cleanup-future-dates`, `recheck-marked`, `recheck-purge`, `recheck-unmark`, `retire-tags`,
@@ -228,6 +230,9 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
   `POST /api/jobs/digest-export`, `/api/monthly-digests`, `PUT /api/issue-highlights/{month}`,
   `PATCH /api/signals/{id}/issue-material`, `/api/digest-branding`.
 - Материалы и документы: `/api/materials`, `/api/documents`.
+- «Конференции» ([`industry_events_api.py`](../oiltech_digest/industry_events_api.py)): `GET /api/industry-events`,
+  `GET …/{id}/signals`, `PUT` и `DELETE …/{id}/plan` («Я собираюсь», у каждой учётки своё), `GET …/files/{файл}`
+  (`my.ics`, `my.xlsx`, `{id}.ics`); `POST`, `PUT …/{id}` и `DELETE …/{id}` только администратору.
 - Настройки: `/api/sources` (с `scrape`, `diagnose`, `archive`), `GET /api/source-health`, `/api/tags`,
   `/api/scoring-criteria`, `/api/company-parents`, `/api/company-description`.
 - Отчёты: `/api/reports/ai-cost`, `/api/reports/ai-article-cost`, `/api/stats/period` (и выгрузка в Excel `/api/stats/period/export`).
@@ -238,7 +243,8 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
 Меню в четыре группы (`frontend/src/app/App.tsx`):
 
 - Работа: «Бизнес-лента» (бизнес-сигналы карточками событий, публикации снизу, атрибуты, фильтры и «всё про
-  компанию»), «Технологический радар», «Месячный дайджест» (сборка выпуска, предпросмотр PDF, правка материалов,
+  компанию»), «Технологический радар», «Конференции» (карта России и мира, лента года, мероприятия по месяцам, запись,
+  «Мои»; список правит администратор), «Месячный дайджест» (сборка выпуска, предпросмотр PDF, правка материалов,
   выгрузка), «Материалы» (материалы из бота и загруженные документы);
 - Настройки: «Источники», «Скоринг» (вкладки профилей), «Теги», «Описание Компании» (только при включённом разделе
   «Гипотеза для Компании», настройка `ISSUE_HYPOTHESIS_ENABLED`, по умолчанию выключена);

@@ -24,11 +24,16 @@ import { ErrorBoundary } from "./ErrorBoundary";
 const StatisticsPage = lazy(() => import("../features/statistics/StatisticsPage").then((module) => ({
   default: module.StatisticsPage })));
 
+// «Конференции» тоже отдельным куском: в нём карты России по регионам и мира.
+const IndustryEventsPage = lazy(() => import("../features/industryEvents/IndustryEventsPage").then((module) => ({
+  default: module.IndustryEventsPage })));
+
 type Props = {
   screen: ScreenId;
   isAdmin: boolean;
   hypothesisEnabled: boolean;
   userId: number;
+  email: string;
   onUnauthorized: () => void;
   onLogout: () => void;
   onProfile: (profile: Profile) => void;
@@ -94,6 +99,14 @@ export function ScreenContent(props: Props) {
         <ErrorBoundary title="Статистика не загрузилась. Обновите страницу">
           <Suspense fallback={<LoadingState label="Загружаем статистику" onRetry={() => window.location.reload()} />}>
             <StatisticsPage {...common} />
+          </Suspense>
+        </ErrorBoundary>
+      );
+    case "industry-events":
+      return (
+        <ErrorBoundary title="Раздел «Конференции» не загрузился. Обновите страницу">
+          <Suspense fallback={<LoadingState label="Загружаем конференции" onRetry={() => window.location.reload()} />}>
+            <IndustryEventsPage {...common} email={props.email} />
           </Suspense>
         </ErrorBoundary>
       );

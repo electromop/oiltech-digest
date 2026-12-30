@@ -5,7 +5,8 @@ import {
   type EditAnswer, type EditDecision, type OutcomeId, type Waiting,
 } from "../../api/feedbackJournal";
 import { askConfirm } from "../shared/confirm";
-import { ErrorState, LoadingState, failureOf, isOffline } from "../shared/ScreenState";
+import { errorText } from "../shared/errorText";
+import { ErrorState, LoadingState, failureOf } from "../shared/ScreenState";
 import { AppliedTab } from "./AppliedTab";
 import { CardsProvider } from "./cards";
 import type { Actions } from "./DecisionLane";
@@ -38,8 +39,6 @@ type TabKey = (typeof TABS)[number][0];
 
 const startAction = () => Number(new URLSearchParams(window.location.search).get("action")) || null;
 
-const errorText = (error: unknown) => (isOffline(error) ? "Нет связи с платформой, попробуйте ещё раз"
-  : error instanceof Error && error.message ? error.message : "Не вышло, попробуйте ещё раз");
 const sentence = (text: string) => `${text[0].toUpperCase()}${text.slice(1)}`;
 
 // Принятую правку сервер мог положить на карточку не всю или отдать агенту. Легла целиком: сказать нечего.

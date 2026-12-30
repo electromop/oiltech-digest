@@ -1,0 +1,333 @@
+/* Раздел «Конференции»: карты. */
+
+/* --- Карты --- */
+.cvMaps {
+  display: grid;
+  gap: var(--ot-space-05);
+}
+
+.cvMapCard, .cvSwap, .cvNext, .cvRibbon {
+  border: 1px solid var(--ot-border-subtle);
+  background: var(--ot-layer-01);
+  min-width: 0;
+}
+
+.cvMapCard > header, .cvSwapHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ot-space-04);
+  height: var(--cv-head);
+  padding: 0 var(--cv-edge);
+}
+
+.cvNext > h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ot-space-04);
+  height: var(--cv-head);
+  padding: 0 var(--cv-edge);
+}
+
+/* Строка высотой с кнопку: крупное название, счёт и надписи кнопок стоят на одной базовой линии. */
+.cvTitle {
+  overflow: hidden;
+  min-width: 0;
+  height: var(--ot-control-sm);
+  color: var(--ot-text-secondary);
+  line-height: var(--ot-control-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cvTitle b {
+  margin-right: var(--ot-space-03);
+  color: var(--ot-text-primary);
+  font-family: var(--ot-font-display);
+  font-size: var(--ot-size-heading-03);
+  line-height: 1;
+}
+
+.cvMap {
+  position: relative;
+  overflow: hidden;
+  background: var(--ot-layer-01);
+  user-select: none;
+}
+
+.cvGrab {
+  cursor: grab;
+  touch-action: none;
+}
+
+.cvGrab.cvMoving {
+  cursor: grabbing;
+}
+
+.cvMap > svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.cvMap > svg g {
+  transform-origin: 0 0;
+}
+
+.cvLand {
+  fill: var(--ot-layer-accent);
+  stroke: var(--ot-layer-01);
+  stroke-width: 0.8;
+  vector-effect: non-scaling-stroke;
+}
+
+.cvLandOn {
+  fill: color-mix(in srgb, var(--viz-seq-1) 62%, var(--ot-layer-01));
+  cursor: pointer;
+}
+
+.cvLandHome {
+  fill: var(--ot-highlight);
+  cursor: pointer;
+}
+
+.cvLandOver {
+  fill: var(--ot-highlight);
+}
+
+.cvLandOn.cvLandOver, .cvLandPicked {
+  fill: var(--viz-seq-1);
+}
+
+.cvSpots {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.cvSpot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ot-text-primary);
+}
+
+.cvDot {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid var(--ot-layer-01);
+  border-radius: 50%;
+  background: var(--cv-tone);
+  color: var(--cv-on);
+  font-size: var(--ot-size-caption);
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
+
+.cvDot::after {
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  content: "";
+}
+
+.cvHome {
+  --cv-tone: var(--cv-home);
+  --cv-on: var(--cv-on-home);
+  --cv-tint: var(--cv-home-soft);
+}
+
+.cvAway {
+  --cv-tone: var(--cv-away);
+  --cv-on: var(--cv-on-away);
+  --cv-tint: var(--cv-away-soft);
+}
+
+.cvLabel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 0 3px;
+  line-height: 1.25;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: auto;
+  text-shadow: 0 0 3px var(--ot-layer-01), 0 0 3px var(--ot-layer-01), 0 0 3px var(--ot-layer-01);
+}
+
+.cvLabel b, .cvLabel small {
+  display: block;
+}
+
+.cvLabel small {
+  color: var(--ot-text-secondary);
+  font-size: var(--cv-small);
+}
+
+.cvLabel-left {
+  text-align: left;
+}
+
+.cvLabel-right {
+  text-align: right;
+}
+
+.cvLeader {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 1px;
+  background: var(--ot-text-secondary);
+  transform-origin: 0 0;
+}
+
+.cvLit {
+  z-index: 2;
+}
+
+.cvSpot.cvLit .cvDot, .cvSpot:focus-visible .cvDot {
+  box-shadow: 0 0 0 3px var(--ot-marker-current);
+}
+
+.cvSpot:focus {
+  outline: none;
+}
+
+.cvOff {
+  opacity: 0.4;
+}
+
+.cvCaption {
+  position: absolute;
+  bottom: var(--ot-space-04);
+  left: var(--cv-edge);
+  color: var(--ot-text-secondary);
+  font-size: var(--cv-small);
+  line-height: var(--ot-leading-caption);
+  pointer-events: none;
+}
+
+.cvZoom {
+  display: flex;
+  gap: var(--ot-space-02);
+}
+
+.cvZoom button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-width: var(--ot-control-sm);
+  height: var(--ot-control-sm);
+  padding: 0 var(--ot-space-03);
+  border: 0;
+  background: var(--ot-layer-02);
+  color: var(--ot-text-primary);
+  white-space: nowrap;
+}
+
+.cvZoom button:not(:disabled):hover {
+  background: var(--ot-layer-hover-02);
+}
+
+.cvZoom button:disabled {
+  color: var(--ot-text-disabled);
+}
+
+.cvZoom .cvOpen {
+  color: var(--ot-link);
+}
+
+.cvTip {
+  position: absolute;
+  z-index: 6;
+  width: max-content;
+  max-width: 30rem;
+  padding: var(--ot-space-04) var(--cv-edge);
+  background: var(--ot-layer-01);
+  color: var(--ot-text-primary);
+  box-shadow: var(--ot-shadow-raised);
+  pointer-events: none;
+}
+
+.cvTip p {
+  color: var(--ot-text-secondary);
+}
+
+/* Строки подсказки стоят на общих колонках: дата, мероприятие, город. */
+.cvTip ul {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 0 var(--ot-space-05);
+  justify-content: start;
+}
+
+.cvTip li {
+  display: contents;
+  white-space: nowrap;
+}
+
+.cvTip li b {
+  font-weight: 400;
+}
+
+.cvTip li :is(span, em) {
+  color: var(--ot-text-secondary);
+  font-style: normal;
+}
+
+.cvHintWheel {
+  position: absolute;
+  bottom: var(--ot-space-04);
+  left: 50%;
+  padding: var(--ot-space-02) var(--ot-space-04);
+  transform: translateX(-50%);
+  background: var(--ot-inverse-bg);
+  color: var(--ot-inverse-text);
+  opacity: 0;
+  animation: cvHint 1.8s;
+  pointer-events: none;
+}
+
+@keyframes cvHint {
+  10%, 75% {
+    opacity: 1;
+  }
+}
+
+.cvMini {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--ot-layer-01);
+  border-radius: 50%;
+  background: var(--cv-tone);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cvMap:not(.cvMoving) > svg g, .cvMap:not(.cvMoving) .cvSpot, .cvMap:not(.cvMoving) .cvLabel {
+    transition: transform 360ms var(--ot-ease-push);
+  }
+
+  .cvBar > h3 > button > .cvIcon {
+    transition: transform var(--ot-duration-moderate-01) var(--ot-ease-standard);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cvHintWheel {
+    animation-timing-function: steps(1);
+  }
+}

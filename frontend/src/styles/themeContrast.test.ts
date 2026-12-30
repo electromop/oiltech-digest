@@ -89,3 +89,16 @@ describe("класс производительности Telegram", () => {
     expect(lowPerformance("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)")).toBe(false);
   });
 });
+
+// Стрелка раскрывающегося списка нарисована картинкой, цвет роли в неё не подставить: у каждой темы своя.
+describe("стрелка раскрывающегося списка", () => {
+  for (const [name, table, theme] of [["светлая тема", declarations(tokensCss), light], ["тёмная тема", declarations(darkCss), dark]] as const) {
+    it(`видна на поле: не ниже 3:1, ${name}`, () => {
+      const colour = table["--ot-select-arrow"]?.match(/fill='%23([0-9a-fA-F]{6})'/)?.[1];
+      expect(colour, "цвет стрелки").toBeDefined();
+      for (const field of ["--ot-field-01", "--ot-field-02", "--ot-field-hover"]) {
+        expect(ratio(`#${colour}`, theme[field]), field).toBeGreaterThanOrEqual(3);
+      }
+    });
+  }
+});

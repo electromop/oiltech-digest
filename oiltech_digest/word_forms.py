@@ -68,6 +68,15 @@ def _stems(word: str) -> set[str]:
             if word.endswith(ending) and len(word) - len(ending) >= 3}
 
 
+def form_pattern(word: str) -> str:
+    """Слово для регулярного выражения по правилу same_word: русское от четырёх букв в любом падеже, прочее как есть.
+    Регистр и «ё» сводит к одному вызывающий."""
+    if len(word) < 4 or not _CYRILLIC.match(word):
+        return re.escape(word)
+    stems = "|".join(sorted(map(re.escape, _stems(word)), key=len, reverse=True))
+    return f"(?:{stems})(?:{'|'.join(sorted(_ENDINGS, key=len, reverse=True))})"
+
+
 # Основы слов заголовка для сверки пар «одно ли событие» (signal_dedup: дедуп радара; repository.reprint_candidates:
 # перепечатки ленты по русскому заголовку): слово от TITLE_STEM_LEN букв, его первые TITLE_STEM_LEN знаков, без чисел и
 # слов, которые есть почти в каждом заголовке отрасли. Грубее лемматизации намеренно: решает судья, правило только

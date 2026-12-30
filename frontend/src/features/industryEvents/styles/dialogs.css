@@ -1,0 +1,158 @@
+/* Раздел «Конференции»: запись и форма администратора. */
+
+/* --- Запись --- */
+.cvSignup {
+  display: grid;
+  gap: var(--ot-space-06);
+  font-size: var(--ot-size-body);
+  line-height: 1.25rem;
+}
+
+.cvSignup :is(dl, dd, p) {
+  margin: 0;
+}
+
+.cvSignup dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--ot-space-03) var(--ot-space-06);
+}
+
+.cvSignup dl > div {
+  display: contents;
+}
+
+.cvSignup dt {
+  color: var(--ot-text-secondary);
+}
+
+.cvGoBox {
+  display: grid;
+  gap: var(--ot-space-03);
+}
+
+.cvWays {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ot-space-04);
+}
+
+.cvSignup .cvWays > .ghostButton {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  justify-content: start;
+  justify-items: start;
+  gap: var(--ot-space-04);
+  height: auto;
+  min-height: 4rem;
+  padding: var(--ot-space-04) var(--ot-space-05);
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+}
+
+.cvSignup .cvWays > [aria-expanded] {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.cvWays > [aria-expanded="true"] > .cvIcon:last-child {
+  transform: rotate(180deg);
+}
+
+/* Где открыть письмо: ссылки стоят под кнопками на той же сетке. */
+.cvLetter {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ot-space-03) var(--ot-space-04);
+}
+
+.cvLetter p {
+  grid-column: 1 / -1;
+}
+
+.cvSignup :is(b, small) {
+  display: block;
+}
+
+.cvSignup small {
+  font-size: var(--ot-size-caption);
+  font-weight: 400;
+  line-height: var(--ot-leading-caption);
+}
+
+.cvPlan {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ot-space-04);
+  padding: var(--ot-space-04) var(--ot-space-05);
+  background: var(--ot-layer-02);
+  cursor: pointer;
+}
+
+.cvPlan input {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  accent-color: var(--ot-interactive);
+}
+
+.cvPlan small {
+  color: var(--ot-text-secondary);
+}
+
+/* --- Форма администратора --- */
+.cvForm {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ot-space-05);
+}
+
+.cvFormWide {
+  grid-column: 1 / -1;
+}
+
+.cvForm fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ot-space-04) var(--ot-space-05);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.cvForm legend {
+  margin-bottom: var(--ot-space-03);
+  padding: 0;
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+}
+
+.cvForm fieldset > label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+}
+
+.cvFormDates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ot-space-05);
+  width: 100%;
+}
+
+.cvFormButtons {
+  display: flex;
+  gap: var(--ot-space-03);
+}
+
+.cvFormRemove {
+  margin-left: auto;
+}
+
+.cvFormBad {
+  margin: 0;
+  color: var(--ot-text-error);
+}

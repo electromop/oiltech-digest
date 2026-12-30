@@ -49,11 +49,11 @@ def download(token: str, viewer: dict[str, Any] | None = Depends(optional_user))
     if not _TOKEN.fullmatch(token):
         raise HTTPException(status_code=404, detail="Ссылки нет")
     try:
-        _owner, kind, ref = downloads.claim(token, int(viewer["id"]) if viewer else None)
+        owner, kind, ref = downloads.claim(token, int(viewer["id"]) if viewer else None)
     except downloads.Refused as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from None
     try:
-        file = downloads.build(kind, ref)
+        file = downloads.build(kind, ref, owner)
     except RuntimeError as exc:
         downloads.release(token)
         raise HTTPException(status_code=503, detail=str(exc)) from None
