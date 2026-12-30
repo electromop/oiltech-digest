@@ -3,7 +3,7 @@
 export type ScreenId =
   | "business-feed" | "signal-radar" | "digest" | "documents" | "colleague-materials" | "sources" | "scoring" | "tags" | "users" | "jobs"
   | "maintenance" | "company-parents" | "company-description" | "statistics" | "feedback-journal" | "exchange-journal"
-  | "mine" | "my-materials" | "societies";
+  | "mine" | "my-materials" | "societies" | "industry-events";
 
 // Экраны только для администратора (настройка источников/скоринга/тегов, пользователи, операции).
 export const ADMIN_SCREENS = new Set<ScreenId>([
@@ -46,6 +46,11 @@ export const screens: ScreenDef[] = [
     id: "signal-radar",
     // «Радар сигналов» → «Технологический радар» по документу заказчика (19.09), как в MVP-1.
     label: "Технологический радар",
+  },
+  {
+    id: "industry-events",
+    // #263: отраслевые мероприятия, предстоящие и прошедшие с их сигналами. Список ведёт администратор, видят все.
+    label: "Конференции",
   },
   {
     id: "feedback-journal",
@@ -104,7 +109,7 @@ export const screens: ScreenDef[] = [
 export const navGroups: NavGroup[] = [
   {
     label: "Работа",
-    screens: ["business-feed", "signal-radar", "digest", "colleague-materials", "feedback-journal", "exchange-journal"],
+    screens: ["business-feed", "signal-radar", "industry-events", "digest", "colleague-materials", "feedback-journal", "exchange-journal"],
   },
   {
     label: "Telegram-аккаунт",
@@ -128,7 +133,7 @@ export const navGroups: NavGroup[] = [
 // нет: при выключенном разделе гипотезы экрана нет совсем.
 export const URL_ADDRESSABLE: ScreenId[] = ["jobs", "maintenance", "sources", "signal-radar", "business-feed", "digest", "colleague-materials",
   // Значок «Правка участника ждёт решения» на карточке ведёт сюда: ?screen=feedback-journal&action=….
-  "feedback-journal", "exchange-journal", "mine", "my-materials",
+  "feedback-journal", "exchange-journal", "mine", "my-materials", "industry-events",
   "scoring", "tags", "company-parents", "societies", "users", "statistics"];
 
 // Первый экран: «Бизнес-лента».

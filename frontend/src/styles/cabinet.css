@@ -207,6 +207,21 @@
   box-shadow: inset 0 -3px 0 var(--ot-marker-current);
 }
 
+/* Три названия разной длины: ширина по тексту, а не поровну. */
+.cabinetSegmentFit {
+  grid-auto-columns: auto;
+}
+
+.cabinetSegmentFit .cabinetSegmentButton {
+  white-space: nowrap;
+}
+
+@media (max-width: 340px) {
+  .cabinetSegmentFit .cabinetSegmentButton {
+    padding-inline: var(--ot-space-03);
+  }
+}
+
 .cabinetSegmentButton:focus-visible {
   outline: 2px solid var(--ot-focus);
   outline-offset: -2px;

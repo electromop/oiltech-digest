@@ -197,8 +197,10 @@
 }
 
 @media (hover: hover) {
+  /* Цвет повторён: у ссылки в виде кнопки общий a:hover красил бы надпись в синий на синем. */
   .primaryButton:not(:disabled):hover {
     background: var(--ot-button-primary-hover);
+    color: var(--ot-text-on-color);
   }
 
   .ghostButton:not(:disabled):hover {

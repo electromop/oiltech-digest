@@ -1,0 +1,89 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { installTelegram, uninstallTelegram } from "../../telegram/fakeTelegram";
+import { EVENTS } from "./eventFixtures";
+import { serve } from "./eventsTestServer";
+import { PhoneIndustryEvents } from "./PhoneIndustryEvents";
+
+// «Конференции» в кабинете: те же данные и те же «Мои», что на компьютере, только в телефонной раскладке.
+
+function open() {
+  const toast = vi.fn();
+  const card = vi.fn();
+  render(<PhoneIndustryEvents onUnauthorized={() => undefined} showToast={toast} onOpenCard={card} />);
+  return { toast, card };
+}
+
+const month = (name: RegExp) => screen.getAllByRole("button", { name }).find((one) => one.hasAttribute("aria-expanded"))!;
+const row = (name: string) => screen.getByRole("heading", { level: 4, name }).closest("li") as HTMLElement;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  uninstallTelegram();
+});
+
+describe("«Конференции» в кабинете", () => {
+  it("те же вкладки и месяцы, правки нет даже у администратора, ленты года нет", async () => {
+    serve({ can_edit: true });
+    open();
+    expect(await screen.findByRole("tab", { name: "Впереди 5" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(month(/^Март 2027/));
+    expect(within(row("Южный форум 2027")).getByText("Геленджик")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Добавить" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Изменить/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Лента года" })).not.toBeInTheDocument();
+  });
+
+  it("карта мира открывается кнопкой в шапке карты", async () => {
+    serve();
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Мир 1" }));
+    expect(month(/^Ноябрь 2027/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Россия 4" })).toBeInTheDocument();
+  });
+
+  it("сигнал открывается карточкой кабинета, а не новой вкладкой", async () => {
+    serve();
+    const { card } = open();
+    fireEvent.click(await screen.findByRole("tab", { name: "Прошли 2" }));
+    fireEvent.click(month(/^Октябрь 2026/));
+    fireEvent.click(within(row("Энергетическая неделя 2026")).getByRole("button", { name: "12 сигналов" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Открыть карточку №20540" }));
+    expect(card).toHaveBeenCalledWith(20540);
+  });
+
+  it("запись: сообщение в Telegram вместо письма, отметка видна в «Моих»", async () => {
+    const server = serve();
+    open();
+    await screen.findByRole("tab", { name: "Впереди 5" });
+    fireEvent.click(month(/^Апрель 2027/));
+    fireEvent.click(within(row("Буровая неделя 2027")).getByRole("button", { name: "Записаться" }));
+    expect(screen.getByRole("link", { name: /^Отправить в Telegram/ }).getAttribute("href")).toMatch(/^https:\/\/t\.me\/share\/url\?url=/);
+    expect(screen.queryByRole("link", { name: /^Письмо себе/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Я собираюсь/ }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Мои 1" })).toBeInTheDocument());
+    expect(server.sent("PUT").map((call) => call.path)).toEqual(["/api/industry-events/3/plan"]);
+  });
+
+  it("файлы скачиваются одноразовой ссылкой системным окном Telegram", async () => {
+    const telegram = installTelegram();
+    const server = serve({ events: EVENTS.map((e) => ({ ...e, planned: e.id === 3 })) });
+    open();
+    fireEvent.click(await screen.findByRole("tab", { name: "Мои 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "В календарь" }));
+    await waitFor(() => expect(telegram.app.downloadFile).toHaveBeenCalled());
+    expect(server.sent("POST")).toEqual([{ method: "POST", path: "/api/downloads", body: { kind: "industry_events", ref: "my.ics" } }]);
+    fireEvent.click(screen.getByRole("button", { name: "В таблицу" }));
+    await waitFor(() => expect(server.sent("POST")).toHaveLength(2));
+    expect(server.sent("POST")[1].body).toEqual({ kind: "industry_events", ref: "my.xlsx" });
+  });
+
+  it("пустые «Мои» предлагают ближайшие в России", async () => {
+    serve();
+    open();
+    fireEvent.click(await screen.findByRole("tab", { name: "Мои 0" }));
+    expect(within(screen.getByRole("region", { name: "Ближайшие в России" })).getAllByRole("heading", { level: 3 })).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "все предстоящие" }));
+    expect(screen.getByRole("tab", { name: "Впереди 5" })).toHaveAttribute("aria-selected", "true");
+  });
+});

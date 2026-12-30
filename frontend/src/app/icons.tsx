@@ -67,6 +67,18 @@ export function ScreenIcon(props: { screenId: ScreenId }) {
     );
   }
 
+  if (props.screenId === "industry-events") {
+    // Бейдж участника на ленте.
+    return (
+      <svg {...common}>
+        <path {...draw} d="M5.2 1.8 8 5.2l2.8-3.4" />
+        <rect className="ip-land" x="3" y="5.2" width="10" height="9" rx="1.6" />
+        <circle className="ip-draw ip-d1" pathLength={1} cx="8" cy="8.6" r="1.2" />
+        <path className="ip-draw ip-d2" pathLength={1} d="M5.8 12.2c.4-.9 1.2-1.3 2.2-1.3s1.8.4 2.2 1.3" />
+      </svg>
+    );
+  }
+
   if (props.screenId === "digest") {
     // Звезда выпуска: прорисовывается и вспыхивает поворотом.
     return (

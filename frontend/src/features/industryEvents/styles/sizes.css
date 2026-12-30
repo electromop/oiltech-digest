@@ -1,0 +1,265 @@
+/* Раздел «Конференции»: большой экран и телефон. */
+
+/* --- Большой экран: текст на ступень крупнее --- */
+@container cv (min-width: 94rem) {
+  .cvMaps, .cvRibbon, .cvMonths, .cvEmpty {
+    --cv-text: var(--ot-size-body-lg);
+    --cv-small: var(--ot-size-body);
+    font-size: var(--ot-size-body-lg);
+  }
+
+  .cvLeaf b {
+    font-size: var(--ot-size-heading-05);
+    line-height: 2rem;
+  }
+
+  .cvRow {
+    grid-template-columns: 9rem minmax(0, 1.55fr) minmax(0, 1.2fr) minmax(0, 1.05fr) 12rem auto;
+  }
+
+  .cvBar > button {
+    grid-template-columns: 1.25rem 13rem minmax(0, 1fr) auto;
+    min-height: 3.75rem;
+  }
+
+  .cvSignals li, .cvSignalsHead {
+    grid-template-columns: minmax(0, 1fr) 14rem 5rem;
+  }
+
+  .cvField dt {
+    font-size: var(--ot-size-body);
+    line-height: 1.25rem;
+  }
+}
+
+@container cv (min-width: 118rem) {
+  .cvNextRow .cvBig h3 {
+    font-size: var(--ot-size-heading-03);
+  }
+}
+
+/* --- Телефон: карта, полоски и карточки в одну колонку, зоны касания от 44 px --- */
+.cvPhone {
+  display: grid;
+  gap: var(--ot-space-05);
+  padding-bottom: var(--ot-space-05);
+  font-size: var(--cv-text);
+}
+
+.cvPhone .cvMapCard > header {
+  padding-right: var(--ot-space-03);
+}
+
+.cvPhone .cvZoom button {
+  background: none;
+}
+
+.cvPhone .cvZoom button::after {
+  position: absolute;
+  inset: -0.375rem 0;
+  content: "";
+}
+
+.cvPhone .cvZoom button {
+  position: relative;
+}
+
+/* Второй ряд вкладок легче первого: без рамки, с чертой под выбранной. */
+.cvTabs {
+  display: flex;
+  gap: var(--ot-space-06);
+  border-bottom: 1px solid var(--ot-border-strong);
+  font-size: var(--ot-size-body-lg);
+}
+
+.cvTabs button {
+  height: 2.75rem;
+  margin-bottom: -1px;
+  padding: 0.1875rem 0 0;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: var(--ot-text-secondary);
+  white-space: nowrap;
+}
+
+.cvTabs b {
+  margin-left: var(--ot-space-02);
+  font-variant-numeric: tabular-nums;
+}
+
+.cvTabs button[aria-selected="true"] {
+  border-bottom-color: var(--ot-border-inverse);
+  color: var(--ot-text-primary);
+  font-weight: 700;
+}
+
+@container cv (max-width: 45rem) {
+  .cvBar > button {
+    grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+    min-height: 3.5rem;
+    row-gap: var(--ot-space-03);
+  }
+
+  .cvBar > button .cvPeek {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .cvBarOn > button > span:empty {
+    display: none;
+  }
+
+  .cvRow, .cvRow:not(:has(.cvEdit)) {
+    grid-template-columns: minmax(0, 1fr);
+    padding-right: 0;
+  }
+
+  /* Дата полосой поверх карточки: столбец слева оставлял под собой пустое место. */
+  .cvLeaf {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: baseline;
+    gap: var(--ot-space-03);
+    padding: var(--ot-space-03) var(--cv-edge) !important;
+  }
+
+  .cvLeaf b {
+    font-size: var(--ot-size-heading-03);
+    line-height: 1.5rem;
+  }
+
+  .cvLeaf .cvIcon {
+    align-self: center;
+  }
+
+  .cvRow > :is(dl, div) {
+    grid-column: 1;
+    padding: 0 var(--cv-edge);
+  }
+
+  .cvRow > .cvName {
+    padding-top: var(--ot-space-04);
+  }
+
+  .cvRow > :is(.cvWhere, .cvWhat) {
+    padding-top: var(--ot-space-03);
+  }
+
+  .cvRow > .cvActs {
+    padding-block: var(--ot-space-04);
+  }
+
+  /* Подпись слева, значение справа, как в анкете. */
+  .cvField {
+    display: grid;
+    grid-template-columns: 5.75rem minmax(0, 1fr);
+    gap: var(--ot-space-03);
+  }
+
+  .cvField dt {
+    line-height: 1.25rem;
+  }
+
+  .cvSignalsHead {
+    display: none;
+  }
+
+  .cvRow .cvSign {
+    height: 2.75rem;
+  }
+
+  .cvRow .cvActs a {
+    min-height: 2.75rem;
+  }
+
+  .cvRow > .cvSignals {
+    padding: 0 var(--cv-edge) var(--ot-space-04);
+  }
+
+  .cvSteps {
+    justify-content: space-between;
+    gap: 0;
+  }
+
+  .cvSteps button {
+    display: grid;
+    justify-items: start;
+    height: 3.5rem;
+    line-height: 1.25rem;
+  }
+
+  .cvSteps button span {
+    font-size: var(--ot-size-caption);
+    font-weight: 400;
+  }
+
+  .cvSteps b {
+    order: -1;
+    margin-left: 0;
+  }
+
+  .cvSignals li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--ot-space-02) var(--ot-space-04);
+  }
+
+  .cvSignals li > div {
+    grid-column: 1 / -1;
+  }
+
+  .cvFrom {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--ot-space-03);
+  }
+
+  .cvMonths > header > div:has(button + button) {
+    flex: 1 0 100%;
+  }
+
+  .cvMonths > header button {
+    min-height: 2.75rem;
+  }
+
+  .cvChip {
+    height: auto;
+  }
+
+  .cvChip > span {
+    white-space: normal;
+  }
+
+  .cvMonths > header > div > button:only-child {
+    padding-inline: 0;
+    border-color: transparent;
+  }
+
+  .cvMonths > header > div:has(button + button) button {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .cvEmpty .cvNext li.cvBig {
+    min-height: 0;
+  }
+
+  .cvBigActs {
+    margin-top: var(--ot-space-03) !important;
+  }
+
+  .cvBigActs .cvSign {
+    height: 2.75rem;
+    padding-inline: var(--ot-space-05);
+  }
+}
+
+@media (max-width: 720px) {
+  .cvWays {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .cvGo {
+    min-height: 2.75rem;
+  }
+}

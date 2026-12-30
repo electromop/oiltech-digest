@@ -18,22 +18,23 @@ import { screens, type ScreenId } from "../app/screens";
 
 export type CabinetTab = "feed" | "materials" | "mine" | "issues" | "decisions";
 
-export type CabinetStart = { tab: CabinetTab; card: number | null; unrated: boolean; form: boolean };
+export type CabinetStart = { tab: CabinetTab; card: number | null; unrated: boolean; form: boolean; events?: boolean };
 
 // Адрес раздела сайта в телефонной раскладке браузера («Открыть платформу» из Telegram ведёт в «Профиль»): та же вкладка.
 const SCREEN_TABS: Record<string, string> = { mine: "mine", "my-materials": "materials", issues: "issues",
-  "feedback-journal": "decisions" };
+  "feedback-journal": "decisions", "industry-events": "events" };
 
 export function screenStart(search = typeof window !== "undefined" ? window.location.search : ""): string | null {
   return SCREEN_TABS[new URLSearchParams(search).get("screen") ?? ""] ?? null;
 }
 
 // Параметр запуска из ссылки в кабинет: «s123» карточка, «f123» карточка сразу с формой оценки (кнопка «Ещё» под
-// постом канала сигналов), «unrated» режим «Не оценено мной», имя вкладки.
+// постом канала сигналов), «unrated» режим «Не оценено мной», «events» раздел «Конференции» в «Ленте», имя вкладки.
 export function startFrom(param: string | null): CabinetStart {
   const card = param?.match(/^([sf])(\d{1,12})$/);
   if (card) return { tab: "feed", card: Number(card[2]), unrated: false, form: card[1] === "f" };
   if (param === "unrated") return { tab: "feed", card: null, unrated: true, form: false };
+  if (param === "events") return { tab: "feed", card: null, unrated: false, form: false, events: true };
   if (param === "materials" || param === "mine" || param === "issues" || param === "decisions") {
     return { tab: param, card: null, unrated: false, form: false };
   }
@@ -95,7 +96,8 @@ export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauth
     content = (
       <FeedTab key={openCard ?? "feed"} user={user} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
         onUnauthorized={onUnauthorized} showToast={showToast} openCard={openCard}
-        startUnrated={start.unrated && openCard === start.card} startForm={start.form && openCard === start.card} />
+        startUnrated={start.unrated && openCard === start.card} startForm={start.form && openCard === start.card}
+        startEvents={Boolean(start.events) && openCard === start.card} onOpenCard={setOpenCard} />
     );
   } else if (tab === "materials") {
     content = (
