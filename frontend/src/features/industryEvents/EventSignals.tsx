@@ -14,7 +14,7 @@ function CardLink({ signal, onCard, className, children, label }: { signal: Even
   children: string; label?: string }) {
   return (
     <a className={className} href={cardUrl(signal)} aria-label={label} target={onCard ? undefined : "_blank"} rel="noopener noreferrer"
-      onClick={onCard ? (event) => { event.preventDefault(); onCard(signal.id); } : undefined}>{children}</a>
+      onClick={onCard ? (event) => { event.preventDefault(); onCard(signal); } : undefined}>{children}</a>
   );
 }
 

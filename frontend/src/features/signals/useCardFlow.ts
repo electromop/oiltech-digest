@@ -16,11 +16,13 @@ type Options = {
   narrow: boolean;
   unrated: boolean;
   openCard: number | null;
+  // Карточку openCard закрыли: её открыли из другого раздела, он ждёт возврата.
+  onCardClosed?: () => void;
   botUsername: string | null;
   showToast: (text: string, tone?: "default" | "error") => void;
 };
 
-export function useCardFlow({ summary, groups, dropCard, narrow, unrated, openCard, botUsername, showToast }: Options) {
+export function useCardFlow({ summary, groups, dropCard, narrow, unrated, openCard, onCardClosed, botUsername, showToast }: Options) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
   // Карточки в порядке экрана: группы тем сводки, в каждой загруженные строки.
@@ -69,6 +71,7 @@ export function useCardFlow({ summary, groups, dropCard, narrow, unrated, openCa
 
   function toggleExpanded(signalId: number) {
     if (!expanded.has(signalId)) queueInterest({ kind: "open_card", signal_id: signalId });
+    else if (signalId === openCard) onCardClosed?.();
     setExpanded((current) => {
       // На узком экране карточка открывается своим экраном: раскрыта одна за раз.
       if (narrow) return current.has(signalId) ? new Set() : new Set([signalId]);

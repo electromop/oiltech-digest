@@ -3,12 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../app/App";
 import { list, SIGNALS } from "../features/industryEvents/eventFixtures";
 import { json } from "../features/industryEvents/eventsTestServer";
+import { baseSignal } from "../features/signals/radarTestSupport";
+import { summaryThemes } from "../features/signals/showcaseTestServer";
 
 // «Конференции» третьей кнопкой «Ленты» кабинета и адрес раздела, открытый на телефоне.
 
 const USER = { id: 7, email: "member@example.test", role: "user", display_name: "Анна", theme: "system", session_kind: "site",
   bot_username: "oiltech_test_bot", feedback_tab: false, hypothesis_enabled: false, timezone: new Intl.DateTimeFormat().resolvedOptions().timeZone };
 const SUMMARY = { total: 0, new_7d: 0, in_digest: 0, with_feedback: 0, merged: 0, matching: 0, themes: [], unrated: 0, months: [], month: "2026-12" };
+
+const CARD = { ...baseSignal, id: 20540, signal_key: "k20540", title_ru: "Буровая установка показана в Абу-Даби", theme: "Бурение", score: 82,
+  otbor_decision: "accept" };
 
 function narrow() {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width"), media: query, addEventListener: () => undefined,
@@ -17,8 +22,10 @@ function narrow() {
 
 describe("«Конференции» в «Ленте» кабинета", () => {
   let calls: string[];
+  let cards: typeof CARD[];
   beforeEach(() => {
     calls = [];
+    cards = [CARD];
     narrow();
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -26,9 +33,10 @@ describe("«Конференции» в «Ленте» кабинета", () => 
       if (url.startsWith("/api/auth/me")) return json({ ok: true, user: USER });
       if (url.startsWith("/api/industry-events/") && url.endsWith("/signals")) return json({ ok: true, signals: SIGNALS });
       if (url.startsWith("/api/industry-events")) return json(list());
-      if (url.startsWith("/api/signals/summary")) return json(SUMMARY);
+      const found = url.includes(encodeURIComponent("#20540")) ? cards : [];
+      if (url.startsWith("/api/signals/summary")) return json({ ...SUMMARY, total: found.length, matching: found.length, themes: summaryThemes(found) });
       if (url.startsWith("/api/signals/dictionaries")) return json({});
-      if (url.startsWith("/api/signals")) return json([]);
+      if (url.startsWith("/api/signals")) return json(found);
       return json({ ok: true, written: 1 });
     }));
   });
@@ -46,14 +54,38 @@ describe("«Конференции» в «Ленте» кабинета", () => 
     expect(await screen.findByRole("tab", { name: "Впереди 5" })).toBeInTheDocument();
   });
 
-  it("адрес раздела на телефоне ведёт сразу в него, сигнал открывается карточкой в ленте", async () => {
+  // Адрес раздела ведёт сразу в него; сигнал прошедшего мероприятия открыт карточкой.
+  async function openSignal() {
     window.history.replaceState(null, "", "/?screen=industry-events");
     render(<App />);
     fireEvent.click(await screen.findByRole("tab", { name: "Прошли 2" }));
     fireEvent.click(screen.getAllByRole("button", { name: /^Октябрь 2026/ })[0]);
     fireEvent.click(screen.getByRole("button", { name: "12 сигналов" }));
-    fireEvent.click(await screen.findByRole("link", { name: "Открыть карточку №20540" }));
-    await waitFor(() => expect(calls.some((url) => url.startsWith("/api/signals?") && url.includes(encodeURIComponent("#20540")))).toBe(true));
-    expect(screen.getByRole("button", { name: "Конференции" })).toHaveAttribute("aria-pressed", "false");
+    const link = await screen.findByRole("link", { name: "Открыть карточку №20540" });
+    link.focus();
+    fireEvent.click(link);
+  }
+
+  it("сигнал открывается карточкой, «Назад» возвращает в раздел на то же место", async () => {
+    const jump = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    vi.stubGlobal("scrollY", 640);
+    await openSignal();
+    expect(await screen.findByRole("dialog", { name: CARD.title_ru })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Назад/ }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Конференции" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("tab", { name: "Прошли 2" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("link", { name: "Открыть карточку №20540" })).toHaveFocus();
+    expect(jump).toHaveBeenLastCalledWith(0, 640);
+    jump.mockRestore();
+  });
+
+  it("карточка не нашлась: видна пустая выборка ленты, кнопка «Конференции» возвращает на то же место", async () => {
+    cards = [];
+    await openSignal();
+    await waitFor(() => expect(calls.some((url) => url.startsWith("/api/signals/summary") && url.includes(encodeURIComponent("#20540")))).toBe(true));
+    expect(screen.getByRole("button", { name: "Бизнес-лента" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Конференции" }));
+    expect(screen.getByRole("link", { name: "Открыть карточку №20540" })).toBeInTheDocument();
   });
 });

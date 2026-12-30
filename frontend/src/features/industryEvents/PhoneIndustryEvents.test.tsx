@@ -49,16 +49,19 @@ describe("«Конференции» в кабинете", () => {
     fireEvent.click(month(/^Октябрь 2026/));
     fireEvent.click(within(row("Энергетическая неделя 2026")).getByRole("button", { name: "12 сигналов" }));
     fireEvent.click(await screen.findByRole("link", { name: "Открыть карточку №20540" }));
-    expect(card).toHaveBeenCalledWith(20540);
+    expect(card).toHaveBeenCalledWith(expect.objectContaining({ id: 20540, showcase: "business" }));
   });
 
   it("запись: сообщение в Telegram вместо письма, отметка видна в «Моих»", async () => {
+    const telegram = installTelegram();
     const server = serve();
     open();
     await screen.findByRole("tab", { name: "Впереди 5" });
     fireEvent.click(month(/^Апрель 2027/));
     fireEvent.click(within(row("Буровая неделя 2027")).getByRole("button", { name: "Записаться" }));
-    expect(screen.getByRole("link", { name: /^Отправить в Telegram/ }).getAttribute("href")).toMatch(/^https:\/\/t\.me\/share\/url\?url=/);
+    // Окно выбора чата открывает сам Telegram, без перехода через браузер.
+    fireEvent.click(screen.getByRole("button", { name: /^Отправить в Telegram/ }));
+    expect(telegram.app.openTelegramLink).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/t\.me\/share\/url\?url=/));
     expect(screen.queryByRole("link", { name: /^Письмо себе/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: /Я собираюсь/ }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "Мои 1" })).toBeInTheDocument());

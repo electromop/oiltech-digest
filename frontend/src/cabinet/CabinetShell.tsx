@@ -97,7 +97,7 @@ export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauth
       <FeedTab key={openCard ?? "feed"} user={user} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
         onUnauthorized={onUnauthorized} showToast={showToast} openCard={openCard}
         startUnrated={start.unrated && openCard === start.card} startForm={start.form && openCard === start.card}
-        startEvents={Boolean(start.events) && openCard === start.card} onOpenCard={setOpenCard} />
+        startEvents={Boolean(start.events) && openCard === start.card} />
     );
   } else if (tab === "materials") {
     content = (

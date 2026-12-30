@@ -15,11 +15,13 @@ import sys
 def cmd_link_industry_events(args: argparse.Namespace) -> None:
     from oiltech_digest import industry_event_linker
 
-    done = industry_event_linker.step()
-    if not done:
+    done, failed = industry_event_linker.step()
+    if not done and not failed:
         print("link-industry-events: нет мероприятий, которым пора искать публикации")
     for name, publications in done:
         print(f"link-industry-events: {name}, публикаций {publications if publications is not None else 'не посчитано'}")
+    if failed:
+        raise SystemExit(f"link-industry-events: поиск упал, повторит следующий цикл: {', '.join(failed)}")
 
 
 def cmd_import_industry_events(args: argparse.Namespace) -> None:
@@ -44,8 +46,11 @@ def cmd_import_industry_events(args: argparse.Namespace) -> None:
     for values in fresh:
         store.save(values, by=None)
         print(f"    добавлено: {values['name']}")
-    for name, publications in industry_event_linker.step():
+    done, failed = industry_event_linker.step()
+    for name, publications in done:
         print(f"    {name}, публикаций {publications}")
+    if failed:
+        print(f"    поиск публикаций упал, повторит планировщик: {', '.join(failed)}")
 
 
 def add_commands(sub) -> None:

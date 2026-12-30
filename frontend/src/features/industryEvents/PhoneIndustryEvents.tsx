@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createDownload } from "../../api/cabinet";
-import { EVENT_FILES } from "../../api/industryEvents";
+import { EVENT_FILES, type EventSignal } from "../../api/industryEvents";
 import { downloadFile, haptic } from "../../telegram/webApp";
 import { ErrorState, LoadingState } from "../shared/ScreenState";
 import { AreaMap, MAP_HEAD } from "./AreaMap";
@@ -21,7 +21,7 @@ import "./styles/index.css";
 const PHONE_WIDTH = 358;
 const NEAREST = 4;
 
-export function PhoneIndustryEvents({ onOpenCard, ...props }: ScreenProps & { onOpenCard: (signalId: number) => void }) {
+export function PhoneIndustryEvents({ onOpenCard, ...props }: ScreenProps & { onOpenCard: (signal: EventSignal) => void }) {
   const data = useEventsData(props);
   if (data.failed) return <ErrorState what="конференции" offline={data.failed === "offline"} onRetry={data.reload} />;
   if (!data.list) return <LoadingState label="Загружаем конференции" onRetry={data.reload} />;
@@ -29,7 +29,7 @@ export function PhoneIndustryEvents({ onOpenCard, ...props }: ScreenProps & { on
 }
 
 function Section({ data, showToast, onOpenCard }: { data: ReturnType<typeof useEventsData>; showToast: ScreenProps["showToast"];
-  onOpenCard: (signalId: number) => void }) {
+  onOpenCard: (signal: EventSignal) => void }) {
   const { events, today } = data.list!;
   const [box, width] = useWidth<HTMLDivElement>(PHONE_WIDTH);
   const [signup, setSignup] = useState<number | null>(null);

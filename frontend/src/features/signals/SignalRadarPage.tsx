@@ -39,6 +39,8 @@ type Props = {
   botUsername?: string | null;
   // Открыть сразу: карточку по номеру (ссылка в кабинет; openForm: с формой оценки) или «Не оценено мной».
   openCard?: number | null;
+  // Карточку openCard закрыли: возврат в раздел, откуда её открыли.
+  onCardClosed?: () => void;
   openForm?: boolean;
   startUnrated?: boolean;
 };
@@ -117,7 +119,7 @@ const REFRESH_ICON = (
 
 export function SignalRadarPage({
   onUnauthorized, showToast, isAdmin = false, showcase = "technology", hypothesisEnabled = false, cabinet = false,
-  botUsername = null, openCard = null, openForm = false, startUnrated = false,
+  botUsername = null, openCard = null, onCardClosed, openForm = false, startUnrated = false,
 }: Props) {
   const business = showcase === "business";
   const screenText = SCREENS[showcase];
@@ -175,7 +177,7 @@ export function SignalRadarPage({
     filters, sort, evidenceLimit: CARD_EVIDENCE_LIMIT, onError: handleError, loadError: screenText.loadError,
   });
   const flow = useCardFlow({
-    summary: data.summary, groups: data.groups, dropCard: data.dropCard, narrow, unrated, openCard,
+    summary: data.summary, groups: data.groups, dropCard: data.dropCard, narrow, unrated, openCard, onCardClosed,
     botUsername: botUsername ?? null, showToast,
   });
   const actions = useSignalCardActions(data, showToast, handleError,

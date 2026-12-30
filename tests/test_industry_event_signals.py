@@ -3,9 +3,11 @@
 
 from datetime import date
 
+from psycopg import errors as pg_errors
 import pytest
 
 from oiltech_digest import cli
+from oiltech_digest.db import industry_event_signals
 from tests.industry_events_support import (PAST, add, admin, clock, evidence, fields, listed, member,  # noqa: F401
                                            publish, sql)
 
@@ -114,6 +116,27 @@ def test_step_waits_for_the_first_day_and_stops_half_a_year_after_the_end(admin,
     clock["day"] = date(2027, 5, 5)
     out = _step(capsys)
     assert "Буровая неделя 2027" in out and "ADIPEC" not in out
+
+
+def test_failed_search_of_one_event_leaves_the_others_searched_and_the_step_failed(admin, monkeypatch, capsys):
+    publish("На ADIPEC показали буровую")
+    add(admin, **PAST)
+    add(admin, name="Gastech 2026", starts_on="2026-09-14", ends_on="2026-09-17", month=None, variants=["Gastech"])
+    sql("DELETE FROM industry_event_links")
+    sql("UPDATE industry_events SET linked_at = NULL")
+    search = industry_event_signals.candidates
+
+    def candidates(names, since, until):
+        if "gastech" in names.lower():
+            raise pg_errors.QueryCanceled("canceling statement due to statement timeout")
+        return search(names, since, until)
+
+    monkeypatch.setattr(industry_event_signals, "candidates", candidates)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["link-industry-events"])
+    assert "Gastech 2026" in str(stopped.value)
+    assert "ADIPEC 2026, публикаций 1" in capsys.readouterr().out
+    assert listed(admin)["ADIPEC 2026"]["signals"] == 1
 
 
 def test_upcoming_event_has_no_signals_yet(admin):

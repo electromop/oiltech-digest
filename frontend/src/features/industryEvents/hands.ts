@@ -1,4 +1,4 @@
-import type { IndustryEvent } from "../../api/industryEvents";
+import type { EventSignal, IndustryEvent } from "../../api/industryEvents";
 
 // Что умеют строки и карточки мероприятий: одно и то же на компьютере и в телефоне.
 export type Hands = {
@@ -15,5 +15,5 @@ export type Hands = {
   onSignup: (e: IndustryEvent) => void;
   onUnmark: (e: IndustryEvent) => void;
   // В кабинете карточка открывается в «Ленте», на сайте ссылкой (null).
-  onCard: ((signalId: number) => void) | null;
+  onCard: ((signal: EventSignal) => void) | null;
 };

@@ -6,7 +6,7 @@ Telegram с данными запуска, подписанными ключом
 Ключ стенда лежит вне репозитория (по умолчанию ~/.config/oiltech-digest/stand-telegram.pem), его открытую часть
 скрипт печатает: её и номер бота стенда задают приложению стенда (TELEGRAM_INIT_DATA_PUBLIC_KEY, TELEGRAM_BOT_ID).
 
-Вариант выбирается адресом страницы: ?stand_start=unrated|materials|mine|issues|s<номер>|link_<код>, ?stand_theme=dark,
+Вариант выбирается адресом страницы: ?stand_start=unrated|materials|mine|issues|events|s<номер>|link_<код>, ?stand_theme=dark,
 ?stand_user=2 (второй человек Telegram), ?stand_tg=0 (без Telegram, как сайт). Данные запуска подписаны в момент запуска
 скрипта и действуют час (TELEGRAM_INIT_DATA_MAX_AGE): после часа скрипт запустить снова.
 
@@ -62,7 +62,7 @@ def main() -> None:
     parser.add_argument("--link-code", action="append", default=[], help="вариант запуска со связкой link_<код>")
     args = parser.parse_args()
     key = _key(args.key)
-    starts = ["", "unrated", "materials", "mine", "issues", *(f"s{card}" for card in args.card),
+    starts = ["", "unrated", "materials", "mine", "issues", "events", *(f"s{card}" for card in args.card),
               *(f"link_{code.replace('-', '').upper()}" for code in args.link_code)]
     variants = {}
     for person in PEOPLE:

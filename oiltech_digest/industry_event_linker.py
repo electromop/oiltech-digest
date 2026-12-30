@@ -48,7 +48,14 @@ def link_saved(event_id: int) -> None:
         logger.exception("industry_event_linker: связь мероприятия %s не посчитана", event_id)
 
 
-def step() -> list[tuple[str, int | None]]:
-    """Шаг планировщика: начавшиеся мероприятия, у которых связь не считали сутки. Имя и сколько публикаций."""
-    events = industry_event_store.to_link(industry_events.today(), repeat_hours=REPEAT_HOURS, window_days=rule.OWN_YEAR)
-    return [(event["name"], link(event)) for event in events]
+def step() -> tuple[list[tuple[str, int | None]], list[str]]:
+    """Шаг планировщика: начавшиеся мероприятия, у которых связь не считали сутки. Имена с числом публикаций и имена тех,
+    у кого поиск упал: сбой одного не держит остальных, его повторит следующий цикл."""
+    done, failed = [], []
+    for event in industry_event_store.to_link(industry_events.today(), repeat_hours=REPEAT_HOURS, window_days=rule.OWN_YEAR):
+        try:
+            done.append((event["name"], link(event)))
+        except Exception:  # noqa: BLE001 - остальные мероприятия от этого сбоя не зависят
+            logger.exception("industry_event_linker: связь мероприятия %s не посчитана", event["id"])
+            failed.append(event["name"])
+    return done, failed

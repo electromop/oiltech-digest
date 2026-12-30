@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { IndustryEvent } from "../../api/industryEvents";
+import { openInTelegram } from "../../telegram/webApp";
 import { Dialog } from "../shared/Dialog";
 import { daysBetween, fullDay, fullRange } from "./dates";
 import { Icon } from "./icons";
@@ -54,8 +55,8 @@ function Ways({ e, today, telegram, onMark, calendar }: Props & { e: IndustryEve
       </div>
       <div className="cvWays">
         {telegram ? (
-          <a className="ghostButton" href={telegramLink(e)} target="_blank" rel="noopener noreferrer">
-            <Icon name="send" size={20} />{about("Отправить в Telegram", "себе в «Избранное» или коллеге")}</a>
+          <button type="button" className="ghostButton" onClick={() => openInTelegram(telegramLink(e))}>
+            <Icon name="send" size={20} />{about("Отправить в Telegram", "себе в «Избранное» или коллеге")}</button>
         ) : (
           <a className="ghostButton" href={letterLink(e)}><Icon name="mail" size={20} />{about("Письмо себе", "откроется готовым в вашей почте")}</a>
         )}

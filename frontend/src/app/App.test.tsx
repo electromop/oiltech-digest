@@ -548,7 +548,7 @@ describe("App smoke", () => {
     expect(await screen.findByRole("heading", { name: "Бизнес-лента" })).toBeInTheDocument();
     const sidebar = document.querySelector(".sidebar") as HTMLElement;
     const menu = within(sidebar).getAllByRole("button").map((button) => button.textContent);
-    expect(menu.slice(0, 4)).toEqual(["Бизнес-лента", "Технологический радар", "Месячный дайджест", "Материалы"]);
+    expect(menu.slice(0, 5)).toEqual(["Бизнес-лента", "Технологический радар", "Конференции", "Месячный дайджест", "Материалы"]);
     const requested = fetchMock.mock.calls.map(([input]) => String(input));
     expect(requested.some((url) => url.startsWith("/api/articles?limit=2000"))).toBe(false);
   });
@@ -842,7 +842,7 @@ describe("App smoke", () => {
     expect(await screen.findByRole("heading", { name: "Бизнес-лента" })).toBeInTheDocument();
     const sidebar = document.querySelector(".sidebar") as HTMLElement;
     const menu = within(sidebar).getAllByRole("button").map((button) => button.textContent);
-    expect(menu.slice(0, 4)).toEqual(["Бизнес-лента", "Технологический радар", "Месячный дайджест", "Материалы"]);
+    expect(menu.slice(0, 5)).toEqual(["Бизнес-лента", "Технологический радар", "Конференции", "Месячный дайджест", "Материалы"]);
 
     await user.click(within(sidebar).getByRole("button", { name: "Бизнес-лента" }));
 
