@@ -131,7 +131,10 @@ describe("«Конференции»", () => {
     fireEvent.click(within(card("Буровая неделя 2027")).getByRole("button", { name: "Записаться" }));
     expect(server.sent("PUT")).toHaveLength(0);
     fireEvent.click(screen.getByRole("checkbox", { name: /Я собираюсь/ }));
-    await waitFor(() => expect(screen.getByRole("checkbox", { name: /Я собираюсь/ })).toBeChecked());
+    // Галочка встаёт сразу, не дожидаясь сервера.
+    expect(screen.getByRole("checkbox", { name: /Я собираюсь/ })).toBeChecked();
+    expect(tab(/^Мои 0/)).toBeInTheDocument();
+    await waitFor(() => expect(tab(/^Мои 1/)).toBeInTheDocument());
     expect(server.sent("PUT").map((call) => call.path)).toEqual(["/api/industry-events/3/plan"]);
     expect(toast).toHaveBeenCalledWith("Добавлено в «Мои»");
     fireEvent.click(tab(/^Мои 1/));
@@ -148,7 +151,7 @@ describe("«Конференции»", () => {
     fireEvent.click(within(card("Буровая неделя 2027")).getByRole("button", { name: "Записаться" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /Я собираюсь/ }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Мероприятие уже прошло", "error"));
-    expect(screen.getByRole("checkbox", { name: /Я собираюсь/ })).not.toBeChecked();
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: /Я собираюсь/ })).not.toBeChecked());
     expect(tab(/^Мои 0/)).toBeInTheDocument();
   });
 

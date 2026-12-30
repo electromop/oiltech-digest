@@ -165,3 +165,8 @@
   border: 0;
   background: var(--ot-layer-01);
 }
+
+/* Сколько осталось всегда отдельной строкой: названия соседних карточек стоят на одной высоте. */
+.cvEmpty .cvBig .cvNearTop {
+  display: grid;
+}

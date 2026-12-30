@@ -123,10 +123,6 @@
   align-self: baseline;
 }
 
-.cvNear-big {
-  font-size: var(--ot-size-body-lg);
-}
-
 .cvNear-big strong {
   font-size: var(--ot-size-heading-03);
   line-height: 1.625rem;

@@ -89,6 +89,8 @@ export function useMapView({ sheet, width, height, pad, box, frozen, frame, near
   return {
     view, base, moving, hint, zoomAt, centreOn, dragged,
     whole: () => setView(WHOLE),
+    // Кнопка мыши нажата на карте и карту уже тянут.
+    isPressed: () => drag.current !== null,
     isDragging: () => Boolean(drag.current?.far),
     onPointerDown(event: Pointer) {
       if (!frozen && view.k > 1 && !event.button) drag.current = { x: event.clientX, y: event.clientY, view, far: false };

@@ -34,7 +34,6 @@ function BigCard({ e, hands }: { e: IndustryEvent; hands: Hands }) {
 }
 
 function NearRow({ e, look, width, hands }: { e: IndustryEvent; look: NearLook; width: number; hands: Hands }) {
-  const big = look === "big";
   // Полное название и площадка, когда помещаются в строку целиком, иначе короткое название и город.
   const fits = (text: string, size: number, bold: boolean) => textWidth(text, size, bold) < width - PADDING;
   const place = withVenue(e);
@@ -43,8 +42,8 @@ function NearRow({ e, look, width, hands }: { e: IndustryEvent; look: NearLook; 
       <button type="button" className={`cvNear cvNear-${look}`} onClick={() => hands.onOpen(e)} onMouseEnter={() => hands.onLit([e.id])}
         onMouseLeave={() => hands.onLit([])}>
         <Top e={e} today={hands.today} />
-        <strong>{fits(e.name, big ? 20 : 16, true) ? e.name : e.short}</strong>
-        <span>{look !== "tight" && fits(place, big ? 16 : 14, false) ? place : cityOf(e)}</span>
+        <strong>{fits(e.name, look === "big" ? 20 : 16, true) ? e.name : e.short}</strong>
+        <span>{look !== "tight" && fits(place, 14, false) ? place : cityOf(e)}</span>
       </button>
     </li>
   );

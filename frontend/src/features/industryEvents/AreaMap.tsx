@@ -130,8 +130,10 @@ export function AreaMap({ scope, list, height: full, picked, onPick, lit, onLit,
                   picked && picked !== town.area ? "cvOff" : ""].filter(Boolean).join(" ")}
                 style={{ transform: `translate(${x}px, ${y}px)`, fontSize: labelSize(look) }}
                 onPointerMove={(event) => {
+                  // Карту тянут, начав с подписи города: движение нужно карте.
+                  if (map.isPressed()) return;
                   event.stopPropagation();
-                  if (!touch && !map.isDragging()) show(town.area, x + radius, y + radius);
+                  if (!touch) show(town.area, x + radius, y + radius);
                 }}
                 onFocus={touch ? undefined : () => show(town.area, x + radius, y + radius)} onBlur={hide}
                 onClick={() => { if (!map.dragged.current) onPick(picked === town.area ? null : town.area); }}>

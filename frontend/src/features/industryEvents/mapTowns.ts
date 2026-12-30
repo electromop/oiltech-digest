@@ -16,8 +16,9 @@ const NEAR_TOWNS = 24;
 const COMPACT_DOT = 4;
 
 export const isBig = (width: number) => width >= 1000;
-// На телефоне у карты мира подписи мельче: у Каспия и Северного моря города стоят вплотную.
-export const labelSize = (look: Look) => (isBig(look.width) ? 16 : look.touch && look.scope === "world" ? 12 : 14);
+// На небольшой карте мира подписи мельче: у Каспия и Северного моря города стоят вплотную.
+const NARROW_WORLD = 560;
+export const labelSize = (look: Look) => (isBig(look.width) ? 16 : look.scope === "world" && look.width < NARROW_WORLD ? 12 : 14);
 
 export function dotRadius({ compact, touch, zoomed, scope, width }: Look): number {
   if (compact) return COMPACT_DOT;

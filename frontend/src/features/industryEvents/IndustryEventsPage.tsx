@@ -118,14 +118,12 @@ function Section({ data }: { data: ReturnType<typeof useEventsData> }) {
           </>
         )}
       </div>
-      {form ? (
-        <EventForm key={form.e?.id ?? 0} e={form.e} all={events} themes={themes} countries={countries} today={today} onSave={(fields) => data.save(fields, form.e?.id ?? null)}
-          onRemove={(e) => void remove(e)} onClose={() => setForm(null)} />
+      {canEdit ? (
+        <EventForm form={form} all={events} themes={themes} countries={countries} today={today} onSave={data.save} onRemove={(e) => void remove(e)}
+          onClose={() => setForm(null)} />
       ) : null}
-      {asked ? (
-        <Signup e={asked} today={today} telegram={false} onMark={(on) => data.mark(asked, on)} onClose={() => setSignup(null)}
-          calendar={(look) => <a {...look} href={eventFileUrl(`${asked.id}.ics`)} download />} />
-      ) : null}
+      <Signup e={asked} today={today} telegram={false} onMark={data.mark} onClose={() => setSignup(null)}
+        calendar={(e, look) => <a {...look} href={eventFileUrl(`${e.id}.ics`)} download />} />
     </section>
   );
 }
