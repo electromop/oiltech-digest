@@ -48,7 +48,7 @@ SELECT l.event_id, l.in_title, COALESCE(s.merged_into_signal_id, s.id), NULLIF(b
        COALESCE(e.published_at, e.created_at)
 FROM industry_event_links l
 JOIN signal_evidence e ON e.id = l.evidence_id
-JOIN signals s ON s.id = e.signal_id AND {_NOT_TRIAL}
+JOIN signals s ON s.id = e.signal_id
 WHERE l.event_id = ANY(%(events)s)
 """
 _ORDER = {step: place for place, step in enumerate((*analytics_signals.STEPS,))}

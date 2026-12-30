@@ -139,6 +139,26 @@ def test_failed_search_of_one_event_leaves_the_others_searched_and_the_step_fail
     assert listed(admin)["ADIPEC 2026"]["signals"] == 1
 
 
+def test_edit_during_the_search_is_not_overwritten_by_its_result(admin, monkeypatch):
+    publish("На ADIPEC показали буровую")
+    publish("Форум сервиса прошёл в Абу-Даби")
+    event = add(admin, **PAST)
+    search = industry_event_signals.candidates
+    renamed = {**fields(**PAST), "variants": ["Форум сервиса"]}
+
+    def candidates(names, since, until):
+        found = list(search(names, since, until))
+        if "adipec" in names.lower():
+            monkeypatch.setattr(industry_event_signals, "candidates", search)
+            assert admin.put(f"/api/industry-events/{event['id']}", json=renamed).status_code == 200
+        return found
+
+    monkeypatch.setattr(industry_event_signals, "candidates", candidates)
+    sql("UPDATE industry_events SET linked_at = NULL")
+    cli.main(["link-industry-events"])
+    assert [signal["title"] for signal in _signals(admin)] == ["Форум сервиса прошёл в Абу-Даби"]
+
+
 def test_upcoming_event_has_no_signals_yet(admin):
     publish("Программа ADIPEC 2027 объявлена", day=date(2026, 12, 20))
     add(admin, **{**PAST, "name": "ADIPEC 2027", "starts_on": "2027-11-01", "ends_on": "2027-11-04"})

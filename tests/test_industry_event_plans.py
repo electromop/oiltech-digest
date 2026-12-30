@@ -51,6 +51,14 @@ def test_each_member_marks_for_themselves(admin, member, spring, autumn):
     assert (_mine(member), _mine(other)) == ([], ["Осенний форум 2027"])
 
 
+def test_removing_my_mark_leaves_the_mark_of_another_member(member, spring):
+    other = signed_in("second@example.test")
+    _mark(member, spring)
+    _mark(other, spring)
+    _mark(member, spring, on=False)
+    assert (_mine(member), _mine(other)) == ([], ["Буровая неделя 2027"])
+
+
 def test_mark_survives_a_new_login_and_is_the_same_in_telegram(member, spring):
     _mark(member, spring)
     again = TestClient(api.app)
