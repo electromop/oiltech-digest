@@ -180,6 +180,13 @@ def month_label(month: date) -> str:
     return f"{_MONTH_NAMES[month.month - 1]} {month.year}"
 
 
+def last_open_day(period_month: str) -> date:
+    """Последний день, когда материал месяца «ГГГГ-ММ» ещё можно отметить «в дайджест»: день перед сменой окна
+    (FEED_ROLLOVER_DAY следующего месяца)."""
+    following = (parse_month(period_month) + timedelta(days=32)).replace(day=1)
+    return following + timedelta(days=config.FEED_ROLLOVER_DAY - 2)
+
+
 def _previous_month(month: date) -> date:
     return (month.replace(day=1) - timedelta(days=1)).replace(day=1)
 
@@ -259,7 +266,7 @@ class FeedWindow:
         for key in sorted(keys, reverse=True):
             open_until = None
             if key < current and self.is_open(key):
-                open_until = self.today.replace(day=config.FEED_ROLLOVER_DAY - 1).isoformat()
+                open_until = last_open_day(key).isoformat()
             months.append({"month": key, "open": self.is_open(key), "open_until": open_until})
         return months
 

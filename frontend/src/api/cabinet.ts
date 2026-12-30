@@ -1,5 +1,5 @@
 import { apiFetch } from "./client";
-import type { AuthResponse, ThemePreference, User } from "./types";
+import type { AuthResponse, ColleagueMaterial, ThemePreference, User } from "./types";
 
 // Кабинет: вход из Telegram по подписи и связка с учёткой кодом из «Профиля», учётка, материалы, выпуски, события
 // интереса.
@@ -108,42 +108,39 @@ export function deleteSociety(id: number) {
 
 // --- материалы ----------------------------------------------------------------------------------------------------
 
-export type MaterialStep = {
-  step: "sent" | "otbor" | "signal" | "issue";
-  state: "done" | "waiting" | "stopped";
+// Где материал сейчас: станция пути и что с ним там (сервер: cabinet_materials.progress).
+export type MaterialProgress = {
+  station: "otbor" | "score" | "issue";
+  state: "waiting" | "stopped" | "skipped" | "marked" | "arrived";
   label: string;
-  at?: string | null;
-  signal_id?: number;
-  month?: string;
+  // Кто решил брать: «Отбор», администратор вернул отклонённое или сменил ленту.
+  taken_by: "otbor" | "returned" | "moved";
+  // Карточку материала склеили с другой: путь и номер у главной.
+  merged: boolean;
+  cause: "reject" | "failed" | "removed" | "archived" | "other" | "closed" | null;
+  reason: string | null;
+  why: string | null;
+  category: string | null;
+  score: number | null;
+  score_step: string | null;
+  month: string | null;
+  open_until: string | null;
 };
 
-export type CabinetMaterial = {
-  id: number;
-  kind: "link" | "file" | "event";
-  kind_label: string;
-  title: string;
-  description: string;
-  url: string | null;
-  companies: string[];
-  verdict: string;
-  verdict_label: string;
-  verdict_comment: string | null;
-  has_file: boolean;
-  file_name: string | null;
-  author: string;
-  signal_id: number | null;
-  created_at: string | null;
-  origin: "bot" | "cabinet";
-  path: MaterialStep[];
-};
+export type Material = ColleagueMaterial & { origin: "bot" | "cabinet"; mine: boolean; progress: MaterialProgress };
 
 export type Verdict = { value: string; label: string };
 
-export function getMyMaterials(scope: "mine" | "all" = "mine", offset = 0) {
-  const params = new URLSearchParams({ scope, offset: String(offset), limit: "50" });
-  return apiFetch<{ ok: boolean; materials: CabinetMaterial[]; total: number; verdicts: Verdict[] }>(
-    `/api/materials/mine?${params.toString()}`,
-  );
+export type MaterialsList = {
+  ok: boolean;
+  materials: Material[];
+  total: number;
+  verdicts: Verdict[];
+};
+
+// Свои материалы; everyone: материалы всех, их сервер отдаёт только администратору.
+export function getMaterials(everyone: boolean) {
+  return apiFetch<MaterialsList>(`/api/materials/mine?scope=${everyone ? "all" : "mine"}&limit=200`);
 }
 
 export type MaterialForm = {

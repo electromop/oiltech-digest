@@ -317,7 +317,6 @@ export function App() {
           {navGroups.map((group, index) => {
             const visibleScreens = group.screens.filter(screenInMenu);
             if (!visibleScreens.length) return null;
-            // Группа называет свой список: «Материалы» есть и в «Работе», и в «Telegram-аккаунте».
             return (
             <section className="sidebarGroup" key={group.label}>
               <div className="sidebarSection" id={`nav-group-${index}`}>{group.label}</div>

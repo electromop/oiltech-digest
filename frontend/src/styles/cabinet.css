@@ -97,7 +97,6 @@
 
 /* Вкладки: переключатель, заголовок, панели и списки с тем же шагом, что у содержимого вкладки. */
 .cabinetFeed,
-.cabinetMaterials,
 .cabinetMine,
 .cabinetIssues {
   display: grid;
@@ -265,14 +264,14 @@
   gap: var(--ot-space-04);
 }
 
-.cabinetMaterial,
+
 .cabinetIssue {
   display: grid;
   gap: var(--ot-space-03);
   margin: 0;
 }
 
-.cabinetMaterial h2,
+
 .cabinetIssue h2 {
   margin: 0;
   font-size: var(--ot-size-body-lg);
@@ -284,29 +283,6 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
 }
-
-.cabinetPath {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--ot-space-02);
-}
-
-.cabinetPathStep {
-  display: grid;
-  grid-template-columns: 1.25rem minmax(0, 1fr);
-  align-items: baseline;
-  gap: var(--ot-space-02);
-}
-
-.cabinetPathMark {
-  font-weight: var(--ot-weight-bold);
-}
-
-.cabinetPathStep.done .cabinetPathMark { color: var(--ot-support-success); }
-.cabinetPathStep.waiting .cabinetPathMark { color: var(--ot-text-helper); }
-.cabinetPathStep.stopped .cabinetPathMark { color: var(--ot-support-error); }
 
 /* --- Формы --- */
 .cabinetForm {

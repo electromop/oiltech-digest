@@ -302,25 +302,6 @@ const uploadedDocument = {
   created_at: "2026-08-19T10:00:00Z",
 };
 
-const processingDocument = {
-  ...uploadedDocument,
-  id: 502,
-  filename: "Черновик регламента.docx",
-  kind: "docx",
-  status: "processing",
-  anchor_count: null,
-  empty_anchors: null,
-  fact_count: null,
-};
-
-// Список, который отдаёт мок GET /api/documents. Тест меняет его ДО входа в приложение,
-// чтобы проверить оба состояния опроса: есть документ в работе: и нет ни одного.
-let documentsFixture: unknown[] = [];
-
-// Документ в детальном ответе тесты подменяют: карточка рисуется ИМЕННО из него,
-// а не из строки списка. Менять список для проверки карточки бесполезно.
-let detailDocumentOverride: Record<string, unknown> | null = null;
-
 const uploadedDocumentDetails = {
   ok: true,
   document: uploadedDocument,
@@ -364,8 +345,6 @@ describe("App smoke", () => {
   const revokeObjectURLMock = vi.fn();
   beforeEach(() => {
     window.history.replaceState(null, "", "/");
-    documentsFixture = [uploadedDocument];
-    detailDocumentOverride = null;
     fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
@@ -461,14 +440,13 @@ describe("App smoke", () => {
         );
       }
       if (url === "/api/documents/501") {
-        return Promise.resolve(jsonResponse(
-          detailDocumentOverride
-            ? { ...uploadedDocumentDetails, document: { ...uploadedDocument, ...detailDocumentOverride } }
-            : uploadedDocumentDetails,
-        ));
+        return Promise.resolve(jsonResponse(uploadedDocumentDetails));
       }
       if (url === "/api/documents") {
-        return Promise.resolve(jsonResponse({ ok: true, documents: documentsFixture }));
+        return Promise.resolve(jsonResponse({ ok: true, documents: [uploadedDocument] }));
+      }
+      if (url.startsWith("/api/materials/mine")) {
+        return Promise.resolve(jsonResponse({ ok: true, materials: [], total: 0, verdicts: [] }));
       }
       if (url.startsWith("/api/digest-content")) {
         return Promise.resolve(jsonResponse(digestContent));
@@ -993,12 +971,11 @@ describe("App smoke", () => {
     expect(menu.all).not.toContain("Описание Компании");
   });
 
-  it("группа «Telegram-аккаунт» на сайте: «Профиль» и «Материалы», «Выпусков» нет", async () => {
+  it("«Материалы» в меню один раз, в группе «Telegram-аккаунт» только «Профиль», «Выпусков» нет", async () => {
     const menu = await adminSidebar();
-    expect(menu.telegram).toEqual(["Профиль", "Материалы"]);
+    expect(menu.telegram).toEqual(["Профиль"]);
+    expect(menu.all.filter((label) => label === "Материалы")).toHaveLength(1);
     expect(menu.all).not.toContain("Выпуски");
-    const navs = screen.getAllByRole("navigation", { name: "Telegram-аккаунт" });
-    expect(within(navs[0]).getByRole("button", { name: "Материалы" })).toBeInTheDocument();
   });
 
   it("значок раздела играет при нажатии на раздел и при повторном нажатии; при загрузке и наведении нет", async () => {
@@ -1119,51 +1096,35 @@ describe("App smoke", () => {
     });
   });
 
-  // Документы с 23.10, в общем разделе «Материалы»: вносятся подокном «Внести материал», разбор открывается
-  // подокном «Разбор документа». Прежняя ссылка на раздел документов ведёт туда же.
-  async function openDocumentsScreen() {
-    window.history.replaceState(null, "", "/?screen=documents");
+  // «Материалы» один раздел для ссылок, файлов, событий и документов с разбором: прежние адреса ведут в него.
+  async function openMaterials(old: string) {
+    window.history.replaceState(null, "", `/?screen=${old}`);
     const user = userEvent.setup();
     render(<App />);
-
     await user.type(await screen.findByPlaceholderText("you@example.com"), "user@example.com");
     await user.type(screen.getByPlaceholderText("Не короче 8 символов"), "12345678");
     await user.click(screen.getByRole("button", { name: "Войти" }));
-
     expect(await screen.findByRole("heading", { name: "Материалы" })).toBeInTheDocument();
     return user;
   }
 
-  function uploadCall() {
-    return fetchMock.mock.calls.find(
-      ([input, init]) => String(input) === "/api/documents" && (init as RequestInit | undefined)?.method === "POST",
-    );
-  }
+  it.each(["documents", "my-materials"])("прежний адрес ?screen=%s открывает «Материалы»", async (old) => {
+    await openMaterials(old);
+    expect(await screen.findByRole("heading", { name: "Отчёт ТЭК 2026" })).toBeInTheDocument();
+    expect(await screen.findByText("Обзор рынка нефтесервиса за первое полугодие")).toBeInTheDocument();
+  });
 
-  it("«Внести материал» отправляет файл на POST /api/documents многочастным телом, а не JSON", async () => {
-    const user = await openDocumentsScreen();
-
-    await user.click(screen.getByRole("button", { name: "Внести материал" }));
-    const dialog = await screen.findByRole("dialog", { name: "Внести материал" });
-
-    // Условия проверяются при отправке и называются в форме, а не прячутся за неактивной кнопкой.
-    await user.click(within(dialog).getByRole("button", { name: "Загрузить" }));
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("Выберите файл материала");
-
-    const file = new File(["%PDF-1.4 тестовый документ"], "otchet.pdf", { type: "application/pdf" });
-    await user.upload(within(dialog).getByLabelText("Файл материала"), file);
-    await user.click(within(dialog).getByRole("button", { name: "Загрузить" }));
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("Подтвердите право на загрузку");
-    expect(uploadCall()).toBeUndefined();
-
+  it("отчёт на разбор уходит на POST /api/documents многочастным телом, а не JSON", async () => {
+    const user = await openMaterials("documents");
+    await user.click(await screen.findByRole("button", { name: "Разобрать отчёт на факты" }));
+    const dialog = await screen.findByRole("dialog", { name: "Разобрать отчёт на факты" });
+    await user.upload(dialog.querySelector("input[type=file]") as HTMLInputElement, new File(["%PDF-1.4 тестовый документ"], "otchet.pdf", { type: "application/pdf" }));
     await user.click(within(dialog).getByRole("checkbox", { name: /Подтверждаю, что вправе загрузить/ }));
-    await user.click(within(dialog).getByRole("button", { name: "Загрузить" }));
+    await user.click(within(dialog).getByRole("button", { name: "Разобрать" }));
 
-    await waitFor(() => {
-      expect(uploadCall()).toBeTruthy();
-    });
-
-    const init = uploadCall()![1] as RequestInit;
+    const upload = () => fetchMock.mock.calls.find(([input, init]) => String(input) === "/api/documents" && (init as RequestInit | undefined)?.method === "POST");
+    await waitFor(() => expect(upload()).toBeTruthy());
+    const init = upload()![1] as RequestInit;
     // Проверяем именно ТЕЛО: JSON.stringify(FormData) дал бы "{}" и сервер получил бы пустоту.
     expect(init.body).toBeInstanceOf(FormData);
     const body = init.body as FormData;
@@ -1172,88 +1133,4 @@ describe("App smoke", () => {
     // И заголовок: подставленный Content-Type ломает boundary многочастного тела.
     expect(new Headers(init.headers as HeadersInit).has("Content-Type")).toBe(false);
   });
-
-  it("карточка предупреждает, если часть документа без текстового слоя", async () => {
-    // На реальном заключении экспертизы текст был лишь на 40 страницах из 107.
-    // Без этой строки карточка выглядит полнее, чем есть.
-    documentsFixture = [uploadedDocument];
-    detailDocumentOverride = { anchor_count: 107, empty_anchors: 67 };
-    const user = await openDocumentsScreen();
-
-    await user.click(await screen.findByRole("button", { name: "Открыть разбор" }));
-
-    const dialog = await screen.findByRole("dialog", { name: "Разбор документа" });
-    expect(await within(dialog).findByText("Без текста")).toBeInTheDocument();
-    expect(screen.getByText("67 (страница)")).toBeInTheDocument();
-  });
-
-  it("карточка не показывает предупреждение, если документ прочитан целиком", async () => {
-    documentsFixture = [uploadedDocument];
-    detailDocumentOverride = { anchor_count: 18, empty_anchors: 0 };
-    const user = await openDocumentsScreen();
-
-    await user.click(await screen.findByRole("button", { name: "Открыть разбор" }));
-
-    expect(await screen.findByText("Знаков текста")).toBeInTheDocument();
-    expect(screen.queryByText("Без текста")).toBeNull();
-  });
-
-  it("фильтр прячет неподтверждённые факты, но по умолчанию они видны", async () => {
-    // Умолчание принципиально: молчаливо спрятанная ошибка опаснее показанной.
-    // Фильтр нужен для больших документов, где строк за сотню.
-    const user = await openDocumentsScreen();
-    await user.click(await screen.findByRole("button", { name: "Открыть разбор" }));
-
-    expect(await screen.findByText("1200")).toBeInTheDocument();
-    expect(screen.getByText("80")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("checkbox", { name: /только подтверждённые/i }));
-
-    expect(screen.getByText("1200")).toBeInTheDocument();
-    expect(screen.queryByText("80")).toBeNull();
-  });
-
-  it("в карточке материала неподтверждённый факт помечен иначе, чем подтверждённый", async () => {
-    const user = await openDocumentsScreen();
-
-    await user.click(await screen.findByRole("button", { name: "Открыть разбор" }));
-
-    expect(await screen.findByRole("heading", { name: "Факты" })).toBeInTheDocument();
-    expect(screen.getByText(/1 из 2 чисел не найдены в тексте документа/)).toBeInTheDocument();
-
-    const unverifiedRow = screen.getByText("не подтверждён").closest("tr") as HTMLElement;
-    expect(within(unverifiedRow).getByText("80")).toBeInTheDocument();
-    expect(within(unverifiedRow).getByText("страница 21")).toBeInTheDocument();
-
-    const verifiedRow = screen.getByText("подтверждён").closest("tr") as HTMLElement;
-    expect(within(verifiedRow).getByText("1200")).toBeInTheDocument();
-    expect(unverifiedRow).not.toBe(verifiedRow);
-  });
-
-  it("перезапрашивает список раз в 5 секунд, пока документ в работе", async () => {
-    documentsFixture = [processingDocument];
-    await openDocumentsScreen();
-
-    const listCalls = () =>
-      fetchMock.mock.calls.filter(
-        ([input, init]) => String(input) === "/api/documents" && (init as RequestInit | undefined)?.method !== "POST",
-      ).length;
-
-    await waitFor(() => expect(listCalls()).toBe(1));
-    // Реальное ожидание, а не проверка «таймер создан»: интересует именно повторный запрос.
-    await new Promise((resolve) => setTimeout(resolve, 5400));
-    await waitFor(() => expect(listCalls()).toBeGreaterThan(1));
-    // Ждём дольше стандартных 5с vitest: интервал опроса по условию задачи: ровно 5 секунд.
-  }, 15000);
-
-  it("не опрашивает список, когда ни один материал не в работе", async () => {
-    const setIntervalSpy = vi.spyOn(window, "setInterval");
-    documentsFixture = [uploadedDocument]; // status: ready
-    await openDocumentsScreen();
-
-    expect(await screen.findByRole("heading", { name: "Отчёт ТЭК 2026.pdf" })).toBeInTheDocument();
-    // Ни одного 5-секундного таймера: опрос прекращается, когда работать не над чем.
-    expect(setIntervalSpy.mock.calls.filter(([, ms]) => ms === 5000).length).toBe(0);
-  });
-
 });

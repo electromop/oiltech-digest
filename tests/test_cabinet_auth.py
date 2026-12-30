@@ -319,7 +319,7 @@ def test_bot_materials_of_the_number_move_to_the_account_on_link(member):
 
 
 def test_cabinet_token_works_on_any_endpoint_like_the_site_cookie(linked):
-    for path in ("/api/signals/summary", "/api/materials", "/api/feed-window"):
+    for path in ("/api/signals/summary", "/api/materials/mine", "/api/feed-window"):
         assert _client().get(path, headers=_bearer(linked)).status_code == 200, path
         assert _client().get(path).status_code == 401, path
 

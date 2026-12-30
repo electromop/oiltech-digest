@@ -7,7 +7,7 @@ import { deviceTimezone } from "./deviceTimezone";
 import { FeedbackJournalPage } from "../features/feedbackJournal/FeedbackJournalPage";
 import { FeedTab } from "./FeedTab";
 import { IssuesTab } from "./IssuesTab";
-import { MaterialsTab } from "./MaterialsTab";
+import { MaterialsPage } from "../features/materials/MaterialsPage";
 import { MineTab } from "./MineTab";
 import { flushInterest, queueInterest } from "./interestQueue";
 import { screens, type ScreenId } from "../app/screens";
@@ -21,8 +21,8 @@ export type CabinetTab = "feed" | "materials" | "mine" | "issues" | "decisions";
 export type CabinetStart = { tab: CabinetTab; card: number | null; unrated: boolean; form: boolean; events?: boolean };
 
 // Адрес раздела сайта в телефонной раскладке браузера («Открыть платформу» из Telegram ведёт в «Профиль»): та же вкладка.
-const SCREEN_TABS: Record<string, string> = { mine: "mine", "my-materials": "materials", issues: "issues",
-  "feedback-journal": "decisions", "industry-events": "events" };
+const SCREEN_TABS: Record<string, string> = { mine: "mine", "colleague-materials": "materials", "my-materials": "materials",
+  documents: "materials", issues: "issues", "feedback-journal": "decisions", "industry-events": "events" };
 
 export function screenStart(search = typeof window !== "undefined" ? window.location.search : ""): string | null {
   return SCREEN_TABS[new URLSearchParams(search).get("screen") ?? ""] ?? null;
@@ -46,7 +46,7 @@ const screenLabel = (id: ScreenId) => screens.find((screen) => screen.id === id)
 // Имя раздела «Обратная связь» в пятую вкладку узкого экрана не помещается: вкладка названа по делу, которое там ждёт.
 const TABS: Array<{ id: CabinetTab; label: string; adminOnly?: boolean }> = [
   { id: "feed", label: "Лента" },
-  { id: "materials", label: screenLabel("my-materials") },
+  { id: "materials", label: screenLabel("colleague-materials") },
   { id: "mine", label: screenLabel("mine") },
   { id: "issues", label: "Выпуски" },
   { id: "decisions", label: "Решения", adminOnly: true },
@@ -101,7 +101,7 @@ export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauth
     );
   } else if (tab === "materials") {
     content = (
-      <MaterialsTab isAdmin={isAdmin} onUnauthorized={onUnauthorized} showToast={showToast}
+      <MaterialsPage isAdmin={isAdmin} onUnauthorized={onUnauthorized} showToast={showToast}
         onOpenCard={(signalId) => {
           setOpenCard(signalId);
           switchTab("feed");

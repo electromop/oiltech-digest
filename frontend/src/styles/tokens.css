@@ -178,10 +178,8 @@
 
   /* --- Категории (не статусы): откуда материал и вид элемента выпуска.
      Полоса к белому 3:1 и выше, текст к своей заливке 4.5:1 и выше; смысл всегда ещё и подписью. --- */
-  --ot-origin-telegram: var(--teal-50);
   --ot-origin-telegram-bg: var(--teal-10);
   --ot-origin-telegram-fg: var(--teal-80);
-  --ot-origin-upload: var(--purple-50);
   --ot-origin-upload-bg: var(--purple-10);
   --ot-origin-upload-fg: var(--purple-80);
   /* Плашка «Технология / Бизнес»: те же значения, что в самом выпуске (`_KIND_BADGE_COLORS`). */

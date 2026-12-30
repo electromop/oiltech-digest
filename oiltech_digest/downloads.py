@@ -1,4 +1,4 @@
-"""Одноразовые ссылки скачивания: выпуски закрытых месяцев и файлы раздела «Конференции» по ссылке на 5 минут.
+"""Одноразовые ссылки скачивания на 5 минут: выпуски закрытых месяцев, файлы разделов «Материалы» и «Конференции».
 
 Мини-приложение Telegram скачивает файл системным окном (downloadFile): Telegram идёт по ссылке сам, без заголовка
 входа, поэтому ссылка сама пропуск. Она случайная (256 бит, в базе только её SHA-256), одна учётка, один файл, один раз,
@@ -11,15 +11,19 @@ from __future__ import annotations
 import hashlib
 import secrets
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from oiltech_digest import cabinet_config, feed_window, industry_event_files
+from oiltech_digest import cabinet_config, colleague_materials, feed_window, industry_event_files
 from oiltech_digest.db import connection, repository
+from oiltech_digest.documents import files as document_files
 
 ISSUE_PDF = "issue_pdf"
 # Файлы раздела «Конференции»: ref как в адресе (industry_event_files): my.ics, my.xlsx, «12.ics».
 INDUSTRY_EVENTS = "industry_events"
-KINDS = (ISSUE_PDF, INDUSTRY_EVENTS)
+# Файлы раздела «Материалы»: ref это номер материала или документа.
+MATERIAL_FILE = "material_file"
+DOCUMENT_FILE = "document_file"
 # Выпуск целиком, как его выгружает архив на экране «Дайджест»: без фильтров экрана.
 ISSUE_LIMIT = 500
 TELEGRAM_WEB = "https://web.telegram.org"
@@ -64,32 +68,37 @@ def closed_issues() -> list[dict[str, Any]]:
             for row in repository.feed_archive_months(window) if int(row.get("digest") or 0) > 0]
 
 
-def file_name(kind: str, ref: str) -> str:
+def _issue_name(month: str) -> str:
+    return f"oiltech-digest-{month}.pdf"
+
+
+def _stored(kind: str, ref: str, user_id: int) -> tuple[Path, str]:
+    """Файл с диска и его имя: материал автору и администратору, документ только загрузившему."""
+    number = int(ref) if ref.isascii() and ref.isdigit() and len(ref) <= 12 else 0
+    found = None
+    if kind == MATERIAL_FILE:
+        found = colleague_materials.stored_file(number, user_id)
+    elif kind == DOCUMENT_FILE:
+        found = document_files.stored_file(number, user_id)
+    if found is None:
+        raise NotFound(f"{kind}:{ref}")
+    return found
+
+
+def _name(kind: str, ref: str, user_id: int) -> str:
+    """Имя файла, который есть и открыт этому человеку (выпуск закрытого месяца открыт всем допущенным)."""
     if kind == ISSUE_PDF:
-        return f"oiltech-digest-{ref}.pdf"
+        if any(issue["month"] == ref for issue in closed_issues()):
+            return _issue_name(ref)
+        raise NotFound(f"{kind}:{ref}")
     if kind == INDUSTRY_EVENTS:
-        try:
-            return industry_event_files.file_name(ref)
-        except industry_event_files.NoFile:
-            raise NotFound(f"{kind}:{ref}") from None
-    raise NotFound(kind)
-
-
-def _check(kind: str, ref: str, user: dict[str, Any]) -> None:
-    """Файл есть и он этого человека (выпуск закрытого месяца открыт всем допущенным, у «Моих» каждый видит свои)."""
-    if kind == ISSUE_PDF and any(issue["month"] == ref for issue in closed_issues()):
-        return
-    if kind == INDUSTRY_EVENTS:
-        build(kind, ref, int(user["id"]))
-        return
-    raise NotFound(f"{kind}:{ref}")
+        return build(kind, ref, user_id).name
+    return _stored(kind, ref, user_id)[1]
 
 
 def create(user: dict[str, Any], kind: str, ref: str) -> dict[str, Any]:
     """Ссылка на файл для этой учётки. Файла нет: NotFound; ссылок за час больше предела: TooMany."""
-    if kind not in KINDS:
-        raise NotFound(kind)
-    _check(kind, ref, user)
+    name = _name(kind, ref, int(user["id"]))
     token = secrets.token_urlsafe(32)
     with connection.get_connection() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", (21102, int(user["id"]) % 2_000_000_000))
@@ -106,7 +115,7 @@ def create(user: dict[str, Any], kind: str, ref: str) -> dict[str, Any]:
             (_hash(token), int(user["id"]), kind, ref, cabinet_config.DOWNLOAD_LINK_SECONDS),
         )
         conn.commit()
-    return {"url": f"/api/downloads/{token}", "file_name": file_name(kind, ref),
+    return {"url": f"/api/downloads/{token}", "file_name": name,
             "expires_in": cabinet_config.DOWNLOAD_LINK_SECONDS}
 
 
@@ -155,8 +164,9 @@ def build(kind: str, ref: str, user_id: int) -> File:
         from oiltech_digest.processing.digest import build_digest_content, render_digest_preview_pdf
 
         content = build_digest_content(month=ref, limit=ISSUE_LIMIT, min_score=0, max_score=100)
-        return File(render_digest_preview_pdf(content), file_name(kind, ref), "application/pdf")
-    raise NotFound(kind)
+        return File(render_digest_preview_pdf(content), _issue_name(ref), "application/pdf")
+    path, name = _stored(kind, ref, user_id)
+    return File(path.read_bytes(), name, colleague_materials.download_type(path))
 
 
 def prune() -> int:

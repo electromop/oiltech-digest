@@ -27,8 +27,16 @@ def unrated(user_id: int) -> dict[str, Any]:
             "total": total, "cards": [{key: fields[one][key] for key in keys} for one in top if one in fields]}
 
 
+# Состояние для значка бота: вошёл в выпуск, дальше не идёт, ещё в пути; пропущенный станцией остаётся без значка.
+_BOT_STATES = {"arrived": "done", "stopped": "stopped", "waiting": "waiting", "marked": "waiting"}
+
+
 def materials(user_id: int) -> dict[str, Any]:
     rows, total = cabinet_materials.materials(int(user_id), limit=MATERIALS_SHOWN)
-    return {"kind": MATERIALS, "total": total,
-            "materials": [{"id": row["id"], "title": row["title"], "created_at": row["created_at"],
-                           "status": row["path"][-1]["label"], "state": row["path"][-1]["state"]} for row in rows]}
+    shown = []
+    for row in rows:
+        now = row["progress"]
+        shown.append({"id": row["id"], "title": row["title"], "created_at": row["created_at"],
+                      "status": f"{now['label']}: {now['reason']}" if now["reason"] else now["label"],
+                      "state": _BOT_STATES.get(now["state"], now["state"])})
+    return {"kind": MATERIALS, "total": total, "materials": shown}
