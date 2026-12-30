@@ -101,6 +101,12 @@ def filters(showcase: str | None, country: str | None, theme: str | None) -> Fil
     return Filters(showcase or None, country, (theme or "").strip() or None)
 
 
+def step_sql() -> tuple[str, dict[str, int]]:
+    """Ступень балла карточки s (коды STEPS) и параметры её порогов: для списков сигналов других разделов."""
+    strong, useful, watch = SCORE_LABEL_BOUNDS
+    return _STEP, {"band_strong": strong, "band_useful": useful, "band_watch": watch}
+
+
 def _params(p: analytics.Period, f: Filters) -> dict[str, Any]:
     strong, useful, watch = SCORE_LABEL_BOUNDS
     return {"start": p.start, "end": p.end, "unit": p.unit, "unclassified": repository.SYSTEM_TAG_UNCLASSIFIED,
