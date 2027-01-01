@@ -183,21 +183,21 @@ def check_nl_feed(jobs: list[dict[str, Any]]) -> FeedCheck:
 
 
 def check_mac_feed(feed: dict[str, Any] | None, now: datetime) -> FeedCheck:
-    """Путь сбора с Mac: последняя принесённая лента источника. Ни разу не приносил: судит только молчание."""
+    """Путь сбора с Mac: последняя принесённая лента источника. Ни разу не приносил: судит только молчание. Причину видят
+    все, кому открыт экран, поэтому о чужом компьютере и его VPN в ней ни слова: подробности видит его владелец в блоке
+    «Сбор с Mac»."""
     if feed is None:
-        return FeedCheck(None, "Mac ленту ещё не приносил")
+        return FeedCheck(None, "ленту ещё не открывали")
     days = (now.astimezone(MSK).date() - feed["checked_at"].astimezone(MSK).date()).days
     details = {"mac_listing": feed["listing"], "status": feed.get("status")}
     if days > mac_collector.STALE_DAYS:
-        return FeedCheck(FEED_FAILED, f"Mac не приносил ленту {days} дн.: выключен он или VPN", details=details)
-    if feed["listing"] != mac_collector.OK:
-        code = feed.get("status")
-        reason = f"код {code}" if code else "страница не загрузилась, проверьте VPN"
-        return FeedCheck(FEED_FAILED, f"с Mac: {reason}", details=details)
-    candidates = int(feed.get("candidates") or 0)
-    if not candidates:
-        return FeedCheck(FEED_EMPTY, "с Mac: на странице ленты нет ссылок на статьи", details=details)
-    return FeedCheck(OK, details=details, all_known=int(feed.get("known") or 0) >= candidates)
+        return FeedCheck(FEED_FAILED, f"ленту не открывали {days} дн.", details=details)
+    reason = mac_collector.trouble(feed["listing"], feed.get("status"))
+    if reason:
+        return FeedCheck(FEED_EMPTY if feed["listing"] == mac_collector.EMPTY else FEED_FAILED, reason, details=details)
+    # Отсеянное и повторы тоже разобраны: лента, где нового больше нет, молчит сама, а не из-за нас.
+    seen = int(feed.get("known") or 0) + int(feed.get("skipped") or 0)
+    return FeedCheck(OK, details=details, all_known=seen >= int(feed.get("candidates") or 0))
 
 
 def judge(feed: FeedCheck, baseline: dict[str, Any] | None, source: dict[str, Any], now: datetime,

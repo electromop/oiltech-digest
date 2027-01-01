@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { issueMacKey, type MacArticle, type MacOverview, macOverview, type MacSite, pauseMac, revokeMacKey } from "../../api/macCollector";
 import { formatMoment } from "../exchangeJournal/moment";
-import { pluralWord } from "../signals/signalCardFormat";
+import { formatDay, pluralWord } from "../signals/signalCardFormat";
 import styles from "./MacCollector.module.css";
 
 type Props = {
@@ -25,19 +25,23 @@ export function macSiteResult(site: MacSite): Line {
   return { text: site.seen ? "нового нет" : "ещё не открывали", tone: "quiet" };
 }
 
-// Что написать в свёрнутой строке: работает ли сбор и что принёс последний проход.
+// «a, b и c».
+const listed = (words: string[]) => [words.slice(0, -1).join(", "), words[words.length - 1]].filter(Boolean).join(" и ");
+
+// Что написать в свёрнутой строке: работает ли сбор и что он принёс в последний раз.
 export function macState(data: MacOverview): Line {
   if (!data.key) return { text: "Ключ программе не выдан", tone: "warn" };
   if (data.key.paused_at) return { text: "Выключен", tone: "warn" };
   if (!data.last) return { text: "Программа ещё ни разу не собирала", tone: "warn" };
-  const last = `последний проход ${moment(data.last.started_at)}, ${data.last.added ? fresh(data.last.added) : "нового нет"}`;
+  if (data.last.running) return { text: `Идёт сбор, ${data.last.added ? fresh(data.last.added) : "нового пока нет"}`, tone: "quiet" };
+  const last = `последний сбор ${moment(data.last.started_at)}, ${data.last.added ? fresh(data.last.added) : "нового нет"}`;
   if (data.stale) return { text: `Больше трёх дней без новостей, ${last}`, tone: "bad" };
   const failed = data.sites.filter((site) => site.trouble).map((site) => site.host);
-  return failed.length ? { text: `П${last.slice(1)}, сбой на ${failed.join(" и ")}`, tone: "bad" } : { text: `Работает, ${last}`, tone: "quiet" };
+  return failed.length ? { text: `П${last.slice(1)}, сбой на ${listed(failed)}`, tone: "bad" } : { text: `Работает, ${last}`, tone: "quiet" };
 }
 
 // Сайты, которые отказывают серверу, открывает программа «Добор новостей» на Mac. Здесь видно, что она принесла и чем кончился
-// проход; здесь же её выключают и отзывают ключ, если компьютер потерян. Блок видит только тот, у кого стоит программа
+// сбор; здесь же её выключают и отзывают ключ, если компьютер потерян. Блок видит только тот, у кого стоит программа
 // (user.mac_collector).
 export function MacCollectorPanel({ onError, showToast }: Props) {
   const [data, setData] = useState<MacOverview | null>(null);
@@ -162,7 +166,7 @@ function Articles({ articles }: { articles: MacArticle[] }) {
                 <a href={article.url} target="_blank" rel="noreferrer">{article.title}</a>
               </td>
               <td>{article.source}</td>
-              <td>{article.published_at ? formatMoment(article.published_at).slice(0, 10) : ""}</td>
+              <td>{formatDay(article.published_at)}</td>
               <td className={article.state === "feed" ? styles.taken : undefined}>{FATES[article.state]}</td>
             </tr>
           ))}

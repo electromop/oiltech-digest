@@ -41,6 +41,7 @@ let edge: CGFloat = 24
 struct ShellButton: ButtonStyle {
     var outline = false
     @State private var over = false
+    @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         let fill = configuration.isPressed ? 0.78 : over ? 0.9 : 1
@@ -50,8 +51,9 @@ struct ShellButton: ButtonStyle {
             .frame(width: 176, height: 44)
             .background(Color.white.opacity(outline ? (over ? 0.14 : 0) : fill))
             .overlay(Rectangle().strokeBorder(Color.shellQuiet, lineWidth: outline ? 1 : 0))
+            .opacity(enabled ? 1 : 0.5)
             .contentShape(Rectangle())
-            .onHover { over = $0 }
+            .onHover { over = $0 && enabled }
     }
 }
 

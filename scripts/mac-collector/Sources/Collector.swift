@@ -34,11 +34,11 @@ struct Article: Decodable, Identifiable {
 struct SiteState: Decodable { let host: String; let feeds: Int; let added: Int; let trouble: String?; let seen: Bool }
 
 struct PassResult: Decodable { let added: Int; let feeds: Int; let failed: Int }
-struct LastPass: Decodable { let started_at: String; let added: Int }
+/// `running`: сбор ещё идёт, его мог начать и автозапуск.
+struct LastPass: Decodable { let started_at: String; let running: Bool; let added: Int }
 
 struct Status: Decodable {
     let paused: Bool
-    let waiting: Int
     let next_at: String?
     let last: LastPass?
     let sites: [SiteState]
@@ -47,7 +47,6 @@ struct Status: Decodable {
 
 /// Отказ платформы словами: их и видит человек.
 struct PlatformError: LocalizedError {
-    let code: Int
     let text: String
     var errorDescription: String? { text }
 }
@@ -61,7 +60,7 @@ struct Page {
 
 /// Платформа: запросы по ключу.
 struct Platform {
-    static let address = ProcessInfo.processInfo.environment["COLLECTOR_PLATFORM"] ?? "https://oiltech-digest.ru"
+    static let address = Trial.value("PLATFORM") ?? "https://oiltech-digest.ru"
 
     let key: String
     private let session: URLSession = {
@@ -94,7 +93,7 @@ struct Platform {
 
     private func send<Answer: Decodable>(_ path: String, _ fields: [String: Any]?) async throws -> Answer {
         guard let url = URL(string: "\(Self.address)/api/mac-collector/\(path)") else {
-            throw PlatformError(code: 0, text: "Неверный адрес платформы")
+            throw PlatformError(text: "Неверный адрес платформы")
         }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -107,13 +106,14 @@ struct Platform {
         let data: Data, response: URLResponse
         do {
             (data, response) = try await session.data(for: request)
-        } catch let error as URLError where error.code != .cancelled {
-            throw PlatformError(code: 0, text: "Платформа не отвечает. Проверьте интернет")
+        } catch let error as URLError {
+            if error.code == .cancelled { throw CancellationError() }
+            throw PlatformError(text: "Платформа не отвечает. Проверьте интернет")
         }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
             let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
-            throw PlatformError(code: code, text: detail ?? "Платформа ответила кодом \(code)")
+            throw PlatformError(text: detail ?? "Платформа ответила кодом \(code)")
         }
         return try JSONDecoder().decode(Answer.self, from: data)
     }
@@ -149,27 +149,42 @@ final class Site: NSObject, URLSessionTaskDelegate {
         }
         defer { lastRequest[host] = Date() }
         do {
-            let (data, response) = try await session.data(from: url)
+            let (stream, response) = try await session.bytes(from: url)
             guard let answer = response as? HTTPURLResponse else { return Page() }
-            return Page(status: answer.statusCode, finalURL: answer.url?.absoluteString,
-                        body: data.count <= Self.maxPage ? data : nil)
+            var body = Data()
+            for try await byte in stream {
+                body.append(byte)
+                // Читаем не дальше предела: бесконечный или сильно сжатый ответ иначе занял бы всю память.
+                if body.count > Self.maxPage { stream.task.cancel(); return Page(status: answer.statusCode, finalURL: nil, body: nil) }
+            }
+            // Без VPN часть сайтов отказывает сразу. О самом сайте это ничего не говорит: считаем, что он не ответил, и платформа
+            // попросит его снова через час, а не завтра.
+            if [401, 403, 407, 429, 451].contains(answer.statusCode), !vpnIsOn() { return Page() }
+            return Page(status: answer.statusCode, finalURL: answer.url?.absoluteString, body: body)
         } catch {
             if Task.isCancelled { throw CancellationError() }
             return Page()
         }
     }
 
-    /// Только https и только имена сайтов: переадресация не должна привести программу в домашнюю сеть.
+    /// Только https и только имена сайтов: домашнюю сеть программа не открывает.
     static func allowed(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
-        if ProcessInfo.processInfo.environment["COLLECTOR_TEST"] != nil, ["127.0.0.1", "localhost"].contains(host) { return true }
+        if Trial.on, ["127.0.0.1", "localhost"].contains(host) { return true }
         let numeric = host.contains(":") || host.allSatisfy { $0.isNumber || $0 == "." }
         return url.scheme == "https" && host.contains(".") && !numeric && !host.hasSuffix(".local")
     }
 
+    /// Переадресация только в пределах сайта: куда идти дальше, решает не он.
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
-        request.url.map(Self.allowed) == true ? request : nil
+        guard let next = request.url, Self.allowed(next), Self.site(next) == task.originalRequest?.url.map(Self.site) else { return nil }
+        return request
+    }
+
+    private static func site(_ url: URL) -> String {
+        let host = url.host?.lowercased() ?? ""
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 }
 
@@ -190,13 +205,15 @@ enum Outcome {
 enum Collector {
     static func run(key: String, manual: Bool, step: @escaping @Sendable (Step) -> Void = { _ in }) async throws -> Outcome {
         let platform = Platform(key: key)
-        let plan = try await platform.plan(manual: manual)
+        // Отдельной задачей: остановили в эту секунду, а проход платформа уже завела, и закрыть его без номера было бы нечем.
+        let plan = try await Task.detached { try await platform.plan(manual: manual) }.value
         guard plan.due, let pass = plan.pass_id else { return .notNow(plan.reason ?? "Сейчас собирать нечего", plan.next_at) }
         step(.planned(plan.sources))
         let site = Site(userAgent: plan.user_agent ?? "OilTechDigest/1.0", pause: plan.pause_seconds ?? 2)
         do {
             var refused: Set<String> = []
             for feed in plan.sources where !refused.contains(feed.host) {
+                try Task.checkCancellation()
                 step(.opening(feed))
                 let answer = try await platform.listing(pass, feed.id, try await site.open(feed.url))
                 var stop = answer.stop

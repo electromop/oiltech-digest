@@ -7,12 +7,24 @@ let appName = "Добор новостей"
 let appLabel = "ru.oiltech-digest.collector"
 let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
 
+/// Настройки пробной сборки (`build.sh <папка> trial`): подставная платформа, ключ и VPN из окружения. В обычной сборке их нет:
+/// иначе любая программа запустила бы эту со своим адресом платформы и получила бы ключ.
+enum Trial {
+    #if TRIAL
+    static let on = true
+    static func value(_ name: String) -> String? { ProcessInfo.processInfo.environment["COLLECTOR_\(name)"] }
+    #else
+    static let on = false
+    static func value(_ name: String) -> String? { nil }
+    #endif
+}
+
 enum Key {
     private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                                kSecAttrService as String: appLabel, kSecAttrAccount as String: "key"]
 
     static func read() -> String? {
-        if let given = ProcessInfo.processInfo.environment["COLLECTOR_KEY"] { return given }
+        if Trial.on { return Trial.value("KEY") }
         var found: CFTypeRef?
         let ask = query.merging([kSecReturnData as String: true]) { $1 }
         guard SecItemCopyMatching(ask as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
@@ -25,27 +37,27 @@ enum Key {
     }
 
     static func save(_ key: String) -> Bool {
+        if Trial.on { return true }
         SecItemDelete(query as CFDictionary)
         let item = query.merging([kSecValueData as String: Data(key.utf8), kSecAttrLabel as String: appName]) { $1 }
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 
-    static func forget() { SecItemDelete(query as CFDictionary) }
+    static func forget() { if !Trial.on { SecItemDelete(query as CFDictionary) } }
 }
 
 /// Автозапуск: системная служба зовёт программу при входе и каждый час. Час, который Mac проспал, она догоняет при
 /// пробуждении. Идти ли за страницами, каждый раз решает платформа.
 enum AutoStart {
     static let minute = 20
-    /// Для пробы: файл службы пишется сюда, а самой системе о ней не говорят.
-    private static let trial = ProcessInfo.processInfo.environment["COLLECTOR_AGENT"]
 
     static var file: URL {
-        trial.map(URL.init(fileURLWithPath:))
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(appLabel).plist")
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/\(appLabel).plist")
     }
 
-    static var isOn: Bool { FileManager.default.fileExists(atPath: file.path) }
+    /// Пробная сборка службу не ставит, переключатель в ней только помнит положение.
+    private static var trialOn = false
+    static var isOn: Bool { Trial.on ? trialOn : FileManager.default.fileExists(atPath: file.path) }
 
     static func plist(program: String) -> [String: Any] {
         ["Label": appLabel, "ProgramArguments": [program, "--auto"], "RunAtLoad": true,
@@ -53,6 +65,7 @@ enum AutoStart {
     }
 
     static func turn(on: Bool) throws {
+        if Trial.on { return trialOn = on }
         launchctl("bootout", "gui/\(getuid())/\(appLabel)")
         guard on else {
             if isOn { try FileManager.default.removeItem(at: file) }
@@ -66,13 +79,12 @@ enum AutoStart {
 
     /// Программу перенесли в другую папку: служба должна звать её по новому адресу.
     static func followTheApp() {
-        guard isOn, let saved = NSDictionary(contentsOf: file)?["ProgramArguments"] as? [String],
+        guard !Trial.on, isOn, let saved = NSDictionary(contentsOf: file)?["ProgramArguments"] as? [String],
               saved.first != Bundle.main.executablePath else { return }
         try? turn(on: true)
     }
 
     private static func launchctl(_ arguments: String...) {
-        guard trial == nil else { return }
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         task.arguments = arguments
@@ -84,7 +96,7 @@ enum AutoStart {
 
 /// VPN включён, если у туннеля есть адрес IPv4. Пустые туннели самой macOS его не имеют.
 func vpnIsOn() -> Bool {
-    if let given = ProcessInfo.processInfo.environment["COLLECTOR_VPN"] { return given == "1" }
+    if let given = Trial.value("VPN") { return given == "1" }
     var list: UnsafeMutablePointer<ifaddrs>?
     guard getifaddrs(&list) == 0 else { return false }
     defer { freeifaddrs(list) }
@@ -100,7 +112,7 @@ func vpnIsOn() -> Bool {
 
 /// Журнал автозапуска: строка на проход, старое срезается.
 enum Log {
-    static let file = ProcessInfo.processInfo.environment["COLLECTOR_LOG"].map(URL.init(fileURLWithPath:))
+    static let file = Trial.value("LOG").map(URL.init(fileURLWithPath:))
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/\(appLabel).log")
 
     static func write(_ text: String) {

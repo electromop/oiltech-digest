@@ -6,8 +6,8 @@ import pytest
 
 from oiltech_digest import mac_collector
 from tests.industry_events_support import admin, clock  # noqa: F401: фикстуры
-from tests.mac_collector_support import (FIRST, SECOND, SITE, Program, add_source, age_feeds, feed, owner, sql,  # noqa: F401
-                                         story)
+from tests.mac_collector_support import (FIRST, SECOND, SITE, Program, add_source, age_feeds, feed, owner,  # noqa: F401
+                                         parse_here, sql, story)
 
 OTHER = "https://www.company.example"
 
@@ -59,6 +59,27 @@ def test_site_that_opened_in_part_says_how_many_feeds_did_not(mac):
     [site] = _window(mac)["sites"]
 
     assert (site["added"], site["trouble"]) == (1, "1 из 2 лент не открылись")
+
+
+def test_site_whose_articles_did_not_open_is_not_a_quiet_one(mac):
+    source_id = add_source()
+    plan = mac.plan()
+    [item] = mac.listing(plan["pass_id"], source_id, feed(FIRST)).json()["articles"]
+    mac.article(plan["pass_id"], source_id, item["url"], "<html>Subscribe</html>", status=403)
+
+    assert _window(mac)["sites"][0]["trouble"] == "новые статьи не открылись"
+
+
+def test_pass_that_is_going_is_not_shown_as_finished(mac):
+    """Служба начала сбор сама, и человек открыл окно: «Нового нет» было бы неправдой."""
+    add_source()
+    plan = mac.plan()
+    assert _window(mac)["last"]["running"] is True
+    mac.finish(plan["pass_id"])
+    assert _window(mac)["last"]["running"] is False
+    mac.plan(manual=True)
+    sql("UPDATE mac_collector_passes SET touched_at = now() - interval '4 minutes'")
+    assert _window(mac)["last"]["running"] is False
 
 
 def test_site_the_program_has_not_visited_yet(mac):
@@ -130,8 +151,7 @@ def test_window_tells_the_last_pass_and_the_next_time(mac):
 
     window = _window(mac)
 
-    assert (window["paused"], window["waiting"]) == (False, 0) and window["next_at"]
-    assert (window["last"]["added"], window["last"]["manual"]) == (1, True) and window["last"]["finished_at"]
+    assert window["paused"] is False and window["next_at"] > window["last"]["started_at"] and window["last"]["added"] == 1
 
 
 def test_screen_shows_the_same_and_the_key_without_the_key(owner, mac):
@@ -141,7 +161,7 @@ def test_screen_shows_the_same_and_the_key_without_the_key(owner, mac):
     seen, window = owner.get("/api/mac-collector/overview").json(), _window(mac)
 
     assert {name: seen[name] for name in ("last", "sites", "articles")} == {name: window[name] for name in ("last", "sites", "articles")}
-    assert set(seen["key"]) == {"issued_at", "paused_at", "last_seen_at", "app_version"} and seen["key"]["app_version"] == "1.0"
+    assert set(seen["key"]) == {"paused_at", "last_seen_at"} and seen["key"]["last_seen_at"]
 
 
 def test_silence_is_counted_from_the_last_open_feed_or_from_the_key(owner, mac):

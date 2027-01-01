@@ -39,17 +39,18 @@ def _guess_language(source: dict) -> str | None:
     return None  # неизвестно → NULL
 
 
+# Короче этого `content:encoded` бывает началом статьи, а не всей: тогда остаётся анонс, и полный текст добирается со страницы.
+_FULL_TEXT_CHARS = 1500
 # Это WordPress дописывает в конец полного текста сам.
 _FEED_FOOTER = re.compile(r"\s*The post .{1,400} appeared first on .{1,150}$", re.S)
 
 
-def _entry_text(entry) -> str:
-    """Текст пункта ленты: полный (`content:encoded`), если издание отдаёт его рядом с анонсом, иначе анонс. Открывать
-    страницу статьи тогда незачем, а у издания по подписке (Hart Energy) полного текста на странице и нет."""
-    summary = normalize.clean_html(entry.get("summary", entry.get("description", "")))
+def _full_text(entry) -> str | None:
+    """Полный текст статьи (`content:encoded`), если издание отдаёт его рядом с анонсом. Открывать страницу тогда незачем, а
+    у издания по подписке (Hart Energy) его на странице и нет."""
     parts = [part.get("value") or "" for part in entry.get("content") or []]
     full = _FEED_FOOTER.sub("", normalize.clean_html(" ".join(parts)))
-    return full if len(full) > len(summary) else summary
+    return full if len(full) >= _FULL_TEXT_CHARS else None
 
 
 def extract_articles_from_feed(
@@ -97,8 +98,8 @@ def feed_entry_steps(source: dict, content: bytes, max_age_days: int | None = No
             yield Step(verdicts.OLD, **seen)
             continue
 
-        text = _entry_text(entry)
-        pre_filter = should_keep_article(title, text, source)
+        summary = normalize.clean_html(entry.get("summary", entry.get("description", "")))
+        pre_filter = should_keep_article(title, summary, source)
         if not pre_filter.keep:
             logger.info(
                 "RSS pre-filter skipped %s: %s (%s)",
@@ -106,10 +107,11 @@ def feed_entry_steps(source: dict, content: bytes, max_age_days: int | None = No
                 title,
                 ", ".join(pre_filter.matched_noise[:5]),
             )
-            yield Step(verdicts.PREFILTER, **seen, text_chars=len(text),
+            yield Step(verdicts.PREFILTER, **seen, text_chars=len(summary),
                        detail=", ".join(pre_filter.matched_noise[:5]))
             continue
 
+        text = _full_text(entry) or summary
         yield Step(verdicts.READY, **seen, text_chars=len(text), record={
             "source_id": source["id"],
             "title": title[:500],

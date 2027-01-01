@@ -14,8 +14,8 @@ const article = (changes: Partial<MacArticle> = {}): MacArticle => ({
 });
 
 const overview = (changes: Partial<MacOverview> = {}): MacOverview => ({
-  key: { issued_at: "2026-12-29T10:00:00+00:00", paused_at: null, last_seen_at: "2026-12-30T17:20:00+00:00", app_version: "1.0" },
-  last: { id: 5, manual: false, started_at: "2026-12-30T17:00:00+00:00", finished_at: "2026-12-30T17:02:00+00:00", added: 3 },
+  key: { paused_at: null, last_seen_at: "2026-12-30T17:20:00+00:00" },
+  last: { started_at: "2026-12-30T17:00:00+00:00", running: false, added: 3 },
   sites: [site({ added: 3 }), site({ host: "company.example", feeds: 1, trouble: "сайт отказал, код 403" })],
   articles: [article(), article({ title: "Ещё не решено", url: "https://journal.example/second", state: "waiting" })],
   stale: false,
@@ -49,9 +49,9 @@ function renderPanel() {
 }
 
 describe("блок «Сбор с Mac»", () => {
-  it("говорит в одной строке, что принёс последний проход и какой сайт не открылся", async () => {
+  it("говорит в одной строке, что принёс последний сбор и какой сайт не открылся", async () => {
     renderPanel();
-    expect(await screen.findByText(/^Последний проход .*, 3 новые статьи, сбой на company\.example$/)).toBeVisible();
+    expect(await screen.findByText(/^Последний сбор .*, 3 новые статьи, сбой на company\.example$/)).toBeVisible();
     expect(screen.getByText("сайт отказал, код 403")).toBeInTheDocument();
   });
 
@@ -73,7 +73,7 @@ describe("блок «Сбор с Mac»", () => {
 
   it("когда открылись все сайты, пишет, что сбор работает", () => {
     const state = macState(overview({ sites: [site({ added: 3 }), site({ host: "company.example" })] }));
-    expect(state).toEqual({ text: expect.stringMatching(/^Работает, последний проход .*, 3 новые статьи$/), tone: "quiet" });
+    expect(state).toEqual({ text: expect.stringMatching(/^Работает, последний сбор .*, 3 новые статьи$/), tone: "quiet" });
   });
 
   it.each([
@@ -85,6 +85,16 @@ describe("блок «Сбор с Mac»", () => {
     const state = macState(overview(changes as Partial<MacOverview>));
     expect(state.tone).toBe(tone);
     expect(state.text).toContain(text);
+  });
+
+  it("идущий сбор не выдаёт за законченный", () => {
+    const going = (added: number) => macState(overview({ last: { ...overview().last!, running: true, added } })).text;
+    expect([going(0), going(2)]).toEqual(["Идёт сбор, нового пока нет", "Идёт сбор, 2 новые статьи"]);
+  });
+
+  it("перечисляет не открывшиеся сайты по-русски", () => {
+    const closed = ["a.example", "b.example", "c.example"].map((host) => site({ host, trouble: "сайт не открылся" }));
+    expect(macState(overview({ sites: closed })).text).toMatch(/сбой на a\.example, b\.example и c\.example$/);
   });
 
   it("называет исход каждого сайта словами", () => {

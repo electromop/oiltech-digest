@@ -39,7 +39,7 @@ def diagnose_source(source: dict, limit: int = 5) -> dict:
             "source_name": source.get("name"),
             "strategy": strategy or None,
             "verdict": "collected_on_mac",
-            "detail": "страницы приносит программа с Mac; чем кончился последний проход, видно в блоке «Сбор с Mac»",
+            "detail": "серверу сайт отказывает, его страницы приносит программа «Добор новостей»",
         }
     if strategy == "request":
         return diagnose_request_source(source, limit=limit)

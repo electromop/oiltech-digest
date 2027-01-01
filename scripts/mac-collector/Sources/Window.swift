@@ -98,7 +98,8 @@ struct MainView: View {
                 if model.running {
                     Button("Остановить") { Task { await model.stop() } }.buttonStyle(ShellButton(outline: true))
                 } else {
-                    Button("Собрать сейчас", action: model.collect).buttonStyle(ShellButton()).keyboardShortcut(.defaultAction)
+                    Button(model.elsewhere ? "Идёт сбор" : "Собрать сейчас", action: model.collect)
+                        .buttonStyle(ShellButton(outline: model.elsewhere)).keyboardShortcut(.defaultAction).disabled(model.elsewhere)
                 }
             } below: {
                 if !model.sites.isEmpty { Sites(sites: model.sites, current: model.current) }
@@ -110,10 +111,7 @@ struct MainView: View {
         // Пока статей нет, окно по высоте текста, а не с пустым полем под ним.
         .frame(minHeight: model.articles.isEmpty ? nil : 600, idealHeight: model.articles.isEmpty ? nil : 720,
                maxHeight: model.articles.isEmpty ? nil : .infinity)
-        .task {
-            await model.refresh()
-            if ProcessInfo.processInfo.environment["COLLECTOR_TEST"] == "run" { model.collect() }
-        }
+        .task { await model.refresh() }
     }
 }
 
@@ -298,7 +296,7 @@ struct KeyView: View {
                 step("1. Откройте на платформе экран «Источники»") {
                     Button("Открыть") { open("\(Platform.address)/?screen=sources") }.buttonStyle(PageButton())
                 }
-                step("2. В блоке «Сбор с Mac» нажмите «Выдать ключ» и «Скопировать»") {}
+                step("2. В блоке «Сбор с Mac» выдайте ключ и скопируйте его") {}
                 step("3. Вернитесь сюда и вставьте ключ") {
                     Button("Вставить") { text = NSPasteboard.general.string(forType: .string) ?? ""; check() }
                         .buttonStyle(PageButton(main: true)).keyboardShortcut(.defaultAction)
@@ -327,7 +325,6 @@ struct KeyView: View {
     }
 
     private func check() {
-        wrong = !model.accept(text)
-        if !wrong { model.turnAuto(auto) }
+        wrong = !model.accept(text, auto: auto)
     }
 }

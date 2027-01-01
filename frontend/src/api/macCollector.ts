@@ -2,7 +2,7 @@ import { apiFetch } from "./client";
 
 // Сбор с Mac: страницы сайтов, которые отказывают серверу, приносит программа «Добор новостей» на компьютере администратора.
 
-// Сайт целиком: лент на нём бывает много, а открывается и отказывает он весь. added: новые статьи последнего прохода;
+// Сайт целиком: лент на нём бывает много, а открывается и отказывает он весь. added: новые статьи последнего сбора;
 // trouble: что не так, словами; seen: программа здесь уже была.
 export type MacSite = { host: string; feeds: number; added: number; trouble: string | null; seen: boolean };
 
@@ -17,8 +17,9 @@ export type MacArticle = {
 };
 
 export type MacOverview = {
-  key: { issued_at: string; paused_at: string | null; last_seen_at: string | null; app_version: string | null } | null;
-  last: { id: number; manual: boolean; started_at: string; finished_at: string | null; added: number } | null;
+  key: { paused_at: string | null; last_seen_at: string | null } | null;
+  // running: сбор ещё идёт.
+  last: { started_at: string; running: boolean; added: number } | null;
   sites: MacSite[];
   articles: MacArticle[];
   // Дольше трёх дней ни одной ленты: программа молчит или VPN выключен.

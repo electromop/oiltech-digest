@@ -44,12 +44,12 @@ class PageBrought(BaseModel):
     pass_id: int = Field(ge=1)
     source_id: int = Field(ge=1)
     status: int | None = Field(None, ge=100, le=599)
-    final_url: str | None = Field(None, max_length=2000, pattern=request_guard.STORABLE)
+    final_url: str | None = Field(None, max_length=mac_collector.MAX_URL_CHARS, pattern=request_guard.STORABLE)
     body_b64: str | None = Field(None, max_length=_BODY_CHARS)
 
 
 class ArticleBrought(PageBrought):
-    url: str = Field(min_length=1, max_length=2000, pattern=request_guard.STORABLE)
+    url: str = Field(min_length=1, max_length=mac_collector.MAX_URL_CHARS, pattern=request_guard.STORABLE)
 
 
 class PassRequest(BaseModel):

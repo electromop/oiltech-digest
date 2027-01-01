@@ -27,12 +27,16 @@ final class Model: ObservableObject {
     @Published var sites: [Site] = []
     @Published var articles: [Article] = []
     @Published var running = false
+    /// Сбор идёт, но ведёт его автозапуск: окно только следит за ним.
+    @Published var elsewhere = false
     @Published var current: String?
     @Published var title = "Загружаю"
     @Published var detail = " "
     @Published var note: Note?
     @Published private(set) var nextAt: Date?
     private var work: Task<Void, Never>?
+    private var watch: Task<Void, Never>?
+    private var serviceAfterWork = false
 
     func refresh() async {
         vpn = vpnIsOn()
@@ -51,6 +55,9 @@ final class Model: ObservableObject {
     }
 
     private func show(_ status: Status) {
+        elsewhere = status.last?.running ?? false
+        watch?.cancel()
+        if elsewhere { watch = Task { try? await Task.sleep(nanoseconds: 4_000_000_000); if !Task.isCancelled { await refresh() } } }
         nextAt = status.paused ? nil : max(moment(status.next_at) ?? Date(), Date())
         sites = status.sites.map { Site(host: $0.host, feeds: $0.feeds, added: $0.added, trouble: $0.trouble, seen: $0.seen) }
         articles = status.articles
@@ -60,7 +67,9 @@ final class Model: ObservableObject {
             return
         }
         let time = when(moment(last.started_at))
-        if last.added > 0 {
+        if elsewhere {
+            (title, detail) = ("Идёт автосбор", "Начат \(time), " + (last.added > 0 ? newArticles(last.added) : "нового пока нет"))
+        } else if last.added > 0 {
             (title, detail) = (newArticles(last.added), (last.added % 10 == 1 && last.added % 100 != 11 ? "Собрана " : "Собраны ") + time)
         } else {
             (title, detail) = (!sites.isEmpty && sites.allSatisfy { $0.trouble != nil } ? "Сайты не открылись" : "Нового нет", "Проверено \(time)")
@@ -68,7 +77,7 @@ final class Model: ObservableObject {
     }
 
     func collect() {
-        guard let key, !running else { return }
+        guard let key, !running, !elsewhere else { return }
         vpn = vpnIsOn()
         (running, note, title, detail) = (true, nil, "Собираю", "Спрашиваю у платформы, что нового нужно")
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Сбор статей")
@@ -83,6 +92,7 @@ final class Model: ObservableObject {
             } catch is CancellationError {
             } catch { answer = Note(text: error.localizedDescription) }
             (running, current) = (false, nil)
+            if serviceAfterWork { serviceAfterWork = false; turnAuto(true) }
             await refresh()
             note = note ?? answer
         }
@@ -112,12 +122,16 @@ final class Model: ObservableObject {
         if let at = sites.firstIndex(where: { $0.host == host }) { edit(&sites[at]) }
     }
 
-    /// Ключ из буфера или из поля. Не похож на ключ: false, и прежний остаётся.
-    func accept(_ text: String) -> Bool {
+    /// Ключ из буфера или из поля. Не похож на ключ: false, и прежний остаётся. Первый сбор идёт сразу и на глазах, а служба
+    /// включается после него: иначе она начала бы его сама и молча.
+    func accept(_ text: String, auto wanted: Bool) -> Bool {
         let fresh = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Key.looksRight(fresh), Key.save(fresh) else { return false }
         key = fresh
-        Task { await refresh() }
+        Task {
+            await refresh()
+            if wanted, vpn, note == nil, articles.isEmpty { serviceAfterWork = true; collect() } else { turnAuto(wanted) }
+        }
         return true
     }
 

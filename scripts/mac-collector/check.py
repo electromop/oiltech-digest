@@ -1,8 +1,8 @@
 """Проверка программы «Добор новостей» без платформы и без настоящих сайтов: подставные сервер и сайт на этом Mac.
 
-    python3 check.py "<папка>/Добор новостей.app"
+    sh build.sh /tmp/collector trial && python3 check.py "/tmp/collector/Добор новостей.app"
 
-Тестам сервера программа не видна (они идут и не на Mac), поэтому её поведение проверяет этот скрипт: после правки
+Сборка пробная: обычная адрес платформы из окружения не берёт. Тестам сервера программа не видна (они идут и не на Mac), поэтому её поведение проверяет этот скрипт: после правки
 программы собрать её (build.sh) и запустить его. Только стандартная библиотека."""
 
 from __future__ import annotations
@@ -53,9 +53,11 @@ class Server:
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
 
 
-def scenario(app, feeds, pages, *, wanted=(), article_stop=False, due=True, code=200, vpn="1", pause=0.0):
+def scenario(app, feeds, pages, *, wanted=(), article_stop=False, broken=(), due=True, code=200, vpn="1", pause=0.0,
+             stop_after=None):
     """Один запуск тихого прохода: что увидела платформа, что увидел сайт, строка журнала и код выхода. `feeds`: номер,
-    сайт и путь ленты; `pages`: ответы сайта; `wanted`: какие статьи попросит платформа."""
+    сайт и путь ленты; `pages`: ответы сайта; `wanted`: какие статьи попросит платформа; `broken`: на что она упадёт;
+    `stop_after`: через сколько секунд систему попросят её снять."""
     site = Server(lambda path, _: pages.get(path, (404, b"no", {})))
 
     def plan():
@@ -80,6 +82,8 @@ def scenario(app, feeds, pages, *, wanted=(), article_stop=False, due=True, code
         if code != 200:
             return code, json.dumps({"detail": "Ключ не подходит или отозван"}).encode(), {}
         name = path.rsplit("/", 1)[-1]
+        if name in broken:
+            return 503, b"upstream is down", {}
         refusals = sum(pages.get(path, (404,))[0] == 403 for _, _, path in feeds)
         body = {"plan": plan, "listing": lambda: listing(payload), "article": lambda: article(payload),
                 "finish": lambda: {"added": len(wanted), "feeds": len(feeds), "failed": refusals}}[name]()
@@ -89,14 +93,18 @@ def scenario(app, feeds, pages, *, wanted=(), article_stop=False, due=True, code
     with tempfile.TemporaryDirectory() as folder:
         log = Path(folder) / "log"
         settings = {"COLLECTOR_PLATFORM": f"http://127.0.0.1:{platform.port}", "COLLECTOR_KEY": KEY, "COLLECTOR_VPN": vpn,
-                    "COLLECTOR_TEST": "1", "COLLECTOR_LOG": str(log)}
-        done = subprocess.run([f"{app}/Contents/MacOS/collector", "--auto"], timeout=60, capture_output=True, text=True,
-                              env={**os.environ, **settings})
+                    "COLLECTOR_LOG": str(log)}
+        running = subprocess.Popen([f"{app}/Contents/MacOS/collector", "--auto"], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, env={**os.environ, **settings})
+        if stop_after is not None:
+            time.sleep(stop_after)
+            running.terminate()
+        code_of_exit = running.wait(timeout=60)
         text = log.read_text(encoding="utf-8") if log.exists() else ""
     day, _, rest = text.strip().partition(" ")
     clock, _, line = rest.partition(" ")
     assert not text or (len(day), len(clock)) == (10, 5), f"в журнале нет даты: {text!r}"
-    return platform.seen, site.seen, line, done.returncode
+    return platform.seen, site.seen, line, code_of_exit
 
 
 def page(text):
@@ -140,8 +148,26 @@ def main(app):
                                       wanted=("/one", "/two"), article_stop=True)
     check("сайт отказал на статье: дальше его страницы не открываются", paths(seen) == ["a", "one"])
 
+    calls, seen, log, code = scenario(app, [(1, here, "/a"), (2, here, "/b")],
+                                      {"/a": page("лента"), "/b": page("б"), "/one": page("раз")}, wanted=("/one",),
+                                      broken=("article",))
+    check("платформа упала посреди сбора: проход закрыт, дальше сайты не открываются",
+          paths(calls) == ["plan", "listing", "article", "finish"] and paths(seen) == ["a", "one"] and code == 1)
+    check("в журнале причина", log == "не получилось: Платформа ответила кодом 503")
+
+    calls, seen, log, code = scenario(app, [(1, here, "/a"), (2, here, "/b")], {"/a": page("лента"), "/b": page("б")},
+                                      pause=5.0, stop_after=2.0)
+    check("сняли посреди сбора: проход закрыт", paths(calls) == ["plan", "listing", "finish"] and paths(seen) == ["a"])
+
     calls, seen, log, code = scenario(app, [(1, here, "/a")], {"/a": (302, b"", {"Location": "http://10.0.0.1/admin"})})
     check("переадресация в домашнюю сеть не выполняется", calls[1]["payload"]["status"] == 302)
+
+    other = Server(lambda path, _: page("чужой сайт"))
+    calls, seen, log, code = scenario(app, [(1, here, "/a")], {"/a": (302, b"", {"Location": f"http://localhost:{other.port}/x"})})
+    check("переадресация на чужой сайт не выполняется", calls[1]["payload"]["status"] == 302 and other.seen == [])
+
+    calls, seen, log, code = scenario(app, [(1, here, "/a")], {"/a": (302, b"", {"Location": "/b"}), "/b": page("лента")})
+    check("переадресация внутри сайта выполняется", calls[1]["payload"]["status"] == 200 and paths(seen) == ["a", "b"])
 
     calls, seen, log, code = scenario(app, [(1, here, "/a")], {"/a": (200, b"x" * 1_500_000, {})})
     sent = calls[1]["payload"]

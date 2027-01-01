@@ -133,23 +133,44 @@ def finish_pass(pass_id: int, key_id: int) -> bool:
         return cur.rowcount > 0
 
 
-def last_pass() -> dict[str, Any] | None:
-    return _row("SELECT * FROM mac_collector_passes ORDER BY started_at DESC, id DESC LIMIT 1")
+def last_pass(silent_minutes: int) -> dict[str, Any] | None:
+    """Последний проход; `running`: он ещё идёт, а не оборван."""
+    return _row("SELECT *, finished_at IS NULL AND touched_at > now() - make_interval(mins => %s) AS running "
+                "FROM mac_collector_passes ORDER BY started_at DESC, id DESC LIMIT 1", (silent_minutes,))
+
+
+def count_misses(pass_id: int, *, missed: bool) -> int:
+    """Сколько раз подряд сайт отказал или промолчал; ответ сайта обнуляет счёт."""
+    row = None
+    with connection.get_connection() as conn:
+        row = conn.execute("UPDATE mac_collector_passes SET misses = CASE WHEN %s THEN misses + 1 ELSE 0 END WHERE id = %s "
+                           "RETURNING misses", (missed, pass_id)).fetchone()
+        conn.commit()
+    return int(row[0]) if row else 0
 
 
 # --- ленты прохода ------------------------------------------------------------------------------
 
 
-def record_feed(pass_id: int, source_ids: list[int], *, listing: str, status: int | None = None, candidates: int = 0,
+def record_feed(pass_id: int, source_id: int, *, listing: str, status: int | None = None, candidates: int = 0,
                 known: int = 0, skipped: int = 0, pending: dict[str, Any] | None = None) -> None:
-    """Чем кончилась лента. Несколько источников сразу: сайт отказал, и остальные его ленты в этот проход не
-    открывались. Повторный ответ по той же ленте ничего не меняет."""
+    """Чем кончилась лента. Повторный ответ по той же ленте ничего не меняет."""
     with connection.get_connection() as conn:
-        for source_id in source_ids:
-            conn.execute(
-                "INSERT INTO mac_collector_feeds (pass_id, source_id, listing, status, candidates, known, skipped, pending) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (pass_id, source_id) DO NOTHING",
-                (pass_id, source_id, listing, status, candidates, known, skipped, Jsonb(pending or {})))
+        conn.execute(
+            "INSERT INTO mac_collector_feeds (pass_id, source_id, listing, status, candidates, known, skipped, pending) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (pass_id, source_id) DO NOTHING",
+            (pass_id, source_id, listing, status, candidates, known, skipped, Jsonb(pending or {})))
+        conn.commit()
+
+
+def close_site(pass_id: int, source_id: int, rest: list[int], *, listing: str, status: int | None) -> None:
+    """Сайт отказал: отказ у ленты, на которой он остановил проход, и у его лент, которые в проходе ещё не открывались."""
+    sql = "INSERT INTO mac_collector_feeds (pass_id, source_id, listing, status) VALUES (%s, %s, %s, %s) "
+    with connection.get_connection() as conn:
+        conn.execute(sql + "ON CONFLICT (pass_id, source_id) DO UPDATE SET listing = EXCLUDED.listing, "
+                     "status = EXCLUDED.status, checked_at = now()", (pass_id, source_id, listing, status))
+        for other in rest:
+            conn.execute(sql + "ON CONFLICT (pass_id, source_id) DO NOTHING", (pass_id, other, listing, status))
         conn.commit()
 
 
@@ -157,29 +178,39 @@ def feed(pass_id: int, source_id: int) -> dict[str, Any] | None:
     return _row("SELECT * FROM mac_collector_feeds WHERE pass_id = %s AND source_id = %s", (pass_id, source_id))
 
 
+def last_pending(source_id: int) -> dict[str, Any]:
+    """Статьи, которые не дошли в прошлый раз, с числом неудачных попыток."""
+    row = _row("SELECT pending FROM mac_collector_feeds WHERE source_id = %s ORDER BY checked_at DESC LIMIT 1", (source_id,))
+    return row["pending"] if row else {}
+
+
 def take_pending(pass_id: int, source_id: int, url: str) -> dict[str, Any] | None:
-    """Забрать статью из ожидаемых; None: ядро её не просило или она уже принята. Одним действием: два одинаковых
-    запроса не разберут страницу дважды."""
+    """Взять статью, которую ядро просило; None: не просило или она уже взята. Одним действием: два одинаковых запроса не
+    разберут страницу дважды. Попытка засчитывается сразу: упал разбор, и в следующий раз статья встанет последней."""
     with connection.get_connection() as conn:
         row = conn.cursor(row_factory=dict_row).execute(
             """
             WITH wanted AS (
-                SELECT pass_id, source_id, pending -> %s::text AS item FROM mac_collector_feeds
-                WHERE pass_id = %s AND source_id = %s AND pending ? %s::text FOR UPDATE
+                SELECT pass_id, source_id, pending -> %(url)s::text AS item FROM mac_collector_feeds
+                WHERE pass_id = %(pass)s AND source_id = %(source)s AND pending -> %(url)s::text @> '{"asked": true}'
+                FOR UPDATE
             )
-            UPDATE mac_collector_feeds f SET pending = f.pending - %s::text, checked_at = now()
+            UPDATE mac_collector_feeds f SET checked_at = now(), pending = f.pending || jsonb_build_object(%(url)s::text,
+                w.item || jsonb_build_object('asked', false, 'tries', (w.item ->> 'tries')::int + 1))
             FROM wanted w WHERE f.pass_id = w.pass_id AND f.source_id = w.source_id RETURNING w.item
-            """, (url, pass_id, source_id, url, url)).fetchone()
+            """, {"url": url, "pass": pass_id, "source": source_id}).fetchone()
         conn.commit()
         return row["item"] if row else None
 
 
-def count_article(pass_id: int, source_id: int, column: str) -> None:
+def settle_article(pass_id: int, source_id: int, url: str, column: str) -> None:
+    """Посчитать исход статьи. Не открывшаяся остаётся в ожидании с числом попыток, остальные из него уходят."""
     if column not in ("added", "known", "skipped", "failed"):
         raise ValueError(f"нет счётчика {column!r}")
     with connection.get_connection() as conn:
-        conn.execute(f"UPDATE mac_collector_feeds SET {column} = {column} + 1 WHERE pass_id = %s AND source_id = %s",
-                     (pass_id, source_id))
+        conn.execute(f"UPDATE mac_collector_feeds SET {column} = {column} + 1, "
+                     "pending = CASE WHEN %s THEN pending ELSE pending - %s::text END WHERE pass_id = %s AND source_id = %s",
+                     (column == "failed", url, pass_id, source_id))
         conn.commit()
 
 
@@ -188,9 +219,11 @@ def feeds_of_pass(pass_id: int) -> list[dict[str, Any]]:
 
 
 def latest_feeds(conn=None) -> dict[int, dict[str, Any]]:
-    """Последняя лента каждого источника: по ней судят расписание, сторож источников и экран."""
+    """Последняя лента каждого источника: по ней судят расписание, сторож источников и экран. `unfinished`: лента
+    открылась, но проход оборвался и часть её новых статей не принесена."""
     sql = ("SELECT DISTINCT ON (source_id) source_id, pass_id, checked_at, listing, status, candidates, known, added, "
-           "skipped, failed FROM mac_collector_feeds ORDER BY source_id, checked_at DESC")
+           "skipped, failed, listing = 'ok' AND jsonb_path_exists(pending, '$.*.asked ? (@ == true)') AS unfinished "
+           "FROM mac_collector_feeds ORDER BY source_id, checked_at DESC")
     rows = _rows(sql) if conn is None else conn.cursor(row_factory=dict_row).execute(sql).fetchall()
     return {int(row["source_id"]): row for row in rows}
 

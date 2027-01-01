@@ -3,17 +3,28 @@
 from __future__ import annotations
 
 import base64
+import json
 
 from fastapi.testclient import TestClient
 import pytest
 
 from oiltech_digest import api, config, mac_collector
 from oiltech_digest.db import connection
+from oiltech_digest.ingestion import page_process
 
 
 
 @pytest.fixture()
-def owner(admin, monkeypatch):
+def parse_here(monkeypatch):
+    """Разбор страниц без отдельного процесса: тесты прохода проверяют не его (test_page_process.py), а запуск стоит полсекунды."""
+    def ask(task, body):
+        sent = json.loads(json.dumps({**task, "body": base64.b64encode(body).decode()}, default=page_process._iso))
+        return json.loads(json.dumps(page_process._work(sent), default=page_process._iso))
+    monkeypatch.setattr(page_process, "_ask", ask)
+
+
+@pytest.fixture()
+def owner(admin, parse_here, monkeypatch):
     """Администратор, которому открыт «Сбор с Mac»: его номер в настройке."""
     monkeypatch.setattr(config, "MAC_COLLECTOR_USER_IDS", frozenset({admin.user_id}))
     return admin

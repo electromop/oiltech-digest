@@ -11,7 +11,7 @@ import pytest
 from oiltech_digest import api, config, mac_collector, request_guard
 from oiltech_digest.db import connection
 from tests.industry_events_support import admin, clock, member, signed_in  # noqa: F401: фикстуры
-from tests.mac_collector_support import FIRST, Program, add_source, feed, owner, sql  # noqa: F401: фикстура owner
+from tests.mac_collector_support import FIRST, Program, add_source, feed, owner, parse_here, sql  # noqa: F401: фикстуры
 
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAM = [("POST", "plan", {}), ("POST", "listing", {"pass_id": 1, "source_id": 1, "status": 200}),
@@ -60,6 +60,27 @@ def test_every_route_of_the_screen_is_listed_here():
 def test_another_admin_cannot_take_the_account_by_changing_its_password(owner):
     other = signed_in("second-chief@example.test", "admin")
     assert other.patch(f"/api/users/{owner.user_id}", json={"password": "correct-horse-battery-9"}).status_code == 403
+
+
+@pytest.mark.parametrize("region, patch", [
+    ("auto", {"network_region": "mac"}), ("auto", {"network_region": "mac", "listing_url": "https://elsewhere.example/"}),
+    ("mac", {"listing_url": "https://elsewhere.example/"}), ("mac", {"url": "https://elsewhere.example/"}),
+    ("mac", {"article_link_selector": "a"}), ("mac", {"network_region": "auto"}), ("mac", {"parse_strategy": "rss"})])
+def test_only_the_owner_decides_where_the_mac_goes(owner, region, patch):
+    other = signed_in("second-chief@example.test", "admin")
+    source_id = add_source(network_region=region)
+
+    assert other.patch(f"/api/sources/{source_id}", json=patch).status_code == 403
+    assert owner.patch(f"/api/sources/{source_id}", json=patch).status_code == 200
+
+
+def test_other_admins_still_switch_the_source_and_edit_their_own(owner):
+    other = signed_in("second-chief@example.test", "admin")
+    mac_source, plain = add_source(), add_source("Сервер", network_region="auto", path="/server")
+
+    assert other.patch(f"/api/sources/{mac_source}", json={"enabled": False}).status_code == 200
+    assert other.patch(f"/api/sources/{plain}", json={"listing_url": "https://plain.example/"}).status_code == 200
+    assert other.patch(f"/api/sources/{plain}", json={"network_region": "луна"}).status_code == 422
 
 
 def test_key_opens_nothing_else(owner):

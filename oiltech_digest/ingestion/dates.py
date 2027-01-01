@@ -53,8 +53,7 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b(\d{1,2})\s+([а-яё]{3,9})\.?\s+(20\d{2})\b", re.I), "d_mon_y_ru"),
     (re.compile(r"\b(\d{1,2})\s+([a-z]{3,9})\.?,?\s+(20\d{2})\b", re.I), "d_mon_y_en"),
     (re.compile(r"\b([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(20\d{2})\b", re.I), "mon_d_y_en"),
-    # После дня годится и «T»: `2026-12-22T21:54:09Z` самый частый вид даты в JSON-LD и метатегах.
-    (re.compile(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})(?=T\d|\b)"), "ymd"),
+    (re.compile(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b"), "ymd"),
     (re.compile(r"\b(20\d{2})[./](\d{1,2})[./](\d{1,2})\b"), "ymd"),
     (_DMY_RE, "dmy"),
 ]
@@ -274,6 +273,10 @@ def _short_year_date(match: re.Match[str], order: tuple[int, int, int]) -> datet
     return None if normalize.is_future_date(value) else value
 
 
+# Самый частый вид даты в JSON-LD и метатегах: `2026-12-22T21:54:09Z`. Формы даты выше его не узнают из-за «T» после дня.
+_ISO_MOMENT_RE = re.compile(r"\s*20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}")
+
+
 def date_from_markup(doc, url: str | None = None, *, month_first: bool | None = None) -> datetime | None:
     """Дата публикации из разметки страницы статьи: мета-теги, itemprop, JSON-LD.
 
@@ -301,7 +304,7 @@ def date_from_markup(doc, url: str | None = None, *, month_first: bool | None = 
     if stamps:
         values.append(str(stamps[0].xpath("string()")))
     for value in values:
-        parsed = date_from_text(value, month_first=month_first)
+        parsed = parse_datetime(value) if _ISO_MOMENT_RE.match(value) else date_from_text(value, month_first=month_first)
         if parsed is not None:
             return parsed
     return None

@@ -4,8 +4,7 @@ import Foundation
 
 /// После входа в систему и пробуждения VPN поднимается не сразу: ждём его до пяти минут.
 func vpnComesUp() async -> Bool {
-    let fixed = ProcessInfo.processInfo.environment["COLLECTOR_VPN"] != nil
-    for _ in 0..<(fixed ? 0 : 20) where !vpnIsOn() { try? await Task.sleep(nanoseconds: 15_000_000_000) }
+    for _ in 0..<(Trial.on ? 0 : 20) where !vpnIsOn() { try? await Task.sleep(nanoseconds: 15_000_000_000) }
     return vpnIsOn()
 }
 
@@ -23,6 +22,9 @@ func quietPass() async -> Int32 {
             Log.write("\(newArticles(result.added)), лент \(result.feeds)" + (result.failed > 0 ? ", не открылось \(result.failed)" : ""))
         }
         return 0
+    } catch is CancellationError {
+        Log.write("сбор остановлен, остальное в следующий раз")
+        return 0
     } catch {
         Log.write("не получилось: \(error.localizedDescription)")
         return 1
@@ -30,7 +32,12 @@ func quietPass() async -> Int32 {
 }
 
 if CommandLine.arguments.contains("--auto") {
-    Task { exit(await quietPass()) }
+    let pass = Task { exit(await quietPass()) }
+    // Mac выключают или автосбор переключили посреди сбора: проход закрывается на платформе, следующий его не ждёт.
+    signal(SIGTERM, SIG_IGN)
+    let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+    stop.setEventHandler { pass.cancel() }
+    stop.resume()
     dispatchMain()
 } else {
     CollectorApp.main()

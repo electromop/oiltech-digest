@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS mac_collector_passes (
   manual        BOOLEAN NOT NULL DEFAULT FALSE,
   started_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   touched_at    TIMESTAMPTZ NOT NULL DEFAULT now(),  -- последний запрос прохода: замолчал, значит оборван
+  misses        INTEGER NOT NULL DEFAULT 0,    -- отказов сайта подряд
   finished_at   TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_mac_collector_passes_started ON mac_collector_passes(started_at DESC);
@@ -27,14 +28,14 @@ CREATE TABLE IF NOT EXISTS mac_collector_feeds (
   pass_id       BIGINT NOT NULL REFERENCES mac_collector_passes(id) ON DELETE CASCADE,
   source_id     BIGINT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
   checked_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  listing       TEXT NOT NULL,                 -- ok; refused: сайт отказал; no_answer; http_error
+  listing       TEXT NOT NULL,                 -- ok; refused: сайт отказал; no_answer; http_error; unreadable; empty
   status        INTEGER,                       -- код ответа ленты
   candidates    INTEGER NOT NULL DEFAULT 0,
   known         INTEGER NOT NULL DEFAULT 0,
   added         INTEGER NOT NULL DEFAULT 0,
   skipped       INTEGER NOT NULL DEFAULT 0,    -- старые, повторы и отсев предфильтра
   failed        INTEGER NOT NULL DEFAULT 0,    -- страница статьи не открылась или без текста
-  pending       JSONB NOT NULL DEFAULT '{}'::jsonb,  -- статьи, которые ядро ждёт: адрес, заголовок и дата карточки
+  pending       JSONB NOT NULL DEFAULT '{}'::jsonb,  -- статьи, которых ещё нет: адрес, карточка, asked: ждём, tries: неудач
   PRIMARY KEY (pass_id, source_id)
 );
 CREATE INDEX IF NOT EXISTS idx_mac_collector_feeds_source ON mac_collector_feeds(source_id, checked_at DESC);
