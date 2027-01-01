@@ -38,12 +38,14 @@ from oiltech_digest.ingestion import normalize, public_net
 
 logger = logging.getLogger(__name__)
 
+# Сбор называет себя своим именем. До 01.01.2027 подпись начиналась как у Chrome, и сайты за Akamai (EIA, Halliburton,
+# Weatherford, NOV, Subsea7) отвечали отказом или молчали: имя браузера с почерком программы для них подделка. Под своим
+# именем они открылись с того же сервера, рабочие источники это не задело. Без Accept-Language отказывают снова.
+# HTTP_USER_AGENT: другая подпись одному контуру без пересборки.
+USER_AGENT = os.environ.get("HTTP_USER_AGENT", "").strip() or "OilTechDigest/1.0"
+
 _DEFAULT_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/122.0.0.0 Safari/537.36 OilTechDigest/1.0"
-    ),
+    "User-Agent": USER_AGENT,
     "Accept": "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/html;q=0.8, */*;q=0.7",
     "Accept-Language": "en-US,en;q=0.9,ru;q=0.8",
     "Connection": "keep-alive",

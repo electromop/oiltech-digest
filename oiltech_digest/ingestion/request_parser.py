@@ -8,19 +8,21 @@ from datetime import datetime
 import hashlib
 import logging
 import re
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import urlsplit
 
 
 from oiltech_digest.config import MIN_ARTICLE_TEXT_CHARS, REQUEST_ARTICLE_LIMIT
 from oiltech_digest.db import repository
-from oiltech_digest.ingestion import dates, normalize, verdicts
+from oiltech_digest.ingestion import dates, normalize, page_data, verdicts
 from oiltech_digest.ingestion.verdicts import ArticleFetch, Step
 from oiltech_digest.ingestion.dates import parse_datetime as _parse_datetime
 from oiltech_digest.ingestion.listing_cards import (
     GENERIC_LINK_TEXT_RE as _GENERIC_LINK_TEXT_RE,
     PAGE_ORDER,
     PageMemo,
+    TRACKING_PARAMS as _TRACKING_PARAMS,
     card_of as _card_of,
+    clean_query as _clean_query,
     dates_from_page_data as _dates_from_page_data,
     page_data_key as _page_data_key,
     fallback_title as _fallback_title,
@@ -28,6 +30,7 @@ from oiltech_digest.ingestion.listing_cards import (
     safe_text_content as _safe_text_content,
     same_site as _same_site,
     spaced_text as _spaced_text,
+    title_width as _title_width,
     wrapped_card_title as _wrapped_card_title,
 )
 from oiltech_digest.ingestion.listing_cards import link_key as _link_key
@@ -230,11 +233,19 @@ def extract_candidate_links(source: dict | str, listing_url: str | bytes, conten
 
 def fetch_article(candidate: CandidateLink, source: dict) -> ArticleFetch:
     """Скачать статью-кандидата: запись для вставки или причина, почему её нет."""
-    content = fetch(candidate.url)
+    address = page_data.data_url(candidate.url) or candidate.url
+    return article_from_page(candidate, source, fetch(address), final_url_of(address))
+
+
+def article_from_page(candidate: CandidateLink, source: dict, content: bytes | None,
+                      final_url: str | None) -> ArticleFetch:
+    """Запись статьи из скачанной страницы. Один разбор на тех, кто качает сам, и на страницы, которые принёс Mac
+    (mac_collector). `content` None: страница не открылась; `final_url`: куда привели переадресации."""
     if content is None:
         return ArticleFetch(None, verdicts.FETCH_FAILED)
-    final_url = final_url_of(candidate.url)
-    if _moved_to_home_page(candidate.url, final_url):
+    if page_data.data_url(candidate.url):
+        content = page_data.as_page(content)
+    elif _moved_to_home_page(candidate.url, final_url):
         # Сайт увёл со статьи на главную (переехал, статья снята) это не статья.
         return ArticleFetch(None, verdicts.REDIRECTED_HOME, detail=f"→ {final_url}")
     title, published_at, raw_text = parse_article_page(content, candidate.title, url=candidate.url,
@@ -331,25 +342,6 @@ def _extract_candidates_with_selector(doc, listing_url: str, source: dict, *, mo
     return _ordered(candidates, trust_page_order=True, keep_page_order=keep_page_order)
 
 
-_TRACKING_PARAMS = {
-    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
-    "fbclid", "gclid", "yclid", "ymclid", "_openstat", "igshid", "mc_cid", "mc_eid",
-}
-
-
-# Остаток HTML-сущности в имени параметра: сайт экранировал амперсанд дважды, и после разбора страницы в адресе
-# осталось `&amp;quarter_3=22` или `&apos;from_24=329`. Новатэк так дал одной статье несколько адресов.
-_ENTITY_RESIDUE_RE = re.compile(r"^(?:(?:amp|apos|quot|lt|gt|#\d+|#x[0-9a-f]+);)+", re.I)
-
-
-def _clean_query(query: str) -> str:
-    """Оставить значимые query-параметры, выкинув рекламно-трекинговые; имя без остатка HTML-сущности."""
-    if not query:
-        return ""
-    pairs = [(_ENTITY_RESIDUE_RE.sub("", key), value) for key, value in parse_qsl(query, keep_blank_values=True)]
-    return urlencode([(key, value) for key, value in pairs if key and key.lower() not in _TRACKING_PARAMS])
-
-
 def _build_candidate_from_anchor(home_url: str, base_host: str, node, trusted: bool = False, *,
                                  month_first: bool | None = None, memo: PageMemo | None = None) -> CandidateLink | None:
     """`trusted`: ссылку выбрал селектор, заданный человеком под эту ленту. Тогда
@@ -402,14 +394,20 @@ def _build_candidate_from_anchor(home_url: str, base_host: str, node, trusted: b
     link_text = normalize.clean_html(_safe_text_content(node))
     title = link_text
     card = None
-    if len(title) < 18 or _GENERIC_LINK_TEXT_RE.match(title):
+    # Ширину с иероглифами считаем только у ссылок под селектором: без него в заголовки прошли бы пункты меню.
+    width = _title_width if trusted else len
+    if width(title) < 18 or _GENERIC_LINK_TEXT_RE.match(title):
         # Ссылка-картинка или «Подробнее»: заголовок: рядом, в карточке. Раньше такие
         # ссылки отбрасывались (текст < 18), и у Белоруснефти, Б1, «Яков и Партнёры»
         # лента не давала ни одного кандидата; а «View Press Release» (ровно 18 знаков)
         # у Weatherford прошёл бы заголовком статьи.
         card = _card_of(node, home_url, clean_url, memo)
         title = _fallback_title(node, card)
-    if len(title) < 18:
+        if trusted and not title:
+            # «Читать далее», а заголовок в соседней колонке карточки: он выше обычных четырёх предков (Сколково). Ссылка
+            # выбрана селектором, и без заголовка она пропала бы.
+            title = _fallback_title(node, _card_of(node, home_url, clean_url, memo, levels=8))
+    if width(title) < 18:
         return None
     published_at = _parse_datetime(_first_non_empty(node.get("datetime"), node.get("content"), node.get("data-date"),
                                                     memo.parent_date(node)), month_first=month_first)

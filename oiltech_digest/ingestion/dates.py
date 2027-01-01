@@ -53,7 +53,8 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b(\d{1,2})\s+([а-яё]{3,9})\.?\s+(20\d{2})\b", re.I), "d_mon_y_ru"),
     (re.compile(r"\b(\d{1,2})\s+([a-z]{3,9})\.?,?\s+(20\d{2})\b", re.I), "d_mon_y_en"),
     (re.compile(r"\b([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(20\d{2})\b", re.I), "mon_d_y_en"),
-    (re.compile(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})\b"), "ymd"),
+    # После дня годится и «T»: `2026-12-22T21:54:09Z` самый частый вид даты в JSON-LD и метатегах.
+    (re.compile(r"\b(20\d{2})-(\d{1,2})-(\d{1,2})(?=T\d|\b)"), "ymd"),
     (re.compile(r"\b(20\d{2})[./](\d{1,2})[./](\d{1,2})\b"), "ymd"),
     (_DMY_RE, "dmy"),
 ]

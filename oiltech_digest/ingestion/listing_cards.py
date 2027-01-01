@@ -11,7 +11,7 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 import json
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
 from oiltech_digest.ingestion import dates, normalize
 
@@ -92,6 +92,25 @@ def link_key(url: str) -> tuple[str, str]:
     return (parts.netloc or "").lower().removeprefix("www."), (parts.path or "").rstrip("/")
 
 
+TRACKING_PARAMS = {
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+    "fbclid", "gclid", "yclid", "ymclid", "_openstat", "igshid", "mc_cid", "mc_eid",
+}
+
+
+# Остаток HTML-сущности в имени параметра: сайт экранировал амперсанд дважды, и после разбора страницы в адресе
+# осталось `&amp;quarter_3=22` или `&apos;from_24=329`. Новатэк так дал одной статье несколько адресов.
+_ENTITY_RESIDUE_RE = re.compile(r"^(?:(?:amp|apos|quot|lt|gt|#\d+|#x[0-9a-f]+);)+", re.I)
+
+
+def clean_query(query: str) -> str:
+    """Оставить значимые query-параметры, выкинув рекламно-трекинговые; имя без остатка HTML-сущности."""
+    if not query:
+        return ""
+    pairs = [(_ENTITY_RESIDUE_RE.sub("", key), value) for key, value in parse_qsl(query, keep_blank_values=True)]
+    return urlencode([(key, value) for key, value in pairs if key and key.lower() not in TRACKING_PARAMS])
+
+
 class PageMemo:
     """Что разбор ленты узнаёт об узлах одной страницы один раз на узел, а не для каждой ссылки: ключи ссылок предка
     (card_of) и дату из текста родителя ссылки (parent_date). Без этого время разбора росло с квадратом числа ссылок
@@ -126,22 +145,22 @@ class PageMemo:
         return self._parent_dates[parent]
 
 
-def card_of(node, home_url: str, url: str, memo: PageMemo | None = None):
+def card_of(node, home_url: str, url: str, memo: PageMemo | None = None, *, levels: int = 4):
     """Ближайший предок-карточка этой статьи: ссылки в нём ведут только на неё.
 
     Выше не поднимаемся: там уже список, и заголовок или дата окажутся чужими. Ссылки сравниваются по ключу адреса
     статьи (normalize.url_key) вместе со значимыми параметрами: у Новатэка номер релиза в параметре
     (`index.php?id_4=…`), и без него все ссылки ленты считались одной; карточкой становилась вся лента, и каждый
-    релиз получал дату самого свежего.
+    релиз получал дату самого свежего. `levels`: на сколько предков подниматься самое большее.
     """
-    # Ключ своей ссылки из её же разметки, как у соседних: адрес кандидата уже очищен (_clean_query), и с косой чертой
+    # Ключ своей ссылки из её же разметки, как у соседних: адрес кандидата уже очищен (clean_query), и с косой чертой
     # или двоеточием в параметре он с разметкой не совпал бы.
     own_href = (node.get("href") or "").strip() if getattr(node, "tag", None) == "a" else ""
     own = normalize.url_key((normalize.absolute_url(home_url, own_href) if own_href else None) or url)
     memo = memo or PageMemo()
     card, current = None, node
     try:
-        for _ in range(4):
+        for _ in range(levels):
             parent = current.getparent()
             if parent is None:
                 break
@@ -155,6 +174,15 @@ def card_of(node, home_url: str, url: str, memo: PageMemo | None = None):
     return card
 
 
+
+
+_CJK_RE = re.compile(r"[\u3400-\u9fff]")
+
+
+def title_width(text: str) -> int:
+    """Длина заголовка в буквах: иероглиф идёт за две. «宝石管业首获国家绿证» это десять знаков и целая новость, а по
+    счёту знаков она короче порога, и заголовком становился текст всей карточки вместе с датой."""
+    return len(text) + len(_CJK_RE.findall(text))
 
 
 def usable_title(value: str | None) -> str:

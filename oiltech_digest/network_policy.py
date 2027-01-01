@@ -7,6 +7,14 @@ from typing import Any
 
 from oiltech_digest import config
 
+# Источник, чьи страницы приносит программа с Mac администратора (mac_collector): сайт отказывает сетям хостинга
+# целиком, поэтому сами ядро и NL за его страницами не ходят.
+MAC_REGION = "mac"
+
+
+def collected_on_mac(source: dict[str, Any]) -> bool:
+    return str(source.get("network_region") or "auto").strip().lower() == MAC_REGION
+
 
 @dataclass(frozen=True)
 class ExecutionDecision:

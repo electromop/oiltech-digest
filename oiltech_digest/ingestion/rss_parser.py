@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import feedparser
 
-from oiltech_digest import config
+from oiltech_digest import config, network_policy
 from oiltech_digest.config import MAX_WORKERS
 from oiltech_digest.db import repository
 from oiltech_digest.ingestion import normalize, verdicts
@@ -36,6 +37,19 @@ def _guess_language(source: dict) -> str | None:
     if "международ" in category:
         return "en"
     return None  # неизвестно → NULL
+
+
+# Это WordPress дописывает в конец полного текста сам.
+_FEED_FOOTER = re.compile(r"\s*The post .{1,400} appeared first on .{1,150}$", re.S)
+
+
+def _entry_text(entry) -> str:
+    """Текст пункта ленты: полный (`content:encoded`), если издание отдаёт его рядом с анонсом, иначе анонс. Открывать
+    страницу статьи тогда незачем, а у издания по подписке (Hart Energy) полного текста на странице и нет."""
+    summary = normalize.clean_html(entry.get("summary", entry.get("description", "")))
+    parts = [part.get("value") or "" for part in entry.get("content") or []]
+    full = _FEED_FOOTER.sub("", normalize.clean_html(" ".join(parts)))
+    return full if len(full) > len(summary) else summary
 
 
 def extract_articles_from_feed(
@@ -83,8 +97,8 @@ def feed_entry_steps(source: dict, content: bytes, max_age_days: int | None = No
             yield Step(verdicts.OLD, **seen)
             continue
 
-        summary = normalize.clean_html(entry.get("summary", entry.get("description", "")))
-        pre_filter = should_keep_article(title, summary, source)
+        text = _entry_text(entry)
+        pre_filter = should_keep_article(title, text, source)
         if not pre_filter.keep:
             logger.info(
                 "RSS pre-filter skipped %s: %s (%s)",
@@ -92,17 +106,17 @@ def feed_entry_steps(source: dict, content: bytes, max_age_days: int | None = No
                 title,
                 ", ".join(pre_filter.matched_noise[:5]),
             )
-            yield Step(verdicts.PREFILTER, **seen, text_chars=len(summary),
+            yield Step(verdicts.PREFILTER, **seen, text_chars=len(text),
                        detail=", ".join(pre_filter.matched_noise[:5]))
             continue
 
-        yield Step(verdicts.READY, **seen, text_chars=len(summary), record={
+        yield Step(verdicts.READY, **seen, text_chars=len(text), record={
             "source_id": source["id"],
             "title": title[:500],
             "url": url,
             "published_at": published,
-            "raw_text": summary or None,
-            "text_truncated": normalize.is_truncated(summary or ""),
+            "raw_text": text or None,
+            "text_truncated": normalize.is_truncated(text or ""),
             "language": language,
             "content_hash": normalize.compute_content_hash(title, url),
             "image_url": normalize.extract_image(entry) or None,
@@ -151,7 +165,8 @@ def parse_all(max_age_days: int | None = None, workers: int = MAX_WORKERS,
     # WAF/таймаут), а на зарубежном воркере через enqueue-external-scrape. Чтобы не
     # дублировать работу и не засорять логи их 403/таймаутами: выкидываем из локального
     # прогона. Флаг выключен → ведём себя как раньше (всё локально).
-    sources = [s for s in sources if not collected_externally(s)]
+    # Источники с Mac не трогаем при любом флаге: серверу их сайт отвечает отказом.
+    sources = [s for s in sources if not collected_externally(s) and not network_policy.collected_on_mac(s)]
     if source_id is not None:
         sources = [s for s in sources if s["id"] == source_id]
 
