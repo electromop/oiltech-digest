@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import nullcontext
 from datetime import datetime
 from typing import Any
 
@@ -247,6 +248,13 @@ def last_list_slice() -> dict[str, Any] | None:
         ).fetchone()
 
 
+def first_list_after(conn, moment: datetime) -> dict[str, Any] | None:
+    """Первый список правил, записанный после этого момента: он переводит в «устарело» нерешённое из прежнего."""
+    return conn.cursor(row_factory=dict_row).execute(
+        "SELECT * FROM feedback_slices WHERE status = 'done' AND details ? 'rejected' AND finished_at > %s"
+        " ORDER BY id LIMIT 1", (moment,)).fetchone()
+
+
 def running_slice() -> dict[str, Any] | None:
     settle_failed_slices()
     with connection.get_connection() as conn:
@@ -254,10 +262,17 @@ def running_slice() -> dict[str, Any] | None:
             "SELECT * FROM feedback_slices WHERE status = 'running' ORDER BY id DESC LIMIT 1").fetchone()
 
 
-def scheduled_this_week(week_start) -> bool:
-    with connection.get_connection() as conn:
-        return conn.execute("SELECT 1 FROM feedback_slices WHERE trigger = 'schedule' AND week_start = %s",
-                            (week_start,)).fetchone() is not None
+def slice_going(*, conn=None) -> bool:
+    """Идёт ли недельное сведение: срез начат, его задача не упала и не пропала (только чтение)."""
+    with (nullcontext(conn) if conn is not None else connection.get_connection()) as c:
+        return c.execute("SELECT 1 FROM feedback_slices f LEFT JOIN background_jobs j ON j.id = f.job_id"
+                         f" WHERE f.status = 'running' AND {_SLICE_FAILED_SQL} IS NOT TRUE").fetchone() is not None
+
+
+def scheduled_this_week(week_start, *, conn=None) -> bool:
+    with (nullcontext(conn) if conn is not None else connection.get_connection()) as c:
+        return c.execute("SELECT 1 FROM feedback_slices WHERE trigger = 'schedule' AND week_start = %s",
+                         (week_start,)).fetchone() is not None
 
 
 def month_spend(stages: Sequence[str], since: datetime) -> float:

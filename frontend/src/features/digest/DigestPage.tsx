@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listArticles, updateArticle } from "../../api/articles";
+import { monthFromAddress } from "../../app/address";
 import { editIssueMaterial, updateSignal } from "../../api/signals";
 import { getDigestContent, getMonthlyDigest, saveIssueHighlight, updateMonthlyDigest } from "../../api/digest";
 import type { Article, DigestContent, DigestMaterial, DigestSectionKey, IssueMaterialPatch, MonthlyDigestDraft } from "../../api/types";
@@ -45,9 +46,11 @@ export function DigestPage({ onUnauthorized, showToast, isAdmin = false, hypothe
   const [tag, setTag] = useState("");
   const [scoreMin, setScoreMin] = useState(0);
   const [scoreMax, setScoreMax] = useState(100);
-  const [view, setView] = useState<DigestView>("issue");
+  // Выпуск закрытого месяца из адреса (?month=ГГГГ-ММ) открывается сразу в архиве.
+  const [asked] = useState(() => monthFromAddress("digest"));
+  const [view, setView] = useState<DigestView>(asked ? "archive" : "issue");
   // Прошлый выпуск, открытый во вкладке архива; null: список архива.
-  const [archiveOpen, setArchiveOpen] = useState<string | null>(null);
+  const [archiveOpen, setArchiveOpen] = useState<string | null>(asked || null);
   // PDF собирается заново, когда растёт число: открытие, смена выпуска, сохранённый черновик, «Обновить PDF».
   const [pdfToken, setPdfToken] = useState(0);
   // Дружелюбная метка готовящегося документа («PDF»/«DOCX»/«HTML»): без понятий
@@ -68,8 +71,16 @@ export function DigestPage({ onUnauthorized, showToast, isAdmin = false, hypothe
     () => (feedWindow?.archive ?? []).filter((item) => item.digest > 0).map((item) => item.month),
     [feedWindow],
   );
+  // Что закрыто, говорит сервер: месяц из адреса ещё собирают, и экран показывает сборку, а выпуска такого месяца нет, и
+  // экран показывает список архива.
+  useEffect(() => {
+    if (!asked || !firstOpenMonth) return;
+    if (asked >= firstOpenMonth) switchView("issue");
+    else if (!archiveIssueMonths.includes(asked)) setArchiveOpen((opened) => (opened === asked ? null : opened));
+  }, [asked, firstOpenMonth]);
   const [archiveArticles, setArchiveArticles] = useState<Article[] | null>(null);
-  const isArchiveMonth = Boolean(month) && Boolean(firstOpenMonth) && month < firstOpenMonth;
+  // Окно ещё не пришло: месяц из адреса считается закрытым, иначе прошлый выпуск на миг стоял бы как сборка.
+  const isArchiveMonth = Boolean(month) && (firstOpenMonth ? month < firstOpenMonth : month === asked);
   // Лента (/api/articles) без месяца отдаёт только открытые месяцы: для прошлого выпуска
   // выбранные статьи приходят отдельным запросом с `month`.
   const sourceArticles = isArchiveMonth ? archiveArticles ?? NO_ARTICLES : articles;

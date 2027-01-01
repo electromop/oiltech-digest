@@ -135,6 +135,53 @@ def mark_notified(conn, check_ids: list[int]) -> None:
         conn.execute("UPDATE source_watch_checks SET notified = TRUE WHERE id = ANY(%s)", (list(check_ids),))
 
 
+# --- поломки: что сейчас не работает -------------------------------------------------------------------------------
+
+# Не тревога: источник работает или саму проверку сделать не удалось.
+_CALM = ["ok", "unknown"]
+
+
+def alarms_now(conn) -> int:
+    """Сколько источников сейчас с тревогой: включённые, по последней проверке, как фильтр «Тревога сторожа» на экране
+    «Источники»."""
+    return int(conn.execute(
+        """
+        SELECT count(*) FROM sources s
+        JOIN LATERAL (SELECT c.verdict FROM source_watch_checks c WHERE c.source_id = s.id
+                      ORDER BY c.checked_at DESC LIMIT 1) last ON TRUE
+        WHERE s.enabled AND s.archived_at IS NULL AND last.verdict <> ALL(%s)
+        """, (_CALM,)).fetchone()[0])
+
+
+def open_breaks(conn) -> list[dict[str, Any]]:
+    """Поломки включённых источников, которые ещё не кончились. Поломка идёт от первой тревоги до подтверждённого «снова
+    работает»: другая тревога её не прерывает, одна удачная проверка тоже. check_id, confirmed_at: проверка, которая
+    подтвердила тревогу, по ней поломку узнают; first_at: первая тревожная проверка перед ней; verdict: последняя
+    тревога; published_at: последняя публикация источника."""
+    return conn.cursor(row_factory=dict_row).execute(
+        """
+        WITH confirmed AS (
+          SELECT DISTINCT ON (c.source_id) c.source_id, s.name, c.id AS check_id, c.checked_at AS confirmed_at
+          FROM source_watch_checks c JOIN sources s ON s.id = c.source_id
+          WHERE s.enabled AND s.archived_at IS NULL AND c.notified AND c.verdict <> ALL(%(calm)s)
+            AND NOT EXISTS (SELECT 1 FROM source_watch_checks o WHERE o.source_id = c.source_id AND o.notified
+                            AND o.verdict = 'ok' AND o.checked_at > c.checked_at)
+          ORDER BY c.source_id, c.checked_at
+        )
+        SELECT b.*,
+          (SELECT min(c.checked_at) FROM source_watch_checks c
+           WHERE c.source_id = b.source_id AND c.verdict <> ALL(%(calm)s) AND c.checked_at <= b.confirmed_at
+             AND c.checked_at > COALESCE((SELECT max(o.checked_at) FROM source_watch_checks o
+                                          WHERE o.source_id = b.source_id AND o.verdict = 'ok'
+                                            AND o.checked_at < b.confirmed_at), '-infinity')) AS first_at,
+          (SELECT c.verdict FROM source_watch_checks c WHERE c.source_id = b.source_id AND c.verdict <> ALL(%(calm)s)
+           ORDER BY c.checked_at DESC LIMIT 1) AS verdict,
+          (SELECT max(COALESCE(a.published_at, a.collected_at)) FROM articles a
+           WHERE a.source_id = b.source_id) AS published_at
+        FROM confirmed b ORDER BY b.confirmed_at DESC, b.name
+        """, {"calm": _CALM}).fetchall()
+
+
 # --- второй шаг: паспорт источника, история адресов, кандидаты в контрольные, последние тексты, замеры NL ----------
 
 

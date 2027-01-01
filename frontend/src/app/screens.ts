@@ -105,6 +105,8 @@ export const screens: ScreenDef[] = [
   { id: "societies", label: "Общества" },
 ];
 
+export const screenLabel = (id: ScreenId) => screens.find((screen) => screen.id === id)?.label ?? id;
+
 export const navGroups: NavGroup[] = [
   {
     label: "Работа",

@@ -1898,13 +1898,13 @@ def cmd_scheduler_lock(args: argparse.Namespace) -> None:
 
 
 def cmd_maintenance_cleanup(args: argparse.Namespace) -> None:
-    """Шаг планировщика (docker-scheduler.sh): сессии, задачи, выгрузки, попытки входа, события интереса и ссылки
-    скачивания старше срока хранения. Чистит то же, что /api/maintenance/cleanup (maintenance.maintenance_cleanup)."""
+    """Шаг планировщика (docker-scheduler.sh): сессии, задачи, выгрузки, попытки входа, события интереса, ссылки
+    скачивания и уведомления старше срока хранения. Чистит то же, что /api/maintenance/cleanup (maintenance.maintenance_cleanup)."""
     from oiltech_digest.maintenance import maintenance_cleanup
 
     result = maintenance_cleanup(background_job_days=args.background_job_days, export_job_days=args.export_job_days)
     keys = ("expired_sessions", "background_jobs", "background_job_days", "export_jobs", "export_job_days",
-            "auth_attempts", "interest_events", "telegram_login_attempts", "download_links")
+            "auth_attempts", "interest_events", "telegram_login_attempts", "download_links", "notifications")
     print("maintenance-cleanup: " + ", ".join(f"{key}={result[key]}" for key in keys))
 
 
@@ -4250,6 +4250,11 @@ def build_parser() -> argparse.ArgumentParser:
     from oiltech_digest import source_watch_cli
 
     source_watch_cli.add_commands(sub)
+
+    # Колокольчик с уведомлениями: шаг планировщика в своём модуле.
+    from oiltech_digest import notifications_cli
+
+    notifications_cli.add_commands(sub)
 
     return parser
 

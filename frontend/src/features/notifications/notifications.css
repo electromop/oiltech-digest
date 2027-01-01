@@ -1,0 +1,391 @@
+/* Колокольчик и список уведомлений. Список и на сайте, и в кабинете держит два края: слева текст, справа срок, дата,
+   состояние источника и кнопка. Отдельных колонок под значок или крестик нет. */
+
+/* --- Колокольчик --- */
+.ntBell {
+  --nt-under: var(--ot-shell-bg);
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: calc(var(--ot-header-height) + var(--ot-space-03));
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--nt-under);
+  color: var(--ot-shell-text);
+  transition: background-color var(--ot-duration-fast-02) var(--ot-ease-standard);
+}
+
+.ntBell:focus-visible {
+  outline-color: var(--ot-focus-inset);
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .ntBell:hover {
+    --nt-under: var(--ot-shell-hover);
+  }
+}
+
+/* Список открыт: кнопка одного цвета с ним. */
+.ntBell[aria-expanded="true"] {
+  --nt-under: var(--ot-layer-01);
+  color: var(--ot-icon-primary);
+}
+
+.ntBell[aria-expanded="true"]:focus-visible {
+  outline-color: var(--ot-focus);
+}
+
+.ntGlyph {
+  position: relative;
+  display: inline-flex;
+}
+
+/* Число: белым по красному, с каймой цвета кнопки, чтобы не сливалось с рисунком. */
+.ntCount {
+  position: absolute;
+  inset-block-start: -0.5rem;
+  inset-inline-start: 0.625rem;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding-inline: 0.3125rem;
+  border-radius: var(--ot-radius-pill);
+  background: var(--ot-attention);
+  box-shadow: 0 0 0 2px var(--nt-under);
+  color: var(--ot-text-on-color);
+  font-size: var(--ot-size-caption);
+  font-weight: var(--ot-weight-bold);
+  line-height: 1.125rem;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.ntBellPhone {
+  --nt-under: var(--ot-layer-01);
+  width: var(--cabinet-bell);
+  height: var(--cabinet-bell);
+  border: 1px solid var(--ot-border-strong);
+  color: var(--ot-icon-primary);
+}
+
+.ntBellPhone:focus-visible {
+  outline-color: var(--ot-focus);
+}
+
+@media (hover: hover) {
+  .ntBellPhone:hover {
+    --nt-under: var(--ot-layer-02);
+  }
+}
+
+/* --- Список --- */
+.ntPanel {
+  --nt-edge: var(--ot-space-05);
+  position: fixed;
+  inset: var(--ot-header-height) 0 0 auto;
+  z-index: 31;
+  width: min(27rem, 100vw);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--ot-layer-01);
+  color: var(--ot-text-primary);
+  border-inline-start: 1px solid var(--ot-border-subtle);
+  box-shadow: var(--ot-shadow-raised);
+}
+
+/* В кабинете во весь экран. В широком окне Telegram строки держатся той же колонки, что и вкладки. Слой под карточкой
+   сигнала (40): её экран может догрузиться, пока список открыт, и встаёт поверх него. */
+.ntPanelPhone {
+  --nt-edge: max(var(--ot-space-05), calc((100vw - 45rem) / 2 + var(--ot-space-05)));
+  inset: 0;
+  z-index: 39;
+  width: auto;
+  border: 0;
+  padding-block-end: env(safe-area-inset-bottom, 0px);
+}
+
+.ntPanel :where(h2, h3, h4, p, ul, dl, dt, dd) {
+  margin: 0;
+  padding: 0;
+}
+
+.ntPanel :where(ul) {
+  list-style: none;
+}
+
+.ntHead {
+  display: flex;
+  align-items: center;
+  gap: var(--ot-space-02);
+  min-height: 3.5rem;
+  /* Слово «Уведомления» и рисунок крестика стоят на краях списка, поле нажатия крестика выходит за них. */
+  padding-inline: var(--nt-edge) calc(var(--nt-edge) - 0.375rem);
+}
+
+.ntPanelPhone .ntHead {
+  padding-inline: calc(var(--nt-edge) - var(--ot-space-04)) calc(var(--nt-edge) - var(--ot-space-03));
+}
+
+.ntPanelPhone .ntHead > h2:first-child {
+  margin-inline-start: var(--ot-space-04);
+}
+
+.ntHead h2 {
+  flex: 1 1 auto;
+  font-family: var(--ot-font-display);
+  font-size: var(--ot-size-heading-03);
+  font-weight: var(--ot-weight-bold);
+  line-height: var(--ot-leading-heading);
+  outline: none;
+}
+
+.ntIconButton {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--ot-control-sm);
+  height: var(--ot-control-sm);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ot-icon-secondary);
+}
+
+.ntTextButton {
+  flex: none;
+  min-height: var(--ot-control-sm);
+  padding: 0 var(--ot-space-03);
+  border: 0;
+  background: transparent;
+  color: var(--ot-link);
+}
+
+@media (hover: hover) {
+  .ntIconButton:hover,
+  .ntTextButton:hover {
+    background: var(--ot-layer-hover);
+  }
+
+  .ntTextButton:hover {
+    color: var(--ot-link-hover);
+  }
+}
+
+/* Касание пальцем от 44 px. */
+.ntPanelPhone :is(.ntIconButton, .ntTextButton, .compactButton) {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
+.ntBody {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-block-start: 1px solid var(--ot-border-subtle);
+}
+
+/* Часть списка: слева её имя, справа то, что о ней важно. */
+.ntBody > h3 {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ot-space-05);
+  padding: var(--ot-space-03) var(--nt-edge);
+  background: var(--ot-layer-02);
+  font-size: var(--ot-size-body);
+  font-weight: var(--ot-weight-regular);
+  line-height: var(--ot-leading-compact);
+}
+
+.ntBody > h3 span {
+  color: var(--ot-text-secondary);
+  text-align: end;
+}
+
+/* --- Строка --- */
+.ntRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ot-space-02);
+  padding: var(--ot-space-04) var(--nt-edge) var(--ot-space-05);
+  border-block-end: 1px solid var(--ot-border-subtle);
+}
+
+.ntTop {
+  display: flex;
+  align-items: center;
+  gap: var(--ot-space-03);
+  min-height: 1.5rem;
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+  line-height: var(--ot-leading-caption);
+}
+
+.ntPlaceIcon {
+  position: relative;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  /* У значков меню поля внутри рисунка: его край встаёт под край текста. */
+  margin-inline-start: -0.125rem;
+  color: var(--ot-icon-secondary);
+}
+
+.ntPlaceIcon svg {
+  display: block;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+/* Точка того же цвета, что число на колокольчике: сколько точек, такое и число. */
+.ntDot {
+  position: absolute;
+  inset-block-start: -0.1875rem;
+  inset-inline-end: -0.1875rem;
+  width: 0.5625rem;
+  height: 0.5625rem;
+  border-radius: var(--ot-radius-pill);
+  background: var(--ot-attention);
+  box-shadow: 0 0 0 2px var(--ot-layer-01);
+}
+
+.ntPlace {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ntLeft {
+  padding: 0 var(--ot-space-03);
+  border-radius: var(--ot-radius-pill);
+  background: var(--sem-warn-bg);
+  color: var(--sem-warn-fg);
+  line-height: 1.375rem;
+  white-space: nowrap;
+}
+
+/* Рисунок крестика встаёт на правый край, поле нажатия шире строки и её не раздвигает. */
+.ntRemove {
+  margin-block: -0.25rem;
+  margin-inline: -0.25rem -0.6875rem;
+}
+
+/* Поле нажатия доходит до края экрана и не дальше, рисунок внутри него сдвинут вправо на тот же край. */
+.ntPanelPhone .ntRemove {
+  margin-block: -0.625rem;
+  margin-inline: -0.625rem -1rem;
+  padding-inline-start: 0.125rem;
+}
+
+.ntTitle {
+  font-size: var(--ot-size-body-lg);
+  font-weight: var(--ot-weight-regular);
+  line-height: 1.375;
+  overflow-wrap: anywhere;
+}
+
+.ntRow:is(.ntRow-due, .ntRow-new) .ntTitle {
+  font-weight: var(--ot-weight-bold);
+}
+
+.ntRow-past .ntTitle {
+  color: var(--ot-text-secondary);
+}
+
+/* Слева что случилось, справа что сделать: последняя строка текста и надпись на кнопке на одной линии. */
+.ntBottom {
+  display: flex;
+  align-items: flex-end;
+  align-items: last baseline;
+  justify-content: space-between;
+  gap: var(--ot-space-05);
+}
+
+.ntBottom p {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ot-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ntBottom button {
+  flex: none;
+}
+
+/* Источники: имя слева, что с ним справа, линейка ведёт глаз через середину. */
+.ntTable > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ot-space-04);
+  padding-block: 0.25rem;
+}
+
+.ntTable > div + div {
+  border-block-start: 1px solid var(--ot-border-subtle);
+}
+
+.ntTable dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ntTable dd {
+  flex: none;
+  max-width: 60%;
+  color: var(--ot-text-secondary);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Пусто, сбой, «Вернуть» --- */
+.ntEmpty {
+  display: grid;
+  gap: var(--ot-space-02);
+  padding: var(--ot-space-07) var(--nt-edge);
+}
+
+.ntEmpty b {
+  font-size: var(--ot-size-body-lg);
+}
+
+.ntEmpty p {
+  color: var(--ot-text-secondary);
+}
+
+.ntFailed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ot-space-03) var(--ot-space-05);
+  padding: var(--ot-space-04) var(--nt-edge);
+  background: var(--sem-bad-bg);
+  color: var(--sem-bad-fg);
+}
+
+.ntUndo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--ot-control-lg);
+  padding-inline: var(--nt-edge) calc(var(--nt-edge) - var(--ot-space-03));
+  background: var(--ot-inverse-bg);
+  color: var(--ot-inverse-text);
+}
+
+.ntUndo .ntTextButton {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.ntUndo .ntTextButton:focus-visible {
+  outline-color: currentColor;
+}
+
+@media (hover: hover) {
+  .ntUndo .ntTextButton:hover {
+    background: var(--ot-inverse-hover);
+    color: inherit;
+  }
+}

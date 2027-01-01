@@ -1,16 +1,18 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { updateProfile, type Profile } from "../api/cabinet";
 import type { User } from "../api/types";
 import { useSettingsButton } from "../telegram/buttons";
 import { haptic } from "../telegram/webApp";
 import { deviceTimezone } from "./deviceTimezone";
 import { FeedbackJournalPage } from "../features/feedbackJournal/FeedbackJournalPage";
-import { FeedTab } from "./FeedTab";
+import { leaveAddress } from "../app/address";
+import { FeedTab, type Segment } from "./FeedTab";
 import { IssuesTab } from "./IssuesTab";
 import { MaterialsPage } from "../features/materials/MaterialsPage";
+import { Notifications } from "../features/notifications/Notifications";
 import { MineTab } from "./MineTab";
 import { flushInterest, queueInterest } from "./interestQueue";
-import { screens, type ScreenId } from "../app/screens";
+import { screenLabel } from "../app/screens";
 
 // Кабинет: платформа в телефонной раскладке. Внизу вкладки «Лента», «Материалы», «Профиль», «Выпуски», у администратора ещё
 // «Решения» (раздел «Обратная связь»); остальных разделов для компьютера здесь нет. Смена вкладки без движения
@@ -18,32 +20,35 @@ import { screens, type ScreenId } from "../app/screens";
 
 export type CabinetTab = "feed" | "materials" | "mine" | "issues" | "decisions";
 
-export type CabinetStart = { tab: CabinetTab; card: number | null; unrated: boolean; form: boolean; events?: boolean };
+// segment: что открыто в «Ленте» (бизнес-лента, радар или «Конференции»).
+export type CabinetStart = { tab: CabinetTab; card: number | null; unrated: boolean; form: boolean; segment?: Segment };
 
-// Адрес раздела сайта в телефонной раскладке браузера («Открыть платформу» из Telegram ведёт в «Профиль»): та же вкладка.
-const SCREEN_TABS: Record<string, string> = { mine: "mine", "colleague-materials": "materials", "my-materials": "materials",
-  documents: "materials", issues: "issues", "feedback-journal": "decisions", "industry-events": "events" };
+// Адрес раздела сайта в телефонной раскладке (ссылка, кнопка уведомления): та же вкладка. «Открыть платформу» из Telegram
+// ведёт в «Профиль».
+const SCREEN_TABS = new Map([["mine", "mine"], ["colleague-materials", "materials"], ["my-materials", "materials"],
+  ["documents", "materials"], ["issues", "issues"], ["digest", "issues"], ["feedback-journal", "decisions"],
+  ["industry-events", "events"], ["signal-radar", "radar"]]);
 
 export function screenStart(search = typeof window !== "undefined" ? window.location.search : ""): string | null {
-  return SCREEN_TABS[new URLSearchParams(search).get("screen") ?? ""] ?? null;
+  return SCREEN_TABS.get(new URLSearchParams(search).get("screen") ?? "") ?? null;
 }
 
 // Параметр запуска из ссылки в кабинет: «s123» карточка, «f123» карточка сразу с формой оценки (кнопка «Ещё» под
-// постом канала сигналов), «unrated» режим «Не оценено мной», «events» раздел «Конференции» в «Ленте», имя вкладки.
+// постом канала сигналов), «unrated» режим «Не оценено мной», «radar» радар и «events» «Конференции» в «Ленте», имя вкладки.
 export function startFrom(param: string | null): CabinetStart {
   const card = param?.match(/^([sf])(\d{1,12})$/);
   if (card) return { tab: "feed", card: Number(card[2]), unrated: false, form: card[1] === "f" };
   if (param === "unrated") return { tab: "feed", card: null, unrated: true, form: false };
-  if (param === "events") return { tab: "feed", card: null, unrated: false, form: false, events: true };
+  if (param === "radar") return { tab: "feed", card: null, unrated: false, form: false, segment: "technology" };
+  if (param === "events") return { tab: "feed", card: null, unrated: false, form: false, segment: "events" };
   if (param === "materials" || param === "mine" || param === "issues" || param === "decisions") {
     return { tab: param, card: null, unrated: false, form: false };
   }
   return { tab: "feed", card: null, unrated: false, form: false };
 }
 
-// Подписи вкладок те же, что у этих разделов в меню сайта (screens.ts): одно имя у одного места.
-const screenLabel = (id: ScreenId) => screens.find((screen) => screen.id === id)?.label ?? id;
-// Имя раздела «Обратная связь» в пятую вкладку узкого экрана не помещается: вкладка названа по делу, которое там ждёт.
+// Подписи вкладок те же, что у этих разделов в меню сайта: одно имя у одного места. Имя раздела «Обратная связь» в пятую
+// вкладку узкого экрана не помещается: вкладка названа по делу, которое там ждёт.
 const TABS: Array<{ id: CabinetTab; label: string; adminOnly?: boolean }> = [
   { id: "feed", label: "Лента" },
   { id: "materials", label: screenLabel("colleague-materials") },
@@ -64,9 +69,15 @@ type Props = {
   toastRegion: ReactNode;
 };
 
-export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauthorized, onLogout, onProfile, showToast,
+export function CabinetShell({ user, isAdmin, hypothesisEnabled, start: entry, onUnauthorized, onLogout, onProfile, showToast,
   toastRegion }: Props) {
   const tabs = TABS.filter((item) => isAdmin || !item.adminOnly);
+  // С чего начата вкладка: вход в кабинет или последний переход из уведомления (visit: сколько их было, вкладка с каждым
+  // показывается заново).
+  const [start, setStart] = useState(entry);
+  const [visit, setVisit] = useState(0);
+  // Сколько раз сменили вкладку, в том числе «Настройками» в меню Telegram.
+  const [moves, setMoves] = useState(0);
   const [tab, setTab] = useState<CabinetTab>(tabs.some((item) => item.id === start.tab) ? start.tab : "feed");
   const [openCard, setOpenCard] = useState<number | null>(start.card);
   const mainRef = useRef<HTMLElement>(null);
@@ -85,8 +96,23 @@ export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauth
 
   function switchTab(next: CabinetTab) {
     if (next !== tab) haptic.selection();
+    // Человек ушёл сам: место из адреса и лента, с которой начат заход, больше не действуют.
+    leaveAddress();
+    setStart((now) => ({ ...now, segment: undefined }));
+    setMoves((times) => times + 1);
     setTab(next);
     window.requestAnimationFrame(() => mainRef.current?.focus({ preventScroll: true }));
+  }
+
+  function openNotice(url: string) {
+    const next = startFrom(screenStart(url));
+    switchTab(next.tab);
+    // Данные запуска Telegram лежат в адресе после решётки: адрес меняется без них.
+    window.history.replaceState(null, "", `${url}${window.location.hash}`);
+    setStart(next);
+    setOpenCard(next.card);
+    setVisit((times) => times + 1);
+    window.scrollTo(0, 0);
   }
 
   let content: ReactNode = null;
@@ -97,7 +123,7 @@ export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauth
       <FeedTab key={openCard ?? "feed"} user={user} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
         onUnauthorized={onUnauthorized} showToast={showToast} openCard={openCard}
         startUnrated={start.unrated && openCard === start.card} startForm={start.form && openCard === start.card}
-        startEvents={Boolean(start.events) && openCard === start.card} />
+        startSegment={openCard === start.card ? start.segment : undefined} />
     );
   } else if (tab === "materials") {
     content = (
@@ -117,9 +143,14 @@ export function CabinetShell({ user, isAdmin, hypothesisEnabled, start, onUnauth
   }
 
   return (
-    <div className="cabinet">
+    <div className={user.notifications ? "cabinet cabinetWithBell" : "cabinet"}>
       <a className="skipLink" href="#main-content">Перейти к содержимому</a>
-      <main id="main-content" ref={mainRef} className="cabinetContent" tabIndex={-1}>{content}</main>
+      {user.notifications ? (
+        <div className="cabinetBell">
+          <Notifications phone isAdmin={isAdmin} moves={moves} onGo={openNotice} onUnauthorized={onUnauthorized} showToast={showToast} />
+        </div>
+      ) : null}
+      <main id="main-content" ref={mainRef} className="cabinetContent" tabIndex={-1}><Fragment key={visit}>{content}</Fragment></main>
       <nav className="cabinetTabs" aria-label="Разделы кабинета">
         {tabs.map((item) => (
           <button key={item.id} type="button" className={item.id === tab ? "cabinetTab active" : "cabinetTab"}
