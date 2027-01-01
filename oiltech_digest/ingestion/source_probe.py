@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 import feedparser
 
+from oiltech_digest import network_policy
 from oiltech_digest.db import connection, repository
 from oiltech_digest.ingestion import dates, playwright_parser, request_parser, rss_parser, telegram_parser, verdicts
 from oiltech_digest.ingestion.verdicts import Step
@@ -171,6 +172,9 @@ def _notes(source: dict) -> list[str]:
         notes.append("сбор идёт через зарубежный воркер (network_region = external): там страницы качаются "
                      "из NL, знакомые адреса берутся из списка ядра, тело RSS добирается со страницы — "
                      "здесь всё качается с этого адреса, вердикты могут отличаться")
+    if network_policy.collected_on_mac(source):
+        notes.append("страницы приносит программа с Mac (network_region = mac): серверу сайт отказывает, проба отсюда "
+                     "покажет отказ")
     return notes
 
 

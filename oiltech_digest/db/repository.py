@@ -4201,7 +4201,8 @@ def get_articles_needing_full_text(limit: int = 50, retry_too_short: bool = Fals
               -- гарантированно. Попытка ОДНА и навсегда — статья получила бы
               -- full_text_status='failed' и больше никогда не переспрашивалась, даже
               -- когда тело уже добрал зарубежный воркер (external_fetch).
-              AND COALESCE(s.network_region, 'auto') <> 'external'
+              -- Источники с Mac: то же самое, страницы приносит он, серверу сайт отказывает.
+              AND COALESCE(s.network_region, 'auto') NOT IN ('external', 'mac')
               -- Пост LinkedIn приходит целиком, а страница поста без входа ничего не даёт (с ядра LinkedIn закрыт).
               AND s.parse_strategy IS DISTINCT FROM 'linkedin'
               {status_filter}

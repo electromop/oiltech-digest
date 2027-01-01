@@ -153,6 +153,7 @@ export type SourceTriage = {
 const diagnosticVerdictLabels: Record<string, string> = {
   ok: "ОК",
   collected_by_service: "собирает сервис",
+  collected_on_mac: "собирает Mac",
   unsupported_strategy: "стратегия не поддержана",
   missing_listing_url: "нет listing URL",
   listing_fetch_failed: "listing не открылся",
@@ -191,8 +192,8 @@ const DIAGNOSTIC_BAD_VERDICTS = new Set([
   "article_render_failed",
 ]);
 
-// Не сбой: источник собирает внешний сервис (страница LinkedIn), проверять с ядра нечего.
-const DIAGNOSTIC_FINE_VERDICTS = new Set(["ok", "collected_by_service"]);
+// Не сбой: источник собирает внешний сервис (страница LinkedIn) или программа на Mac, проверять с ядра нечего.
+const DIAGNOSTIC_FINE_VERDICTS = new Set(["ok", "collected_by_service", "collected_on_mac"]);
 
 export function diagnosticVerdictClass(verdict?: string): "ok" | "warn" | "bad" {
   if (!verdict || DIAGNOSTIC_FINE_VERDICTS.has(verdict)) return "ok";

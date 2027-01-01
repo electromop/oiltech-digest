@@ -36,7 +36,7 @@ from oiltech_digest import (contract, feedback_agent, feedback_changes, feedback
                             signal_summary)
 from oiltech_digest import cabinet_materials, material_readiness, material_signals, summary_text
 from oiltech_digest import exchange_api, exchange_reactions, feedback_journal_api, industry_events_api
-from oiltech_digest import request_guard, security_headers, session_info, stats_api, stats_export
+from oiltech_digest import mac_collector_api, request_guard, security_headers, session_info, stats_api, stats_export
 from oiltech_digest import (bot_api, cabinet_api, downloads_api, interest, interest_api, materials_api,
                             profile_api)
 from oiltech_digest.db import profile_store, telegram_links_store
@@ -95,6 +95,8 @@ app.include_router(bot_api.router)
 app.include_router(stats_api.router)
 # Раздел «Конференции»: отраслевые мероприятия (industry_events_api.py).
 app.include_router(industry_events_api.router)
+# Сбор с Mac: страницы сайтов, которые отказывают сетям хостинга (mac_collector.py).
+app.include_router(mac_collector_api.router)
 if (FRONTEND_DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST_DIR / "assets"), name="frontend-assets")
 # Библиотека мини-приложений Telegram своей закреплённой копией (frontend/public/vendor): не с telegram.org.
@@ -620,8 +622,9 @@ def update_user_endpoint(
     target = repository.get_user_by_id(user_id)
     if target is None:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
-    if payload.password is not None and int(user["id"]) != user_id and user_id in config.EXCHANGE_JOURNAL_USER_IDS:
-        # Сменить чужой пароль значит войти под чужой учёткой, а этой открыт «Журнал обмена».
+    only_theirs = config.EXCHANGE_JOURNAL_USER_IDS | config.MAC_COLLECTOR_USER_IDS
+    if payload.password is not None and int(user["id"]) != user_id and user_id in only_theirs:
+        # Сменить чужой пароль значит войти под чужой учёткой, а этой открыто закрытое остальным администраторам.
         raise HTTPException(status_code=403, detail="Пароль этой учётки меняет только её владелец")
     # Пароль проверяется до любых изменений: отказ по паролю не должен оставить сменённую роль.
     problem = (auth.password_problem(payload.password, str(target.get("email") or ""))
@@ -1117,6 +1120,9 @@ def scrape_source(
     strategy = source.get("parse_strategy")
     if strategy not in {"request", "playwright"}:
         raise HTTPException(status_code=400, detail="Скраппер доступен только для request/playwright-источников")
+    if network_policy.collected_on_mac(source):
+        raise HTTPException(status_code=409, detail="Страницы этого источника приносит Mac: нажмите «Собрать сейчас» в "
+                                                    "программе на нём")
     if background:
         decision = network_policy.route_source_task(source, task_kind="scrape")
         job = background_jobs.enqueue(

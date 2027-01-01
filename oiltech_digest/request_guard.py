@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 
-from oiltech_digest.api_access import exchange_point_refusal, external_worker_refusal
+from oiltech_digest.api_access import exchange_point_refusal, external_worker_refusal, mac_program_key
 
 AUTH_BODY_BYTES = 64_000
 LARGE_BODY_BYTES = 32_000_000
@@ -29,6 +29,8 @@ STORABLE = r"^[^\x00]*$"
 _AUTH_PREFIX = "/api/auth/"
 _WORKER_PREFIX = "/api/external-worker/"
 _EXCHANGE_PREFIX = "/api/exchange/"
+# Запросы программы на Mac, которые несут страницу сайта: ключ проверяется на вид до чтения тела.
+_MAC_PAGE_PATHS = frozenset({"/api/mac-collector/listing", "/api/mac-collector/article"})
 # Загрузки файлов: документ и материал из кабинета (файл до 20 МБ).
 _UPLOAD_PATHS = frozenset({"/api/documents", "/api/materials"})
 _BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
@@ -91,6 +93,9 @@ class RequestGuard:
             if refusal is not None:
                 await JSONResponse({"detail": refusal[1]}, status_code=refusal[0])(scope, receive, send)
                 return
+        if path in _MAC_PAGE_PATHS and mac_program_key(HTTPConnection(scope).headers.get("authorization")) is None:
+            await JSONResponse({"detail": "Нужен ключ программы"}, status_code=401)(scope, receive, send)
+            return
         limit = body_limit(path)
         declared = _declared_length(scope)
         if declared is not None and declared > limit:

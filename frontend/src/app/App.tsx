@@ -120,6 +120,7 @@ export function App() {
 
   const currentScreen = (
     <ScreenContent screen={shownScreen} isAdmin={isAdmin} hypothesisEnabled={hypothesisEnabled}
+      macCollector={user?.mac_collector === true}
       userId={Number(user?.id ?? 0)} email={user?.email ?? ""} onUnauthorized={resetSession} onLogout={() => void handleLogout()}
       showToast={showToast} botUsername={user?.bot_username ?? null} channelUrl={user?.signal_channel_url ?? null}
       onProfile={(profile) => setUser((current) => withProfile(current, profile))}

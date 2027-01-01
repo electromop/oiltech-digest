@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import feedparser
 import requests
 
+from oiltech_digest import network_policy
 from oiltech_digest.config import REQUEST_TIMEOUT
 from oiltech_digest.ingestion import normalize, playwright_parser, public_net, request_parser, telegram_parser
 from oiltech_digest.ingestion import http_client
@@ -31,6 +32,15 @@ class ProbeResult:
 def diagnose_source(source: dict, limit: int = 5) -> dict:
     """Return a read-only diagnostic snapshot for one source."""
     strategy = source.get("parse_strategy") or ""
+    if network_policy.collected_on_mac(source):
+        # Серверу этот сайт отказывает, проверка с него показала бы поломку там, где её нет.
+        return {
+            "source_id": source.get("id"),
+            "source_name": source.get("name"),
+            "strategy": strategy or None,
+            "verdict": "collected_on_mac",
+            "detail": "страницы приносит программа с Mac; чем кончился последний проход, видно в блоке «Сбор с Mac»",
+        }
     if strategy == "request":
         return diagnose_request_source(source, limit=limit)
     if strategy == "telegram":

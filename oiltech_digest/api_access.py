@@ -19,6 +19,8 @@ from oiltech_digest.db import repository
 logger = logging.getLogger(__name__)
 
 EXCHANGE_CLOSED = "Точка обмена закрыта для этого адреса"
+# Ключ программы на Mac (mac_collector): приставка и 32 случайных байта.
+_MAC_KEY = re.compile(r"mac_[A-Za-z0-9_-]{43}")
 # Хэш токена точки обмена в настройке: SHA-256 в hex. Сам токен вместо хэша точку не откроет никому.
 _TOKEN_HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -92,6 +94,13 @@ def bearer_token(authorization: str | None) -> str | None:
     return token if scheme.lower() == "bearer" and token else None
 
 
+def mac_program_key(authorization: str | None) -> str | None:
+    """Ключ программы на Mac из заголовка, если он похож на настоящий: проверка без базы, чтобы ворота тела
+    (request_guard) отсекли чужой запрос до чтения страницы. Действует ли ключ, решает mac_collector.owner_of."""
+    key = bearer_token(authorization)
+    return key if key and _MAC_KEY.fullmatch(key) else None
+
+
 def _session_user(session_token: str | None, authorization: str | None) -> dict[str, Any] | None:
     """Кто вошёл: токен кабинета в заголовке (мини-приложение Telegram, в его рамке кука сайта не доходит) или кука
     сайта. Заголовок есть: смотрим только его, и он принимает только сессию кабинета; кука только сессию сайта."""
@@ -136,14 +145,30 @@ def require_admin(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any
     return user
 
 
+def _named_admin(user: dict[str, Any], named: frozenset[int]) -> bool:
+    """Администратор, названный в настройке. Пустая настройка закрывает раздел всем, а не открывает администраторам."""
+    return (user.get("role") or "user") == "admin" and int(user.get("id") or 0) in named
+
+
 def exchange_journal_open_to(user: dict[str, Any]) -> bool:
-    """Открыт ли учётке «Журнал обмена»: администратор из настройки EXCHANGE_JOURNAL_USER_IDS. Пустая настройка
-    закрывает раздел всем, а не открывает его администраторам."""
-    return (user.get("role") or "user") == "admin" and int(user.get("id") or 0) in config.EXCHANGE_JOURNAL_USER_IDS
+    """Открыт ли учётке «Журнал обмена» (EXCHANGE_JOURNAL_USER_IDS)."""
+    return _named_admin(user, config.EXCHANGE_JOURNAL_USER_IDS)
+
+
+def mac_collector_open_to(user: dict[str, Any]) -> bool:
+    """Открыт ли учётке «Сбор с Mac» (MAC_COLLECTOR_USER_IDS)."""
+    return _named_admin(user, config.MAC_COLLECTOR_USER_IDS)
 
 
 def require_exchange_journal(user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
     """Доступ к «Журналу обмена»: стоит на всём маршрутизаторе журнала (exchange_api.journal_router)."""
     if not exchange_journal_open_to(user):
+        raise HTTPException(status_code=403, detail="Раздел закрыт")
+    return user
+
+
+def require_mac_collector(user: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+    """Доступ к блоку «Сбор с Mac»: на каждой его точке (mac_collector_api)."""
+    if not mac_collector_open_to(user):
         raise HTTPException(status_code=403, detail="Раздел закрыт")
     return user

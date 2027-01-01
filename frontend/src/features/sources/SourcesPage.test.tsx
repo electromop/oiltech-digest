@@ -32,9 +32,9 @@ function json(payload: unknown) {
   return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
 }
 
-function renderPage() {
+function renderPage(props: { macCollector?: boolean } = {}) {
   const user = userEvent.setup();
-  render(<SourcesPage onUnauthorized={() => {}} showToast={() => {}} />);
+  render(<SourcesPage onUnauthorized={() => {}} showToast={() => {}} {...props} />);
   return user;
 }
 
@@ -47,6 +47,9 @@ describe("экран «Источники»", () => {
       "fetch",
       vi.fn((input: RequestInfo | URL) => {
         const url = String(input);
+        if (url === "/api/mac-collector/overview") {
+          return Promise.resolve(json({ key: null, last: null, sites: [], articles: [], stale: false }));
+        }
         if (url === "/api/sources?limit=500") {
           return Promise.resolve(
             json([
@@ -165,5 +168,17 @@ describe("экран «Источники»", () => {
 
     expect(await screen.findByText("World Oil")).toBeInTheDocument();
     expect(screen.queryByText("Old Archive")).not.toBeInTheDocument();
+  });
+
+  it("блок «Сбор с Mac» виден только тому, кому его открыл сервер", async () => {
+    renderPage({ macCollector: true });
+    expect(await screen.findByText("Сбор с Mac")).toBeVisible();
+  });
+
+  it("остальным администраторам блока нет, и запроса за ним тоже", async () => {
+    renderPage();
+    await screen.findByText("World Oil");
+    expect(screen.queryByText("Сбор с Mac")).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).startsWith("/api/mac-collector"))).toBe(false);
   });
 });

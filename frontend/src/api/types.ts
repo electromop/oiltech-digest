@@ -7,6 +7,9 @@ export type User = {
   feedback_tab?: boolean;
   // Открыт ли учётке раздел «Журнал обмена»: решает сервер по своей настройке. Нет поля или false: раздела нет.
   exchange_journal?: boolean;
+  // Открыт ли учётке блок «Сбор с Mac» на экране «Источники»: его видит один человек, у которого стоит программа.
+  // Нет поля или false: блока нет.
+  mac_collector?: boolean;
   // Включён ли раздел «Гипотеза для Компании» (config.ISSUE_HYPOTHESIS_ENABLED, ответ входа и сессии); выключен
   // решением владельца 22.11. Нет поля или false: раздела в интерфейсе нет.
   hypothesis_enabled?: boolean;
@@ -49,7 +52,7 @@ export type Source = {
   listing_selector: string | null;
   article_link_selector: string | null;
   article_date_selector: string | null;
-  network_region: "auto" | "ru" | "external";
+  network_region: "auto" | "ru" | "external" | "mac";
   network_profile: "direct" | "proxy" | "browser";
   last_ru_probe_status: string | null;
   last_external_probe_status: string | null;

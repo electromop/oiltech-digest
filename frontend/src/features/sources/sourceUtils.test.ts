@@ -23,6 +23,8 @@ describe("source kind labels", () => {
   it("does not flag a LinkedIn page whose posts come from the service", () => {
     expect(diagnosticVerdictLabel("collected_by_service")).toBe("собирает сервис");
     expect(diagnosticVerdictClass("collected_by_service")).toBe("ok");
+    expect(diagnosticVerdictLabel("collected_on_mac")).toBe("собирает Mac");
+    expect(diagnosticVerdictClass("collected_on_mac")).toBe("ok");
     expect(diagnosticVerdictClass("unsupported_strategy")).toBe("warn");
   });
 });

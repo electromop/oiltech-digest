@@ -418,10 +418,19 @@ EXCHANGE_CONSUMER_SIGNING_KEYS = os.environ.get("EXCHANGE_CONSUMER_SIGNING_KEYS"
 # знает только потребитель). Адреса нет: точка закрыта всем.
 EXCHANGE_CONSUMER_IPS = os.environ.get("EXCHANGE_CONSUMER_IPS", "").strip()
 EXCHANGE_TOKEN_HASH = os.environ.get("EXCHANGE_TOKEN_HASH", "").strip().lower()
+
+
+def _user_ids(name: str) -> frozenset[int]:
+    """Номера учёток через запятую. Пустая настройка никого не называет, и раздел закрыт всем."""
+    return frozenset(int(item) for item in os.environ.get(name, "").replace(" ", "").split(",") if item.isdigit())
+
+
 # Кому открыт раздел «Журнал обмена»: номера учёток администраторов через запятую. Остальным, и другим администраторам,
 # сервер отказывает. Пусто: закрыт всем, состояние обмена показывает команда exchange-status.
-EXCHANGE_JOURNAL_USER_IDS = frozenset(
-    int(item) for item in os.environ.get("EXCHANGE_JOURNAL_USER_IDS", "").replace(" ", "").split(",") if item.isdigit())
+EXCHANGE_JOURNAL_USER_IDS = _user_ids("EXCHANGE_JOURNAL_USER_IDS")
+# Кому открыт «Сбор с Mac» на экране «Источники» (mac_collector): программа стоит на компьютере одного человека, и ключ ей
+# выдаёт, выключает и отзывает только он. Остальные администраторы блока не видят, сервер им отказывает.
+MAC_COLLECTOR_USER_IDS = _user_ids("MAC_COLLECTOR_USER_IDS")
 
 # --- Здоровье источников: «Требуют внимания» (вердикт stale) ---
 # Источник требует внимания, если последний материал собран столько и больше календарных
