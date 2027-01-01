@@ -46,7 +46,11 @@ struct RootView: View {
     }
 }
 
-private func open(_ address: String) { if let url = URL(string: address) { NSWorkspace.shared.open(url) } }
+/// Только адреса сайтов: строка из списка не должна открыть файл или чужую программу.
+private func open(_ address: String) {
+    guard let url = URL(string: address), ["https", "http"].contains(url.scheme) else { return }
+    NSWorkspace.shared.open(url)
+}
 
 /// Шапка: имя программы вровень с кнопками окна, крупная строка, справа главное действие.
 struct Shell<Corner: View, Action: View, Below: View>: View {
