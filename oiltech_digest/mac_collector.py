@@ -434,9 +434,8 @@ def overview(now: datetime | None = None) -> dict[str, Any]:
 
 
 def is_stale(key: dict[str, Any] | None, now: datetime | None = None) -> bool:
-    """Ни одной открытой ленты дольше STALE_DAYS: программа молчит или VPN выключен. До первой удачи счёт идёт от выдачи
-    ключа: программу ещё могли не поставить."""
+    """Ни одной открытой ленты дольше STALE_DAYS: программа молчит или VPN выключен. Сбор без VPN вчерашнюю удачу не
+    отменяет, а до первой удачи счёт идёт от выдачи ключа: программу ещё могли не поставить."""
     if key is None or not store.sources():
         return False
-    opened = [feed["checked_at"] for feed in store.latest_feeds().values() if feed["listing"] == OK]
-    return (now or datetime.now(timezone.utc)) - max(opened, default=key["issued_at"]) > timedelta(days=STALE_DAYS)
+    return (now or datetime.now(timezone.utc)) - (store.last_opened() or key["issued_at"]) > timedelta(days=STALE_DAYS)

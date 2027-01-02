@@ -228,6 +228,11 @@ def latest_feeds(conn=None) -> dict[int, dict[str, Any]]:
     return {int(row["source_id"]): row for row in rows}
 
 
+def last_opened() -> datetime | None:
+    """Когда программа в последний раз открыла хоть одну ленту."""
+    return (_row("SELECT max(checked_at) AS at FROM mac_collector_feeds WHERE listing = 'ok'") or {}).get("at")
+
+
 def added_since(moment: datetime) -> int:
     row = _row("SELECT coalesce(sum(added), 0) AS n FROM mac_collector_feeds WHERE checked_at >= %s", (moment,))
     return int((row or {}).get("n") or 0)

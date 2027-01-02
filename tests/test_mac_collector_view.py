@@ -176,3 +176,16 @@ def test_silence_is_counted_from_the_last_open_feed_or_from_the_key(owner, mac):
     assert stale() is False
     age_feeds(hours=24 * mac_collector.STALE_DAYS + 1)
     assert stale() is True
+
+
+def test_a_try_without_vpn_does_not_cancel_yesterdays_collect(owner, mac):
+    """Вчера всё собралось, сегодня нажали кнопку без VPN: новостей нет день, а не «больше трёх дней»."""
+    source_id = add_source()
+    _collect(mac, {source_id: [FIRST]})
+    sql("UPDATE mac_collector_keys SET issued_at = now() - interval '10 days'")
+    age_feeds(hours=24)
+    mac.listing(mac.plan(manual=True)["pass_id"], source_id, status=None)
+
+    shown = owner.get("/api/mac-collector/overview").json()
+    assert shown["sites"][0]["trouble"] == "сайт не открылся"
+    assert shown["stale"] is False

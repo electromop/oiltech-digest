@@ -228,7 +228,7 @@ enum Collector {
                 if stop { refused.insert(feed.host) }
             }
         } catch {
-            // Остановили кнопкой или пропала платформа: проход закрываем, чтобы следующий не ждал четверть часа.
+            // Остановили кнопкой или пропала платформа: проход закрываем, чтобы следующий не ждал, пока его сочтут оборванным.
             _ = try? await Task.detached { try await platform.finish(pass) }.value
             throw error
         }
