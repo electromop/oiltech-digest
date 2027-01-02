@@ -309,7 +309,7 @@ def candidate_articles(
                   AND a.collected_at > now() - (%s::text || ' days')::interval
                   AND length(coalesce(a.raw_text, '')) < %s
                   AND s.parse_strategy <> 'telegram'
-                  AND coalesce(s.network_region, 'auto') <> 'external'
+                  AND coalesce(s.network_region, 'auto') NOT IN ('external', 'mac')
                   AND (%s::bigint IS NULL OR a.source_id = %s::bigint)
                 ORDER BY a.id
                 """,

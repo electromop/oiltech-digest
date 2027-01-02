@@ -31,6 +31,7 @@ type Props = {
   screen: ScreenId;
   isAdmin: boolean;
   hypothesisEnabled: boolean;
+  macCollector: boolean;
   userId: number;
   email: string;
   onUnauthorized: () => void;
@@ -60,7 +61,7 @@ export function ScreenContent(props: Props) {
   }
   switch (screen) {
     case "sources":
-      return <SourcesPage {...common} />;
+      return <SourcesPage {...common} macCollector={props.macCollector} />;
     // Прежние адреса ?screen=my-materials и ?screen=documents ведут сюда же (screens.ts).
     case "colleague-materials":
       return <MaterialsPage {...common} isAdmin={isAdmin} />;

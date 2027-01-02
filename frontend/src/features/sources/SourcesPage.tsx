@@ -19,6 +19,7 @@ import type {
   SourcePatch,
 } from "../../api/types";
 import { problemFromAddress } from "../../app/address";
+import { MacCollectorPanel } from "./MacCollectorPanel";
 import styles from "./Sources.module.css";
 import { SourceAddPanel } from "./SourceAddPanel";
 import { SourceDetails } from "./SourceDetails";
@@ -40,6 +41,8 @@ type ToastWriter = (text: string, tone?: "default" | "error") => void;
 type Props = {
   onUnauthorized: () => void;
   showToast: ToastWriter;
+  // Открыт ли учётке блок «Сбор с Mac»: решает сервер.
+  macCollector?: boolean;
 };
 
 type DraftMap = Record<number, SourcePatch>;
@@ -58,7 +61,7 @@ function initialSuggestedFrequency() {
   return ["ежечасно", "ежедневно", "еженедельно"].includes(value) ? value : "";
 }
 
-export function SourcesPage({ onUnauthorized, showToast }: Props) {
+export function SourcesPage({ onUnauthorized, showToast, macCollector = false }: Props) {
   const [sources, setSources] = useState<Source[]>([]);
   const [health, setHealth] = useState<SourceHealth[]>([]);
   const [loadedAt, setLoadedAt] = useState(() => new Date());
@@ -403,6 +406,8 @@ export function SourcesPage({ onUnauthorized, showToast }: Props) {
       </header>
 
       <SourceAddPanel onCreateSource={handleCreateSource} onImportArticle={handleManualArticleImport} showToast={showToast} />
+
+      {macCollector ? <MacCollectorPanel onError={handleError} showToast={showToast} /> : null}
 
       <section className="panel">
         {busy ? <InlineLoader label="Обновляем источники…" /> : null}

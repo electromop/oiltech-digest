@@ -139,7 +139,7 @@ def test_source_overrides_registry_is_well_formed():
                 assert value.startswith(("http://", "https://")), f"{name!r}.{key}: не URL"
         region = fields.get("network_region")
         if region is not None:
-            assert region in {"auto", "ru", "external"}, f"{name!r}: неизвестный network_region"
+            assert region in {"auto", "ru", "external", "mac"}, f"{name!r}: неизвестный network_region"
         source_type = fields.get("source_type")
         if source_type is not None:
             assert source_type and source_type.strip() == source_type, \
@@ -442,15 +442,16 @@ def test_page_order_in_registry_always_comes_with_a_selector():
             f"{name!r}: page_order без селектора ленты не работает")
 
 
-def test_external_region_in_registry_only_for_jpt_site():
-    """Маршрут через NL реестр задаёт только записям сайта jpt.spe.org: с РФ этот сайт закрыт всегда, а
-    остальные источники уводятся на NL по id командой set-source-region, после замера. Запись реестра с
-    external тихо перевела бы источник на NL при каждом применении реестра."""
+def test_registry_sends_only_closed_sites_to_the_mac_and_nobody_to_nl():
+    """На NL источник уводят по id командой set-source-region, после замера: запись реестра с external тихо переводила бы
+    его туда при каждом применении. С Mac собираются только сайты, которые отказывают сетям хостинга целиком."""
+    closed = {"jpt.spe.org", "www.qatarenergy.qa", "www.deloitte.com"}
     for name, fields in source_overrides.SOURCE_OVERRIDES.items():
-        if fields.get("network_region") != "external":
-            continue
-        host = urlsplit(fields.get("listing_url") or fields.get("url") or "").hostname
-        assert host == "jpt.spe.org", f"{name!r}: external в реестре только у записей сайта jpt.spe.org"
+        region = fields.get("network_region")
+        assert region != "external", f"{name!r}: маршрут через NL задаётся командой, а не реестром"
+        if region == "mac":
+            host = urlsplit(fields.get("listing_url") or "").hostname
+            assert host in closed, f"{name!r}: сайт {host} открывается серверу, Mac ему не нужен"
 
 
 def test_jpt_site_entries_share_one_collection_path():
@@ -458,7 +459,9 @@ def test_jpt_site_entries_share_one_collection_path():
     защиту, путь меняется в одном месте, а не в десяти записях."""
     entries = {name: fields for name, fields in source_overrides.SOURCE_OVERRIDES.items()
                if urlsplit(fields.get("listing_url") or "").hostname == "jpt.spe.org"}
-    assert len(entries) == 10
+    assert len(entries) == 11
     for name, fields in entries.items():
         for key, value in source_overrides_registry._JPT_SITE.items():
+            if name == "JPT: The Way Ahead" and key == "article_link_selector":
+                continue  # свой раздел адресов внутри тех же карточек
             assert fields.get(key) == value, f"{name!r}: {key} не как у сайта JPT"

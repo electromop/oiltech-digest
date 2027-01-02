@@ -747,7 +747,7 @@ def test_update_source_persists_non_rss_scraper_fields(monkeypatch):
 
             class Result:
                 def fetchone(self):
-                    return {"id": 9}
+                    return ("auto",) if sql.startswith("SELECT network_region") else (9,)
 
             return Result()
 

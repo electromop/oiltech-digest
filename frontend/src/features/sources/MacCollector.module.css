@@ -1,0 +1,171 @@
+/* Блок «Сбор с Mac»: сводка в одну строку, внутри сайты, принесённые статьи и ключ. */
+.summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ot-space-03) var(--ot-space-05);
+  flex-wrap: wrap;
+  cursor: pointer;
+  list-style: none;
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+
+.title {
+  font-weight: var(--ot-weight-bold);
+  color: var(--brand);
+}
+
+.title::before {
+  content: "";
+  display: inline-block;
+  margin-right: var(--ot-space-03);
+  border-style: solid;
+  border-width: 5px 0 5px 7px;
+  border-color: transparent transparent transparent currentColor;
+  transition: transform 0.15s;
+}
+
+.panel[open] .title::before {
+  transform: rotate(90deg);
+}
+
+.quiet {
+  color: var(--ot-text-secondary);
+}
+
+.fresh {
+  color: var(--ot-text-primary);
+}
+
+.warn {
+  color: var(--sem-warn-fg);
+}
+
+.bad {
+  color: var(--sem-bad-fg);
+}
+
+.body {
+  display: grid;
+  gap: var(--ot-space-05);
+  margin-top: var(--ot-space-05);
+}
+
+/* Три сайта на сетке плиток каталога под блоком: промежуток в 1px, левые края совпадают. Черта над сайтом: синяя, если
+   он дал новое, красная, если не открылся. */
+.sites {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--ot-space-04) 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sites li {
+  display: grid;
+  gap: 2px;
+  margin-right: var(--ot-space-05);
+  padding-top: var(--ot-space-03);
+  border-top: 3px solid var(--ot-highlight);
+  font-size: var(--ot-size-body-lg);
+  font-weight: var(--ot-weight-bold);
+}
+
+.sites li:last-child {
+  margin-right: 0;
+}
+
+.sites li.gave {
+  border-top-color: var(--ot-interactive);
+}
+
+.sites li.closed {
+  border-top-color: var(--ot-support-error);
+}
+
+.host {
+  color: var(--ot-text-secondary);
+  font-size: var(--ot-size-caption);
+  font-weight: var(--ot-weight-regular);
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.articles {
+  min-width: 680px;
+}
+
+/* Текст таблицы стоит по краям блока, как сайты над ней и строка с ключом под ней. */
+.articles :is(th, td):first-child {
+  padding-left: 0;
+}
+
+.articles :is(th, td):last-child {
+  padding-right: 0;
+  text-align: right;
+}
+
+.articles :is(th, td):not(:first-child) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.articles td:not(:first-child) {
+  color: var(--ot-text-secondary);
+}
+
+.articles a {
+  color: var(--ot-text-primary);
+  text-decoration: none;
+}
+
+.articles a:hover {
+  color: var(--ot-link);
+  text-decoration: underline;
+}
+
+.articles td.taken {
+  color: var(--ot-link);
+  font-weight: var(--ot-weight-bold);
+}
+
+.foot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ot-space-04) var(--ot-space-06);
+}
+
+.foot p {
+  margin: 0;
+  color: var(--ot-text-secondary);
+}
+
+.actions {
+  display: flex;
+  gap: var(--ot-space-03);
+  flex-wrap: wrap;
+}
+
+.key {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--ot-space-03);
+}
+
+.key input {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+@media (max-width: 1100px) {
+  .foot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

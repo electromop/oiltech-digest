@@ -10,6 +10,8 @@
   стена защиты, blocked:403), в канале Telegram 0 постов;
 - через NL: итоги задач сбора за сутки (у NL своя сеть, проверять оттуда с ядра бессмысленно): лента не открылась или
   без кандидатов во всех задачах;
+- с Mac: чем кончился последний проход программы на компьютере администратора (mac_collector): сайт отказал, страница без
+  статей или ленту не приносили дольше трёх дней (компьютер выключен, VPN не включён);
 - молчание: дней без новой статьи больше порога по истории самого источника (threshold_days), поэтому редкий источник
   тревоги не даёт. Лента открывается, а свежайшая статья на ней (с датой: у пункта меню её нет) у нас уже есть: сайт
   молчит сам, это не поломка. Чего правило не видит: на NL лента из давно собранных пунктов меню (дат итог задачи не
@@ -36,9 +38,9 @@ import math
 import os
 from typing import Any
 
-from oiltech_digest import config, feed_window, lanes, source_watch_pages
+from oiltech_digest import config, feed_window, lanes, mac_collector, network_policy, source_watch_pages
 from oiltech_digest import source_watch_passport as passport
-from oiltech_digest.db import connection, source_watch_store
+from oiltech_digest.db import connection, mac_collector_store, source_watch_store
 from oiltech_digest.ingestion import normalize, rss_parser, source_diagnostics
 from oiltech_digest.source_watch_passport import ARTICLE_DRIFT, FEED_MISSES, LAYOUT_CHANGED, SAME_TEXT, Finding
 
@@ -180,6 +182,24 @@ def check_nl_feed(jobs: list[dict[str, Any]]) -> FeedCheck:
                      details={"nl_jobs": len(jobs), "nl_status": common})
 
 
+def check_mac_feed(feed: dict[str, Any] | None, now: datetime) -> FeedCheck:
+    """Путь сбора с Mac: последняя принесённая лента источника. Ни разу не приносил: судит только молчание. Причину видят
+    все, кому открыт экран, поэтому о чужом компьютере и его VPN в ней ни слова: подробности видит его владелец в блоке
+    «Сбор с Mac»."""
+    if feed is None:
+        return FeedCheck(None, "ленту ещё не открывали")
+    days = (now.astimezone(MSK).date() - feed["checked_at"].astimezone(MSK).date()).days
+    details = {"mac_listing": feed["listing"], "status": feed.get("status")}
+    if days > mac_collector.STALE_DAYS:
+        return FeedCheck(FEED_FAILED, f"ленту не открывали {days} дн.", details=details)
+    reason = mac_collector.trouble(feed["listing"], feed.get("status"))
+    if reason:
+        return FeedCheck(FEED_EMPTY if feed["listing"] == mac_collector.EMPTY else FEED_FAILED, reason, details=details)
+    # Отсеянное и повторы тоже разобраны: лента, где нового больше нет, молчит сама, а не из-за нас.
+    seen = int(feed.get("known") or 0) + int(feed.get("skipped") or 0)
+    return FeedCheck(OK, details=details, all_known=seen >= int(feed.get("candidates") or 0))
+
+
 def judge(feed: FeedCheck, baseline: dict[str, Any] | None, source: dict[str, Any], now: datetime,
           top_known: bool = False) -> tuple[str, str]:
     """Вердикт и причина: поломка пути важнее молчания, застывшая лента важнее молчания. top_known: свежайшая статья
@@ -222,12 +242,17 @@ def combine(verdict: str, reason: str, findings: list[Finding]) -> tuple[str, st
 
 
 def path_of(source: dict[str, Any]) -> str:
+    if network_policy.collected_on_mac(source):
+        return "Mac"
     return "NL" if rss_parser.collected_externally(source) else "ядро"
 
 
-def check_feed(source: dict[str, Any], nl_jobs: list[dict[str, Any]]) -> tuple[str, FeedCheck]:
+def check_feed(source: dict[str, Any], nl_jobs: list[dict[str, Any]], mac_feed: dict[str, Any] | None = None,
+               now: datetime | None = None) -> tuple[str, FeedCheck]:
     """Сетевая часть проверки: путь сбора и итог его проверки."""
     path = path_of(source)
+    if path == "Mac":
+        return path, check_mac_feed(mac_feed, now or datetime.now(timezone.utc))
     return path, (check_nl_feed(nl_jobs) if path == "NL" else check_core_feed(source))
 
 
@@ -261,8 +286,9 @@ def second_step_applies(source: dict[str, Any], feed: FeedCheck) -> bool:
 
 def second_step_measure(source: dict[str, Any], path: str, feed: FeedCheck,
                         inputs: dict[str, Any]) -> dict[str, Any] | None:
-    """Замер страниц второго шага: на ядре сейчас, у источника NL: что прислал воркер в задаче сбора за сутки."""
-    if not second_step_applies(source, feed):
+    """Замер страниц второго шага: на ядре сейчас, у источника NL: что прислал воркер в задаче сбора за сутки. У
+    источника с Mac замера нет: программа приносит только новые статьи, а серверу сайт отказывает."""
+    if path == "Mac" or not second_step_applies(source, feed):
         return None
     source_id = int(source["id"])
     if path == "NL":
@@ -395,9 +421,11 @@ def run(*, now: datetime | None = None, force: bool = False, source_ids: list[in
         sources = source_watch_store.watched_sources(conn, source_ids)
         baseline = source_watch_store.silence_baseline(conn)
         nl_jobs = source_watch_store.nl_job_stats(conn, since=now - NL_WINDOW)
+        mac_feeds = mac_collector_store.latest_feeds(conn)
         inputs = second_step_inputs(conn, sources, now)
     # Сеть: вне транзакции базы. Сперва путь сбора (первый шаг), затем страницы второго шага там, где путь живой.
-    feeds = [(source, *check_feed(source, nl_jobs.get(int(source["id"]), []))) for source in sources]
+    feeds = [(source, *check_feed(source, nl_jobs.get(int(source["id"]), []), mac_feeds.get(int(source["id"])), now))
+             for source in sources]
     measured = measure_all(feeds, inputs)
     with connection.get_connection() as conn:
         known_keys = source_watch_store.collected_url_keys(

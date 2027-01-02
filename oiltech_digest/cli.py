@@ -1230,7 +1230,7 @@ def cmd_enqueue_external_scrape(args: argparse.Namespace) -> None:
 
 
 def cmd_set_source_region(args: argparse.Namespace) -> None:
-    """Проставить network_region (auto|ru|external) источникам по списку id.
+    """Проставить network_region (auto|ru|external|mac) источникам по списку id.
 
     Для гео-падающих западных источников из source-audit, чьи имена в БД неточны для
     реестра (Deloitte/QatarEnergy/Weatherford и т.п.). external берётся в работу
@@ -1238,8 +1238,8 @@ def cmd_set_source_region(args: argparse.Namespace) -> None:
     from oiltech_digest.db import repository
 
     region = args.region.strip().lower()
-    if region not in {"auto", "ru", "external"}:
-        raise SystemExit("region должен быть auto|ru|external")
+    if region not in {"auto", "ru", "external", "mac"}:
+        raise SystemExit("region должен быть auto|ru|external|mac")
     ids = [int(x) for x in str(args.ids).split(",") if x.strip()]
     if not ids:
         raise SystemExit("укажите --ids 1,2,3")
@@ -3451,9 +3451,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_repair_keys.add_argument("--json", action="store_true")
     p_repair_keys.set_defaults(func=cmd_repair_url_keys)
 
-    p_set_region = sub.add_parser("set-source-region", help="проставить network_region (auto|ru|external) источникам по id")
+    p_set_region = sub.add_parser("set-source-region", help="проставить network_region (auto|ru|external|mac) источникам по id")
     p_set_region.add_argument("--ids", required=True, help="список id через запятую, напр. 16,84,64")
-    p_set_region.add_argument("--region", required=True, help="auto|ru|external")
+    p_set_region.add_argument("--region", required=True, help="auto|ru|external|mac")
     p_set_region.set_defaults(func=cmd_set_source_region)
 
     p_dump_listing = sub.add_parser("source-dump-listing", help="выгрузить анкеры листинга источника (для подбора listing_selector у no_candidates)")

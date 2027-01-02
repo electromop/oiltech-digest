@@ -23,21 +23,20 @@ from __future__ import annotations
 #   article_date_selector: опционально; CSS даты внутри карточки листинга.
 #   rss_url: опционально; для RSS-лент с нестандартным/сменившимся URL фида.
 #   url: опционально; для telegram/прочих с исправленным каналом/адресом.
-#   network_region: опционально ('external' = фетчить через зарубежный воркер).
-#     Нужен для западных сайтов, к которым с РФ-сервера нет доступа (WAF/таймаут), но
-#     которые открываются из NL. Действует ТОЛЬКО при FETCH_EXTERNAL_ENABLED=1:
-#     иначе источник парсится локально как обычно (флаг проверяется в parse_all и
-#     enqueue-external-scrape). Каптча/hard-WAF (Cloudflare/Akamai) сюда НЕ помечаем:
-#     они 403 и из NL (нужен challenge-solver, отдельный проект).
+#   network_region: опционально. 'external' = фетчить через зарубежный воркер: для западных
+#     сайтов, к которым с РФ-сервера нет доступа, но которые открываются из NL. Действует
+#     только при FETCH_EXTERNAL_ENABLED=1, иначе источник парсится локально как обычно.
+#     'mac' = страницы приносит программа с Mac администратора (mac_collector.py): для сайтов,
+#     которые отказывают сетям хостинга целиком. Ядро и NL такой источник не трогают.
 # Сайт JPT (jpt.spe.org, Arc Publishing): карточки ленты .PromoB и .PromoA, ссылка в *-title,
-# дата в *-by-line. С РФ сайт закрыт, браузер NL с 12.11 получает 403: все записи этого сайта
-# собираются через NL обычным запросом. Одно место на все записи сайта, ниже только адреса.
+# дата в *-by-line. С 12.11.2026 сайт отказывает сетям обоих серверов (403 при любой подписи),
+# с обычного компьютера открывается. Одно место на все записи сайта, ниже только адреса.
 _JPT_SITE = {
     "parse_strategy": "request",
     "listing_selector": ".PromoB, .PromoA",
     "article_link_selector": ".PromoB-title a, .PromoA-title a",
     "article_date_selector": ".PromoB-by-line, .PromoA-by-line",
-    "network_region": "external",
+    "network_region": "mac",
 }
 
 SOURCE_OVERRIDES: dict[str, dict] = {
@@ -51,18 +50,8 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # «Quantum Computing Use Cases for the Oil and Gas Industry»).
     # Строки источников заведены в базе разово, реестр их только настраивает: apply_overrides
     # обновляет существующие, а не создаёт.
-    # 28.09 разделы: через NL (network_region external). С РФ jpt.spe.org (CloudFront)
-    # принимает TLS и молчит: 0 байт за 60 с дважды, из-за рубежа: 206 КБ за 1,4 с, рендер
-    # раздела 7 с. На ядре это goto по 30 с × 8 разделов × 2 попытки.
-    # Новых статей разделы почти не дают (их раньше забирает основной JPT), но на NL остаются
-    # страховкой для него; знакомые адреса воркер не качает (known_urls: по сайту). Исключение
-    # из правила «регион, через set-source-region»: эти строки целиком живут в реестре.
-    # 26.11: с 12.11 браузер NL получает 403 на каждой странице jpt.spe.org, с ядра тоже 403, и
-    # JPT молчал две недели без единой ошибки сбора. Обычный запрос из-за рубежа отдаёт ту же
-    # разметку: карточки, даты и текст статей (проба 26.11: 12 статей по 25.11, текст 1,8-11 тыс.
-    # знаков). Поэтому листинг без браузера, очередь NL external-fetch. Проба шла кодом сбора с
-    # заграничного адреса, а не с самого NL: проходит ли обычный запрос оттуда, видно в итоге
-    # задачи NL (listing ok или fetch_failed).
+    # Новых статей разделы дают мало (их раньше забирает основной JPT), но в них попадают статьи журнала, которых
+    # в общей ленте уже нет; знакомые адреса второй раз не качаются.
     "JPT — R&D и инновации": {"source_type": "Journal", **_JPT_SITE,
         "listing_url": "https://jpt.spe.org/topic/r-d-innovation"},
     "JPT — Роботизация": {"source_type": "Journal", **_JPT_SITE,
@@ -79,14 +68,21 @@ SOURCE_OVERRIDES: dict[str, dict] = {
         "listing_url": "https://jpt.spe.org/topic/safety"},
     "JPT — Водоподготовка": {"source_type": "Journal", **_JPT_SITE,
         "listing_url": "https://jpt.spe.org/topic/water-management"},
+    # Раздел для молодых инженеров: разборы технологий, которых в общей ленте нет (проба 01.01.2027: 5 статей, 10-18 тыс.
+    # знаков).
+    # Свой селектор ссылок: рядом на странице блок общей ленты JPT.
+    "JPT: The Way Ahead": {"source_type": "Journal", **_JPT_SITE, "listing_url": "https://jpt.spe.org/twa",
+        "article_link_selector": '.PromoB-title a[href*="/twa/"], .PromoA-title a[href*="/twa/"]'},
 
     # Проверено на проде:
     # Ревизия 17.07: без listing_url скребли главную и замолчали с 01.07. Явный newsroom
     # подтверждён рендером: «Shell to sell Sprng Energy group...» 13 Jul 2026.
     "Shell": {"parse_strategy": "playwright",
               "listing_url": "https://www.shell.com/news-and-insights/newsroom/news-and-media-releases.html"},
-    "Baker Hughes": {"parse_strategy": "playwright",
-                     "listing_url": "https://www.bakerhughes.com/company/news"},
+    # Baker Hughes, 01.01.2027: под честной подписью лента открывается обычным запросом, 9 релизов с датой.
+    "Baker Hughes": {"parse_strategy": "request", "network_region": "auto",
+                     "listing_url": "https://www.bakerhughes.com/company/news",
+                     "article_link_selector": 'a[href*="/company/news/"]'},
     # Endeavor Business Media сменил схему RSS: старый путь /__rss/website-scheduled-content/
     # отдаёт 404, новый формат: query-параметр ?input={"sectionAlias":"home"}. Храним
     # percent-encoded (без сырых {}"" ), чтобы пережить и SQL, и requote_uri в requests.
@@ -101,7 +97,11 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # независим: в отличие от request-newsroom, работает с любого IP одинаково.
     "World Oil": {"parse_strategy": "rss", "rss_url": "https://www.worldoil.com/rss?feed=news"},  # +10
     "Hydrocarbon Processing": {"parse_strategy": "rss", "rss_url": "https://www.hydrocarbonprocessing.com/rss?feed=news"},  # +10 (неполная TLS → verify=False fallback)
-    "EIA": {"parse_strategy": "rss", "rss_url": "https://www.eia.gov/rss/todayinenergy.xml"},  # +15
+    # EIA, 01.01.2027: лента RSS закрыта для программ в robots.txt сайта, а страница Today in Energy открыта: 12 статей с
+    # датой, текст 3 тыс. знаков.
+    "EIA": {"parse_strategy": "request", "listing_url": "https://www.eia.gov/todayinenergy/",
+            "listing_selector": ".tie-article", "article_link_selector": 'h1 a[href*="detail.php?id="]',
+            "article_date_selector": ".date"},
     # JS-корпораты, ПОДТВЕРЖДЁННЫЕ на проде (request + listing_url на newsroom отдаёт
     # статьи; анти-заморозка в request_parser держит свежие релизы от застревания):
     # Eni, 28.09: на /media.html рядом с релизами: вечные страницы (media kit, журнал WE,
@@ -140,7 +140,7 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # Ревизия 17.07: playwright по /about-us/press-release молчал 38 дней. IR-фид живой
     # (10 items, свежак 16.07) и гео-независим. Источник ценнейший: из 18 собранных статей
     # ВСЕ 18 прошли гейт релевантности: 100% полезного сигнала.
-    "Halliburton": {"parse_strategy": "rss",
+    "Halliburton": {"parse_strategy": "rss", "network_region": "auto",
                     "rss_url": "https://ir.halliburton.com/rss/news-releases.xml"},
     # Ссылки релизов ведут в /newsroom/<адрес>. Без селектора статьями становились страницы листания и поиска по дате
     # той же ленты (/news/press-releases?…&page=3, /search/content?f[0]=date:…): 14 «статей» с заголовком «Search».
@@ -163,12 +163,9 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # 26.11: без браузера, как разделы выше. Адрес с ?page=1 (это первая страница ленты): 26.11
     # один запрос без него получил из кэша CDN копию ленты, застывшую на 11.11, а с ?page=1 лента
     # оба раза пришла свежая.
-    # 28.09 (решение владельца): с российского адреса CDN JPT принимает соединение и молчит, как
-    # у разделов JPT выше; на проде уже `set-source-region`, реестр: правда.
     "Journal of Petroleum Technology": {**_JPT_SITE,
         "listing_url": "https://jpt.spe.org/latest-news?page=1"},
-    # 26.11: лента SPE живёт на сайте JPT, и с ядра она теперь отвечает 403, как JPT: через NL,
-    # как его разделы. Без селекторов карточек в кандидаты шли рубрики («Fracturing/pressure
+    # 26.11: лента SPE живёт на сайте JPT и собирается тем же путём. Без селекторов карточек в кандидаты шли рубрики («Fracturing/pressure
     # pumping», «Business/economics»). НЕ ставить listing_url на www.spe.org/en/about/news/:
     # там лента живая, но статьи ведут на jpt.spe.org, а _build_candidate_from_anchor отбрасывает
     # ссылки на чужой хост, и кандидатов 0. RSS у jpt.spe.org мёртвый (0 items, 2021).
@@ -177,15 +174,13 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # НЕ в реестре: listing отдаёт навигацию/SPA-оболочку вместо статей, нужен
     # listing_selector или другой URL (тюнинг отдельной задачей):
     #   Wood Mackenzie #16 (/press-releases/ → blogs/sign-up/topics)
-    #   Deloitte #84 (/Industries/energy → навигация по индустриям, не новости; ценность спорна)
     #   Petroleum Economist #7 (SPA, extract даёт одинаковый текст-оболочку ~31k симв.)
     # network_region='external' (фетч через NL-воркер) НЕ прописываем в реестре: по
     # source-health большинство западных playwright-источников парсятся с РФ (свежие
     # статьи), а live-аудит у них флапает таймаутом. Реальные кандидаты на external
     # помечаются осознанно по id через `set-source-region` и A/B-тестятся (см. CLI).
-    # Исключение: записи сайта jpt.spe.org (разделы JPT вверху, основной JPT и SPE): их строки
-    # целиком живут в реестре. С РФ этот сайт закрыт (до 26.11 молчал на соединении, теперь
-    # отвечает 403), это не флап, а устройство сети. Исключение держит тест реестра.
+    # Исключение: сайты, которые отказывают сетям хостинга целиком: их записи несут регион 'mac'
+    # (страницы приносит программа с Mac). Исключение держит тест реестра.
     # JS-SPA, ПОДТВЕРЖДЕНЫ playwright-рендером 2026-06-26 (source-dump-listing --render с
     # РФ-core дал реальные ссылки на статьи; request-стратегия давала пустой shell →
     # no_candidates). Гео-доступны с РФ, рендер локальный, роутинг не нужен:
@@ -207,7 +202,7 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # 2026 с датами). Оговорка: проверки шли НЕ с РФ-прода → истина = живой parse после деплоя.
 
     # -- Иностранные: RSS вместо скрейпа (RSS гео-независим и надёжнее) --
-    "NOV": {"parse_strategy": "rss",
+    "NOV": {"parse_strategy": "rss", "network_region": "auto",
             "rss_url": "https://investors.nov.com/rss/news-releases.xml"},  # IR-фид, 10 items
 
     # -- Иностранные: правильный раздел новостей вместо главной/наград --
@@ -228,8 +223,13 @@ SOURCE_OVERRIDES: dict[str, dict] = {
     # постом «Hello world!» от 2022; источник замолчал бы навсегда.
     "OPEC": {"parse_strategy": "playwright",
              "listing_url": "https://www.opec.org/press-releases.html"},
-    "QatarEnergy": {"parse_strategy": "playwright",
-                    "listing_url": "https://www.qatarenergy.qa/en/MediaCenter/Pages/news.aspx"},
+    # QatarEnergy, 01.01.2027: сайт отказывает сетям хостинга, с обычного компьютера открыт. Ленту новостей рисует скрипт,
+    # а эта страница того же сайта отдаёт 30 новостей с датой сразу; текст новости берётся у службы сайта (page_data.py).
+    "QatarEnergy": {"parse_strategy": "request", "network_region": "mac",
+                    "listing_url": "https://www.qatarenergy.qa/_layouts/15/11111/en/QatarNews.rss.ashx",
+                    "listing_selector": ".latest-news-block-content",
+                    "article_link_selector": 'h3 a[href*="newsdetails.aspx?ItemId="]',
+                    "article_date_selector": ".dateTxt"},
     "Kuwait Oil Company": {"parse_strategy": "playwright",
                            "listing_url": "https://www.kockw.com/sites/EN/Pages/Media%20Center/News%20And%20Events/Allitems.aspx"},
     # NB: прежний вывод «SharePoint за авторизацией, безнадёжен» ОПРОВЕРГНУТ живым рендером:
@@ -342,19 +342,68 @@ SOURCE_OVERRIDES: dict[str, dict] = {
         # Браузер парсера с РФ проходит JS-заглушку (curl, нет): 10 кандидатов с датой.
         # Маршрут, auto, а не external: ставится `set-source-region`, не здесь.
         "parse_strategy": "playwright", "listing_url": "https://www.cnooc.com.cn/zxzx/gsxw/"},
-    # Ниже, западные сайты, которые с РФ закрыты: маршрут через NL задаётся по id
-    # (`set-source-region --region external`), здесь только стратегия и лента.
+    # ==== Закрытые сайты, 01.01.2027 ====
+    # Часть сайтов отказывала не адресу сервера, а подписи «под Chrome» (http_client.USER_AGENT). Под честным именем они
+    # открылись с ядра. Каждая настройка ниже проверена пробой сбора на живой ленте. Регион у них явный: часть раньше шла через
+    # NL.
     "Weatherford": {
-        "parse_strategy": "playwright",
+        # Дата в соседней ячейке строки таблицы, на странице релиза её нет.
+        "parse_strategy": "request", "network_region": "auto",
         "listing_url": "https://www.weatherford.com/investor-relations/investor-news-and-events/news/",
-        "article_link_selector": 'a[href*="news-article"]'},
+        "listing_selector": "tr", "article_link_selector": 'a[href*="news-article/?ItemID="]',
+        "article_date_selector": ".event-date"},
+    "Subsea7": {"parse_strategy": "request", "network_region": "auto",
+                "listing_url": "https://www.subsea7.com/en/media/company-news.html",
+                "article_link_selector": 'a[href*="/company-news/20"]'},
+    # Saudi Aramco: без скрипта на странице видна одна, самая свежая новость. Лента обходится много раз в сутки, поэтому
+    # каждая новая попадает в сбор, пока стоит первой.
+    "Saudi Aramco": {"parse_strategy": "request", "network_region": "auto",
+                     "listing_url": "https://www.aramco.com/en/news-media/news",
+                     "article_link_selector": 'a[href*="/news-media/news/20"]'},
+    # Hart Energy: лента издания отдаёт 100 статей с анонсом на 4-6 тыс. знаков.
+    "Hart Energy": {"parse_strategy": "rss", "network_region": "auto",
+                    "rss_url": "https://www.hartenergy.com/arc/outboundfeeds/rss/?outputType=xml"},
+    "IOGP Safety": {"source_type": "RSS", "parse_strategy": "rss", "network_region": "auto", "rss_url": "https://www.iogp.org/feed/"},
+    "BCG Energy": {"parse_strategy": "request", "network_region": "auto",
+                   "listing_url": "https://www.bcg.com/industries/energy/insights",
+                   "article_link_selector": 'a[href*="/publications/20"]'},
+    "Сколково Energy": {"source_type": "Analytics", "parse_strategy": "request", "network_region": "auto",
+                        "listing_url": "https://www.skolkovo.ru/centres/senec/senec-research/",
+                        "article_link_selector": 'a[href*="/researches/"]'},
+    # Сайт аналитики S&P закрыт и под честным именем, а пресс-центр открыт: раздел энергетики, 1-3 релиза в месяц.
     "S&P Global Commodity Insights": {
-        # Бренд переименован в S&P Global Energy: старый адрес ведёт на лендинг.
-        "parse_strategy": "playwright", "url": "https://www.spglobal.com/energy",
-        "listing_url": "https://www.spglobal.com/energy/en/news-research/latest-news"},
-    "PetroChina / 中国石油股份": {
-        "parse_strategy": "playwright",
-        "listing_url": "https://www.petrochina.com.cn/petrochina/xwxx/xwgg_list.shtml"},
+        "parse_strategy": "request", "network_region": "auto", "url": "https://www.spglobal.com/energy",
+        "listing_url": "https://press.spglobal.com/index.php?s=2429&category=785",
+        "article_link_selector": 'a[href*="press.spglobal.com/20"]'},
+    # Сайты CNPC и PetroChina отвечают 412 любой программе. Новости обеих компаний выходят на портале газеты CNPC:
+    # наука и технологии, техника и инжиниринг, разведка и добыча. Дата в адресе статьи.
+    "CNPC": {"source_type": "Company / NOC", "parse_strategy": "request", "network_region": "auto",
+             "listing_url": "https://news.cnpc.com.cn/kj/",
+             "listing_selector": "li", "article_link_selector": 'a[href*="/system/20"]'},
+    "CNPC / 中国石油": {"source_type": "RSS", "parse_strategy": "request", "network_region": "auto",
+                     "listing_url": "https://news.cnpc.com.cn/cnpcnews/wzgc/",
+                     "listing_selector": "li", "article_link_selector": 'a[href*="/system/20"]'},
+    "PetroChina / 中国石油股份": {"parse_strategy": "request", "network_region": "auto",
+                             "listing_url": "https://news.cnpc.com.cn/cnpcnews/ktkf/",
+                             "listing_selector": "li", "article_link_selector": 'a[href*="/system/20"]'},
+    # Общий сайт TotalEnergies браузеру открывается через раз (запись выше), американский открыт всегда: сделки группы в США.
+    "TotalEnergies USA": {"parse_strategy": "request",
+                          "listing_url": "https://corporate.totalenergies.us/news",
+                          "article_link_selector": 'a[href*="/news/"]'},
+    # Сайт Neftegaz.ru закрыт проверкой на скриптах, а журнал издания открыт: технические статьи на 4-20 тыс. знаков. Дат в
+    # разделе нет (они на странице статьи), порядок страницы и есть свежесть.
+    "Neftegaz.RU, журнал: нефтесервис": {
+        "parse_strategy": "request", "listing_url": "https://magazine.neftegaz.ru/articles/nefteservis/",
+        "article_link_selector": 'a[href*="/articles/nefteservis/"]', "listing_strategy": "page_order"},
+    "Neftegaz.RU, журнал: бурение": {
+        "parse_strategy": "request", "listing_url": "https://magazine.neftegaz.ru/articles/burenie/",
+        "article_link_selector": 'a[href*="/articles/burenie/"]', "listing_strategy": "page_order"},
+    # Deloitte отказывает сетям хостинга, с обычного компьютера открыт: обзоры по нефти и газу в центре энергетики.
+    "Deloitte Energy, Resources & Industrials": {
+        "parse_strategy": "request", "network_region": "mac",
+        "listing_url": "https://www.deloitte.com/us/en/insights/research-centers/center-energy-industrials.html",
+        "article_link_selector": 'a[href*="/insights/industry/oil-and-gas/"], '
+                                 'a[href*="/insights/industry/energy-resources-industrials/"]'},
 
     # ==== Хвосты молчащих источников, 28.09 ====
     "Southwest Petroleum University": {
@@ -363,9 +412,9 @@ SOURCE_OVERRIDES: dict[str, dict] = {
         # новостями. Лента новостей: /en/index/NEWS.htm: 15 кандидатов, все с датой.
         "parse_strategy": "request", "listing_url": "https://www.swpu.edu.cn/en/index/NEWS.htm"},
     # НЕ в реестре, 28.09: настройкой не лечатся, решение за владельцем:
-    #   «Сколково Energy» и «Центр энергетики Московской школы управления СКОЛКОВО»:
+    #   «Центр энергетики Московской школы управления СКОЛКОВО» (двойник «Сколково Energy»):
     #   energy.skolkovo.ru переадресует любой адрес на главную бизнес-школы (мусор закрывает
-    #   request_parser._moved_to_home_page), преемник «Энергия будущего» почти не пишет → архив.
+    #   request_parser._moved_to_home_page) → архив.
     #   ONGC: ongcindia.com не отвечает ни из РФ, ни из KZ и US → проба через NL, иначе архив.
 
     # ==== Битые ленты, 26.11 ====
