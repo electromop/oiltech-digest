@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from oiltech_digest import auth_limits, config, downloads, interest
-from oiltech_digest.db import repository, telegram_links_store
+from oiltech_digest.db import notifications_store, repository, telegram_links_store
 
 
 def maintenance_status(
@@ -62,6 +62,8 @@ def maintenance_cleanup(
         "interest_events": interest.prune(),
         "telegram_login_attempts": telegram_links_store.prune_attempts(),
         "download_links": downloads.prune(),
+        # Уведомления о событиях старше 90 дней.
+        "notifications": notifications_store.prune(),
         "background_jobs": repository.cleanup_finished_background_jobs(background_job_days),
         "background_job_days": background_job_days,
         "export_jobs": repository.cleanup_finished_export_jobs(export_job_days),

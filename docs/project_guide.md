@@ -190,6 +190,8 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
 - Выпуск: `digest-content`, `digest-save`.
 - «Конференции»: `link-industry-events` (шаг планировщика: публикации о прошедших и идущих мероприятиях),
   `import-industry-events --file` (добавить мероприятия файлом JSON, сухой прогон по умолчанию, `--apply` записывает).
+- Колокольчик: `notifications` (шаг планировщика: завести уведомления, которым пора; печатает, сколько строк каждого
+  вида завёл).
 - Терминология: `validate-terminology`, `audit-terminology`, `repair-terminology`, `eval-terminology`.
 - Ремонт данных: `repair-article-bodies`, `repair-article-dates`, `repair-url-keys`, `repair-telegram-titles`,
   `cleanup-future-dates`, `recheck-marked`, `recheck-purge`, `recheck-unmark`, `retire-tags`,
@@ -233,6 +235,9 @@ uvicorn oiltech_digest.api:app --reload --host localhost --port 8000
 - «Конференции» ([`industry_events_api.py`](../oiltech_digest/industry_events_api.py)): `GET /api/industry-events`,
   `GET …/{id}/signals`, `PUT` и `DELETE …/{id}/plan` («Я собираюсь», у каждой учётки своё), `GET …/files/{файл}`
   (`my.ics`, `my.xlsx`, `{id}.ics`); `POST`, `PUT …/{id}` и `DELETE …/{id}` только администратору.
+- Колокольчик ([`notifications_api.py`](../oiltech_digest/notifications_api.py)): `GET /api/notifications`, `POST …/seen`,
+  `…/remove` и `…/restore` (`ids`: до 100 номеров строк). Каждая точка отвечает списком человека, не больше 50 строк, и
+  числом; чужие номера пропускаются.
 - Настройки: `/api/sources` (с `scrape`, `diagnose`, `archive`), `GET /api/source-health`, `/api/tags`,
   `/api/scoring-criteria`, `/api/company-parents`, `/api/company-description`.
 - Отчёты: `/api/reports/ai-cost`, `/api/reports/ai-article-cost`, `/api/stats/period` (и выгрузка в Excel `/api/stats/period/export`).

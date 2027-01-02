@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -98,11 +99,11 @@ def defaults() -> dict[str, Any]:
     return {setting.key: setting.default for setting in SETTINGS}
 
 
-def current() -> dict[str, Any]:
+def current(*, conn=None) -> dict[str, Any]:
     """Действующие настройки: последняя сохранённая строка поверх умолчаний. Ключ, которого код уже не знает, и
-    значение, которое стало неверным, не действуют: вместо них умолчание."""
-    with connection.get_connection() as conn:
-        row = conn.execute("SELECT values_json FROM feedback_settings ORDER BY id DESC LIMIT 1").fetchone()
+    значение, которое стало неверным, не действуют: вместо них умолчание. conn: читать готовым соединением."""
+    with (nullcontext(conn) if conn is not None else connection.get_connection()) as c:
+        row = c.execute("SELECT values_json FROM feedback_settings ORDER BY id DESC LIMIT 1").fetchone()
     stored = row[0] if row and isinstance(row[0], dict) else {}
     values = defaults()
     for key, value in stored.items():

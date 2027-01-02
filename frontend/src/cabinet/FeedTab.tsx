@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { leaveAddress } from "../app/address";
 import { ErrorBoundary } from "../app/ErrorBoundary";
 import { listSignals } from "../api/signals";
 import type { User } from "../api/types";
@@ -20,10 +21,10 @@ type Props = {
   openCard?: number | null;
   startUnrated?: boolean;
   startForm?: boolean;
-  startEvents?: boolean;
+  startSegment?: Segment;
 };
 
-type Segment = "business" | "technology" | "events";
+export type Segment = "business" | "technology" | "events";
 
 // Полное имя радара рядом с двумя другими не помещается: на экране короткое, диктору полное.
 const SEGMENTS: { id: Segment; label: string; name?: string }[] = [
@@ -33,8 +34,8 @@ const SEGMENTS: { id: Segment; label: string; name?: string }[] = [
 ];
 
 export function FeedTab({ user, isAdmin, hypothesisEnabled, onUnauthorized, showToast, openCard = null,
-  startUnrated = false, startForm = false, startEvents = false }: Props) {
-  const [segment, setSegment] = useState<Segment>(startEvents ? "events" : "business");
+  startUnrated = false, startForm = false, startSegment = "business" }: Props) {
+  const [segment, setSegment] = useState<Segment>(startSegment);
   // Карточка сигнала, открытая из «Конференций». Раздел под ней не закрывается: «Назад» возвращает к той же строке.
   const [fromEvents, setFromEvents] = useState<number | null>(null);
   const place = useRef<{ top: number; focus: Element | null } | null>(null);
@@ -49,6 +50,7 @@ export function FeedTab({ user, isAdmin, hypothesisEnabled, onUnauthorized, show
   }, [inEvents]);
 
   function turn(next: Segment) {
+    leaveAddress();
     if (next !== "events") place.current = null;
     setSegment(next);
     setFromEvents(null);

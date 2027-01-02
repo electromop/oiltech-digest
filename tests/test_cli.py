@@ -391,6 +391,7 @@ def test_maintenance_cleanup_command_uses_defaults(monkeypatch, capsys):
     monkeypatch.setattr("oiltech_digest.interest.prune", lambda: 6)
     monkeypatch.setattr("oiltech_digest.db.telegram_links_store.prune_attempts", lambda: 5)
     monkeypatch.setattr("oiltech_digest.downloads.prune", lambda: 2)
+    monkeypatch.setattr("oiltech_digest.db.notifications_store.prune", lambda: 7)
 
     cli.main(["maintenance-cleanup"])
 
@@ -399,6 +400,7 @@ def test_maintenance_cleanup_command_uses_defaults(monkeypatch, capsys):
     assert "interest_events=6" in output
     assert "telegram_login_attempts=5" in output
     assert "download_links=2" in output
+    assert "notifications=7" in output
     assert "expired_sessions=3" in output
     assert "background_jobs=3" in output
     assert "background_job_days=21" in output
@@ -414,6 +416,7 @@ def test_maintenance_cleanup_command_accepts_overrides(monkeypatch, capsys):
     monkeypatch.setattr("oiltech_digest.interest.prune", lambda: 0)
     monkeypatch.setattr("oiltech_digest.db.telegram_links_store.prune_attempts", lambda: 0)
     monkeypatch.setattr("oiltech_digest.downloads.prune", lambda: 0)
+    monkeypatch.setattr("oiltech_digest.db.notifications_store.prune", lambda: 0)
 
     cli.main(["maintenance-cleanup", "--background-job-days", "10", "--export-job-days", "5"])
 

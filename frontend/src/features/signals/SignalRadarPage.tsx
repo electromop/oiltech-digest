@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ApiError } from "../../api/client";
+import { monthFromAddress } from "../../app/address";
 import { getSignalDictionaries, getSignalSearchHealth } from "../../api/signals";
 import type { SignalDictionaries, SignalFilters, SignalMonth, SignalSearchHealth, SignalShowcase, SignalSort,
   SignalTile } from "../../api/signals";
@@ -127,8 +128,10 @@ export function SignalRadarPage({
   const narrow = narrowScreen || cabinet;
   const initialSearch = openCard ? `#${openCard}` : searchFromUrl();
   const [search, setSearch] = useState(initialSearch);
-  // Ссылка с поиском в адресе открывает «Все месяцы»: карточка найдётся, в каком бы месяце она ни была.
-  const [month, setMonth] = useState(() => (initialSearch ? ALL_MONTHS : ""));
+  // Месяц из адреса (?month=ГГГГ-ММ). Ссылка на карточку или с поиском открывает «Все месяцы»: карточка найдётся, в каком
+  // бы месяце она ни была.
+  const [month, setMonth] = useState(() => (openCard ? ALL_MONTHS
+    : monthFromAddress(showcase === "business" ? "business-feed" : "signal-radar") || (initialSearch ? ALL_MONTHS : "")));
   // «Не оценено мной»: карточки без моей отметки ОС; после сохранения отметки открывается следующая.
   const [unrated, setUnrated] = useState(startUnrated);
   const [maturity, setMaturity] = useState("");

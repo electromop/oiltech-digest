@@ -242,6 +242,11 @@ while true; do
   # SOURCE_WATCH_NOTIFY_ENABLED).
   run_step "source-watch" python -m oiltech_digest.cli source-watch
 
+  # Колокольчик: уведомления, которым пора (закрывается и вышел выпуск, предложения правил, решения по материалам,
+  # неполадки источников), и числа в напоминании о выпуске. Без ИИ и без сообщений бота. После сторожа источников: по
+  # понедельникам строка о неполадках берёт его утреннюю проверку. Запуск: NOTIFICATIONS_SINCE, пусто: шаг ничего не делает.
+  run_step "notifications" python -m oiltech_digest.cli notifications
+
   # Сторож полос: застой внешней очереди или очередь без живого воркера: «FAIL
   # check-lanes» и строки ТРЕВОГА в логе (цикл не прерывается).
   run_step "check-lanes" python -m oiltech_digest.cli check-lanes

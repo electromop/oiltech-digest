@@ -211,3 +211,16 @@ def test_compose_trusts_forwarded_for_only_from_internal_addresses():
     value = re.search(r'FORWARDED_ALLOW_IPS:\s*"([^"]+)"', app_block).group(1)
 
     assert value.split(",") == ["127.0.0.1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+
+
+# --- отказ полям тела --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("body", ['{"email": NaN, "password": "Kx7#pLm2qRt9"}', '{"password": "Kx7#pLm2qRt9"}'])
+def test_refused_fields_are_named_without_repeating_what_was_sent(body):
+    """Отказ 422 называет поле и причину, а присланное не повторяет. NaN в теле тоже отказ, а не сбой сервера."""
+    answer = TestClient(api.app).post("/api/auth/login", content=body, headers={"Content-Type": "application/json"})
+    assert answer.status_code == 422
+    [refused] = answer.json()["detail"]
+    assert sorted(refused) == ["loc", "msg", "type"] and refused["loc"] == ["body", "email"]
+    assert "Kx7" not in answer.text

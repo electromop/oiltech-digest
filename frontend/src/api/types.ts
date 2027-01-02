@@ -7,6 +7,8 @@ export type User = {
   feedback_tab?: boolean;
   // Открыт ли учётке раздел «Журнал обмена»: решает сервер по своей настройке. Нет поля или false: раздела нет.
   exchange_journal?: boolean;
+  // Запущен ли колокольчик с уведомлениями (NOTIFICATIONS_SINCE на сервере). Нет поля или false: в шапке его нет.
+  notifications?: boolean;
   // Включён ли раздел «Гипотеза для Компании» (config.ISSUE_HYPOTHESIS_ENABLED, ответ входа и сессии); выключен
   // решением владельца 22.11. Нет поля или false: раздела в интерфейсе нет.
   hypothesis_enabled?: boolean;

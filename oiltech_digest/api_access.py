@@ -92,16 +92,16 @@ def bearer_token(authorization: str | None) -> str | None:
     return token if scheme.lower() == "bearer" and token else None
 
 
-def _session_user(session_token: str | None, authorization: str | None) -> dict[str, Any] | None:
+def _session_user(session_token: str | None, authorization: str | None, *, visit: bool = True) -> dict[str, Any] | None:
     """Кто вошёл: токен кабинета в заголовке (мини-приложение Telegram, в его рамке кука сайта не доходит) или кука
     сайта. Заголовок есть: смотрим только его, и он принимает только сессию кабинета; кука только сессию сайта."""
     cabinet = bearer_token(authorization)
     if cabinet is not None:
-        user = repository.get_user_by_session(cabinet, kind="cabinet")
+        user = repository.get_user_by_session(cabinet, kind="cabinet", visit=visit)
         return None if user is None else {**user, "session_kind": "cabinet"}
     if not session_token:
         return None
-    user = repository.get_user_by_session(session_token, kind="site")
+    user = repository.get_user_by_session(session_token, kind="site", visit=visit)
     return None if user is None else {**user, "session_kind": "site"}
 
 
@@ -118,15 +118,27 @@ def optional_user(
         return None
 
 
+def _entered(session_token: str | None, authorization: str | None, *, visit: bool) -> dict[str, Any]:
+    user = _session_user(session_token, authorization, visit=visit)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return user
+
+
 def require_user(
     session_token: str | None = Cookie(default=None, alias=config.AUTH_COOKIE_NAME),
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     """Вход на каждой точке: кука сайта или токен кабинета в заголовке, наравне."""
-    user = _session_user(session_token, authorization)
-    if user is None:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    return user
+    return _entered(session_token, authorization, visit=True)
+
+
+def require_user_polling(
+    session_token: str | None = Cookie(default=None, alias=config.AUTH_COOKIE_NAME),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Тот же вход для запроса, который открытая вкладка шлёт сама: обращением человека он не считается."""
+    return _entered(session_token, authorization, visit=False)
 
 
 def require_admin(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:

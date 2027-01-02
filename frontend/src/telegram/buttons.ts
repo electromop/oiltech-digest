@@ -32,21 +32,33 @@ function versionAtLeast(version: string): boolean {
   }
 }
 
-export function useBackButton(onBack: (() => void) | null) {
+// «Назад» в Telegram одна, а экранов поверх друг друга бывает несколько: нажатие получает верхний, и кнопка видна, пока
+// открыт хоть один. Верхний тот, чей слой выше, а не тот, кто открылся позже: материал догружается и под списком
+// уведомлений. Слои: 0 экран вкладки, 1 список уведомлений, 2 карточка сигнала.
+type Back = { layer: number; press: () => void };
+const backs: Back[] = [];
+const goBack = () => backs.reduce<Back | null>((top, one) => (top && top.layer > one.layer ? top : one), null)?.press();
+
+export function useBackButton(onBack: (() => void) | null, layer = 0) {
   const handler = useRef(onBack);
   handler.current = onBack;
   const active = Boolean(onBack);
   useEffect(() => {
     const button = inTelegram() && versionAtLeast("6.1") ? webApp()?.BackButton : null;
     if (!button || !active) return;
-    const click = () => handler.current?.();
-    button.onClick(click);
-    button.show();
+    const own = { layer, press: () => handler.current?.() };
+    if (!backs.length) {
+      button.onClick(goBack);
+      button.show();
+    }
+    backs.push(own);
     return () => {
-      button.offClick(click);
+      backs.splice(backs.indexOf(own), 1);
+      if (backs.length) return;
+      button.offClick(goBack);
       button.hide();
     };
-  }, [active]);
+  }, [active, layer]);
 }
 
 export function useSettingsButton(onOpen: (() => void) | null) {

@@ -122,16 +122,19 @@ def month_spend(now: datetime) -> float:
     return feedback_store.month_spend(STAGES, datetime.combine(local.date().replace(day=1), time(), MSK))
 
 
-def next_slice_at(now: datetime, settings: dict[str, Any]) -> datetime:
-    """Ближайший срез по расписанию (МСК): день и время из настроек. Час этой недели прошёл: через неделю, если срез
-    этой недели уже был или его день кончился; иначе он пойдёт на ближайшем цикле планировщика."""
+def next_slice_at(now: datetime, settings: dict[str, Any], *, conn=None) -> datetime:
+    """Когда придёт новый список (МСК): день и время среза из настроек. Срез идёт: список запишут вот-вот, ответ сейчас.
+    Час этой недели прошёл: через неделю, если срез этой недели уже был или его день кончился; иначе он пойдёт на
+    ближайшем цикле планировщика. conn: читать готовым соединением."""
     local = now.astimezone(MSK)
+    if feedback_store.slice_going(conn=conn):
+        return local
     hour, minute = (int(part) for part in str(settings["slice_time"]).split(":"))
     week = local.date() - timedelta(days=local.isoweekday() - 1)
     moment = datetime.combine(week + timedelta(days=int(settings["slice_weekday"]) - 1), time(hour, minute), MSK)
     if moment > local:
         return moment
-    if feedback_store.scheduled_this_week(week) or local.date() != moment.date():
+    if local.date() != moment.date() or feedback_store.scheduled_this_week(week, conn=conn):
         return moment + timedelta(days=7)
     return local
 

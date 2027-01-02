@@ -4,6 +4,7 @@ import { createDownload, getMaterials, type Material, type MaterialsList as Mate
 import { deleteDocument, listDocuments } from "../../api/documents";
 import { deleteColleagueMaterial } from "../../api/materials";
 import type { UploadedDocument } from "../../api/types";
+import { materialFromAddress } from "../../app/address";
 import { useBackButton } from "../../telegram/buttons";
 import { confirmAction, downloadFile, haptic, inTelegram } from "../../telegram/webApp";
 import { detailText, isDocumentPending } from "../documents/documentUtils";
@@ -55,7 +56,11 @@ export function MaterialsPage({ isAdmin, onUnauthorized, showToast, onOpenCard }
   const [documents, setDocuments] = useState<UploadedDocument[]>([]);
   const [failed, setFailed] = useState<LoadFailure>(null);
   const [filter, setFilter] = useState<Filter>("all");
-  const [picked, setPicked] = useState<string | null>(null);
+  // Материал из адреса (?material=12) открыт сразу.
+  const [picked, setPicked] = useState<string | null>(() => {
+    const asked = materialFromAddress();
+    return asked ? `m${asked}` : null;
+  });
   const [sheet, setSheet] = useState<Sheet>(null);
   const draft = useRef<Draft | null>(null);
   const sending = useRef(false);
@@ -102,15 +107,18 @@ export function MaterialsPage({ isAdmin, onUnauthorized, showToast, onOpenCard }
   const onBusy = (busy: boolean) => { sending.current = busy; };
   useBackButton(sheet ? closeSheet : reading ? close : null);
 
-  // Телефон: материал открывается с начала, а возврат ведёт к той же строке списка.
-  const left = useRef<{ key: string; top: number } | null>(null);
+  // Телефон: материал открывается с начала, а возврат ведёт к той же строке списка. Открытый по адресу строки не помнит
+  // (top пуст): страница сама встаёт к ней.
+  const left = useRef<{ key: string; top: number | null } | null>(null);
   useLayoutEffect(() => {
     if (reading) {
       window.scrollTo({ top: 0 });
       screen.current?.querySelector<HTMLElement>(".mlBack")?.focus({ preventScroll: true });
+      left.current ??= { key: reading, top: null };
     } else if (left.current) {
-      window.scrollTo({ top: left.current.top });
-      screen.current?.querySelector<HTMLElement>(`[data-key="${left.current.key}"]`)?.focus({ preventScroll: true });
+      const { key, top } = left.current;
+      if (top !== null) window.scrollTo({ top });
+      screen.current?.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus({ preventScroll: top !== null });
       left.current = null;
     }
   }, [reading]);

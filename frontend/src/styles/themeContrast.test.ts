@@ -50,7 +50,11 @@ const PAIRS: Array<[string, string]> = [
   ["--ot-text-on-color", "--ot-button-secondary"], ["--ot-text-on-warning-fill", "--ot-support-warning-fill"],
   ["--ot-text-on-color", "--ot-button-primary-hover"], ["--ot-text-on-color", "--ot-button-danger-hover"],
   ["--ot-text-on-tertiary", "--ot-button-tertiary-hover"], ["--ot-text-on-tertiary", "--ot-button-tertiary-active"],
-  ["--viz-ink", "--viz-surface"], ["--viz-muted", "--viz-surface"],
+  ["--viz-ink", "--viz-surface"], ["--viz-muted", "--viz-surface"], ["--ot-text-on-color", "--ot-attention"],
+];
+// Метки на своих поверхностях: число колокольчика на шапке и на кнопке кабинета, точка у строки уведомления.
+const OWN_MARKS: Array<[string, string]> = [
+  ["--ot-attention", "--ot-shell-bg"], ["--ot-attention", "--ot-layer-01"], ["--ot-attention", "--ot-layer-02"],
 ];
 
 for (const [name, theme] of [["светлая тема", light], ["тёмная тема", dark]] as const) {
@@ -76,6 +80,7 @@ for (const [name, theme] of [["светлая тема", light], ["тёмная 
           expect(ratio(theme[mark], theme[surface]), `${mark} на ${surface}`).toBeGreaterThanOrEqual(3);
         }
       }
+      for (const [mark, surface] of OWN_MARKS) expect(ratio(theme[mark], theme[surface]), `${mark} на ${surface}`).toBeGreaterThanOrEqual(3);
       for (const mark of ["--viz-s1", "--viz-s2", "--viz-s3", "--viz-s4"]) expect(ratio(theme[mark], theme["--viz-surface"]), mark).toBeGreaterThanOrEqual(3);
     });
   });

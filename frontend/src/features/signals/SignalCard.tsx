@@ -10,6 +10,8 @@ import { disputedWhy, digestClosedText, formatArrival, scoreStep, scoreTitle, sc
 import { SignalConsumerReactions } from "./SignalConsumerReactions";
 import { SignalReturnForm } from "./SignalReturnForm";
 import { usePresence } from "./usePresence";
+import { FOCUSABLE, holdFocus } from "../shared/holdFocus";
+import { lockScroll } from "../shared/lockScroll";
 import { useBackButton, useMainButton, useNativeButtonSet, useSecondaryButton } from "../../telegram/buttons";
 
 // Карточка сигнала: одна у витрин сайта и кабинета. Строка: заголовок ведёт на главную публикацию, под ним кто, где и
@@ -208,8 +210,6 @@ export function SignalCard(props: SignalCardProps) {
   );
 }
 
-const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])";
-
 // Экран карточки на узком экране: переход вглубь; «Назад» (и Esc) возвращает к строке и фокусу на ней. Фокус не уходит
 // из окна, страница под ним не прокручивается; форма оценки листом снизу: фокус в неё, Esc закрывает только её.
 function CardScreen({ signal, leaving, saving, onSubmitSheet, onDigest, sheetOpen, onCloseSheet, onBack, onCompany,
@@ -225,7 +225,7 @@ function CardScreen({ signal, leaving, saving, onSubmitSheet, onDigest, sheetOpe
   const digestOffered = signal.otbor_decision !== "reject" && !(signal.otbor_failure && !signal.otbor_decision)
     && !signal.digest_locked;
   const selected = Boolean(signal.selected_for_digest);
-  useBackButton(native.back ? (sheetOpen ? onCloseSheet : onBack) : null);
+  useBackButton(native.back ? (sheetOpen ? onCloseSheet : onBack) : null, 2);
   useMainButton(native.main ? (sheetOpen
     ? { text: "Сохранить оценку", onClick: onSubmitSheet, progress: saving }
     : { text: "Оценить", onClick: onCloseSheet }) : null);
@@ -243,11 +243,7 @@ function CardScreen({ signal, leaving, saving, onSubmitSheet, onDigest, sheetOpe
     // В Telegram своей «Назад» нет: фокус на заголовок карточки, чтение с экрана начинается с него.
     if (backRef.current) backRef.current.focus();
     else headingRef.current?.focus();
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = overflow;
-    };
+    return lockScroll();
   }, []);
   useEffect(() => {
     const root = rootRef.current;
@@ -265,22 +261,8 @@ function CardScreen({ signal, leaving, saving, onSubmitSheet, onDigest, sheetOpe
       else onBack();
       return;
     }
-    if (event.key !== "Tab" || !rootRef.current) return;
-    const scope = (sheetOpen && rootRef.current.querySelector<HTMLElement>(".signalSheet")) || rootRef.current;
-    const items = [...scope.querySelectorAll<HTMLElement>(FOCUSABLE)];
-    if (!items.length) return;
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    } else if (!scope.contains(document.activeElement)) {
-      event.preventDefault();
-      first.focus();
-    }
+    const root = rootRef.current;
+    holdFocus(event, (sheetOpen && root?.querySelector<HTMLElement>(".signalSheet")) || root);
   }
   const title = signal.title_ru || signal.title;
   // Поверх всего экрана: в портале, иначе анимация раскрытия группы (transform) зажала бы его в группе.
