@@ -14,6 +14,7 @@ import time
 from typing import Annotated, Any, Literal
 
 from fastapi import Cookie, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import UploadFile as StarletteUploadFile
@@ -38,7 +39,7 @@ from oiltech_digest import cabinet_materials, material_readiness, material_signa
 from oiltech_digest import exchange_api, exchange_reactions, feedback_journal_api, industry_events_api
 from oiltech_digest import mac_collector, mac_collector_api, request_guard, security_headers, session_info, stats_api, stats_export
 from oiltech_digest import (bot_api, cabinet_api, downloads_api, interest, interest_api, materials_api,
-                            profile_api)
+                            notifications_api, profile_api)
 from oiltech_digest.db import profile_store, telegram_links_store
 from oiltech_digest.api_access import external_worker_refusal, optional_user, require_admin, require_user
 from oiltech_digest.processing.pipeline import (
@@ -80,6 +81,7 @@ app = FastAPI(title="OilTech Digest API", docs_url=None, redoc_url=None, openapi
 app.add_middleware(request_guard.RequestGuard)
 # Заголовки безопасности на каждом ответе, и на отказах ворот тела тоже: слой снаружи ворот.
 app.add_middleware(security_headers.SecurityHeaders)
+app.add_exception_handler(RequestValidationError, request_guard.refused_fields)
 # Журнал ОС, недельный срез и настройки контура (#189): маршруты в своём модуле.
 app.include_router(feedback_journal_api.router)
 # Точка обмена с потребителем выпуска и вкладка «Журнал обмена» (#198): маршруты в своём модуле.
@@ -97,6 +99,8 @@ app.include_router(stats_api.router)
 app.include_router(industry_events_api.router)
 # Сбор с Mac: страницы сайтов, которые отказывают сетям хостинга (mac_collector.py).
 app.include_router(mac_collector_api.router)
+# Колокольчик с уведомлениями (notifications_api.py).
+app.include_router(notifications_api.router)
 if (FRONTEND_DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_DIST_DIR / "assets"), name="frontend-assets")
 # Библиотека мини-приложений Telegram своей закреплённой копией (frontend/public/vendor): не с telegram.org.

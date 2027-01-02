@@ -319,24 +319,28 @@ def test_bot_materials_of_the_number_move_to_the_account_on_link(member):
 
 
 def test_cabinet_token_works_on_any_endpoint_like_the_site_cookie(linked):
-    for path in ("/api/signals/summary", "/api/materials/mine", "/api/feed-window"):
+    for path in ("/api/signals/summary", "/api/materials/mine", "/api/feed-window", "/api/notifications"):
         assert _client().get(path, headers=_bearer(linked)).status_code == 200, path
         assert _client().get(path).status_code == 401, path
 
 
-def test_token_kinds_do_not_cross(linked):
+# Обычная точка и та, которую открытая вкладка опрашивает сама: вход у них один.
+@pytest.mark.parametrize("path", ["/api/auth/me", "/api/notifications"])
+def test_token_kinds_do_not_cross(linked, path):
     site = _client()
     assert site.post("/api/auth/login", json={"email": EMAIL, "password": PASSWORD}).status_code == 200
     site_token = site.cookies.get(config.AUTH_COOKIE_NAME)
-    assert _client().get("/api/auth/me", headers=_bearer(site_token)).status_code == 401
+    assert site.get(path).status_code == 200
+    assert _client().get(path, headers=_bearer(site_token)).status_code == 401
     cookie_client = _client()
     cookie_client.cookies.set(config.AUTH_COOKIE_NAME, linked)
-    assert cookie_client.get("/api/auth/me").status_code == 401
+    assert cookie_client.get(path).status_code == 401
 
 
-def test_expired_cabinet_token_is_refused(linked):
+@pytest.mark.parametrize("path", ["/api/auth/me", "/api/notifications"])
+def test_expired_cabinet_token_is_refused(linked, path):
     _sql("UPDATE user_sessions SET expires_at = now() - interval '1 second' WHERE kind = 'cabinet'")
-    assert _client().get("/api/auth/me", headers=_bearer(linked)).status_code == 401
+    assert _client().get(path, headers=_bearer(linked)).status_code == 401
 
 
 def test_revoked_admission_closes_cabinet_sessions(linked, member):

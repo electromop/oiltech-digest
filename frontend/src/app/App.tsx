@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, setCabinetToken, setClientPlace } from "../api/client";
 import { getSession, logout } from "../api/auth";
 import { telegramLogout } from "../api/cabinet";
@@ -9,6 +9,7 @@ import { LinkScreen } from "../cabinet/LinkScreen";
 import { SocietyPrompt } from "../cabinet/SocietyPrompt";
 import { ConfirmHost } from "../features/shared/confirm";
 import { enableInterest } from "../cabinet/interestQueue";
+import { Notifications } from "../features/notifications/Notifications";
 import { useNarrowScreen } from "../features/signals/useNarrowScreen";
 import { inTelegram, launchData, setupTelegram, startParam } from "../telegram/webApp";
 import { enterFromTelegram, startOf, type TelegramGate } from "../cabinet/telegramEntry";
@@ -47,10 +48,19 @@ export function App() {
   // начать после входа.
   const [gate, setGate] = useState<TelegramGate | null>(null);
   const relogging = useRef(false);
+  // Переходов из уведомлений: раздел, даже уже открытый, показывается заново и сам читает из адреса, что открыть.
+  const [visit, setVisit] = useState(0);
   const [cabinetStart, setCabinetStart] = useState<CabinetStart>(() => startFrom(startParam() ?? screenStart()));
   // Телефонная раскладка: в Telegram всегда, в браузере на узком экране.
   const narrowScreen = useNarrowScreen();
   const phone = inTelegram() || narrowScreen;
+  // Раскладка сменилась (телефон повернули, окно сузили): другая открывается тем разделом, который в адресе.
+  const [layout, setLayout] = useState(phone);
+  if (layout !== phone) {
+    setLayout(phone);
+    if (phone) setCabinetStart(startFrom(screenStart()));
+    else setActiveScreen(initialScreenFromUrl());
+  }
   const isAdmin = (user?.role ?? "user") === "admin";
   // Раздел «Гипотеза для Компании» (сессия, hypothesis_enabled): выключен решением владельца 22.11, тогда нет ни экрана
   // «Описание Компании» (текст нужен только агенту гипотезы), ни гипотезы на карточке и в «Дайджесте».
@@ -141,6 +151,15 @@ export function App() {
     if (URL_ADDRESSABLE.some((id) => window.location.search.includes(`screen=${id}`))) {
       window.history.replaceState(null, "", window.location.pathname || "/");
     }
+  }
+
+  function openNotice(url: string) {
+    window.history.replaceState(null, "", url);
+    setActiveScreen(initialScreenFromUrl());
+    setMobileNavOpen(false);
+    setVisit((times) => times + 1);
+    window.scrollTo(0, 0);
+    window.requestAnimationFrame(() => mainRef.current?.focus({ preventScroll: true }));
   }
 
   async function loadSession() {
@@ -305,6 +324,9 @@ export function App() {
           <span className="brandSubtitle">Админ-панель</span>
         </div>
         <div className="shellHeaderActions">
+          {user.notifications ? (
+            <Notifications isAdmin={isAdmin} onOpen={() => setMobileNavOpen(false)} onGo={openNotice} onUnauthorized={resetSession} showToast={showToast} />
+          ) : null}
           <span className="shellUser" title={user.email}>{user.email}</span>
           <button type="button" className="shellHeaderButton" onClick={() => void handleLogout()}>
             <UtilityIcon kind="logout" collapsed={false} />
@@ -365,7 +387,7 @@ export function App() {
         </div>
       </aside>
 
-      <main id="main-content" ref={mainRef} className="content" tabIndex={-1}>{currentScreen}</main>
+      <main id="main-content" ref={mainRef} className="content" tabIndex={-1}><Fragment key={visit}>{currentScreen}</Fragment></main>
       {/* Мобильное меню: те же группы, что в боковой навигации. */}
       <nav id="mobile-nav" className="mobileNav" aria-label="Разделы">
         {navGroups.map((group, index) => {

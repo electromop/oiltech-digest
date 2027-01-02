@@ -15,7 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Awaitable, Callable
 
-from starlette.requests import HTTPConnection
+from fastapi.exceptions import RequestValidationError
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import JSONResponse
 
 from oiltech_digest.api_access import exchange_point_refusal, external_worker_refusal, mac_program_key
@@ -40,6 +41,13 @@ Scope = dict[str, Any]
 Message = dict[str, Any]
 Receive = Callable[[], Awaitable[Message]]
 Send = Callable[[Message], Awaitable[None]]
+
+
+def refused_fields(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Отказ 422: какое поле и почему. Присланное в ответе не повторяется: в нём бывает пароль, а NaN ответ не записал
+    бы и стал бы сбоем 500."""
+    return JSONResponse(status_code=422, content={"detail": [
+        {"type": one["type"], "loc": list(one["loc"]), "msg": one["msg"]} for one in exc.errors()]})
 
 
 def body_limit(path: str) -> int:

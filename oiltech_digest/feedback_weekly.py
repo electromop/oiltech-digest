@@ -181,7 +181,8 @@ def apply_result(result: dict[str, Any], *, job_id: int | None, job_payload: dic
         return {"proposals": 0, "error": str(exc)}
     written = _write(slice_id, proposals, model=str(result.get("model") or "")[:100] or None)
     details = {"rejected": candidates, "markups": len(item["markups"]),
-               "new_markups": sum(1 for one in item["markups"] if one["new"]), "carried": written["carried"]}
+               "new_markups": sum(1 for one in item["markups"] if one["new"]), "carried": written["carried"],
+               "expired": written["expired"]}
     feedback_store.finish_slice(slice_id, status="done", details=details,
                                 note=f"предложений {len(written['ids'])}, отклонено кандидатов {len(candidates)}")
     from oiltech_digest import rule_check
@@ -193,7 +194,8 @@ def apply_result(result: dict[str, Any], *, job_id: int | None, job_payload: dic
 
 
 def _write(slice_id: int, proposals: list[dict[str, Any]], *, model: str | None) -> dict[str, Any]:
-    """Новый список одной транзакцией: предложения прошлого списка без решения: «перенесено», затем новые."""
+    """Новый список одной транзакцией: предложения прошлого списка без решения: «перенесено», затем новые. carried:
+    сколько их было, expired: сколько из них новый список не продолжил, они пропали без решения."""
     with connection.get_connection() as conn:
         old = conn.execute(f"SELECT id FROM feedback_actions WHERE kind = '{RULE_PROPOSAL}' AND status = '{PENDING}'"
                            " FOR UPDATE").fetchall()
@@ -208,7 +210,8 @@ def _write(slice_id: int, proposals: list[dict[str, Any]], *, model: str | None)
                      "dropped_marks": proposal["dropped_marks"]})
             for proposal in proposals]
         conn.commit()
-    return {"ids": ids, "carried": len(old)}
+    continued = {number for proposal in proposals for number in proposal["carries"]}
+    return {"ids": ids, "carried": len(old), "expired": sum(1 for (number,) in old if int(number) not in continued)}
 
 
 def _usage(result: dict[str, Any], job_id: int | None) -> None:

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import Any
 
@@ -98,16 +99,19 @@ def answers_of(check: dict[str, Any]) -> dict[str, str]:
     return {key: one.get("answer") for key, one in (details.get("labels_draft") or details.get("labels") or {}).items()}
 
 
-def for_proposals(proposal_ids: Sequence[int]) -> dict[int, dict[str, Any]]:
+def for_proposals(proposal_ids: Sequence[int], *, conn=None) -> dict[int, dict[str, Any]]:
     """Последняя проверка набора, которая мерила предложение: её строка журнала называет его в details.proposals
-    (только чтение; у задачи, которая упала, статус «не выполнен»)."""
+    (только чтение; у задачи, которая упала, статус «не выполнен»). Строк прогона (details.rows) здесь нет: это
+    почти весь вес проверки, а у каждого предложения списка она своей копией. conn: читать готовым соединением."""
     ids = sorted({int(one) for one in proposal_ids})
     if not ids:
         return {}
-    with connection.get_connection() as conn:
-        rows = conn.cursor(row_factory=dict_row).execute(
+    with (nullcontext(conn) if conn is not None else connection.get_connection()) as c:
+        rows = c.cursor(row_factory=dict_row).execute(
             f"""
-            SELECT DISTINCT ON (p.id) p.id AS proposal_id, c.*, {_SHOWN_SQL}
+            SELECT DISTINCT ON (p.id) p.id AS proposal_id, c.id, c.action_id, c.mode, c.agent, c.status, c.job_id,
+                   c.row_count, c.toward, c.away, c.unchanged, c.advice, c.note, c.details - 'rows' AS details,
+                   c.created_at, c.finished_at, {_SHOWN_SQL}
             FROM unnest(%(ids)s::bigint[]) AS p(id)
             JOIN feedback_actions fa ON fa.kind = %(list_check)s AND fa.details->'proposals' @> jsonb_build_array(p.id)
             JOIN rule_checks c ON c.action_id = fa.id

@@ -43,6 +43,45 @@
   }
 }
 
+/* --- Колокольчик: в верхней строке каждой вкладки, у правого края её содержимого. Заголовок и переключатель лент
+   уступают ему место справа. --- */
+.cabinetWithBell {
+  --cabinet-bell: 2.875rem;
+  position: relative;
+}
+
+.cabinetBell {
+  position: absolute;
+  inset-block-start: var(--ot-space-05);
+  inset-inline-end: max(var(--ot-space-05), calc((100% - 45rem) / 2 + var(--ot-space-05)));
+}
+
+.cabinetWithBell :is(.cabinetSegment, .cabinetSectionHeader, .screenHeader h1, .fdTitle),
+.cabinetWithBell .cabinetContent > .cabinetState {
+  margin-inline-end: calc(var(--cabinet-bell) + var(--ot-space-03));
+}
+
+.cabinetWithBell :is(.cabinetSectionHeader, .screenHeader h1, .fdTitle, .mlBack) {
+  min-height: var(--cabinet-bell);
+}
+
+/* Открытый материал: строка «Все материалы» держится у верха экрана во всю ширину, колокольчик стоит в её правом углу и
+   остаётся там при прокрутке вместе с ней. */
+.cabinetWithBell .mlBack {
+  padding-inline-end: var(--cabinet-bell);
+}
+
+.cabinetWithBell:has(.mlBack) .cabinetBell {
+  position: fixed;
+  z-index: 6;
+  inset-block-start: 0;
+  inset-inline-end: max(0px, calc((100% - 45rem) / 2));
+}
+
+.cabinetWithBell:has(.mlBack) .ntBellPhone {
+  border-color: transparent transparent var(--ot-border-subtle);
+}
+
 /* --- Нижняя панель вкладок --- */
 .cabinetTabs {
   position: fixed;
@@ -215,9 +254,16 @@
   white-space: nowrap;
 }
 
-@media (max-width: 340px) {
+@media (max-width: 380px) {
   .cabinetSegmentFit .cabinetSegmentButton {
     padding-inline: var(--ot-space-03);
+  }
+}
+
+@media (max-width: 340px) {
+  .cabinetSegmentFit .cabinetSegmentButton {
+    padding-inline: var(--ot-space-02);
+    font-size: var(--ot-size-caption);
   }
 }
 

@@ -2771,8 +2771,9 @@ def session_started_at(session_token: str | None) -> datetime | None:
     return row[0] if row else None
 
 
-def get_user_by_session(session_token: str, kind: str = "site") -> dict | None:
-    """Учётка по сессии своего вида: кука сайта не пускает токеном кабинета, заголовок кабинета: кукой сайта."""
+def get_user_by_session(session_token: str, kind: str = "site", *, visit: bool = True) -> dict | None:
+    """Учётка по сессии своего вида: кука сайта не пускает токеном кабинета, заголовок кабинета: кукой сайта. visit:
+    запрос считается обращением человека, сессия запоминает его время."""
     with get_connection() as conn:
         cur = conn.cursor(row_factory=dict_row)
         cur.execute(
@@ -2787,7 +2788,7 @@ def get_user_by_session(session_token: str, kind: str = "site") -> dict | None:
             (session_token, kind),
         )
         user = cur.fetchone()
-        if user is not None:
+        if user is not None and visit:
             conn.execute(
                 "UPDATE user_sessions SET last_seen_at = now() WHERE session_token = %s",
                 (session_token,),

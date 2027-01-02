@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from oiltech_digest import cli, feedback_slice
+from oiltech_digest import cli, feedback_slice, notifications
 from oiltech_digest.db import connection, feedback_store
 from oiltech_digest.feed_window import MSK
 from tests.digest_user_path_support import issue  # noqa: F401: фикстура
@@ -264,6 +264,16 @@ def test_new_list_replaces_the_previous_dismissed_meaning_is_never_proposed_agai
     rejected = _candidates()
     assert [(one["text"], one["reason"]) for one in rejected] == [
         ("Подборки новостей не брать.", "этот смысл администратор уже отклонил")]
+    # Колокольчик говорит о том же списке: прежнее перешло в него, без решения ничего не пропало.
+    monkeypatch.setattr(notifications, "SINCE", "2026-01-01")
+    with connection.get_connection() as conn:
+        conn.execute("INSERT INTO notifications (user_id, kind, event_key, event_at, due_at) VALUES"
+                     " (%s, 'decide', 'decide', now() - interval '4 days',"
+                     " (SELECT max(finished_at) - interval '1 microsecond' FROM feedback_slices))", (admin.id,))
+        conn.commit()
+    [said] = admin.post("/api/notifications/seen", json={"ids": []}).json()["items"]
+    assert said["title"] == "Предложения правил перешли в\u00a0новый список"
+    assert said["text"].endswith("в\u00a0нём 1\u00a0прежнее предложение.")
 
     # Отклонённое лежит в истории правил, оттуда его возвращают в предложения.
     dismissed_id = first["Подборки новостей не брать."]["id"]

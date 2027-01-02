@@ -18,6 +18,7 @@ import type {
   SourceHealth,
   SourcePatch,
 } from "../../api/types";
+import { problemFromAddress } from "../../app/address";
 import { MacCollectorPanel } from "./MacCollectorPanel";
 import styles from "./Sources.module.css";
 import { SourceAddPanel } from "./SourceAddPanel";
@@ -31,6 +32,7 @@ import {
   normalizePatch,
   SOURCE_STATES,
   sourceState,
+  TRIAGE_FILTER_OPTIONS,
   type SourceState,
 } from "./sourceUtils";
 
@@ -70,7 +72,8 @@ export function SourcesPage({ onUnauthorized, showToast, macCollector = false }:
   const [search, setSearch] = useState("");
   const [strategy, setStrategy] = useState("");
   const [stateFilter, setStateFilter] = useState<StateFilter>("");
-  const [triageKey, setTriageKey] = useState("");
+  // Проблема из адреса (?problem=watch): ссылка уведомления ведёт сразу к тревогам сторожа.
+  const [triageKey, setTriageKey] = useState(() => problemFromAddress(TRIAGE_FILTER_OPTIONS.map((option) => option.value)));
   const [focusedSourceId, setFocusedSourceId] = useState<number | null>(() => initialFocusedSourceId());
   const [expandedId, setExpandedId] = useState<number | null>(() => initialFocusedSourceId());
   const [suggestedFrequency] = useState(() => initialSuggestedFrequency());

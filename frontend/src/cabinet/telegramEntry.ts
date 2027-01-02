@@ -2,7 +2,7 @@ import { ApiError } from "../api/client";
 import { telegramLogin } from "../api/cabinet";
 import type { CabinetSession, LinkConfirmation } from "../api/cabinet";
 import { launchAgeSeconds, launchData, startParam } from "../telegram/webApp";
-import { startFrom, type CabinetStart } from "./CabinetShell";
+import { screenStart, startFrom, type CabinetStart } from "./CabinetShell";
 
 // Вход кабинета в Telegram: только по подписи данных запуска, входа почтой и паролем в Telegram нет. Номер связан:
 // сессия кабинета и с чего начать; нет: отказ с путём связки через сайт (экран LinkScreen). Подпись старше часа сервер
@@ -17,8 +17,9 @@ export const NO_DATA_TEXT = "Кабинет открывается кнопко�
 export type TelegramGate = { reason: string; reopen: boolean; confirm?: LinkConfirmation; code?: string };
 export type TelegramEntry = { session: CabinetSession; start: CabinetStart } | { gate: TelegramGate };
 
+// С чего начать: параметр ссылки, открывшей кабинет, а без него раздел из адреса (страницу перезагрузили после перехода).
 export function startOf(session: { start_param?: string | null }): CabinetStart {
-  return startFrom(session.start_param ?? startParam());
+  return startFrom(session.start_param ?? startParam() ?? screenStart());
 }
 
 export async function enterFromTelegram(): Promise<TelegramEntry> {

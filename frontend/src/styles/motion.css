@@ -76,6 +76,39 @@
   }
 }
 
+/* --- Колокольчик: список выезжает из-под него (в кабинете переходом вглубь); число выросло: колокольчик качнётся один раз,
+   и число подпрыгнет --- */
+@media (prefers-reduced-motion: no-preference) {
+  .ntPanel {
+    animation: otNoticesIn var(--ot-duration-moderate-02) var(--ot-ease-entrance) both;
+  }
+
+  .ntPanel.leaving {
+    animation: otNoticesOut var(--ot-duration-moderate-01) var(--ot-ease-exit) both;
+  }
+
+  .ntPanelPhone {
+    animation: otPushIn var(--ot-duration-push) var(--ot-ease-push) both;
+  }
+
+  .ntPanelPhone.leaving {
+    animation: otPushOut var(--ot-duration-pop) var(--ot-ease-push) both;
+  }
+
+  .ntRing > svg {
+    transform-origin: 50% 0;
+    animation: otBellRing 700ms var(--ot-ease-standard);
+  }
+
+  .ntRing > .ntCount {
+    animation: otCountPop var(--ot-duration-moderate-02) var(--ot-ease-entrance);
+  }
+
+  .ntUndo {
+    animation: otRevealIn var(--ot-duration-moderate-02) var(--ot-ease-entrance) both;
+  }
+}
+
 /* --- Скелет загрузки: светлая полоса проходит по заготовкам; при «уменьшить движение»: просто серые --- */
 @media (prefers-reduced-motion: no-preference) {
   .skeletonLine {
@@ -180,6 +213,41 @@
 @keyframes otFadeIn {
   from {
     opacity: 0;
+  }
+}
+
+@keyframes otNoticesIn {
+  from {
+    opacity: 0;
+    transform: translateX(1.5rem);
+  }
+}
+
+@keyframes otNoticesOut {
+  to {
+    opacity: 0;
+    transform: translateX(1rem);
+  }
+}
+
+@keyframes otBellRing {
+  20% {
+    transform: rotate(14deg);
+  }
+  45% {
+    transform: rotate(-11deg);
+  }
+  70% {
+    transform: rotate(6deg);
+  }
+}
+
+@keyframes otCountPop {
+  from {
+    transform: scale(0.4);
+  }
+  60% {
+    transform: scale(1.15);
   }
 }
 
